@@ -303,6 +303,20 @@ test('bundle import reads literal bus data, skips other layers, and never evalua
  assert.deepEqual(converted.stops[0].location, { lng, lat });
 });
 
+test('Bundle files over 64 MiB import their bus routes without reading base layers as routes', async () => {
+ const file = new Blob([
+  'window.MANIFEST={files:[{id:"road",category:"base/highway"},{id:"bus",category:"overlay/bus"}]};',
+  'window.DATA={"road":{name:"忽略",line:{x:[0,',
+  '/*', ' '.repeat(64 * 1024 * 1024), '*/1],y:[0,1]}},',
+  '"bus":{name:"1路",line:{x:[114.1,114.2],y:[30.5,30.6]},points:{x:[114.1,114.2],y:[30.5,30.6],text:["甲","乙"]}}};',
+ ]);
+ assert.ok(file.size > 64 * 1024 * 1024);
+ const geometry = await readCityImportGeometry(file, 'bundle', 'gcj02');
+ assert.deepEqual(geometry.lines.map(line => line.id), ['bus']);
+ assert.deepEqual(geometry.lines[0].path, [[114.1, 30.5], [114.2, 30.6]]);
+ await assert.rejects(readCityImportGeometry(file, 'csv', 'gcj02'), /64 MB/);
+});
+
 test('file preview suggests the dominant city and flags conflicting city clusters', async () => {
  const route = (id: string, name: string, point: Point) => ({id,name,path:[point, point],stops:[]});
  const geometry = (lines: CityImportGeometry['lines'], agencyNames: string[] = []): CityImportGeometry =>

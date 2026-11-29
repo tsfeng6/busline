@@ -1,4 +1,4 @@
-import { parse } from 'acorn';
+import { parseExpressionAt, tokenizer, tokTypes, type Options, type Token } from 'acorn';
 import { unzipSync } from 'fflate';
 import Papa from 'papaparse';
 import readXlsxFile from 'read-excel-file/universal';
@@ -9,6 +9,7 @@ import { makeCityImportDataset, type CityImportGeometry, type CityImportFormat, 
 type Row = Record<string, string>;
 type Route = { id: string; name: string; path: Point[]; stops: { id?: string; name: string; point: Point }[]; first?: string; last?: string };
 const maxBytes = 64 * 1024 * 1024;
+const maxBundleBytes = 256 * 1024 * 1024;
 const value = (data: unknown) => String(data ?? '').trim();
 const point = (x: unknown, y: unknown): Point => {
   if ((typeof x !== 'number' && typeof x !== 'string') || (typeof y !== 'number' && typeof y !== 'string')
@@ -37,18 +38,57 @@ function csv(text: string) {
   return result.data;
 }
 
+const bundleSyntax: Options = { ecmaVersion: 'latest' };
+const tokenValue = (token: Token) => (token as Token & { value?: unknown }).value;
+const bundleOpens = new Set([tokTypes.braceL, tokTypes.bracketL, tokTypes.parenL, tokTypes.dollarBraceL]);
+const bundleCloses = new Set([tokTypes.braceR, tokTypes.bracketR, tokTypes.parenR]);
+
+function indexBundle(text: string) {
+  // Tokenize the container, then parse individual route literals. Base layers can
+  // contain millions of coordinates, so never build a syntax tree for them.
+  const tokens = tokenizer(text, bundleSyntax);
+  let token = tokens.getToken();
+  const advance = () => { token = tokens.getToken(); return token; };
+  const scanTo = (boundary: (next: Token) => boolean) => {
+    let depth = 0;
+    while (token.type !== tokTypes.eof) {
+      if (!depth && boundary(token)) return;
+      if (bundleOpens.has(token.type)) depth++;
+      if (bundleCloses.has(token.type)) depth--;
+      advance();
+    }
+  };
+  const entries = new Map<string, { start: number; end: number }>();
+  let manifest: number | undefined;
+  const isWindow = (next: Token) => next.type === tokTypes.name && tokenValue(next) === 'window';
+  const dataBoundary = (next: Token) => next.type === tokTypes.comma || next.type === tokTypes.braceR;
+  while (token.type !== tokTypes.eof) {
+    scanTo(isWindow);
+    if (token.type === tokTypes.eof) break;
+    if (advance().type !== tokTypes.dot) continue;
+    const field = tokenValue(advance());
+    if (advance().type !== tokTypes.eq || advance().type !== tokTypes.braceL) continue;
+    if (field === 'MANIFEST') manifest = token.start;
+    if (field !== 'DATA') continue;
+    entries.clear();
+    while (advance().type !== tokTypes.braceR) {
+      if (token.type === tokTypes.eof) throw Error('Bundle 的 DATA 未完整结束。');
+      const key = tokenValue(token);
+      if (typeof key !== 'string' || advance().type !== tokTypes.colon) throw Error('Bundle 的 DATA 条目格式无效。');
+      const start = advance().start;
+      scanTo(dataBoundary);
+      entries.set(key, { start, end: token.start });
+      if (token.type === tokTypes.braceR) break;
+      if (token.type === tokTypes.eof) throw Error('Bundle 的 DATA 未完整结束。');
+    }
+    advance();
+  }
+  return { manifest, entries };
+}
+
 function readBundle(text: string): Route[] {
   // Read a whitelist of literals. Never evaluate uploaded JavaScript or load it as a script.
-  const program = parse(text, { ecmaVersion: 'latest' });
-  const assignments = new Map<string, any>();
-  for (const statement of program.body) {
-    if (statement.type !== 'ExpressionStatement') continue;
-    const expression = statement.expression;
-    if (expression.type !== 'AssignmentExpression' || expression.operator !== '=') continue;
-    const left = expression.left;
-    if (left.type === 'MemberExpression' && !left.computed && left.object.type === 'Identifier'
-      && left.object.name === 'window' && left.property.type === 'Identifier') assignments.set(left.property.name, expression.right);
-  }
+  const { manifest, entries } = indexBundle(text);
   const fields = (node: any) => new Map<string, any>((node?.type === 'ObjectExpression' ? node.properties : [])
     .filter((field: any) => field.type === 'Property' && field.kind === 'init' && !field.computed)
     .map((field: any) => [field.key.name ?? field.key.value, field.value]));
@@ -56,13 +96,14 @@ function readBundle(text: string): Route[] {
     : node?.type === 'UnaryExpression' && node.operator === '-' && node.argument.type === 'Literal'
       && typeof node.argument.value === 'number' ? -node.argument.value : undefined;
   const array = (node: any) => (node?.type === 'ArrayExpression' ? node.elements : []).map(literal);
-  const files = fields(assignments.get('MANIFEST')).get('files');
-  const entries = fields(assignments.get('DATA'));
+  const files = fields(manifest === undefined ? undefined : parseExpressionAt(text, manifest, bundleSyntax)).get('files');
   if (files?.type !== 'ArrayExpression' || !entries.size) throw Error('缺少 Bundle 的 MANIFEST 或 DATA。');
   return files.elements.flatMap((row: any): Route[] => {
     const meta = fields(row);
     if (literal(meta.get('category')) !== 'overlay/bus') return [];
-    const id = value(literal(meta.get('id'))), data = fields(entries.get(id));
+    const id = value(literal(meta.get('id')));
+    const entry = entries.get(id);
+    const data = fields(entry && parseExpressionAt(text.slice(entry.start, entry.end), 0, bundleSyntax));
     const xy = (part: string) => {
       const item = fields(data.get(part)), x = array(item.get('x')), y = array(item.get('y'));
       if (!x.length || x.length !== y.length) throw Error(`线路 ${id} 的坐标数组不匹配。`);
@@ -185,7 +226,8 @@ function readGeoJson(text: string): Route[] {
 
 export async function readCityImportGeometry(file: Blob, format: CityImportFormat, crs: ImportCrs): Promise<CityImportGeometry> {
   if (!['gcj02', 'wgs84', 'bd09'].includes(crs)) throw Error('请选择源文件坐标系。');
-  if (!file.size || file.size > maxBytes) throw Error('请选择不超过 64 MB 的文件。');
+  const limit = format === 'bundle' ? maxBundleBytes : maxBytes;
+  if (!file.size || file.size > limit) throw Error(`请选择不超过 ${limit / (1024 * 1024)} MB 的文件。`);
   const read = {
     bundle: async () => readBundle(await file.text()),
     geojson: async () => readGeoJson(await file.text()),
