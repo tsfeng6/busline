@@ -5534,7 +5534,7 @@ export default function App() {
     }
   };
 
-  const submitCityFile = async (dataset: CityDataset, importInfo: { key: string; source: string }, progress: (percent: number) => void) => {
+  const submitCityFile = async (dataset: CityDataset, importInfo: { key: string; source?: string }, progress: (percent: number) => void) => {
     const job = await uploadCitySnapshot(gatewayBase, dataset, progress, undefined, importInfo);
     setCityFileJobs(list => [...list, job]);
     void watchCityFileJob(job);

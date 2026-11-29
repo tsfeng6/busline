@@ -37,7 +37,7 @@ export async function runCityUpdate(env:NodeJS.ProcessEnv=process.env,transport:
     if(env.CITY_UPDATE_UPLOADED==='true'){
       await report('running','正在校验您提交的线路数据，不会重复检索高德。');
       dataset=await readCityUpload(endpoint,id,city,secret,transport,(value,source)=>{fileImport=value;importSource=source;});
-      collection={counts:{district:0,poi:0,line:0},failedQueries:[],interruptions:[],candidateNames:0,source:fileImport?'file-import':'browser-upload',...(fileImport?{importSource}:{})};
+      collection={counts:{district:0,poi:0,line:0},failedQueries:[],interruptions:[],candidateNames:0,source:fileImport?'file-import':'browser-upload',...(fileImport&&importSource?{importSource}:{})};
     }else{
       if(!env.AMAP_WEB_SERVICE_KEY)throw new Error('未配置 Web 服务类型的高德 Key。');
       const collected=await collectCityDataset(city,env.AMAP_WEB_SERVICE_KEY,{

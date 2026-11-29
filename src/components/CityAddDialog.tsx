@@ -7,6 +7,7 @@ import type { Point, PublishedCity } from '../utils/localTransit';
 import { loadPublishedCities } from '../utils/publishedTransit';
 import { detectImportCity, makeImportCityLookup, type ImportCityMatch } from '../utils/cityImportDetection';
 
+const defaultImportCrs: ImportCrs = 'wgs84';
 const inputClass = 'w-full rounded-xl border border-m3-outline-variant bg-m3-surface px-3 py-2 text-sm';
 const buttonClass = 'rounded-xl bg-m3-primary px-4 py-2 font-bold text-m3-on-primary disabled:opacity-40';
 const csvTemplate = [
@@ -142,12 +143,12 @@ function ImportPreview({ dataset, city }: { dataset: CityImportGeometry; city: s
 export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSearch, jobs, drafts, setDrafts }: {
   initialCity: string; onClose: () => void; onSearch: () => void; canSearch: boolean; jobs: CityUpdateJob[];
   drafts: CityImportDraft[]; setDrafts: Dispatch<SetStateAction<CityImportDraft[]>>;
-  onUpload: (dataset: CityDataset, importInfo: { key: string; source: string }, progress: (percent: number) => void) => Promise<void>;
+  onUpload: (dataset: CityDataset, importInfo: { key: string; source?: string }, progress: (percent: number) => void) => Promise<void>;
 }) {
   const [method, setMethod] = useState<'search' | 'file'>(jobs.length || drafts.length ? 'file' : 'search');
   const [format, setFormat] = useState<CityImportFormat>('bundle');
   const [city, setCity] = useState(initialCity === '全国' ? '' : initialCity);
-  const [crs, setCrs] = useState<ImportCrs | ''>('');
+  const [crs, setCrs] = useState<ImportCrs>(defaultImportCrs);
   const [file, setFile] = useState<File | null>(null);
   const [source, setSource] = useState('');
   const [key, setKey] = useState('');
@@ -175,7 +176,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
   const needsCityReview = conflictingCity || cityMatch?.kind === 'mixed';
 
   const preview = () => {
-    if (!file || !crs || busy) return;
+    if (!file || busy) return;
     resetPreview();
     setBusy('preview');
     try {
@@ -214,17 +215,17 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
     }
   };
   const addCity = () => {
-    if (!geometry || !cityKey || (needsCityReview && !cityChecked) || !source.trim() || !rightsConfirmed || busy) return;
+    if (!geometry || !cityKey || (needsCityReview && !cityChecked) || !rightsConfirmed || busy) return;
     let dataset: CityDataset;
     try { dataset = makeCityImportDataset(geometry, city); }
     catch (error) { setError(error instanceof Error ? error.message : '无法准备城市数据。'); return; }
-    const draft = { cityKey, dataset, source: source.trim() };
+    const draft = { cityKey, dataset, source: source.trim() || undefined };
     setDrafts(list => [...list.filter(item => item.cityKey !== cityKey), draft]);
     resetPreview();
     setCity('');
     setFile(null);
     setSource('');
-    setCrs(format === 'gtfs' || format === 'geojson' ? 'wgs84' : '');
+    setCrs(defaultImportCrs);
     if (fileInput.current) fileInput.current.value = '';
   };
 
@@ -300,7 +301,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
           <label>文件格式<select className={inputClass} value={format} onChange={e => {
             const next = e.target.value as CityImportFormat;
             setFormat(next); setFile(null); resetPreview();
-            setCrs(next === 'gtfs' || next === 'geojson' ? 'wgs84' : '');
+            setCrs(defaultImportCrs);
           }}>
             {Object.entries(importFormats).map(([id, options]) => <option key={id} value={id}>{options.label}</option>)}
           </select></label>
@@ -309,12 +310,12 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
           {format === 'xlsx' && <p className="text-xs text-slate-600">工作表 routes 用 route_id、name、first_time、last_time，stops 用 route_id、sequence、name、lng、lat，tracks 用 route_id、sequence、lng、lat。</p>}
           {format === 'geojson' && <p className="text-xs text-slate-600">使用 LineString 和 Point，属性中以 route_id 关联，name 填写线路名或站名，站点用 sequence 标明站序。</p>}
           <label>源文件坐标系<select className={inputClass} value={crs} onChange={e => { setCrs(e.target.value as ImportCrs); resetPreview(); }}>
-            <option value="">请选择源文件坐标系</option><option value="gcj02">GCJ-02（高德）</option>
-            <option value="wgs84">WGS84（GPS）</option><option value="bd09">BD-09（百度）</option>
+            <option value="wgs84">WGS84（GPS）</option>
+            <option value="gcj02">GCJ-02（高德）</option><option value="bd09">BD-09（百度）</option>
           </select></label>
           <label>线路文件<input ref={fileInput} key={format} type="file" className={inputClass} accept={importFormats[format].accept}
             onChange={e => { setFile(e.target.files?.[0] ?? null); resetPreview(); }} /></label>
-          <button type="button" className={buttonClass} disabled={!file || !crs || !!busy} onClick={preview}>
+          <button type="button" className={buttonClass} disabled={!file || !!busy} onClick={preview}>
             {busy === 'preview' ? (detectingCity ? '正在识别城市…' : '正在读取文件…') : '预览线路'}
           </button>
         </fieldset>
@@ -330,7 +331,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
           <ImportPreview dataset={geometry} city={city.trim()} />
           <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">发布后将替换该城市当前的全部线路和站点，原版本可在历史记录查看。</p>
           <fieldset disabled={!!busy} className="space-y-3 text-sm">
-            <label className="block">数据来源<input className={inputClass} value={source} maxLength={200}
+            <label className="block">数据来源（选填）<input className={inputClass} value={source} maxLength={200}
               onChange={e => setSource(e.target.value)} placeholder="机构名称或数据链接" /></label>
             {needsCityReview && <label className="flex items-center gap-2">
               <input type="checkbox" checked={cityChecked} onChange={e => setCityChecked(e.target.checked)} />
@@ -340,7 +341,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
               <input type="checkbox" checked={rightsConfirmed} onChange={e => setRightsConfirmed(e.target.checked)} />
               我已核对预览，确认数据可以公开发布并替换当前线网
             </label>
-            <button type="button" className={buttonClass} disabled={!cityKey || (needsCityReview && !cityChecked) || !source.trim() || !rightsConfirmed || !!busy} onClick={addCity}>
+            <button type="button" className={buttonClass} disabled={!cityKey || (needsCityReview && !cityChecked) || !rightsConfirmed || !!busy} onClick={addCity}>
               {drafts.some(draft => draft.cityKey === cityKey) ? '替换该城市的待提交数据' : '加入待提交列表'}
             </button>
           </fieldset>

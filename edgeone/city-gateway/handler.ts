@@ -644,7 +644,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
       let cityKey:string;
       try{cityKey=cityDataKey(input.city);}catch{throw fail(400,'城市名称无效。');}
       const source=fileImport&&typeof input.source==='string'?input.source.trim():'';
-      if(fileImport&&(!source||source.length>200))throw fail(400,'请填写数据来源。');
+      if(fileImport&&source.length>200)throw fail(400,'数据来源不能超过 200 个字符。');
       const size=input.bytes,parts=input.parts;
       if(!Number.isInteger(size)||size<2||size>MAX_CITY_BYTES||parts!==Math.ceil(size/CITY_CHUNK_BYTES)||!/^[a-f0-9]{64}$/.test(input.sha256||'')||![CITY_UPLOAD_FORMAT,CITY_RECORD_FORMAT,'json'].includes(input.format||'json'))throw fail(400,'上传信息无效或超过1GB（1GiB）。');
       return await serial('create',async()=>{
@@ -668,7 +668,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
           await put(key,{at:Date.now()});
         }
         const id=randomUUID(),token=randomBytes(32).toString('hex'),now=Date.now(),expires=now+2*3600000;
-        await put(sessionKey(id),{id,city:input.city,bytes:size,parts,sha256:input.sha256,format:input.format||'json',fileImport,source:fileImport?source:undefined,createdAt:now,tokenHash:hash(token),expires});
+        await put(sessionKey(id),{id,city:input.city,bytes:size,parts,sha256:input.sha256,format:input.format||'json',fileImport,source:source||undefined,createdAt:now,tokenHash:hash(token),expires});
         await put(jobKey(id),{id,city:input.city,state:'queued',message:fileImport?'正在接收导入线路。':'正在接收本地检索结果。',createdAt:now,updatedAt:now,expires,submitted:false});
         return json({id,token,chunkSize:CITY_CHUNK_BYTES});
       });

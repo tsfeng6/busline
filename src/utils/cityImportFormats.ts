@@ -10,7 +10,7 @@ export const importFormats = {
 export type CityImportFormat = keyof typeof importFormats;
 export type ImportCrs = 'gcj02' | 'wgs84' | 'bd09';
 
-export type CityImportDraft = { cityKey: string; dataset: CityDataset; source: string; error?: string };
+export type CityImportDraft = { cityKey: string; dataset: CityDataset; source?: string; error?: string };
 
 export type CityImportGeometry = Pick<CityDataset, 'lines' | 'stops'> & { agencyNames: string[] };
 

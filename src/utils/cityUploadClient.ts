@@ -1,7 +1,7 @@
 import { MAX_CITY_BYTES, CITY_CHUNK_BYTES, CITY_UPLOAD_FORMAT, CITY_RECORD_FORMAT, cityUploadBlob, cityBlobHash } from './cityTransfer';
 import { normalizeCityDataset, type CityDataset } from './cityDataset';
 import type { CityUpdateJob } from './cityUpdateJobs';
-export async function uploadCitySnapshot(base:string,input:CityDataset,onProgress:(percent:number)=>void=()=>{},transport:typeof fetch=(url,init)=>globalThis.fetch(url,init),fileImport?:{key:string;source:string}){
+export async function uploadCitySnapshot(base:string,input:CityDataset,onProgress:(percent:number)=>void=()=>{},transport:typeof fetch=(url,init)=>globalThis.fetch(url,init),fileImport?:{key:string;source?:string}){
   if(!base)throw Error('远端上传入口未配置；本地地图不受影响。');
   const target=new URL(base);
   if(target.protocol!=='https:'&&!(target.protocol==='http:'&&['localhost','127.0.0.1'].includes(target.hostname)))throw Error('远端上传地址未正确配置。');
