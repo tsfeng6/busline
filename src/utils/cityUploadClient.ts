@@ -7,26 +7,51 @@ export type CityImportCapacityWait = {
   onWaiting: (waiting: boolean) => void;
   chunkConcurrency?: number;
   prepare?: <T>(work: () => Promise<T>) => Promise<T>;
+  openSession?: <T>(work: () => Promise<T>) => Promise<T>;
   onStaged?: (upload: StagedCityUpload) => void;
 };
 
 const browserFetch: typeof fetch = (url, init) => globalThis.fetch(url, init);
 
-async function uploadRequest(base: string, transport: typeof fetch, path: string, init: RequestInit) {
+async function uploadRequest(base: string, transport: typeof fetch, path: string, init: RequestInit, step: string) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), init.method === 'PUT' ? 60000 : 90000);
   try {
     const response = await transport(base.replace(/\/$/, '') + path, { ...init, signal: controller.signal });
-    const result = await response.json();
-    if (!response.ok) throw Object.assign(Error(result.error || '远端提交失败；本地地图不受影响。'),
-      { status: response.status, code: result.code, retryAfterSeconds: result.retryAfterSeconds });
+    const result = await response.json().catch(error => {
+      if (controller.signal.aborted) throw error;
+      return null;
+    });
+    if (!response.ok || !result) throw Object.assign(Error(result?.error || `${step}未收到有效响应，请重试。`),
+      { status: response.status, code: result?.code, retryAfterSeconds: result?.retryAfterSeconds,
+        retryable: !result && response.ok });
     return result;
+  } catch (error) {
+    if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+      throw Object.assign(Error(`${step}超时，请重试。`), { retryable: true });
+    }
+    if (error instanceof TypeError) throw Object.assign(Error(`${step}时连接中断，请重试。`), { retryable: true });
+    throw error;
   } finally { clearTimeout(timer); }
 }
 
+async function retryUpload<T>(attempt: () => Promise<T>, count: number, { rateLimit = false, serverErrors = true } = {}) {
+  for (let i = 1; ; i++) {
+    try { return await attempt(); }
+    catch (error) {
+      const failure = error as { status?: number; retryable?: boolean };
+      const status = failure?.status ?? 0;
+      if (i >= count || !(failure?.retryable || (serverErrors && (status >= 500 || status === 408))
+        || (rateLimit && status === 429))) throw error;
+      await new Promise(resolve => setTimeout(resolve, 350 * i));
+    }
+  }
+}
+
 export async function publishCityImportBatch(base: string, uploads: StagedCityUpload[], transport: typeof fetch = browserFetch): Promise<CityUpdateJob[]> {
-  const { jobs } = await uploadRequest(base, transport, '/imports/batch', { method: 'POST',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uploads: uploads.map(({ id, token }) => ({ id, token })) }) });
+  const { jobs } = await retryUpload(() => uploadRequest(base, transport, '/imports/batch', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uploads: uploads.map(({ id, token }) => ({ id, token })) }) },
+    '提交 GitHub 批量保存任务'), 2);
   const expected = new Set(uploads.map(upload => upload.id));
   if (!Array.isArray(jobs) || jobs.length !== expected.size
     || !jobs.every(job => typeof job.city === 'string' && job.state === 'queued' && expected.delete(job.id))) {
@@ -38,7 +63,7 @@ export async function publishCityImportBatch(base: string, uploads: StagedCityUp
 export async function cancelStagedCityUpload(base: string, upload: StagedCityUpload) {
   await uploadRequest(base, browserFetch, `/uploads/${upload.id}`, {
     method: 'DELETE', headers: { 'x-city-upload-token': upload.token },
-  }).catch(() => {});
+  }, '取消上传').catch(() => {});
 }
 
 function waitForCapacity(ms: number, signal: AbortSignal) {
@@ -72,17 +97,25 @@ export async function uploadCitySnapshot(base:string,input:CityDataset,onProgres
     return { city: data.city, bytes, expandedBytes: raw.size, hash: await cityBlobHash(bytes) };
   };
   const { city, bytes, expandedBytes, hash } = await (capacityWait?.prepare ? capacityWait.prepare(prepare) : prepare());
-  const request=(path:string,init:RequestInit={})=>uploadRequest(base,transport,path,init);
+  const request = (path: string, init: RequestInit, step: string) => uploadRequest(base, transport, path, init, step);
   let upload:any=null,submitted=false;
   try{
-    const start = () => request(fileImport ? '/imports' : '/uploads', {method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({city,bytes:bytes.size,parts:Math.ceil(bytes.size/chunkSize),sha256:hash,
-        format:compressed?CITY_UPLOAD_FORMAT:CITY_RECORD_FORMAT,...fileImport})});
+    const credentials = fileImport && typeof crypto.randomUUID === 'function' ? {
+      uploadId: crypto.randomUUID(),
+      uploadToken: Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join(''),
+    } : undefined;
+    const start = async () => {
+      if (capacityWait?.signal.aborted) throw capacityWait.signal.reason;
+      return request(fileImport ? '/imports' : '/uploads', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ city, bytes: bytes.size, parts: Math.ceil(bytes.size / chunkSize), sha256: hash,
+          format: compressed ? CITY_UPLOAD_FORMAT : CITY_RECORD_FORMAT, ...fileImport, ...credentials }) }, '申请上传名额');
+    };
+    const requestSession = () => capacityWait?.openSession ? capacityWait.openSession(start) : start();
     const waitUntil = Date.now() + 30 * 60_000;
     try {
       for (;;) {
         if (capacityWait?.signal.aborted) throw capacityWait.signal.reason;
-        try { upload = await start(); break; }
+        try { upload = await retryUpload(requestSession, credentials ? 2 : 1); break; }
         catch (error) {
           const response = error as {status?:number;code?:string;message?:string;retryAfterSeconds?:number};
           const busy = response.status === 429 && (response.code === 'upload_capacity' || response.message === '上传任务繁忙，请稍后重试。');
@@ -101,22 +134,28 @@ export async function uploadCitySnapshot(base:string,input:CityDataset,onProgres
     let done=0,next=0,stopped=false;
     const parts=Math.ceil(bytes.size/chunkSize);
     const transfers=await Promise.allSettled(Array.from({length:Math.min(capacityWait?.chunkConcurrency ?? 3,parts)},async()=>{
-      while(next<parts&&!stopped){const index=next++;let error:unknown;
-        for(let attempt=0;attempt<3;attempt++){
-          try{await request(`/uploads/${upload.id}/chunks/${index}`,{method:'PUT',headers,body:bytes.slice(index*chunkSize,(index+1)*chunkSize)});error=null;break;}catch(e){error=e;}
-        }
-        if(error){stopped=true;throw error;}onProgress(Math.round(++done/parts*100));
+      while(next<parts&&!stopped){
+        const index=next++;
+        const body=bytes.slice(index*chunkSize,(index+1)*chunkSize);
+        try {
+          await retryUpload(() => request(`/uploads/${upload.id}/chunks/${index}`, {method:'PUT',headers,body},
+            `上传线路分片（${index + 1}/${parts}）`), 3, { rateLimit: true });
+        } catch (error) { stopped=true;throw error; }
+        onProgress(Math.round(++done/parts*100));
       }
     }));
     const failed=transfers.find((entry):entry is PromiseRejectedResult=>entry.status==='rejected');
     if(failed)throw failed.reason;
     const staged = fileImport && capacityWait?.onStaged;
-    const job=await request(`/uploads/${upload.id}/${staged ? 'stage' : 'complete'}`,{method:'POST',headers:{'x-city-upload-token':upload.token}}) as CityUpdateJob;
+    const job=await retryUpload(() => request(`/uploads/${upload.id}/${staged ? 'stage' : 'complete'}`,
+      {method:'POST',headers:{'x-city-upload-token':upload.token}}, staged ? '确认文件已传完' : '提交 GitHub 保存任务'),
+      2, { serverErrors: !!staged }) as CityUpdateJob;
+    if (job.id === upload.id && job.city === city && job.state === 'failed') throw Error(job.message);
     if(job.id!==upload.id||job.city!==city||!['queued','running','completed','retained'].includes(job.state))throw Error('远端任务状态异常。');
     submitted=true;
     staged?.({ id: upload.id, token: upload.token, expandedBytes });
     return job;
   }finally{
-    if(upload&&!submitted)try{await request(`/uploads/${upload.id}`,{method:'DELETE',headers:{'x-city-upload-token':upload.token}});}catch{/* Expired sessions are also cleaned by the gateway. */}
+    if(upload&&!submitted)try{await request(`/uploads/${upload.id}`,{method:'DELETE',headers:{'x-city-upload-token':upload.token}},'取消上传');}catch{/* Expired sessions are also cleaned by the gateway. */}
   }
 }

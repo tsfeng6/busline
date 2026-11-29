@@ -734,19 +734,44 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
           }
           if(attempts.count)await store.delete(attemptKey);
         }
+        const requestedId = fileImport ? input.uploadId : undefined;
+        const requestedToken = fileImport ? input.uploadToken : undefined;
+        if ((requestedId !== undefined || requestedToken !== undefined)
+          && (typeof requestedId !== 'string' || !uuid.test(requestedId)
+            || typeof requestedToken !== 'string' || !/^[a-f0-9]{64}$/.test(requestedToken))) throw fail(400, '上传凭据格式无效。');
+        const format = input.format || 'json';
+        const createJob = (session: Session) => put(jobKey(session.id), { id: session.id, city: session.city, state: 'queued',
+            message: fileImport ? '正在接收导入线路。' : '正在接收本地检索结果。',
+            createdAt: session.createdAt, updatedAt: session.createdAt, expires: session.expires, submitted: false });
+        if (requestedId) {
+          const existing: Session | null = await get(sessionKey(requestedId));
+          if (existing) {
+            if (!equal(hash(requestedToken), existing.tokenHash)) throw fail(401, '上传认证失败。');
+            if (existing.expires <= Date.now() || !existing.fileImport || existing.city !== input.city
+              || existing.sha256 !== input.sha256 || existing.bytes !== size || existing.format !== format
+              || (existing.source ?? '') !== source) throw fail(409, '原上传任务已失效或数据已变化。');
+            if (!await get(jobKey(existing.id))) await createJob(existing);
+            return json({ id: existing.id, token: requestedToken, chunkSize: CITY_CHUNK_BYTES });
+          }
+          if (await get(jobKey(requestedId))) throw fail(409, '原上传任务已结束，请重新提交。');
+        }
         const {receiving,pendingSave,reserved}=await gc();
         if(receiving>=MAX_PARALLEL_CITY_UPLOADS||receiving+pendingSave>=maxOutstandingUploads||reserved+size>MAX_CITY_BYTES*1.5){
           return json({error:'上传任务繁忙，请稍后重试。',code:'upload_capacity',retryAfterSeconds:10},429);
         }
+        let rateKey: string | undefined;
         if(clientIp){
           const identity=fileImport?JSON.stringify([clientIp,cityKey]):clientIp;
-          const key=`rate/${gatewaySignature(env.RATE_LIMIT_SALT!,identity).slice(0,40)}.json`,last=await get(key);
+          rateKey=`rate/${gatewaySignature(env.RATE_LIMIT_SALT!,identity).slice(0,40)}.json`;
+          const last=await get(rateKey);
           if(last&&Date.now()-last.at<60000)throw fail(429,fileImport?'同一城市提交过于频繁，请稍后重试。':'提交过于频繁，请稍后重试。');
-          await put(key,{at:Date.now()});
         }
-        const id=randomUUID(),token=randomBytes(32).toString('hex'),now=Date.now(),expires=now+2*3600000;
-        await put(sessionKey(id),{id,city:input.city,bytes:size,parts,sha256:input.sha256,format:input.format||'json',fileImport,source:source||undefined,createdAt:now,tokenHash:hash(token),expires});
-        await put(jobKey(id),{id,city:input.city,state:'queued',message:fileImport?'正在接收导入线路。':'正在接收本地检索结果。',createdAt:now,updatedAt:now,expires,submitted:false});
+        const id=requestedId || randomUUID(),token=requestedToken || randomBytes(32).toString('hex'),now=Date.now(),expires=now+2*3600000;
+        const session: Session = { id, city: input.city, bytes: size, parts, sha256: input.sha256, format, fileImport,
+          source: source || undefined, createdAt: now, tokenHash: hash(token), expires };
+        await put(sessionKey(id),session);
+        if(rateKey) await put(rateKey,{at:now});
+        await createJob(session);
         return json({id,token,chunkSize:CITY_CHUNK_BYTES});
       });
     }

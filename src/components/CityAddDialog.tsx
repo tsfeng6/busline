@@ -12,6 +12,21 @@ import { detectImportCity, makeImportCityLookup, type ImportCityMatch } from '..
 const defaultImportCrs: ImportCrs = 'wgs84';
 const inputClass = 'w-full rounded-xl border border-m3-outline-variant bg-m3-surface px-3 py-2 text-sm';
 const buttonClass = 'rounded-xl bg-m3-primary px-4 py-2 font-bold text-m3-on-primary disabled:opacity-40';
+function limitConcurrentWork(limit: number) {
+  let active = 0;
+  const queue: (() => void)[] = [];
+  return async <T,>(work: () => Promise<T>) => {
+    if (active < limit) active++;
+    else await new Promise<void>(resolve => queue.push(resolve));
+    try { return await work(); }
+    finally {
+      const resume = queue.shift();
+      if (resume) resume();
+      else active--;
+    }
+  };
+}
+
 const csvTemplate = [
   'type,route_id,name,sequence,lng,lat,first_time,last_time',
   'route,route-1,示例线路,,,,06:00,21:00',
@@ -333,18 +348,8 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
     const fresh = drafts.filter(draft => !draft.staged);
     const parallelCities = Math.min(MAX_PARALLEL_CITY_UPLOADS, fresh.length);
     const chunkConcurrency = Math.min(3, Math.floor(MAX_PARALLEL_CITY_UPLOADS / Math.max(1, parallelCities)));
-    let preparing = 0;
-    const preparationQueue: (() => void)[] = [];
-    const prepare = async <T,>(work: () => Promise<T>) => {
-      if (preparing < 4) preparing++;
-      else await new Promise<void>(resolve => preparationQueue.push(resolve));
-      try { return await work(); }
-      finally {
-        const resume = preparationQueue.shift();
-        if (resume) resume();
-        else preparing--;
-      }
-    };
+    const prepare = limitConcurrentWork(4);
+    const openSession = limitConcurrentWork(4);
 
     const updateDraft = (id: string, patch: Partial<CityImportDraft>) =>
       setDrafts(list => list.map(item => item.cityKey === id ? { ...item, ...patch } : item));
@@ -398,7 +403,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
         report({});
         try {
           await onUpload({ ...draft.dataset, capturedAt: new Date().toISOString() }, { key, source: draft.source },
-            progress => report({ progress }), { signal: controller.signal, chunkConcurrency, prepare,
+            progress => report({ progress }), { signal: controller.signal, chunkConcurrency, prepare, openSession,
               onStaged: individually ? undefined : upload => stage(draft, upload),
               onWaiting(isWaiting) {
                 report({ waiting: isWaiting });

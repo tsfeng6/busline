@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
 import {handleEdgeOneGateway,gatewaySignature,type UploadStore} from '../edgeone/city-gateway/handler';
-import {uploadCitySnapshot} from '../src/utils/cityUploadClient';
+import {publishCityImportBatch, uploadCitySnapshot, type StagedCityUpload} from '../src/utils/cityUploadClient';
 import {readCityUpload} from '../scripts/read-city-upload';
 import {cityBlobHash,CITY_CHUNK_BYTES} from '../src/utils/cityTransfer';
 import { readCityImport, readCityImportGeometry } from '../src/utils/cityFileImport';
@@ -296,6 +296,46 @@ test('file import waits for a full gateway to free a slot, then uploads once', a
  assert.equal(attempts,2);
  assert.deepEqual(states,[true,false]);
  assert.equal(f.requests.length,1);
+});
+
+test('lost responses retry the same import session, chunk, staging and batch dispatch', async () => {
+ const key = 'fixture-import-key';
+ const f = fixture({ CITY_FILE_UPLOAD_KEY: key });
+ const lost = new Set<string>();
+ const attemptedIds: string[] = [];
+ const transport: typeof fetch = async (url, init) => {
+   const path = new URL(String(url)).pathname;
+   if (path === '/imports') attemptedIds.push(JSON.parse(String(init?.body)).uploadId);
+   const response = await f.browser(url, init);
+   if (response.ok && !lost.has(path)) {
+     lost.add(path);
+     throw new DOMException('signal is aborted without reason', 'AbortError');
+   }
+   return response;
+ };
+ let receipt: StagedCityUpload | undefined;
+ const job = await uploadCitySnapshot('https://upload.example', sample(), undefined, transport, { key }, {
+   signal: new AbortController().signal, onWaiting() {}, onStaged(upload) { receipt = upload; },
+ });
+ assert.ok(receipt);
+ assert.deepEqual(attemptedIds, [job.id, job.id]);
+ assert.equal((await f.store.list({prefix:'sessions/'})).blobs.length, 1);
+ assert.equal(f.requests.length, 0);
+ const jobs = await publishCityImportBatch('https://upload.example', [receipt], transport);
+ assert.deepEqual(jobs.map(item => item.id), [job.id]);
+ assert.equal(f.requests.length, 1);
+ assert.equal(lost.size, 4);
+});
+
+test('repeated upload timeouts report the affected stage without exposing a browser abort string', async () => {
+ let attempts = 0;
+ const transport: typeof fetch = async () => {
+   attempts++;
+   throw new DOMException('signal is aborted without reason', 'AbortError');
+ };
+ await assert.rejects(uploadCitySnapshot('https://upload.example', sample(), undefined, transport, { key:'test' }),
+   { message: '申请上传名额超时，请重试。' });
+ assert.equal(attempts, 2);
 });
 
 test('bundle import reads literal bus data, skips other layers, and never evaluates uploaded JavaScript', async () => {
