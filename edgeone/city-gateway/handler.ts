@@ -660,7 +660,10 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
           }
           if(attempts.count)await store.delete(attemptKey);
         }
-        const {active,reserved}=await gc();if(active>=8||reserved+size>MAX_CITY_BYTES*1.5)throw fail(429,'上传任务繁忙，请稍后重试。');
+        const {active,reserved}=await gc();
+        if(active>=8||reserved+size>MAX_CITY_BYTES*1.5){
+          return json({error:'上传任务繁忙，请稍后重试。',code:'upload_capacity',retryAfterSeconds:10},429);
+        }
         if(clientIp){
           const identity=fileImport?JSON.stringify([clientIp,cityKey]):clientIp;
           const key=`rate/${gatewaySignature(env.RATE_LIMIT_SALT!,identity).slice(0,40)}.json`,last=await get(key);

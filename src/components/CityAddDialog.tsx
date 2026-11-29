@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
+import type { CityImportCapacityWait } from '../utils/cityUploadClient';
 import type { CityUpdateJob } from '../utils/cityUpdateJobs';
 import { cityDataKey, type CityDataset } from '../utils/cityDataset';
 import { importFormats, makeCityImportDataset, type CityImportGeometry, type CityImportDraft, type CityImportFormat, type ImportCrs } from '../utils/cityImportFormats';
@@ -143,7 +144,7 @@ function ImportPreview({ dataset, city }: { dataset: CityImportGeometry; city: s
 export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSearch, jobs, drafts, setDrafts }: {
   initialCity: string; onClose: () => void; onSearch: () => void; canSearch: boolean; jobs: CityUpdateJob[];
   drafts: CityImportDraft[]; setDrafts: Dispatch<SetStateAction<CityImportDraft[]>>;
-  onUpload: (dataset: CityDataset, importInfo: { key: string; source?: string }, progress: (percent: number) => void) => Promise<void>;
+  onUpload: (dataset: CityDataset, importInfo: { key: string; source?: string }, progress: (percent: number) => void, capacityWait: CityImportCapacityWait) => Promise<void>;
 }) {
   const [method, setMethod] = useState<'search' | 'file'>(jobs.length || drafts.length ? 'file' : 'search');
   const [format, setFormat] = useState<CityImportFormat>('bundle');
@@ -160,10 +161,12 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
   const [busy, setBusy] = useState<'preview' | 'upload' | null>(null);
   const [progress, setProgress] = useState(0);
   const [uploadingCity, setUploadingCity] = useState('');
+  const [waitingForSlot, setWaitingForSlot] = useState(false);
+  const batchController = useRef<AbortController | null>(null);
   const [error, setError] = useState('');
   const worker = useRef<Worker | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  useEffect(() => () => { worker.current?.terminate(); worker.current = null; }, []);
+  useEffect(() => () => { worker.current?.terminate(); worker.current = null; batchController.current?.abort(); }, []);
   const resetPreview = () => {
     setGeometry(null); setCityMatch(null); setCityChecked(false); setRightsConfirmed(false); setError('');
   };
@@ -233,16 +236,22 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
     if (!drafts.length || !key || busy) return;
     setError('');
     setBusy('upload');
+    const controller = new AbortController();
+    batchController.current = controller;
     try {
       for (const draft of drafts) {
+        if (controller.signal.aborted) break;
         setUploadingCity(draft.dataset.city);
         setProgress(0);
         try {
-          await onUpload({ ...draft.dataset, capturedAt: new Date().toISOString() }, { key, source: draft.source }, setProgress);
+          await onUpload({ ...draft.dataset, capturedAt: new Date().toISOString() }, { key, source: draft.source }, setProgress,
+            { signal: controller.signal, onWaiting: setWaitingForSlot });
           setDrafts(list => list.filter(item => item.cityKey !== draft.cityKey));
         } catch (error) {
           const message = error instanceof Error ? error.message : '提交失败。';
-          if ((error as { status?: number })?.status === 401) {
+          if (controller.signal.aborted) break;
+          const failure = error as { status?: number; code?: string };
+          if (failure?.status === 401 || failure?.code === 'upload_capacity') {
             setError(message);
             break;
           }
@@ -250,6 +259,8 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
         }
       }
     } finally {
+      batchController.current = null;
+      setWaitingForSlot(false);
       setUploadingCity('');
       setBusy(null);
     }
@@ -291,6 +302,13 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
           一键提交到 GitHub
         </button>
       </fieldset>}
+      {busy === 'upload' && <div className="space-y-1 text-sm">
+        <p role="status">{waitingForSlot ? `${uploadingCity} · 等待上传名额，空出后会自动继续。`
+          : progress ? `${uploadingCity} · 正在上传 ${progress}%` : `正在准备${uploadingCity}的数据…`}</p>
+        {waitingForSlot && <button type="button" className="font-bold text-m3-primary" onClick={() => batchController.current?.abort()}>
+          停止等待
+        </button>}
+      </div>}
       {method === 'search' ? <>
         <p className="text-sm">从地图当前所在城市检索公交线路。</p>
         <button type="button" disabled={!canSearch} className={buttonClass} onClick={onSearch}>开始检索</button>
@@ -346,7 +364,6 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
             </button>
           </fieldset>
         </>}
-        {busy === 'upload' && <p role="status" className="text-sm">{progress ? `${uploadingCity} · 正在上传 ${progress}%` : `正在准备${uploadingCity}的数据…`}</p>}
       </>}
       {error && <p role="alert" className="text-sm text-m3-error">{error}</p>}
     </section>

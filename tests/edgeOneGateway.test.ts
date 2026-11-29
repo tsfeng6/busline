@@ -243,6 +243,50 @@ test('file imports from the same IP can queue different cities without replacing
  await assert.rejects(upload('北京'), /同一城市提交过于频繁/);
 });
 
+test('file import waits for a full gateway to free a slot, then uploads once', async () => {
+ const key = 'fixture-import-key';
+ const f = fixture({ CITY_FILE_UPLOAD_KEY: key });
+ const create = () => f.browser('https://upload.example/imports', {
+   method:'POST', headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({city:'北京市',bytes:4,parts:1,sha256:'a'.repeat(64),key}),
+ });
+ const active = [];
+ for (let i = 0; i < 8; i++) {
+   const response = await create();
+   assert.equal(response.status, 200);
+   active.push(await response.json());
+ }
+ const full = await create();
+ assert.equal(full.status,429);
+ assert.equal((await full.json()).code,'upload_capacity');
+
+ let attempts = 0;
+ const transport: typeof fetch = async (input, init) => {
+   const response = await f.browser(input, init);
+   if (new URL(String(input)).pathname !== '/imports') return response;
+   attempts++;
+   if (response.status !== 429) return response;
+   return Response.json({...await response.json(),retryAfterSeconds:1},{status:429});
+ };
+ const first = active[0];
+ const states: boolean[] = [];
+ let release: Promise<Response> | undefined;
+ const saved = await uploadCitySnapshot('https://upload.example',sample(),undefined,transport,{key},{
+   signal:new AbortController().signal,
+   onWaiting(waiting) {
+     states.push(waiting);
+     if (waiting && !release) release = f.browser(`https://upload.example/uploads/${first.id}`,{
+       method:'DELETE', headers:{'x-city-upload-token':first.token},
+     });
+   },
+ });
+ assert.equal((await release)?.status,200);
+ assert.equal(saved.state,'queued');
+ assert.equal(attempts,2);
+ assert.deepEqual(states,[true,false]);
+ assert.equal(f.requests.length,1);
+});
+
 test('bundle import reads literal bus data, skips other layers, and never evaluates uploaded JavaScript', async () => {
  const file = new Blob([`throw new Error('this must never run');
   window.MANIFEST = {files:[{id:'r',category:'overlay/bus'},{id:'rail',category:'base/rail'}]};

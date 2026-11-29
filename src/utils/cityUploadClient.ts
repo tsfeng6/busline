@@ -1,7 +1,27 @@
 import { MAX_CITY_BYTES, CITY_CHUNK_BYTES, CITY_UPLOAD_FORMAT, CITY_RECORD_FORMAT, cityUploadBlob, cityBlobHash } from './cityTransfer';
 import { normalizeCityDataset, type CityDataset } from './cityDataset';
 import type { CityUpdateJob } from './cityUpdateJobs';
-export async function uploadCitySnapshot(base:string,input:CityDataset,onProgress:(percent:number)=>void=()=>{},transport:typeof fetch=(url,init)=>globalThis.fetch(url,init),fileImport?:{key:string;source?:string}){
+export type CityImportCapacityWait = {
+  signal: AbortSignal;
+  onWaiting: (waiting: boolean) => void;
+};
+
+function waitForCapacity(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted();
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
+
+export async function uploadCitySnapshot(base:string,input:CityDataset,onProgress:(percent:number)=>void=()=>{},transport:typeof fetch=(url,init)=>globalThis.fetch(url,init),fileImport?:{key:string;source?:string},capacityWait?:CityImportCapacityWait){
   if(!base)throw Error('远端上传入口未配置；本地地图不受影响。');
   const target=new URL(base);
   if(target.protocol!=='https:'&&!(target.protocol==='http:'&&['localhost','127.0.0.1'].includes(target.hostname)))throw Error('远端上传地址未正确配置。');
@@ -15,11 +35,31 @@ export async function uploadCitySnapshot(base:string,input:CityDataset,onProgres
   const hash=await cityBlobHash(bytes);
   const request=async(path:string,init:RequestInit={})=>{
     const response=await transport(base.replace(/\/$/,'')+path,{...init,signal:AbortSignal.timeout(30000)});
-    const result=await response.json();if(!response.ok)throw Object.assign(Error(result.error||'远端提交失败；本地地图不受影响。'),{status:response.status});return result;
+    const result=await response.json();if(!response.ok)throw Object.assign(Error(result.error||'远端提交失败；本地地图不受影响。'),{status:response.status,code:result.code,retryAfterSeconds:result.retryAfterSeconds});return result;
   };
   let upload:any=null,submitted=false;
   try{
-    upload=await request(fileImport ? '/imports' : '/uploads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({city:data.city,bytes:bytes.size,parts:Math.ceil(bytes.size/chunkSize),sha256:hash,format:compressed?CITY_UPLOAD_FORMAT:CITY_RECORD_FORMAT,...fileImport})});
+    const start = () => request(fileImport ? '/imports' : '/uploads', {method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({city:data.city,bytes:bytes.size,parts:Math.ceil(bytes.size/chunkSize),sha256:hash,
+        format:compressed?CITY_UPLOAD_FORMAT:CITY_RECORD_FORMAT,...fileImport})});
+    const waitUntil = Date.now() + 30 * 60_000;
+    try {
+      for (;;) {
+        capacityWait?.signal.throwIfAborted();
+        try { upload = await start(); break; }
+        catch (error) {
+          const response = error as {status?:number;code?:string;message?:string;retryAfterSeconds?:number};
+          const busy = response.status === 429 && (response.code === 'upload_capacity' || response.message === '上传任务繁忙，请稍后重试。');
+          if (!capacityWait || !busy) throw error;
+          const delay = Math.max(1, Math.min(60, Number(response.retryAfterSeconds) || 10)) * 1000;
+          if (Date.now() + delay > waitUntil) {
+            throw Object.assign(Error('等待上传名额超时，剩余城市仍在待提交列表。'), { code:'upload_capacity' });
+          }
+          capacityWait.onWaiting(true);
+          await waitForCapacity(delay, capacityWait.signal);
+        }
+      }
+    } finally { capacityWait?.onWaiting(false); }
     if(!/^[a-f0-9-]{36}$/.test(upload.id)||typeof upload.token!=='string'||upload.chunkSize!==chunkSize)throw Error('上传入口返回异常。');
     const headers={'Content-Type':'application/octet-stream','x-city-upload-token':upload.token};
     let done=0,next=0,stopped=false;

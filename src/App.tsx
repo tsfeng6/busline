@@ -19,7 +19,7 @@ import { lazyTimelineRoute } from './utils/lazyTimelineRoute';
 import { lazyStopMarker, viewportStopMarkers, syncLazyMarkers, clearStopMarkerGroup } from './utils/lazyStopMarker';
 import { RouteRenderIndex, offsetRoutePath, type RenderRoute } from './utils/routeRenderIndex';
 import { CityUploadDialog } from './components/CityUploadDialog';
-import { uploadCitySnapshot } from './utils/cityUploadClient';
+import { uploadCitySnapshot, type CityImportCapacityWait } from './utils/cityUploadClient';
 import { CityUpdateStatus } from './components/CityUpdateStatus';
 import type { CityUpdateJob } from './utils/cityUpdateJobs';
 import { CityAddDialog } from './components/CityAddDialog';
@@ -5534,8 +5534,8 @@ export default function App() {
     }
   };
 
-  const submitCityFile = async (dataset: CityDataset, importInfo: { key: string; source?: string }, progress: (percent: number) => void) => {
-    const job = await uploadCitySnapshot(gatewayBase, dataset, progress, undefined, importInfo);
+  const submitCityFile = async (dataset: CityDataset, importInfo: { key: string; source?: string }, progress: (percent: number) => void, capacityWait: CityImportCapacityWait) => {
+    const job = await uploadCitySnapshot(gatewayBase, dataset, progress, undefined, importInfo, capacityWait);
     setCityFileJobs(list => [...list, job]);
     void watchCityFileJob(job);
   };
