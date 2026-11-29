@@ -230,7 +230,7 @@ test('file imports from the same IP can queue different cities without replacing
    return uploadCitySnapshot('https://upload.example', {...data, city, lines:data.lines.map(line => ({...line, city}))},
      undefined, browser, {key, source: importSource});
  };
- const cities = ['北京市', '上海市', '赤峰市', '武汉市', '广州市', '南京市', '杭州市', '成都市'];
+ const cities = ['北京市', '上海市', '赤峰市', '武汉市', '广州市', '南京市', '杭州市', '成都市', '西安市', '长沙市', '福州市', '南宁市'];
  const jobs = await Promise.all(cities.map((city, index) => upload(city, index === 0 ? source : undefined)));
  assert.deepEqual([...queued].sort(), [...cities].sort());
  assert.equal(new Set(jobs.map(job => job.id)).size, cities.length);
@@ -246,8 +246,8 @@ test('finished transfers free receiving slots while the total save backlog remai
  const key = 'fixture-import-key';
  const f = fixture({ CITY_FILE_UPLOAD_KEY: key });
  const upload = () => uploadCitySnapshot('https://upload.example', sample(), undefined, f.browser, { key });
- for (let batch = 0; batch < 3; batch++) {
-   const jobs = await Promise.all(Array.from({ length: 8 }, upload));
+ for (let batch = 0; batch < 2; batch++) {
+   const jobs = await Promise.all(Array.from({ length: 12 }, upload));
    assert.ok(jobs.every(job => job.state === 'queued'));
  }
  assert.equal(f.requests.length, 24);
@@ -262,7 +262,7 @@ test('file import waits for a full gateway to free a slot, then uploads once', a
    body:JSON.stringify({city:'北京市',bytes:4,parts:1,sha256:'a'.repeat(64),key}),
  });
  const active = [];
- for (let i = 0; i < 8; i++) {
+ for (let i = 0; i < 12; i++) {
    const response = await create();
    assert.equal(response.status, 200);
    active.push(await response.json());

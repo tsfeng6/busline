@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import type { CityImportCapacityWait } from '../utils/cityUploadClient';
+import { MAX_PARALLEL_CITY_UPLOADS } from '../utils/cityTransfer';
 import type { CityUpdateJob } from '../utils/cityUpdateJobs';
 import { cityDataKey, type CityDataset } from '../utils/cityDataset';
 import { importFormats, makeCityImportDataset, type CityImportGeometry, type CityImportDraft, type CityImportFormat, type ImportCrs } from '../utils/cityImportFormats';
@@ -325,8 +326,8 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
     setBusy('upload');
     const controller = new AbortController();
     batchController.current = controller;
-    const parallelCities = Math.min(8, drafts.length);
-    const chunkConcurrency = Math.min(3, Math.floor(8 / parallelCities));
+    const parallelCities = Math.min(MAX_PARALLEL_CITY_UPLOADS, drafts.length);
+    const chunkConcurrency = Math.min(3, Math.floor(MAX_PARALLEL_CITY_UPLOADS / parallelCities));
     let next = 0;
     let stopped = false;
     const submitWorker = async () => {

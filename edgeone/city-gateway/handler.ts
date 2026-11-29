@@ -9,7 +9,7 @@ import { cityDataKey } from '../../src/utils/cityDataset';
 import { COCOMAP_API_PATHS, isCocomapKey } from '../../src/utils/cocomap';
 import { isBeijingPilotRoute } from '../../src/utils/beijingRealtime';
 import { readBeijingPilot } from './beijingRealtime';
-import { MAX_CITY_BYTES, CITY_CHUNK_BYTES, CITY_UPLOAD_FORMAT, CITY_RECORD_FORMAT } from '../../src/utils/cityTransfer';
+import { MAX_CITY_BYTES, MAX_PARALLEL_CITY_UPLOADS, CITY_CHUNK_BYTES, CITY_UPLOAD_FORMAT, CITY_RECORD_FORMAT } from '../../src/utils/cityTransfer';
 
 export interface UploadStore {
   get(key:string,options?:any):Promise<any>;
@@ -669,7 +669,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
           if(attempts.count)await store.delete(attemptKey);
         }
         const {receiving,pendingSave,reserved}=await gc();
-        if(receiving>=8||receiving+pendingSave>=24||reserved+size>MAX_CITY_BYTES*1.5){
+        if(receiving>=MAX_PARALLEL_CITY_UPLOADS||receiving+pendingSave>=24||reserved+size>MAX_CITY_BYTES*1.5){
           return json({error:'上传任务繁忙，请稍后重试。',code:'upload_capacity',retryAfterSeconds:10},429);
         }
         if(clientIp){
