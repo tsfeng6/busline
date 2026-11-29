@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { previewableCityDataset, normalizeCityDataset, cityDataKey, cityDatasetExpiresAt, usableCityDataset } from '../src/utils/cityDataset';
 import { GithubCityStore, handleCityDataRequest, mapLimit } from '../src/server/cityData';
+import { handleEdgeOneGateway, type UploadStore } from '../edgeone/city-gateway/handler';
+import { publishCityImportBatch, uploadCitySnapshot, type StagedCityUpload } from '../src/utils/cityUploadClient';
+import { runCityUpdate } from '../scripts/update-city-data';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 function fixture(count = 10, complete = true) {
   return { schemaVersion: 1, city: '北京市', scope: 'city', coverage: 'observed',
@@ -138,6 +144,80 @@ test('retries optimistic ref conflicts and retains one consistent snapshot', asy
   assert.equal((await mock.store.publish(fixture())).promoted, true);
   assert.equal((await mock.store.history('北京市')).length, 1);
   assert.equal(mock.writes.filter(write => write.pathname === '/git/refs/heads/busline-data').length, 2);
+});
+
+const importBatchCities = ['北京市', '上海市', '武汉市', '赤峰市', '广州市', '南京市', '杭州市', '成都市', '西安市', '长沙市', '福州市', '南宁市'];
+for (const count of [3, 12]) test(`batch of ${count} uploads validates all cities in parallel and commits only valid cities together`, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'busline-import-batch-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const github = githubMock();
+  const values = new Map<string, string | ArrayBuffer>();
+  const store: UploadStore = {
+    async get(key, options) {
+      const value = values.get(key);
+      return value === undefined ? null : options?.type === 'json' ? JSON.parse(String(value)) : value;
+    },
+    async set(key, value) { values.set(key, value); },
+    async delete(key) { values.delete(key); },
+    async list({ prefix }) { return { blobs: [...values.keys()].filter(key => key.startsWith(prefix)).map(key => ({ key })) }; },
+  };
+  const env = { GITHUB_DISPATCH_TOKEN: 'test-token', CALLBACK_SECRET: 'test-callback-secret-at-least-32-characters',
+    RATE_LIMIT_SALT: 'test-salt-at-least-16-characters', CITY_FILE_UPLOAD_KEY: 'test-upload-key' };
+  const dispatches: Array<{ city: string; request_id: string; batch: string }> = [];
+  const dispatch: typeof fetch = async (_url, init) => {
+    dispatches.push(JSON.parse(String(init?.body)).inputs);
+    return new Response(null, { status: 204 });
+  };
+  const browser: typeof fetch = (url, init) => handleEdgeOneGateway(new Request(String(url), {
+    ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), Origin: 'https://busline.cc' },
+  }), env, store, dispatch);
+  const base = 'https://upload.example';
+  const cities = importBatchCities.slice(0, count);
+  const receipts = new Map<string, StagedCityUpload>();
+  await Promise.all(cities.map(city => {
+    const data = fixture();
+    return uploadCitySnapshot(base, { ...data, city, lines: data.lines.map(line => ({ ...line, city })) } as any,
+      undefined, browser, { key: env.CITY_FILE_UPLOAD_KEY }, { signal: new AbortController().signal,
+        onWaiting() {}, onStaged: upload => receipts.set(city, upload) });
+  }));
+  assert.equal(dispatches.length, 0);
+  const selected = [...receipts.values()];
+  await assert.rejects(publishCityImportBatch(base, [{ ...selected[0], token: 'a'.repeat(64) }], browser), { status: 401 });
+  const jobs = await publishCityImportBatch(base, selected, browser);
+  await publishCityImportBatch(base, [...selected].reverse(), browser);
+  assert.equal(dispatches.length, 1);
+
+  const bad = receipts.get('武汉市')!;
+  const badPart = `chunks/${bad.id}/0`;
+  const bytes = values.get(badPart) as ArrayBuffer;
+  values.set(badPart, new Uint8Array(bytes.byteLength).buffer);
+  let reading = 0, peak = 0;
+  const workflow: typeof fetch = async (url, init) => {
+    const target = new URL(String(url));
+    if (target.origin !== base) return github.transport(url, init);
+    const manifest = init?.method !== 'POST' && /^\/uploads\/[^/]+$/.test(target.pathname);
+    if (manifest) {
+      peak = Math.max(peak, ++reading);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      reading--;
+    }
+    return handleEdgeOneGateway(new Request(String(url), init), env, store, dispatch);
+  };
+  const batch = dispatches[0];
+  assert.deepEqual(await runCityUpdate({ ...env, CITY_UPDATE_CITY: batch.city, CITY_UPDATE_REQUEST_ID: batch.request_id,
+    CITY_UPDATE_BATCH: batch.batch, CITY_UPDATE_UPLOADED: 'true', CITY_UPDATE_CALLBACK_SECRET: env.CALLBACK_SECRET,
+    CITY_UPDATE_GATEWAY_URL: base, GITHUB_TOKEN: 'test-token' }, workflow, join(directory, 'report.json')), { saved: count - 1, failed: 1 });
+  assert.equal(peak, count);
+  assert.equal(github.writes.filter(write => write.pathname === '/git/commits').length, 1);
+  assert.ok(await github.store.latest('北京'));
+  assert.ok(await github.store.latest('上海'));
+  assert.equal(await github.store.latest('武汉'), null);
+  for (const job of jobs) {
+    const final = await (await browser(`${base}/jobs/${job.id}`)).json();
+    assert.equal(final.state, job.city === '武汉市' ? 'failed' : 'completed');
+  }
+  await publishCityImportBatch(base, selected, browser);
+  assert.equal(dispatches.length, 1);
 });
 
 test('unconfigured routes fail closed without contacting GitHub', async () => {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
-import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { brotliCompress, brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 import {
   CITY_BVPK_BLOCK_LIMIT, CITY_BVPK_FORMAT, cityBvpkPartPath, openBvpk, readCityBvpkPart,
   type CityBvpkManifest, type CityBvpkPart, type CityPart,
@@ -13,7 +13,8 @@ const scale = 1_000_000;
 const zigzag = (value: number) => value < 0 ? -value * 2 - 1 : value * 2;
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const decompress = (bytes: Uint8Array) => brotliDecompressSync(bytes, { maxOutputLength: CITY_BVPK_BLOCK_LIMIT });
-const compress = (bytes: Uint8Array) => brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } });
+const compression = { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } };
+const compressAsync = promisify(brotliCompress);
 
 function writeVarint(output: number[], value: number) {
   while (value >= 128) {
@@ -23,7 +24,7 @@ function writeVarint(output: number[], value: number) {
   output.push(value);
 }
 
-export function encodeBvpk(part: CityPart): Buffer {
+function encodeBlocks(part: CityPart) {
   const frames: Buffer[] = [];
   const metadata = { ...part, lines: part.lines.map(line => {
     const { path, ...fields } = line;
@@ -48,12 +49,19 @@ export function encodeBvpk(part: CityPart): Buffer {
   writeVarint(lengths, frames.length);
   for (const frame of frames) writeVarint(lengths, frame.length);
   const geometry = Buffer.concat([Buffer.from('BVP1'), Buffer.from(lengths), ...frames]);
-  const meta = compress(Buffer.from(JSON.stringify(metadata)));
-  const geom = compress(geometry);
+  return [Buffer.from(JSON.stringify(metadata)), geometry] as const;
+}
+
+function joinBlocks(meta: Buffer, geom: Buffer) {
   const header = Buffer.from('BVPK1\0\0\0\0\0\0\0\0');
   header.writeUInt32LE(meta.length, 5);
   header.writeUInt32LE(geom.length, 9);
   return Buffer.concat([header, meta, geom]);
+}
+
+export function encodeBvpk(part: CityPart): Buffer {
+  const [meta, geometry] = encodeBlocks(part);
+  return joinBlocks(brotliCompressSync(meta, compression), brotliCompressSync(geometry, compression));
 }
 
 export function verifyNodeCityBvpkPart(part: CityBvpkPart, bytes: Uint8Array) {
@@ -74,7 +82,8 @@ export async function packCitySnapshot(data: CityDataset, prefix: string, snapsh
   let part: CityPart = { lines: [], stops: [] };
   let bytes = 24;
   const flush = async () => {
-    const content = encodeBvpk(part);
+    const [meta, geometry] = encodeBlocks(part);
+    const content = joinBlocks(await compressAsync(meta, compression), await compressAsync(geometry, compression));
     if (manifest.parts.length >= 256 || content.byteLength > CITY_BVPK_BLOCK_LIMIT) throw Error('BVPK1: 城市分片超过发布上限。');
     const descriptor = { bytes: content.length, sha256: sha256(content), lineCount: part.lines.length, stopCount: part.stops.length };
     const restored = await readNodeCityBvpkPart(descriptor, async () => content);

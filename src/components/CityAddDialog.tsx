@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
-import type { CityImportCapacityWait } from '../utils/cityUploadClient';
+import type { CityImportCapacityWait, StagedCityUpload } from '../utils/cityUploadClient';
 import { MAX_PARALLEL_CITY_UPLOADS } from '../utils/cityTransfer';
 import type { CityUpdateJob } from '../utils/cityUpdateJobs';
 import { cityDataKey, type CityDataset } from '../utils/cityDataset';
@@ -161,9 +161,11 @@ function fileFormat(name: string): CityImportFormat | undefined {
   return (Object.keys(importFormats) as CityImportFormat[]).find(format => importFormats[format].accept.split(',').includes(suffix));
 }
 
-export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSearch, jobs, drafts, setDrafts }: {
+export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSearch, jobs, drafts, setDrafts, onPublish, onDiscard }: {
   initialCity: string; onClose: () => void; onSearch: () => void; canSearch: boolean; jobs: CityUpdateJob[];
   drafts: CityImportDraft[]; setDrafts: Dispatch<SetStateAction<CityImportDraft[]>>;
+  onPublish: (uploads: { draft: CityImportDraft; upload: StagedCityUpload }[]) => Promise<void>;
+  onDiscard: (upload: StagedCityUpload) => void;
   onUpload: (dataset: CityDataset, importInfo: { key: string; source?: string }, progress: (percent: number) => void, capacityWait: CityImportCapacityWait) => Promise<void>;
 }) {
   const [method, setMethod] = useState<'search' | 'file'>(jobs.length || drafts.length ? 'file' : 'search');
@@ -295,6 +297,8 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
     try { dataset = makeCityImportDataset(geometry, city); }
     catch (failure) { setError(failure instanceof Error ? failure.message : '无法准备城市数据。'); return; }
     const draft = { cityKey, dataset, source: selected.source.trim() || undefined };
+    const replaced = drafts.find(item => item.cityKey === cityKey)?.staged;
+    if (replaced) onDiscard(replaced);
     setDrafts(list => [...list.filter(item => item.cityKey !== cityKey), draft]);
     removeFile(selected.id);
     setError('');
@@ -326,44 +330,87 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
     setBusy('upload');
     const controller = new AbortController();
     batchController.current = controller;
-    const parallelCities = Math.min(MAX_PARALLEL_CITY_UPLOADS, drafts.length);
-    const chunkConcurrency = Math.min(3, Math.floor(MAX_PARALLEL_CITY_UPLOADS / parallelCities));
-    let next = 0;
-    let stopped = false;
-    const submitWorker = async () => {
-      while (!stopped && !controller.signal.aborted && next < drafts.length) {
-        const draft = drafts[next++];
-        const id = draft.cityKey;
-        const report = (patch: Partial<{ progress: number; waiting: boolean }>) => setUploads(active => ({
-          ...active, [id]: { city: draft.dataset.city, progress: 0, waiting: false, ...(active[id] ?? {}), ...patch },
-        }));
-        report({});
-        try {
-          await onUpload({ ...draft.dataset, capturedAt: new Date().toISOString() }, { key, source: draft.source },
-            progress => report({ progress }), { signal: controller.signal, chunkConcurrency, onWaiting: waiting => report({ waiting }) });
-          setDrafts(list => list.filter(item => item.cityKey !== id));
-        } catch (failure) {
-          if (controller.signal.aborted) return;
-          const message = failure instanceof Error ? failure.message : '提交失败。';
-          const status = failure as { status?: number; code?: string };
-          if (status?.status === 401 || status?.code === 'upload_capacity') {
-            stopped = true;
-            controller.abort();
-            setError(message);
-            return;
-          }
-          setDrafts(list => list.map(item => item.cityKey === id ? { ...item, error: message } : item));
-        } finally {
-          setUploads(active => {
-            const remaining = { ...active };
-            delete remaining[id];
-            return remaining;
-          });
-        }
+    const batches: CityImportDraft[][] = [];
+    // Retry previously transferred cities together before opening new upload sessions.
+    const staged = drafts.filter(draft => draft.staged);
+    const fresh = drafts.filter(draft => !draft.staged);
+    for (const group of [staged, fresh]) {
+      for (let offset = 0; offset < group.length; offset += MAX_PARALLEL_CITY_UPLOADS) {
+        batches.push(group.slice(offset, offset + MAX_PARALLEL_CITY_UPLOADS));
       }
-    };
+    }
+    const updateDraft = (id: string, patch: Partial<CityImportDraft>) =>
+      setDrafts(list => list.map(item => item.cityKey === id ? { ...item, ...patch } : item));
+    const removeDrafts = (ids: Set<string>) => setDrafts(list => list.filter(item => !ids.has(item.cityKey)));
+
     try {
-      await Promise.all(Array.from({ length: parallelCities }, submitWorker));
+      for (const batch of batches) {
+        if (controller.signal.aborted) break;
+        const chunkConcurrency = Math.min(3, Math.floor(MAX_PARALLEL_CITY_UPLOADS / batch.length));
+        const ready: { draft: CityImportDraft; upload: StagedCityUpload }[] = [];
+        const waiting = new Set<string>();
+        let publishing = Promise.resolve();
+        const flush = () => {
+          if (!ready.length) return;
+          const uploads = ready.splice(0);
+          publishing = publishing.then(async () => {
+            try {
+              await onPublish(uploads);
+              removeDrafts(new Set(uploads.map(item => item.draft.cityKey)));
+            } catch (failure) {
+              const message = failure instanceof Error ? failure.message : '批量提交失败。';
+              const status = (failure as { status?: number })?.status;
+              for (const { draft, upload } of uploads) {
+                if (status === 409) onDiscard(upload);
+                updateDraft(draft.cityKey, { error: message, ...(status === 409 ? { staged: undefined } : {}) });
+              }
+            }
+          });
+        };
+        await Promise.all(batch.map(async draft => {
+          const id = draft.cityKey;
+          const report = (patch: Partial<{ progress: number; waiting: boolean }>) => setUploads(active => ({
+            ...active, [id]: { city: draft.dataset.city, progress: 0, waiting: false, ...(active[id] ?? {}), ...patch },
+          }));
+          const stage = (upload: StagedCityUpload) => {
+            updateDraft(id, { staged: upload, error: undefined });
+            ready.push({ draft, upload });
+            if (waiting.size) flush();
+          };
+          if (draft.staged) { stage(draft.staged); return; }
+          report({});
+          try {
+            const individually = drafts.length === 1;
+            await onUpload({ ...draft.dataset, capturedAt: new Date().toISOString() }, { key, source: draft.source },
+              progress => report({ progress }), { signal: controller.signal, chunkConcurrency,
+                onStaged: individually ? undefined : stage,
+                onWaiting(isWaiting) {
+                  report({ waiting: isWaiting });
+                  if (isWaiting) { waiting.add(id); flush(); }
+                  else waiting.delete(id);
+                },
+              });
+            if (individually) removeDrafts(new Set([id]));
+          } catch (failure) {
+            if (controller.signal.aborted) return;
+            const message = failure instanceof Error ? failure.message : '提交失败。';
+            const status = failure as { status?: number; code?: string };
+            if (status?.status === 401 || status?.code === 'upload_capacity') {
+              controller.abort();
+              setError(message);
+            } else updateDraft(id, { error: message });
+          } finally {
+            waiting.delete(id);
+            setUploads(active => {
+              const remaining = { ...active };
+              delete remaining[id];
+              return remaining;
+            });
+          }
+        }));
+        flush();
+        await publishing;
+      }
     } finally {
       batchController.current = null;
       setUploads({});
@@ -395,10 +442,14 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
         <ul className="max-h-36 space-y-2 overflow-y-auto">
           {drafts.map(draft => <li key={draft.cityKey} className="flex items-start justify-between gap-2 text-xs">
             <div><strong>{draft.dataset.city}</strong> · {draft.dataset.lines.length} 个线路方向
+              {draft.staged && !draft.error && <p>已上传，等待批量保存。</p>}
               {draft.error && <p className="text-m3-error">{draft.error}</p>}
             </div>
             <button type="button" aria-label={`移除${draft.dataset.city}`} className="shrink-0 text-m3-primary"
-              onClick={() => setDrafts(list => list.filter(item => item.cityKey !== draft.cityKey))}>移除</button>
+              onClick={() => {
+                if (draft.staged) onDiscard(draft.staged);
+                setDrafts(list => list.filter(item => item.cityKey !== draft.cityKey));
+              }}>移除</button>
           </li>)}
         </ul>
         <label className="block">文件上传密钥<input className={inputClass} type="password" autoComplete="off" value={key}

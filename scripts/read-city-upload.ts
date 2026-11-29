@@ -3,7 +3,7 @@ import { createGunzip } from 'node:zlib';
 import { MAX_CITY_BYTES, CITY_CHUNK_BYTES, CITY_UPLOAD_FORMAT, CITY_RECORD_FORMAT } from '../src/utils/cityTransfer';
 import { createHmac, createHash } from 'node:crypto';
 import { normalizeCityDataset, cityDataKey } from '../src/utils/cityDataset';
-export async function readCityUpload(endpoint:URL,id:string,city:string,secret:string,transport:typeof fetch=fetch,onManifest?:(fileImport:boolean,source:string)=>void){
+export async function readCityUpload(endpoint:URL,id:string,city:string,secret:string,transport:typeof fetch=fetch,onManifest?:(fileImport:boolean,source:string)=>void,onExpandedBytes?:(bytes:number)=>void){
   const read=async(part?:number)=>{
     const at=Date.now(),message=`${id}:${part===undefined?'manifest':part}:${at}`;
     const response=await transport(new URL(`/uploads/${id}${part===undefined?'':`/chunks/${part}`}`,endpoint),{headers:{'x-city-timestamp':String(at),'x-city-signature':createHmac('sha256',secret).update(message).digest('hex')},signal:AbortSignal.timeout(20000)});
@@ -41,6 +41,7 @@ export async function readCityUpload(endpoint:URL,id:string,city:string,secret:s
   const stream=compressed?source.pipe(inflate):source;
   try { for await(const part of stream){
     expandedBytes+=part.length;if(expandedBytes>MAX_CITY_BYTES)throw Error('解压数据超过1GB。');
+    onExpandedBytes?.(part.length);
     if(records){
       pending+=decoder.decode(part,{stream:true});
       let end:number;while((end=pending.indexOf('\n'))>=0){consume(pending.slice(0,end));pending=pending.slice(end+1);}

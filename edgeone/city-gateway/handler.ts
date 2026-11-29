@@ -532,7 +532,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
         const job=await get(jobKey(session.id));
         if(terminal.has(job?.state)){if(swept++<2)await cleanup(session.id);}
         else {
-          if (job?.submitted) pendingSave++;
+          if (job?.submitted || job?.staged) pendingSave++;
           else receiving++;
           reserved += session.bytes;
         }
@@ -624,7 +624,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
         return json({accepted:true});
       });
     }
-    const match=/^\/uploads\/([^/]+)(?:\/(complete|chunks\/(\d+)))?$/.exec(path);
+    const match=/^\/uploads\/([^/]+)(?:\/(complete|stage|chunks\/(\d+)))?$/.exec(path);
     // Actions authenticate downloads with a short-lived HMAC, independently of browser Origin.
     if(match&&request.method==='GET'){
       const [,id,,index]=match;const at=Number(request.headers.get('x-city-timestamp'));
@@ -638,6 +638,67 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
       return new Response(part,{headers:{'Content-Type':'application/octet-stream','Cache-Control':'no-store'}});
     }
     if(!allowed.includes(origin))throw fail(403,'此来源不允许访问上传入口。');
+    if (request.method === 'POST' && path === '/imports/batch') {
+      const input = await jsonBody(request, 8192);
+      const uploads: { id: string; token: string }[] = input?.uploads;
+      if (!Array.isArray(uploads) || !uploads.length || uploads.length > MAX_PARALLEL_CITY_UPLOADS
+        || uploads.some(item => !item || !uuid.test(item.id || '') || typeof item.token !== 'string' || !/^[a-f0-9]{64}$/.test(item.token))
+        || new Set(uploads.map(item => item.id)).size !== uploads.length) throw fail(400, '批量提交信息无效。');
+      const ordered = [...uploads].sort((a, b) => a.id.localeCompare(b.id));
+      return await serial('import-batch', async () => {
+        const jobs = await Promise.all(ordered.map(async ({ id, token }) => {
+          const session: Session | null = await get(sessionKey(id));
+          const job = await get(jobKey(id));
+          // Keep the token hash with the job so a completed response can be recovered after session cleanup.
+          if (!job || !equal(hash(token), job.batchTokenHash || session?.tokenHash || '')) throw fail(401, '上传认证失败。');
+          const dispatched = job.submitted && job.batch && (job.state !== 'queued' || await get(`import-batches/${job.batch}.json`));
+          if (!dispatched && (!session?.fileImport || session.expires <= Date.now() || !job.staged || terminal.has(job.state))) {
+            throw fail(409, '此批次含有失效或已提交的上传，请重新选择。');
+          }
+          return { id, token, city: job.city as string, dispatched: !!dispatched };
+        }));
+        if (new Set(jobs.map(job => cityDataKey(job.city))).size !== jobs.length) throw fail(400, '同一批次不能重复提交同一个城市。');
+        const pending = jobs.filter(job => !job.dispatched);
+        if (pending.length) {
+          const entries = pending.map(job => ({ id: job.id, city: job.city }));
+          const batch = hash(entries.map(item => item.id).join(','));
+          const marker = `import-batches/${batch}.json`;
+          const releaseClaims = () => Promise.all(pending.map(({ id }) => serial(id, async () => {
+            const job = await get(jobKey(id));
+            if (job?.batch !== batch || job.state !== 'queued') return;
+            await put(jobKey(id), { ...job, submitted: false, batch: undefined,
+              message: '等待重新提交此批次。', updatedAt: Date.now() });
+          })));
+          const claims = await Promise.allSettled(pending.map(({ id, token }) =>
+            serial(id, async () => {
+              const job = await get(jobKey(id));
+              if (!job?.staged || terminal.has(job.state)) throw fail(409, '上传已失效。');
+              if (job.batch === batch && job.submitted) return;
+              if (job.state !== 'queued') throw fail(409, '上传已提交。');
+              await put(jobKey(id), { ...job, batch, batchTokenHash: hash(token), submitted: true,
+                message: '上传完成，等待批量校验并保存到 GitHub。', updatedAt: Date.now() });
+            })));
+          const failedClaim = claims.find(claim => claim.status === 'rejected');
+          if (failedClaim?.status === 'rejected') {
+            await releaseClaims();
+            throw failedClaim.reason;
+          }
+          const [first] = entries;
+          const response = await transport(`https://api.github.com/repos/${repo}/actions/workflows/update-city-data.yml/dispatches`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`, Accept: 'application/vnd.github+json',
+              'User-Agent': 'Busline-EdgeOne-Gateway', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ref, inputs: { city: first.city, request_id: first.id, uploaded: true, batch: JSON.stringify(entries) } }),
+            signal: AbortSignal.timeout(15000),
+          }).catch(() => null);
+          if (response && !response.ok && response.status < 500) await releaseClaims();
+          if (!response?.ok) throw fail(502, '未能确认 GitHub 批量任务，请重试此批次。');
+          await put(marker, { at: Date.now() });
+        }
+        return json({ jobs: jobs.map(job => ({ id: job.id, city: job.city, state: 'queued',
+          message: '已提交，等待批量校验并保存到 GitHub。' })) }, 202);
+      });
+    }
     if(request.method==='GET'&&/^\/jobs\/[^/]+$/.test(path)){
       const id=path.split('/')[2];if(!uuid.test(id))throw fail(400,'任务编号无效。');
       const job=await get(jobKey(id));if(!job)throw fail(404,'任务不存在。');
@@ -690,7 +751,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
     if(!session||session.expires<=Date.now())throw fail(409,'上传任务已过期。');
     if(!equal(hash(request.headers.get('x-city-upload-token')||''),session.tokenHash))throw fail(401,'上传认证失败。');
     if(request.method==='PUT'&&index!==undefined){
-      const job=await get(jobKey(id));if(job.submitted||terminal.has(job.state))throw fail(409,'结果已提交保存。');
+      const job=await get(jobKey(id));if(job.submitted||job.staged||terminal.has(job.state))throw fail(409,'结果已提交保存。');
       const number=Number(index);if(!Number.isInteger(number)||number<0||number>=session.parts)throw fail(400,'片段编号无效。');
       const bytes=await bodyBytes(request,CITY_CHUNK_BYTES);
       if(bytes.length!==(number===session.parts-1?session.bytes-number*CITY_CHUNK_BYTES:CITY_CHUNK_BYTES))throw fail(400,'片段长度不符。');
@@ -702,10 +763,18 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
         if(job.submitted)throw fail(409,'结果正在保存，请等待完成。');
         await put(jobKey(id),{...job,state:'failed',message:'上传已取消。',updatedAt:Date.now()});await cleanup(id);return json({cancelled:true});
       }
-      if(request.method!=='POST'||action!=='complete')throw fail(404,'没有这个上传接口。');
+      if(request.method!=='POST'||(action!=='complete'&&action!=='stage'))throw fail(404,'没有这个上传接口。');
       if(job.submitted)return json({id,city:job.city,state:job.state,message:job.message},202);
+      if (terminal.has(job.state)) throw fail(409, '上传已失效。');
+      if (action === 'stage' && !session.fileImport) throw fail(400, '仅文件导入可批量提交。');
+      if (action === 'stage' && job.staged) return json({ id, city: job.city, state: job.state, message: job.message }, 202);
       const uploaded=new Set((await store.list({prefix:`chunks/${id}/`,consistency:'strong'})).blobs.map(item=>item.key));
       for(let n=0;n<session.parts;n++)if(!uploaded.has(`chunks/${id}/${n}`))throw fail(409,'上传尚未完整，请重试。');
+      if (action === 'stage') {
+        const message = '上传完成，等待同批城市。';
+        await put(jobKey(id), { ...job, staged: true, batchTokenHash: session.tokenHash, message, updatedAt: Date.now() });
+        return json({ id, city: job.city, state: 'queued', message }, 202);
+      }
       await put(jobKey(id),{...job,submitted:true,message:'上传完成，等待校验并保存到 GitHub。',updatedAt:Date.now()});
       let response:Response;
       try{response=await transport(`https://api.github.com/repos/${repo}/actions/workflows/update-city-data.yml/dispatches`,{method:'POST',headers:{Authorization:`Bearer ${env.GITHUB_DISPATCH_TOKEN}`,Accept:'application/vnd.github+json','User-Agent':'Busline-EdgeOne-Gateway','Content-Type':'application/json'},body:JSON.stringify({ref,inputs:{city:session.city,request_id:id,uploaded:true}}),signal:AbortSignal.timeout(15000)});}catch{response=new Response(null,{status:502});}

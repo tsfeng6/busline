@@ -27,6 +27,21 @@ export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, in
   return results;
 }
 
+type PublishedSnapshot = { saved: boolean; promoted: boolean; unchanged: boolean; id?: string };
+type PreparedSnapshot = {
+  city: string;
+  prefix: string;
+  hash: string;
+  id: string;
+  capturedAt: string;
+  lineDirections: number;
+  stops: number;
+  retrievalComplete: boolean;
+  packed: () => Promise<Awaited<ReturnType<typeof packCitySnapshot>>>;
+};
+type SnapshotFile = { path: string; content: string | Buffer };
+type SnapshotPlan = { result: PublishedSnapshot; files: SnapshotFile[] };
+
 /** Atomic snapshot commits, optimistic ref updates and bounded conflict retries. */
 export class GithubCityStore {
   constructor(private settings: Config, private transport: Transport = fetch) {
@@ -74,67 +89,110 @@ export class GithubCityStore {
       return this.api(`/git/ref/heads/${encodePath(this.settings.branch)}`);
     }
   }
-  async publish(input: unknown) {
+  prepare(input: unknown): PreparedSnapshot {
     let data: CityDataset;
     try { data = normalizeCityDataset(input); } catch (error: any) { throw apiError(400, error.message); }
     cityContentBytes(data);
     if (data.filtered) throw apiError(400, '开启线路过滤时不能发布全市共享快照。');
-    if (Date.parse(data.capturedAt) > Date.now() + 300000 || Date.parse(data.capturedAt) < Date.now() - 86400000) throw apiError(400, '请提交最近完成的城市检索。');
+    const capturedAt = Date.parse(data.capturedAt);
+    if (capturedAt > Date.now() + 300000 || capturedAt < Date.now() - 86400000) throw apiError(400, '请提交最近完成的城市检索。');
     const hash = cityContentHash(data);
     const id = `${data.capturedAt.replace(/[:.]/g, '-')}-${hash.slice(0, 12)}`;
     const prefix = routePath(data.city);
-    let packed: Awaited<ReturnType<typeof packCitySnapshot>> | undefined;
+    let source: CityDataset | undefined = data;
+    let packed: Promise<Awaited<ReturnType<typeof packCitySnapshot>>> | undefined;
+    const pack = () => {
+      if (source) {
+        packed = packCitySnapshot(source, prefix, id);
+        source = undefined;
+      }
+      return packed!;
+    };
+    return { city: data.city, prefix, hash, id, capturedAt: data.capturedAt, lineDirections: data.lines.length,
+      stops: data.stops.length, retrievalComplete: data.retrievalComplete, packed: pack };
+  }
+
+  private async plan(data: PreparedSnapshot, ref: string): Promise<SnapshotPlan> {
+    const { prefix, hash, id } = data;
+    const [oldFile, records] = await Promise.all([
+      this.file(`${prefix}/latest.json`, ref), this.file(`${prefix}/history.json`, ref),
+    ]);
+    const history: CitySnapshotMeta[] = Array.isArray(records) ? records : [];
+    const oldManifest = cityBvpkManifest(oldFile);
+    const old = oldFile ? await this.resolve(oldFile, prefix, ref) : null;
+    const oldTime = old?.capturedAt;
+    const oldHash = old ? cityContentHash({ ...normalizeCityDataset(old), capturedAt: '' }) : '';
+    const skip = (unchanged: boolean, id?: string): SnapshotPlan =>
+      ({ result: { saved: false, promoted: false, unchanged, id }, files: [] });
+    if (hash === oldHash && Date.parse(data.capturedAt) <= Date.parse(oldTime || '')) return skip(true, oldManifest?.snapshotId);
+    if (history.some(item => item.id === id && item.hash === hash)) return skip(false, id);
+    const promoted = !oldTime || Date.parse(data.capturedAt) >= Date.parse(oldTime);
+    const meta: CitySnapshotMeta = { id, city: data.city, capturedAt: data.capturedAt, hash,
+      lineDirections: data.lineDirections, stops: data.stops, retrievalComplete: data.retrievalComplete, promoted };
+    const retained = [meta, ...history.filter(item => item.id !== id)]
+      .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt)).slice(0, 5);
+    if (!retained.some(item => item.id === id)) return skip(false);
+    if (await this.file(`${prefix}/history/${id}.json`, ref)) throw apiError(409, '存档版本已存在，请使用新的检索时间。');
+    const packed = await data.packed();
+    const pointer = JSON.stringify(packed.manifest);
+    return { result: { saved: true, promoted, unchanged: false, id }, files: [
+      { path: `${prefix}/history/${id}.json`, content: pointer },
+      { path: `${prefix}/history.json`, content: JSON.stringify(retained) },
+      ...(promoted ? [
+        { path: `${prefix}/latest.json`, content: pointer },
+        { path: `${prefix}/meta.json`, content: JSON.stringify({ schemaVersion: 1, storage: CITY_BVPK_FORMAT, city: data.city,
+          capturedAt: data.capturedAt, expiresAt: cityDatasetExpiresAt(data), retrievalComplete: data.retrievalComplete,
+          filtered: false, lineDirections: data.lineDirections, stops: data.stops, snapshotId: id }) },
+      ] : []),
+      ...packed.files,
+    ] };
+  }
+
+  async publishPreparedBatch(snapshots: PreparedSnapshot[]): Promise<PromiseSettledResult<PublishedSnapshot>[]> {
+    if (!snapshots.length) return [];
+    if (new Set(snapshots.map(item => item.prefix)).size !== snapshots.length) throw apiError(400, '同一批次不能重复提交同一个城市。');
     for (let attempt = 0; attempt < 3; attempt++) {
       const head = await this.head();
-      const commit = await this.api(`/git/commits/${head.object.sha}`);
-      // Read all comparison files at the same immutable commit, never mixed revisions.
-      const [oldFile, records] = await Promise.all([
-        this.file(`${prefix}/latest.json`, head.object.sha), this.file(`${prefix}/history.json`, head.object.sha),
-      ]);
-      const old = oldFile ? await this.resolve(oldFile, prefix, head.object.sha) : null;
-      const history: CitySnapshotMeta[] = Array.isArray(records) ? records : [];
-      const oldStable = old ? { ...normalizeCityDataset(old), capturedAt: '' } : null;
-      const oldHash = oldStable ? cityContentHash(oldStable) : '';
-      if (hash === oldHash && Date.parse(data.capturedAt) <= Date.parse(old.capturedAt)) return { saved: false, promoted: false, unchanged: true, id: cityBvpkManifest(oldFile)?.snapshotId };
-      const promoted = !old || Date.parse(data.capturedAt) >= Date.parse(old.capturedAt);
-      const meta: CitySnapshotMeta = { id, city: data.city, capturedAt: data.capturedAt, hash,
-        lineDirections: data.lines.length, stops: data.stops.length, retrievalComplete: data.retrievalComplete, promoted };
-      if (history.some(item => item.id === id && item.hash === hash)) {
-        return { saved: false, promoted: false, unchanged: false, id };
-      }
-      const retained = [meta, ...history.filter(item => item.id !== id)]
-        .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt)).slice(0, 5);
-      // The public index stays bounded; archive files remain immutable and recoverable.
-      if (!retained.some(item => item.id === id)) return { saved: false, promoted: false, unchanged: false };
-      if (await this.file(`${prefix}/history/${id}.json`, head.object.sha)) {
-        throw apiError(409, '存档版本已存在，请使用新的检索时间。');
-      }
-      packed ??= await packCitySnapshot(data, prefix, id);
-      const pointer = JSON.stringify(packed.manifest);
-      const files = [
-        { path: `${prefix}/history/${id}.json`, content: pointer },
-        { path: `${prefix}/history.json`, content: JSON.stringify(retained) },
-        ...(promoted ? [
-          { path: `${prefix}/latest.json`, content: pointer },
-          { path: `${prefix}/meta.json`, content: JSON.stringify({ schemaVersion: 1, storage: CITY_BVPK_FORMAT, city: data.city,
-            capturedAt: data.capturedAt, expiresAt: cityDatasetExpiresAt(data), retrievalComplete: data.retrievalComplete,
-            filtered: data.filtered, lineDirections: data.lines.length, stops: data.stops.length, snapshotId: id }) },
-        ] : []),
-        ...packed.files,
-      ];
-      const blobs = await mapLimit(files, 8, file => this.api('/git/blobs', 'POST', typeof file.content === 'string'
-        ? { content: file.content, encoding: 'utf-8' }
-        : { content: file.content.toString('base64'), encoding: 'base64' }));
-      const treeEntries = files.map((file, index) => ({ path: file.path, mode: '100644', type: 'blob', sha: blobs[index].sha }));
+      const ref: string = head.object.sha;
+      const commit = await this.api(`/git/commits/${ref}`);
+      const plans = await Promise.allSettled(snapshots.map(item => this.plan(item, ref)));
+      const files = plans.flatMap((plan, cityIndex) => plan.status === 'fulfilled'
+        ? plan.value.files.map(file => ({ file, cityIndex })) : []);
+      const results: PromiseSettledResult<PublishedSnapshot>[] = plans.map(plan => plan.status === 'rejected'
+        ? plan : { status: 'fulfilled', value: plan.value.result });
+      const entries = await mapLimit(files, 8, async ({ file, cityIndex }) => {
+        try {
+          const blob = await this.api('/git/blobs', 'POST', typeof file.content === 'string'
+            ? { content: file.content, encoding: 'utf-8' }
+            : { content: file.content.toString('base64'), encoding: 'base64' });
+          return { cityIndex, entry: { path: file.path, mode: '100644', type: 'blob', sha: blob.sha } };
+        } catch (reason) {
+          results[cityIndex] = { status: 'rejected', reason };
+          return null;
+        }
+      });
+      const treeEntries = entries.flatMap(item => item && results[item.cityIndex].status === 'fulfilled' ? [item.entry] : []);
+      if (!treeEntries.length) return results;
       const tree = await this.api('/git/trees', 'POST', { base_tree: commit.tree.sha, tree: treeEntries });
-      const next = await this.api('/git/commits', 'POST', { message: `data: ${data.city} snapshot ${id}`, tree: tree.sha, parents: [head.object.sha] });
+      const message = snapshots.length === 1 ? `data: ${snapshots[0].city} snapshot ${snapshots[0].id}`
+        : `data: update city snapshots (${results.filter(item => item.status === 'fulfilled' && item.value.saved).length} cities)`;
+      const next = await this.api('/git/commits', 'POST', { message, tree: tree.sha, parents: [ref] });
       try {
         await this.api(`/git/refs/heads/${encodePath(this.settings.branch)}`, 'PATCH', { sha: next.sha, force: false });
-        return { saved: true, promoted, unchanged: false, id };
-      } catch (error: any) { if (![409, 422].includes(error.status) || attempt === 2) throw error; }
+        return results;
+      } catch (error: any) {
+        if (![409, 422].includes(error.status) || attempt === 2) throw error;
+      }
     }
     throw apiError(409, '共享数据正在更新，请稍后再试。');
   }
+
+  async publish(input: unknown) {
+    const [result] = await this.publishPreparedBatch([this.prepare(input)]);
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
+  }
+
 }
 
 const activeWrites = new Map<string, Promise<any>>();

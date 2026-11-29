@@ -20,6 +20,10 @@ on:
         required: false
         default: false
         type: boolean
+      batch:
+        description: Gateway-issued list of uploaded city tasks
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -47,6 +51,7 @@ jobs:
           CITY_UPDATE_DIAGNOSTIC_ONLY: ${{ inputs.diagnostic }}
           CITY_UPDATE_UPLOADED: ${{ inputs.uploaded }}
           CITY_UPDATE_REQUEST_ID: ${{ inputs.request_id }}
+          CITY_UPDATE_BATCH: ${{ inputs.batch }}
           CITY_UPDATE_GATEWAY_URL: ${{ vars.CITY_UPDATE_GATEWAY_URL }}
           CITY_UPDATE_CALLBACK_SECRET: ${{ secrets.CITY_UPDATE_CALLBACK_SECRET }}
           AMAP_WEB_SERVICE_KEY: ${{ secrets.AMAP_WEB_SERVICE_KEY }}
@@ -55,6 +60,7 @@ jobs:
           CITY_DATA_GITHUB_BRANCH: busline-data
           CITY_SEARCH_PAGE_LIMIT: '400'
           CITY_LINE_QUERY_LIMIT: '1500'
+          UV_THREADPOOL_SIZE: '12'
       - name: Retain non-sensitive collection report
         if: always()
         uses: actions/upload-artifact@v4

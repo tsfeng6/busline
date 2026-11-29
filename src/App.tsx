@@ -19,13 +19,13 @@ import { lazyTimelineRoute } from './utils/lazyTimelineRoute';
 import { lazyStopMarker, viewportStopMarkers, syncLazyMarkers, clearStopMarkerGroup } from './utils/lazyStopMarker';
 import { RouteRenderIndex, offsetRoutePath, type RenderRoute } from './utils/routeRenderIndex';
 import { CityUploadDialog } from './components/CityUploadDialog';
-import { uploadCitySnapshot, type CityImportCapacityWait } from './utils/cityUploadClient';
+import { cancelStagedCityUpload, publishCityImportBatch, uploadCitySnapshot, type CityImportCapacityWait, type StagedCityUpload } from './utils/cityUploadClient';
 import { CityUpdateStatus } from './components/CityUpdateStatus';
 import type { CityUpdateJob } from './utils/cityUpdateJobs';
 import { CityAddDialog } from './components/CityAddDialog';
 import type { CityImportDraft } from './utils/cityImportFormats';
 import { CityDataPanel } from './components/CityDataPanel';
-import { normalizeCityDataset, type CityDataset } from './utils/cityDataset';
+import { cityDataKey, normalizeCityDataset, type CityDataset } from './utils/cityDataset';
 import { actionsCityUpdatesEnabled, cityUpdateJobs, loadSharedCity, invalidateSharedCityRead, gatewayBase, citySnapshotFresh, citySnapshotPreviewable, sharedCityDataEnabled } from './utils/sharedCityClient';
 import { lineBaseIdentity, matchesLineQuery, matchesReturnedLine } from './utils/lineIdentity';
 import { resolveSearchCity } from './utils/searchCity';
@@ -5504,7 +5504,7 @@ export default function App() {
     }
   };
 
-  const watchCityFileJob = async (initial: CityUpdateJob) => {
+  const watchCityFileJob = async (initial: CityUpdateJob, draft?: CityImportDraft) => {
     const controller = new AbortController();
     cityFileWatchersRef.current.add(controller);
     const update = (job: CityUpdateJob) => {
@@ -5512,6 +5512,10 @@ export default function App() {
     };
     try {
       const result = await cityUpdateJobs.watch(initial, update, controller.signal, 5000, 2 * 60 * 60_000);
+      if (!controller.signal.aborted && result.state === 'failed' && draft) {
+        setCityFileDrafts(list => list.some(item => item.cityKey === draft.cityKey) ? list :
+          [...list, { ...draft, staged: undefined, error: result.message }]);
+      }
       if (controller.signal.aborted || result.state !== 'completed') return;
       cityDataCache.invalidate(result.city);
       invalidateSharedCityRead(result.city);
@@ -5536,8 +5540,15 @@ export default function App() {
 
   const submitCityFile = async (dataset: CityDataset, importInfo: { key: string; source?: string }, progress: (percent: number) => void, capacityWait: CityImportCapacityWait) => {
     const job = await uploadCitySnapshot(gatewayBase, dataset, progress, undefined, importInfo, capacityWait);
+    if (capacityWait.onStaged) return;
     setCityFileJobs(list => [...list, job]);
-    void watchCityFileJob(job);
+    void watchCityFileJob(job, { cityKey: cityDataKey(dataset.city), dataset, source: importInfo.source });
+  };
+
+  const submitCityFileBatch = async (entries: { draft: CityImportDraft; upload: StagedCityUpload }[]) => {
+    const jobs = await publishCityImportBatch(gatewayBase, entries.map(item => item.upload));
+    setCityFileJobs(list => [...list, ...jobs.filter(job => !list.some(item => item.id === job.id))]);
+    for (const job of jobs) void watchCityFileJob(job, entries.find(item => item.upload.id === job.id)?.draft);
   };
 
   const submitCityUpload = async () => {
@@ -6806,7 +6817,7 @@ export default function App() {
       {cityAddTarget !== null && <CityAddDialog initialCity={cityAddTarget} jobs={cityFileJobs} drafts={cityFileDrafts} setDrafts={setCityFileDrafts} canSearch={!isSearching && !loading}
         onClose={() => setCityAddTarget(null)}
         onSearch={() => { setCityAddTarget(null); void handleSearch(true); }}
-        onUpload={submitCityFile} />}
+        onUpload={submitCityFile} onPublish={submitCityFileBatch} onDiscard={upload => void cancelStagedCityUpload(gatewayBase, upload)} />}
       <CityUploadDialog data={pendingCityUpload} busy={cityUploadBusy} progress={cityUploadProgress} error={cityUploadError}
         onSubmit={() => void submitCityUpload()} onClose={() => { if (!cityUploadBusy) setPendingCityUpload(null); }} />
       {!loading && !showMinigameModal && onboardingStep===0 && <MapActivityIndicator raised={showMoreInfo} progress={searchProgress} mode={searchActivity==='manual'||(isSearching&&searchActivity!=='auto')?'search':searchActivity==='auto'?'city':null} />}
