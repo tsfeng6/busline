@@ -23,6 +23,7 @@ import { uploadCitySnapshot } from './utils/cityUploadClient';
 import { CityUpdateStatus } from './components/CityUpdateStatus';
 import type { CityUpdateJob } from './utils/cityUpdateJobs';
 import { CityAddDialog } from './components/CityAddDialog';
+import type { CityImportDraft } from './utils/cityImportFormats';
 import { CityDataPanel } from './components/CityDataPanel';
 import { normalizeCityDataset, type CityDataset } from './utils/cityDataset';
 import { actionsCityUpdatesEnabled, cityUpdateJobs, loadSharedCity, invalidateSharedCityRead, gatewayBase, citySnapshotFresh, citySnapshotPreviewable, sharedCityDataEnabled } from './utils/sharedCityClient';
@@ -918,7 +919,17 @@ export default function App() {
   const [sharedCityStatus, setSharedCityStatus] = useState('');
   const [cityUpdateJob, setCityUpdateJob] = useState<CityUpdateJob | null>(null);
   const cityJobWatchRef = useRef<AbortController | null>(null);
-  useEffect(() => () => cityJobWatchRef.current?.abort(), []);
+  const [cityFileDrafts, setCityFileDrafts] = useState<CityImportDraft[]>([]);
+  const [cityFileJobs, setCityFileJobs] = useState<CityUpdateJob[]>([]);
+  const cityFileWatchersRef = useRef(new Set<AbortController>());
+  useEffect(() => {
+    const watchers = cityFileWatchersRef.current;
+    return () => {
+      cityJobWatchRef.current?.abort();
+      for (const watcher of watchers) watcher.abort();
+      watchers.clear();
+    };
+  }, []);
   const [publishedCitySummary, setPublishedCitySummary] = useState<PublishedCity | null>(null);
   const [cityDataNotice, setCityDataNotice] = useState<{city: string; kind: 'missing' | 'expired' | 'busy' | 'unavailable'} | null>(null);
   const pickViewportRef = useRef<(point: [number, number]) => boolean>(() => false);
@@ -2353,6 +2364,8 @@ export default function App() {
   const [selectedSegmentName, setSelectedSegmentName] = useState<string | null>(null);
   const [selectedSegmentAddress, setSelectedSegmentAddress] = useState<string | null>(null);
   const [currentCity, setCurrentCity] = useState<string>('全国');
+  const currentCityRef = useRef(currentCity);
+  useEffect(() => { currentCityRef.current = currentCity; }, [currentCity]);
   const [searchQuery, setSearchQuery] = useState('');
   const [suggestions, setSuggestions] = useState<BuslineSearchResult[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -5470,7 +5483,7 @@ export default function App() {
     }
   };
 
-  const watchCityActionJob = async (initial: CityUpdateJob, preserveLocalMap = false) => {
+  const watchCityActionJob = async (initial: CityUpdateJob) => {
     cityJobWatchRef.current?.abort();
     const controller = new AbortController();
     cityJobWatchRef.current = controller;
@@ -5483,22 +5496,6 @@ export default function App() {
         cityDataCache.invalidate(result.city);
         invalidateSharedCityRead(result.city);
       }
-      if (preserveLocalMap) return;
-      if (result.state === 'ready' || result.state === 'completed' || result.state === 'retained') {
-        const snapshotId = result.result?.promoted ? result.result.snapshotId || undefined : undefined;
-        const data = await loadSharedCity(result.city, snapshotId || result.id || crypto.randomUUID(), snapshotId);
-        if (controller.signal.aborted) return;
-        if (data && (citySnapshotFresh(data) || (actionsCityUpdatesEnabled && citySnapshotPreviewable(data)))) {
-          setLastCityDataset(data);
-          const map = mapRef.current;
-          if (map && !isMinigameActiveRef.current) {
-            map.getCity((address: any) => {
-              const city = resolveSearchCity(address);
-              if (!controller.signal.aborted && city.replace(/市$/, '') === data.city.replace(/市$/, '')) void handleSearch(false, data);
-            });
-          }
-        } else setSharedCityStatus('任务已结束，共享文件仍在同步，可稍后重新进入该城市查看。');
-      }
     } catch (error: any) {
       if (!controller.signal.aborted) {
         setSharedCityStatus(error.message || '无法读取更新状态，可稍后回来查看。');
@@ -5507,12 +5504,40 @@ export default function App() {
     }
   };
 
+  const watchCityFileJob = async (initial: CityUpdateJob) => {
+    const controller = new AbortController();
+    cityFileWatchersRef.current.add(controller);
+    const update = (job: CityUpdateJob) => {
+      setCityFileJobs(list => list.map(item => item.id === initial.id ? job : item));
+    };
+    try {
+      const result = await cityUpdateJobs.watch(initial, update, controller.signal, 5000, 2 * 60 * 60_000);
+      if (controller.signal.aborted || result.state !== 'completed') return;
+      cityDataCache.invalidate(result.city);
+      invalidateSharedCityRead(result.city);
+      const city = result.city.replace(/市$/, '');
+      const isCurrentCity = () => currentCityRef.current.replace(/市$/, '') === city && !isMinigameActiveRef.current;
+      if (!isCurrentCity()) return;
+      const version = searchVersionRef.current;
+      const snapshotId = result.result?.snapshotId || undefined;
+      const data = await loadSharedCity(result.city, snapshotId || result.id, snapshotId);
+      if (data && !controller.signal.aborted && version === searchVersionRef.current && isCurrentCity()) {
+        void handleSearch(false, data);
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setCityFileJobs(list => list.map(job => job.id === initial.id
+          ? { ...job, message: '暂时无法确认发布状态。' } : job));
+      }
+    } finally {
+      cityFileWatchersRef.current.delete(controller);
+    }
+  };
+
   const submitCityFile = async (dataset: CityDataset, importInfo: { key: string; source: string }, progress: (percent: number) => void) => {
     const job = await uploadCitySnapshot(gatewayBase, dataset, progress, undefined, importInfo);
-    setCityDataNotice(null);
-    setCityUpdateJob(job);
-    setSharedCityStatus(job.message);
-    void watchCityActionJob(job);
+    setCityFileJobs(list => [...list, job]);
+    void watchCityFileJob(job);
   };
 
   const submitCityUpload = async () => {
@@ -5523,7 +5548,7 @@ export default function App() {
       const job = await uploadCitySnapshot(gatewayBase, dataset, setCityUploadProgress);
       setPendingCityUpload(null);
       setCityUpdateJob(job); setSharedCityStatus(job.message);
-      void watchCityActionJob(job, true);
+      void watchCityActionJob(job);
     } catch (error: any) {
       setCityUploadError(error.message || '远端提交失败；本地地图不受影响。');
     } finally { setCityUploadBusy(false); }
@@ -6778,7 +6803,7 @@ export default function App() {
       {nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
-      {cityAddTarget !== null && <CityAddDialog initialCity={cityAddTarget} canSearch={!isSearching && !loading}
+      {cityAddTarget !== null && <CityAddDialog initialCity={cityAddTarget} jobs={cityFileJobs} drafts={cityFileDrafts} setDrafts={setCityFileDrafts} canSearch={!isSearching && !loading}
         onClose={() => setCityAddTarget(null)}
         onSearch={() => { setCityAddTarget(null); void handleSearch(true); }}
         onUpload={submitCityFile} />}

@@ -210,6 +210,36 @@ test('file imports require a separate gateway key and preserve their provenance 
  assert.ok(Date.parse(restored.capturedAt) > Date.parse(original.capturedAt));
 });
 
+test('file imports from the same IP can queue different cities without replacing earlier jobs', async () => {
+ const key = 'fixture-import-key', source = '测试数据';
+ const {store} = fixture();
+ const queued: string[] = [];
+ const config = {...env, CITY_FILE_UPLOAD_KEY:key};
+ const browser: typeof fetch = (input, init) => handleEdgeOneGateway(new Request(String(input), {
+   ...init, headers:{...Object.fromEntries(new Headers(init?.headers)), Origin:'https://busline.cc'},
+ }), config, store, async (_input, options) => {
+   queued.push(JSON.parse(String(options?.body)).inputs.city);
+   return new Response(null, {status:204});
+ }, '192.0.2.10');
+
+ const upload = (city: string) => {
+   const data = sample();
+   return uploadCitySnapshot('https://upload.example', {...data, city, lines:data.lines.map(line => ({...line, city}))},
+     undefined, browser, {key, source});
+ };
+ const cities = ['北京市', '上海市', '赤峰市'];
+ const jobs = [];
+ for (const city of cities) jobs.push(await upload(city));
+ assert.deepEqual(queued, cities);
+ assert.equal(new Set(jobs.map(job => job.id)).size, cities.length);
+ for (const job of jobs) {
+   const saved = await (await browser(`https://upload.example/jobs/${job.id}`)).json();
+   assert.equal(saved.city, job.city);
+   assert.equal(saved.state, 'queued');
+ }
+ await assert.rejects(upload('北京'), /同一城市提交过于频繁/);
+});
+
 test('bundle import reads literal bus data, skips other layers, and never evaluates uploaded JavaScript', async () => {
  const file = new Blob([`throw new Error('this must never run');
   window.MANIFEST = {files:[{id:'r',category:'overlay/bus'},{id:'rail',category:'base/rail'}]};

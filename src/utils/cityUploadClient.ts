@@ -15,7 +15,7 @@ export async function uploadCitySnapshot(base:string,input:CityDataset,onProgres
   const hash=await cityBlobHash(bytes);
   const request=async(path:string,init:RequestInit={})=>{
     const response=await transport(base.replace(/\/$/,'')+path,{...init,signal:AbortSignal.timeout(30000)});
-    const result=await response.json();if(!response.ok)throw Error(result.error||'远端提交失败；本地地图不受影响。');return result;
+    const result=await response.json();if(!response.ok)throw Object.assign(Error(result.error||'远端提交失败；本地地图不受影响。'),{status:response.status});return result;
   };
   let upload:any=null,submitted=false;
   try{

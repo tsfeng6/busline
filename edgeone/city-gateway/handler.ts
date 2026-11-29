@@ -640,7 +640,9 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
     }
     if((path==='/uploads'||path==='/imports')&&request.method==='POST'){
       const fileImport=path==='/imports';
-      const input=await jsonBody(request,fileImport?4096:1024);try{cityDataKey(input.city);}catch{throw fail(400,'城市名称无效。');}
+      const input=await jsonBody(request,fileImport?4096:1024);
+      let cityKey:string;
+      try{cityKey=cityDataKey(input.city);}catch{throw fail(400,'城市名称无效。');}
       const source=fileImport&&typeof input.source==='string'?input.source.trim():'';
       if(fileImport&&(!source||source.length>200))throw fail(400,'请填写数据来源。');
       const size=input.bytes,parts=input.parts;
@@ -659,8 +661,12 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
           if(attempts.count)await store.delete(attemptKey);
         }
         const {active,reserved}=await gc();if(active>=8||reserved+size>MAX_CITY_BYTES*1.5)throw fail(429,'上传任务繁忙，请稍后重试。');
-        if(clientIp){const key=`rate/${gatewaySignature(env.RATE_LIMIT_SALT!,clientIp).slice(0,40)}.json`,last=await get(key);
-          if(last&&Date.now()-last.at<60000)throw fail(429,'提交过于频繁，请稍后重试。');await put(key,{at:Date.now()});}
+        if(clientIp){
+          const identity=fileImport?JSON.stringify([clientIp,cityKey]):clientIp;
+          const key=`rate/${gatewaySignature(env.RATE_LIMIT_SALT!,identity).slice(0,40)}.json`,last=await get(key);
+          if(last&&Date.now()-last.at<60000)throw fail(429,fileImport?'同一城市提交过于频繁，请稍后重试。':'提交过于频繁，请稍后重试。');
+          await put(key,{at:Date.now()});
+        }
         const id=randomUUID(),token=randomBytes(32).toString('hex'),now=Date.now(),expires=now+2*3600000;
         await put(sessionKey(id),{id,city:input.city,bytes:size,parts,sha256:input.sha256,format:input.format||'json',fileImport,source:fileImport?source:undefined,createdAt:now,tokenHash:hash(token),expires});
         await put(jobKey(id),{id,city:input.city,state:'queued',message:fileImport?'正在接收导入线路。':'正在接收本地检索结果。',createdAt:now,updatedAt:now,expires,submitted:false});

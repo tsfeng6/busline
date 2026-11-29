@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
-import type { CityDataset } from '../utils/cityDataset';
-import { importFormats, type CityImportFormat, type ImportCrs } from '../utils/cityImportFormats';
+import type { CityUpdateJob } from '../utils/cityUpdateJobs';
+import { cityDataKey, type CityDataset } from '../utils/cityDataset';
+import { importFormats, type CityImportDraft, type CityImportFormat, type ImportCrs } from '../utils/cityImportFormats';
 import type { Point } from '../utils/localTransit';
 
 const inputClass = 'w-full rounded-xl border border-m3-outline-variant bg-m3-surface px-3 py-2 text-sm';
@@ -136,11 +137,12 @@ function ImportPreview({ dataset }: { dataset: CityDataset }) {
   </section>;
 }
 
-export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSearch }: {
-  initialCity: string; onClose: () => void; onSearch: () => void; canSearch: boolean;
+export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSearch, jobs, drafts, setDrafts }: {
+  initialCity: string; onClose: () => void; onSearch: () => void; canSearch: boolean; jobs: CityUpdateJob[];
+  drafts: CityImportDraft[]; setDrafts: Dispatch<SetStateAction<CityImportDraft[]>>;
   onUpload: (dataset: CityDataset, importInfo: { key: string; source: string }, progress: (percent: number) => void) => Promise<void>;
 }) {
-  const [method, setMethod] = useState<'search' | 'file'>('search');
+  const [method, setMethod] = useState<'search' | 'file'>(jobs.length || drafts.length ? 'file' : 'search');
   const [format, setFormat] = useState<CityImportFormat>('bundle');
   const [city, setCity] = useState(initialCity === '全国' ? '' : initialCity);
   const [crs, setCrs] = useState<ImportCrs | ''>('');
@@ -151,8 +153,10 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
   const [dataset, setDataset] = useState<CityDataset | null>(null);
   const [busy, setBusy] = useState<'preview' | 'upload' | null>(null);
   const [progress, setProgress] = useState(0);
+  const [uploadingCity, setUploadingCity] = useState('');
   const [error, setError] = useState('');
   const worker = useRef<Worker | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => () => { worker.current?.terminate(); }, []);
   const resetPreview = () => { setDataset(null); setRightsConfirmed(false); setError(''); };
 
@@ -180,15 +184,43 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
       setBusy(null);
     }
   };
-  const upload = async () => {
-    if (!dataset || !key || !source.trim() || !rightsConfirmed || busy) return;
-    setError(''); setProgress(0); setBusy('upload');
+  const addCity = () => {
+    if (!dataset || !source.trim() || !rightsConfirmed || busy) return;
+    const cityKey = cityDataKey(dataset.city);
+    const draft = { cityKey, dataset, source: source.trim() };
+    setDrafts(list => [...list.filter(item => item.cityKey !== cityKey), draft]);
+    resetPreview();
+    setCity('');
+    setFile(null);
+    setSource('');
+    setCrs(format === 'gtfs' || format === 'geojson' ? 'wgs84' : '');
+    if (fileInput.current) fileInput.current.value = '';
+  };
+
+  const submitAll = async () => {
+    if (!drafts.length || !key || busy) return;
+    setError('');
+    setBusy('upload');
     try {
-      await onUpload({ ...dataset, capturedAt: new Date().toISOString() }, { key, source: source.trim() }, setProgress);
-      onClose();
-    } catch (error) {
-      setError(error instanceof Error ? error.message : '提交失败。');
-    } finally { setBusy(null); }
+      for (const draft of drafts) {
+        setUploadingCity(draft.dataset.city);
+        setProgress(0);
+        try {
+          await onUpload({ ...draft.dataset, capturedAt: new Date().toISOString() }, { key, source: draft.source }, setProgress);
+          setDrafts(list => list.filter(item => item.cityKey !== draft.cityKey));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : '提交失败。';
+          if ((error as { status?: number })?.status === 401) {
+            setError(message);
+            break;
+          }
+          setDrafts(list => list.map(item => item.cityKey === draft.cityKey ? { ...item, error: message } : item));
+        }
+      }
+    } finally {
+      setUploadingCity('');
+      setBusy(null);
+    }
   };
   return createPortal(<div className="fixed inset-0 z-[150] flex items-center justify-center bg-slate-900/35 p-4">
     <section role="dialog" aria-modal="true" aria-labelledby="city-add-title" className="w-full max-w-lg max-h-[90dvh] space-y-4 overflow-y-auto rounded-3xl bg-m3-surface p-5 text-slate-800 shadow-xl">
@@ -201,11 +233,38 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
           disabled={!!busy} aria-pressed={method === id} onClick={() => setMethod(id)}
           className={`rounded-xl px-3 py-2 text-sm font-bold ${method === id ? 'bg-m3-primary-container text-m3-on-primary-container' : 'bg-m3-surface-container'}`}>{label}</button>)}
       </div>
+      {jobs.length > 0 && <section aria-label="城市提交记录" className="rounded-xl bg-m3-surface-container p-3 text-xs">
+        <h3 className="mb-1 font-bold">城市提交记录</h3>
+        <ul aria-live="polite" className="max-h-28 space-y-1 overflow-y-auto">
+          {[...jobs].reverse().map(job => <li key={job.id} className="flex items-start gap-2">
+            <span className="shrink-0 font-bold">{job.city}</span>
+            <span>{job.state === 'completed' ? '已保存，网站可能仍在同步。' : job.message}</span>
+          </li>)}
+        </ul>
+      </section>}
+      {method === 'file' && drafts.length > 0 && <fieldset disabled={!!busy} className="space-y-2 rounded-xl border border-m3-outline-variant/40 p-3 text-sm">
+        <legend className="px-1 font-bold">待提交 · {drafts.length} 个城市</legend>
+        <ul className="max-h-36 space-y-2 overflow-y-auto">
+          {drafts.map(draft => <li key={draft.cityKey} className="flex items-start justify-between gap-2 text-xs">
+            <div><strong>{draft.dataset.city}</strong> · {draft.dataset.lines.length} 个线路方向
+              {draft.error && <p className="text-m3-error">{draft.error}</p>}
+            </div>
+            <button type="button" aria-label={`移除${draft.dataset.city}`} className="shrink-0 text-m3-primary"
+              onClick={() => setDrafts(list => list.filter(item => item.cityKey !== draft.cityKey))}>移除</button>
+          </li>)}
+        </ul>
+        <label className="block">文件上传密钥<input className={inputClass} type="password" autoComplete="off" value={key}
+          onChange={e => setKey(e.target.value)} /></label>
+        <button type="button" className={buttonClass} disabled={!key || !!busy} onClick={() => void submitAll()}>
+          一键提交到 GitHub
+        </button>
+      </fieldset>}
       {method === 'search' ? <>
         <p className="text-sm">从地图当前所在城市检索公交线路。</p>
         <button type="button" disabled={!canSearch} className={buttonClass} onClick={onSearch}>开始检索</button>
       </> : <>
         <fieldset disabled={!!busy} className="grid gap-3 text-sm">
+          {(jobs.length > 0 || drafts.length > 0) && <legend className="mb-2 font-bold">继续添加城市</legend>}
           <label>城市<input className={inputClass} value={city} maxLength={60} onChange={e => { setCity(e.target.value); resetPreview(); }} /></label>
           <label>文件格式<select className={inputClass} value={format} onChange={e => {
             const next = e.target.value as CityImportFormat;
@@ -222,7 +281,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
             <option value="">请选择源文件坐标系</option><option value="gcj02">GCJ-02（高德）</option>
             <option value="wgs84">WGS84（GPS）</option><option value="bd09">BD-09（百度）</option>
           </select></label>
-          <label>线路文件<input key={format} type="file" className={inputClass} accept={importFormats[format].accept}
+          <label>线路文件<input ref={fileInput} key={format} type="file" className={inputClass} accept={importFormats[format].accept}
             onChange={e => { setFile(e.target.files?.[0] ?? null); resetPreview(); }} /></label>
           <button type="button" className={buttonClass} disabled={!city.trim() || !file || !crs || !!busy} onClick={preview}>
             {busy === 'preview' ? '正在读取文件…' : '预览线路'}
@@ -234,18 +293,16 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
           <fieldset disabled={!!busy} className="space-y-3 text-sm">
             <label className="block">数据来源<input className={inputClass} value={source} maxLength={200}
               onChange={e => setSource(e.target.value)} placeholder="机构名称或数据链接" /></label>
-            <label className="block">文件上传密钥<input className={inputClass} type="password" autoComplete="off" value={key}
-              onChange={e => setKey(e.target.value)} /></label>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={rightsConfirmed} onChange={e => setRightsConfirmed(e.target.checked)} />
               我已核对预览，确认数据可以公开发布并替换当前线网
             </label>
-            <button type="button" className={buttonClass} disabled={!key || !source.trim() || !rightsConfirmed || !!busy} onClick={() => void upload()}>
-              {busy === 'upload' ? '正在提交…' : '压缩并上传'}
+            <button type="button" className={buttonClass} disabled={!source.trim() || !rightsConfirmed || !!busy} onClick={addCity}>
+              {drafts.some(draft => draft.cityKey === cityDataKey(dataset.city)) ? '替换该城市的待提交数据' : '加入待提交列表'}
             </button>
           </fieldset>
         </>}
-        {busy === 'upload' && <p role="status" className="text-sm">{progress ? `正在上传 · ${progress}%` : '正在准备数据…'}</p>}
+        {busy === 'upload' && <p role="status" className="text-sm">{progress ? `${uploadingCity} · 正在上传 ${progress}%` : `正在准备${uploadingCity}的数据…`}</p>}
       </>}
       {error && <p role="alert" className="text-sm text-m3-error">{error}</p>}
     </section>

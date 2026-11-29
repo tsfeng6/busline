@@ -22,11 +22,11 @@ on:
         type: boolean
 permissions:
   contents: read
-concurrency:
-  group: city-data-refresh
-  cancel-in-progress: false
 jobs:
   update:
+    concurrency:
+      group: city-data-refresh
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

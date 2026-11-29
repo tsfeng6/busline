@@ -1,3 +1,5 @@
+import type { CityDataset } from './cityDataset';
+
 export const importFormats = {
   bundle: { label: '线路数据 Bundle (.js)', accept: '.js' },
   gtfs: { label: 'GTFS Schedule (.zip)', accept: '.zip' },
@@ -7,3 +9,5 @@ export const importFormats = {
 } as const;
 export type CityImportFormat = keyof typeof importFormats;
 export type ImportCrs = 'gcj02' | 'wgs84' | 'bd09';
+
+export type CityImportDraft = { cityKey: string; dataset: CityDataset; source: string; error?: string };
