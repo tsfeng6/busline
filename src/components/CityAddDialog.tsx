@@ -418,9 +418,11 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
       </> : <>
         <label className="block text-sm font-bold">线路文件
           <input type="file" multiple disabled={!!busy} className={inputClass}
-            accept={Object.values(importFormats).map(item => item.accept).join(',')}
-            onChange={event => { selectFiles(event.currentTarget.files); event.currentTarget.value = ''; }} />
+            aria-describedby="city-import-formats"
+            onClick={event => { event.currentTarget.value = ''; }}
+            onChange={event => selectFiles(event.currentTarget.files)} />
         </label>
+        <p id="city-import-formats" className="text-xs text-slate-600">支持 .js、.zip、.geojson、.json、.xlsx、.csv，可多选。</p>
         {previewingFile && <p role="status" className="text-xs">正在识别 {previewingFile}</p>}
         {files.length > 0 && <ul aria-label="待核对文件" className="max-h-44 space-y-1 overflow-y-auto text-sm">
           {files.map(item => <li key={item.id} className="flex items-center gap-2">

@@ -8,7 +8,7 @@ export type CityImportCapacityWait = {
 
 function waitForCapacity(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
-    signal.throwIfAborted();
+    if (signal.aborted) throw signal.reason;
     const abort = () => {
       clearTimeout(timer);
       reject(signal.reason);
@@ -34,8 +34,12 @@ export async function uploadCitySnapshot(base:string,input:CityDataset,onProgres
   if(bytes.size>MAX_CITY_BYTES)throw Error('本次数据超过1GB（1GiB），仍可在当前地图中查看。');
   const hash=await cityBlobHash(bytes);
   const request=async(path:string,init:RequestInit={})=>{
-    const response=await transport(base.replace(/\/$/,'')+path,{...init,signal:AbortSignal.timeout(30000)});
-    const result=await response.json();if(!response.ok)throw Object.assign(Error(result.error||'远端提交失败；本地地图不受影响。'),{status:response.status,code:result.code,retryAfterSeconds:result.retryAfterSeconds});return result;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response=await transport(base.replace(/\/$/,'')+path,{...init,signal:controller.signal});
+      const result=await response.json();if(!response.ok)throw Object.assign(Error(result.error||'远端提交失败；本地地图不受影响。'),{status:response.status,code:result.code,retryAfterSeconds:result.retryAfterSeconds});return result;
+    } finally { clearTimeout(timer); }
   };
   let upload:any=null,submitted=false;
   try{
@@ -45,7 +49,7 @@ export async function uploadCitySnapshot(base:string,input:CityDataset,onProgres
     const waitUntil = Date.now() + 30 * 60_000;
     try {
       for (;;) {
-        capacityWait?.signal.throwIfAborted();
+        if (capacityWait?.signal.aborted) throw capacityWait.signal.reason;
         try { upload = await start(); break; }
         catch (error) {
           const response = error as {status?:number;code?:string;message?:string;retryAfterSeconds?:number};

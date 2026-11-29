@@ -50,7 +50,7 @@ function acquire(url: string, signal: AbortSignal): Promise<Uint8Array> {
   if (!task) {
     const controller = new AbortController();
     const promise = readPack(url, controller.signal).then(pack => {
-      controller.signal.throwIfAborted();
+      if (controller.signal.aborted) throw controller.signal.reason;
       while (cachedBytes + pack.byteLength > budget) {
         const key = cached.keys().next().value!;
         cachedBytes -= cached.get(key)!.byteLength;
@@ -103,11 +103,11 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; url?: string; slot: numbe
   void (async () => {
     try {
       const pack = await acquire(url, controller.signal);
-      controller.signal.throwIfAborted();
+      if (controller.signal.aborted) throw controller.signal.reason;
       const part = transitPackTile(pack, slot, slots);
       const stream = new ReadableStream<Uint8Array>({ start(writer) { writer.enqueue(part); writer.close(); } });
       const tile = await decodeTransitTile(stream.pipeThrough(new DecompressionStream('gzip')), controller.signal);
-      controller.signal.throwIfAborted();
+      if (controller.signal.aborted) throw controller.signal.reason;
       self.postMessage({ id, tile }, { transfer: tile.routes.flatMap(route => route.paths.map(path => path.buffer)) });
     } catch {
       self.postMessage({ id });

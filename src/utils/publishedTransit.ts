@@ -10,12 +10,16 @@ export function loadPublishedOverview(refresh=false):Promise<PublishedOverview>{
  if(catalogTask&&catalogAt&&(refresh||Date.now()-catalogAt>60000)){catalogTask=undefined;catalogAt=0;}
  if(!catalogTask)catalogTask=(async()=>{
   const read = async (file: string) => {
-   const response=await globalThis.fetch(`${import.meta.env.BASE_URL}city-data/v1/${file}?v=local-games-v1`,
-    {cache:'no-cache',redirect:'error',signal:AbortSignal.timeout(30000)});
-   if(!response.ok)throw Error('暂时无法读取已收录城市，请稍后重试。');
-   const value=await response.json();
-   if(!Array.isArray(value.cities))throw Error('城市目录格式无效。');
-   return value;
+   const controller = new AbortController();
+   const timer = setTimeout(() => controller.abort(), 30000);
+   try {
+    const response=await globalThis.fetch(`${import.meta.env.BASE_URL}city-data/v1/${file}?v=local-games-v1`,
+     {cache:'no-cache',redirect:'error',signal:controller.signal});
+    if(!response.ok)throw Error('暂时无法读取已收录城市，请稍后重试。');
+    const value=await response.json();
+    if(!Array.isArray(value.cities))throw Error('城市目录格式无效。');
+    return value;
+   } finally { clearTimeout(timer); }
   };
   const data=await read('overview-map.json').catch(()=>read('overview.json'));
   const nextRevision=String(data.tiles?.revision||'');if(revision&&nextRevision!==revision)cityDataCache.invalidate();revision=nextRevision;catalogAt=Date.now();

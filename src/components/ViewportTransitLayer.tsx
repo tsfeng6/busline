@@ -2,10 +2,10 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 import { TransitTileCache } from '../utils/transitTileCache';
 import { transitTileTransport } from '../utils/transitTileTransport';
 import { isLineOperating } from '../utils/timeline';
-import { transitStrokeWidth } from '../utils/cityOverview';
+import { CITY_DETAIL_ZOOM, transitStrokeWidth } from '../utils/cityOverview';
 import {
   TRANSIT_TILE_EXTENT as EXTENT, tileKey, tileLngLat, tileAncestor, tilesInBounds, transitLevel, timelineTransitLevel, TIMELINE_TILE_ZOOM, TIMELINE_OVERVIEW_ZOOM,
-  transitTileSource, transitTileIndexed, validTimelineCities, validTransitTileIndex, type TileRoute, type TileStop, type TransitTileData, type TransitBounds, type TransitPoint, type TransitTile,
+  transitTileSource, transitTileIndexed, validTimelineCities, validTransitTileIndex, type TileRoute, type TileStop, type TransitTileData, type TransitBounds, type TransitPoint, type TransitTile, type TransitTileIndex,
 } from '../utils/transitTiles';
 
 export type ViewportStop = TileStop & { location: { lng: number; lat: number }; key: string; isBusStop: true };
@@ -55,14 +55,31 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
       return response.json();
     }
 
-    void readIndex('transit-map.json').then(index => {
-      if (index.schemaVersion !== 1 || !validTransitTileIndex(index)) throw Error('Invalid transit index');
-      return index;
-    }).catch(error => {
-      if (controller.signal.aborted) throw error;
-      return readIndex('transit.json');
-    }).then(index => {
-      if (controller.signal.aborted || index.schemaVersion !== 1 || !validTransitTileIndex(index)) return;
+    let loadingIndex = false;
+    function startIfNeeded() {
+      if (controller.signal.aborted || loadingIndex) return;
+      if (options.current.timelineMinute === undefined && map.getZoom() < CITY_DETAIL_ZOOM) return;
+      loadingIndex = true;
+      void loadLayer().finally(() => { loadingIndex = false; });
+    }
+    updateTileRequests.current = startIfNeeded;
+    map.on('zoomend', startIfNeeded);
+    startIfNeeded();
+
+    function loadLayer() {
+      const readValidatedIndex = async (file: string) => {
+        const index = await readIndex(file);
+        if (index?.schemaVersion !== 1 || !validTransitTileIndex(index)) throw Error('Invalid transit index');
+        return index;
+      };
+      return readValidatedIndex('transit-map.json').catch(error => {
+        if (controller.signal.aborted) throw error;
+        return readValidatedIndex('transit.json');
+      }).then(installLayer).catch(() => {});
+    }
+
+    function installLayer(index: TransitTileIndex) {
+      if (controller.signal.aborted) return;
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
@@ -92,6 +109,8 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
       let paintingTimeline = false;
       let settled: ReturnType<typeof setTimeout>, idle: ReturnType<typeof setTimeout>, retry: ReturnType<typeof setTimeout>;
       let frame = 0;
+      let paintDirty = true;
+      let lastView = '';
       let lastStats = '';
       let visibleStops: ViewportStop[] = [];
 
@@ -122,6 +141,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
         return { origin, east, south };
       }
       function schedulePaint() {
+        paintDirty = true;
         if (frame) return;
         frame = requestAnimationFrame(() => { frame = 0; paint(); });
       }
@@ -131,7 +151,13 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
         // Coordinates and line widths below are in CSS pixels. Raising only the
         // backing-store ratio sharpens the canvas without changing visual weight.
         const ratio = Math.min(devicePixelRatio || 1, lowMemory ? 2 : 3);
+        const center = map.getCenter();
+        const zoom = map.getZoom();
+        const view = `${width}/${height}/${ratio}/${center?.lng}/${center?.lat}/${zoom}/${map.getRotation?.() ?? 0}/${map.getPitch?.() ?? 0}`;
         const w = Math.round(width * ratio), h = Math.round(height * ratio);
+        if (!paintDirty && view === lastView && canvas.width === w && canvas.height === h) return;
+        paintDirty = false;
+        lastView = view;
         if (canvas.width !== w || canvas.height !== h) {
           canvas.width = w; canvas.height = h;
           canvas.style.width = `${width}px`; canvas.style.height = `${height}px`;
@@ -173,7 +199,6 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
           return;
         }
         const stationPaths = new Map<string, Path2D>();
-        const zoom = map.getZoom();
         const stationRadius = settings.stationMode === 'terminal' ? 9.5 : zoom >= 15 ? 7.5 : 5.5;
         const strokeWidth = transitStrokeWidth(zoom, map.getZooms?.()?.[1] ?? 20, settings.thick);
         const cells = visibleCells();
@@ -369,6 +394,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
       };
       layer.render = paint;
       map.add(layer);
+      map.off('zoomend', startIfNeeded);
       const starts = ['movestart', 'zoomstart'];
       const ends = ['moveend', 'zoomend', 'resize'];
       starts.forEach(event => map.on(event, start));
@@ -394,8 +420,13 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
         options.current.onDetailReady(false);
         options.current.onStats({ lines: 0, stops: 0 });
       };
-    }).catch(() => {});
-    return () => { controller.abort(); cleanup?.(); };
+    }
+    return () => {
+      controller.abort();
+      map.off('zoomend', startIfNeeded);
+      cleanup?.();
+      if (updateTileRequests.current === startIfNeeded) updateTileRequests.current = undefined;
+    };
   }, [map, enabled, selection]);
 
   return null;
