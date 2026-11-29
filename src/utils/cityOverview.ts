@@ -57,12 +57,54 @@ export function cityThumbnail(data:{city:string;capturedAt:string;lines:{path:[n
   return {svg,raster:{width:W,height:H,pixels:grid},meta:{city:data.city,center:[(minX+maxX)/2,(minY+maxY)/2] as [number,number],bounds,lineDirections:data.lines.length,capturedAt:data.capturedAt}};
 }
 
-export type OverviewTileIndex={base:string;revision:string;minZoom:number;maxZoom:number;keys:string[]};
-export function validTileIndex(value:any):value is OverviewTileIndex{
- return value?.base==='tiles/xyz-v1'&&/^[a-f0-9]{40}$/.test(value?.revision||'')&&value.minZoom===2&&value.maxZoom===13&&Array.isArray(value.keys)&&value.keys.length<=100000&&value.keys.every((key:any)=>{
-  if(typeof key!=='string'||!/^\d+\/\d+\/\d+$/.test(key))return false;
-  const [z,x,y]=key.split('/').map(Number);return z>=2&&z<=13&&x>=0&&y>=0&&x<2**z&&y<2**z;
- });
+export const OVERVIEW_GROUP_EDGE = 8;
+type OverviewTileGroup = [mask: string, digest: string];
+export type OverviewTileIndex = {base:string;revision:string;minZoom:number;maxZoom:number}
+  & ({keys:string[];groups?:never} | {keys?:never;groups:Record<string,OverviewTileGroup>});
+
+export function overviewTileLocation(z: number, x: number, y: number) {
+  const edge = OVERVIEW_GROUP_EDGE;
+  return { group: `${z}/${Math.floor(x / edge)}/${Math.floor(y / edge)}`, slot: (y % edge) * edge + (x % edge) };
+}
+
+export function overviewTileLookup(index: OverviewTileIndex) {
+  if (index.keys) {
+    const keys = new Set(index.keys);
+    return (z: number, x: number, y: number) => keys.has(`${z}/${x}/${y}`) ? index.revision : undefined;
+  }
+  const groups = index.groups;
+  const masks = new Map<string, bigint>();
+  return (z: number, x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return undefined;
+    const {group, slot} = overviewTileLocation(z, x, y);
+    const entry = groups[group];
+    if (!entry) return undefined;
+    let mask = masks.get(group);
+    if (mask === undefined) {
+      mask = BigInt('0x' + entry[0]);
+      masks.set(group, mask);
+    }
+    return (mask & (1n << BigInt(slot))) !== 0n ? entry[1] : undefined;
+  };
+}
+
+export function cityThumbnailURL(base: string, city: {thumbnail?: string; capturedAt: string}) {
+  return `${base}city-data/v1/${city.thumbnail}?v=${encodeURIComponent(city.capturedAt)}`;
+}
+
+export function validTileIndex(value:any):value is OverviewTileIndex {
+  if (value?.base !== 'tiles/xyz-v1' || !/^[a-f0-9]{40}$/.test(value?.revision || '')
+    || value.minZoom !== 2 || value.maxZoom !== 13) return false;
+  const validKey = (key: string, edge: number) => {
+    if (typeof key !== 'string' || !/^\d+\/\d+\/\d+$/.test(key)) return false;
+    const [z, x, y] = key.split('/').map(Number), extent = Math.ceil(2 ** z / edge);
+    return z >= 2 && z <= 13 && x < extent && y < extent;
+  };
+  if (Array.isArray(value.keys)) return value.keys.length <= 100000 && value.keys.every((key: string) => validKey(key, 1));
+  if (!value.groups || typeof value.groups !== 'object' || Array.isArray(value.groups)) return false;
+  const groups = Object.entries(value.groups);
+  return groups.length <= 100000 && groups.every(([key, entry]) => validKey(key, OVERVIEW_GROUP_EDGE)
+    && Array.isArray(entry) && entry.length === 2 && entry.every(value => typeof value === 'string' && /^[a-f0-9]{16}$/.test(value)));
 }
 
 export function normalizeQuizCatalog(input: unknown[]): PublishedCity[] {

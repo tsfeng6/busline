@@ -231,9 +231,8 @@ test('file imports from the same IP can queue different cities without replacing
      undefined, browser, {key, source: importSource});
  };
  const cities = ['北京市', '上海市', '赤峰市'];
- const jobs = [];
- jobs.push(await upload(cities[0], source), await upload(cities[1]), await upload(cities[2], '   '));
- assert.deepEqual(queued, cities);
+ const jobs = await Promise.all([upload(cities[0], source), upload(cities[1]), upload(cities[2], '   ')]);
+ assert.deepEqual([...queued].sort(), [...cities].sort());
  assert.equal(new Set(jobs.map(job => job.id)).size, cities.length);
  for (const job of jobs) {
    const saved = await (await browser(`https://upload.example/jobs/${job.id}`)).json();

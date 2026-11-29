@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { validTileIndex } from '../utils/cityOverview';
+import { overviewTileLookup, validTileIndex } from '../utils/cityOverview';
+
+import { loadPublishedOverview } from '../utils/publishedTransit';
 
 const EMPTY_TILE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const OVERVIEW_OPACITY = .8;
@@ -36,22 +38,18 @@ export function CityOverviewLayer({ map, enabled, detailReady, subdued = false }
   useEffect(() => {
     const AMap = (window as any).AMap;
     if (!map || !enabled || !AMap?.TileLayer) return;
-    const controller = new AbortController();
+    let disposed = false;
     let layer: any;
-    void fetch(`${import.meta.env.BASE_URL}city-data/v1/overview.json?v=xyz-hd2`, {
-      signal: controller.signal, cache: 'no-cache', redirect: 'error',
-    }).then(response => {
-      if (!response.ok) throw Error('Overview unavailable');
-      return response.json();
-    }).then(data => {
-      if (controller.signal.aborted || data.schemaVersion !== 3 || !validTileIndex(data.tiles)) return;
+    void loadPublishedOverview().then(data => {
+      if (disposed || data.schemaVersion !== 3 || !validTileIndex(data.tiles)) return;
       const index = data.tiles;
-      const keys = new Set(index.keys);
+      const version = overviewTileLookup(index);
       opacity.current = detail.current ? 0 : overviewOpacity.current;
       layer = new AMap.TileLayer({
         getTileUrl(x: number, y: number, z: number) {
           const key = `${z}/${x}/${y}`;
-          return keys.has(key) ? `${import.meta.env.BASE_URL}city-data/v1/${index.base}/${key}.png?v=${index.revision}&q=hd2` : EMPTY_TILE;
+          const digest = version(z, x, y);
+          return digest === undefined ? EMPTY_TILE : `${import.meta.env.BASE_URL}city-data/v1/${index.base}/${key}.png?v=${digest}&q=hd2`;
         },
         tileSize: 256,
         zooms: [2, 30],
@@ -63,7 +61,7 @@ export function CityOverviewLayer({ map, enabled, detailReady, subdued = false }
       map.add(layer);
     }).catch(() => {});
     return () => {
-      controller.abort();
+      disposed = true;
       if (layer) map.remove(layer);
       if (layerRef.current === layer) layerRef.current = null;
     };

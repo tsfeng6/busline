@@ -5,7 +5,7 @@ import { isLineOperating } from '../utils/timeline';
 import { transitStrokeWidth } from '../utils/cityOverview';
 import {
   TRANSIT_TILE_EXTENT as EXTENT, tileKey, tileLngLat, tileAncestor, tilesInBounds, transitLevel, timelineTransitLevel, TIMELINE_TILE_ZOOM, TIMELINE_OVERVIEW_ZOOM,
-  transitTileSource, transitTileIndexed, validTransitTileIndex, type TileRoute, type TileStop, type TransitTileData, type TransitBounds, type TransitPoint, type TransitTile,
+  transitTileSource, transitTileIndexed, validTimelineCities, validTransitTileIndex, type TileRoute, type TileStop, type TransitTileData, type TransitBounds, type TransitPoint, type TransitTile,
 } from '../utils/transitTiles';
 
 export type ViewportStop = TileStop & { location: { lng: number; lat: number }; key: string; isBusStop: true };
@@ -47,11 +47,20 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
     if (!map || !enabled || !AMap?.CustomLayer || typeof Worker === 'undefined') return;
     const controller = new AbortController();
     let cleanup: (() => void) | undefined;
-    void fetch(`${import.meta.env.BASE_URL}city-data/v1/transit.json`, {
-      signal: controller.signal, cache: 'no-cache', redirect: 'error',
-    }).then(response => {
+    async function readIndex(file: string) {
+      const response = await fetch(`${import.meta.env.BASE_URL}city-data/v1/${file}`, {
+        signal: controller.signal, cache: 'no-cache', redirect: 'error',
+      });
       if (!response.ok) throw Error('Transit index unavailable');
       return response.json();
+    }
+
+    void readIndex('transit-map.json').then(index => {
+      if (index.schemaVersion !== 1 || !validTransitTileIndex(index)) throw Error('Invalid transit index');
+      return index;
+    }).catch(error => {
+      if (controller.signal.aborted) throw error;
+      return readIndex('transit.json');
     }).then(index => {
       if (controller.signal.aborted || index.schemaVersion !== 1 || !validTransitTileIndex(index)) return;
       const canvas = document.createElement('canvas');
@@ -65,7 +74,20 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
       const cache = new TransitTileCache(transport.load, schedulePaint, (lowMemory ? 12 : 28) * 1024 ** 2, lowMemory ? 3 : 5);
       const layer = new AMap.CustomLayer(canvas, { zIndex: 5, zooms: [2, 30] });
       let routePaths = new WeakMap<TransitTileData, { blocked: Options['blocked']; path: Path2D; names: string[] }>();
+      const stopMetadata = new WeakMap<TransitTileData, { blocked: Options['blocked']; stops: Map<TileStop, ViewportStop | null> }>();
       let timelinePaths = new WeakMap<TransitTileData, { blocked: Options['blocked']; groups: Map<string, { route: TileRoute; path: Path2D; directions: Set<string> }> }>();
+      let timelineCities = index.timelineCities;
+      let loadingTimeline = false;
+      function requestTimelineSummary() {
+        if (options.current.timelineMinute === undefined || map.getZoom() >= TIMELINE_OVERVIEW_ZOOM || timelineCities || loadingTimeline) return;
+        loadingTimeline = true;
+        void readIndex('transit-timeline.json').then(data => {
+          if (!controller.signal.aborted && data.schemaVersion === 1 && validTimelineCities(data.timelineCities)) {
+            timelineCities = data.timelineCities;
+            schedulePaint();
+          }
+        }).catch(() => {}).finally(() => { loadingTimeline = false; });
+      }
       let lastTimelineStats = '';
       let paintingTimeline = false;
       let settled: ReturnType<typeof setTimeout>, idle: ReturnType<typeof setTimeout>, retry: ReturnType<typeof setTimeout>;
@@ -130,9 +152,9 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
           if (paintingTimeline) routePaths = new WeakMap();
           else timelinePaths = new WeakMap();
         }
-        if (timelineMinute !== undefined && map.getZoom() < TIMELINE_OVERVIEW_ZOOM && index.timelineCities?.length) {
+        if (timelineMinute !== undefined && map.getZoom() < TIMELINE_OVERVIEW_ZOOM && timelineCities?.length) {
           let total = 0, active = 0;
-          for (const city of index.timelineCities) {
+          for (const city of timelineCities) {
             const pixel = map.lngLatToContainer(city.center);
             if (pixel.x < 0 || pixel.x > width || pixel.y < 0 || pixel.y > height) continue;
             let running = 0;
@@ -212,18 +234,31 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
           if (timelineMinute !== undefined || settings.stationMode === 'none') continue;
           const dx = east.x - origin.x, dy = east.y - origin.y;
           const sx = south.x - origin.x, sy = south.y - origin.y;
+          let metadata = stopMetadata.get(data);
+          if (!metadata || metadata.blocked !== settings.blocked) {
+            metadata = { blocked: settings.blocked, stops: new Map() };
+            stopMetadata.set(data, metadata);
+          }
           for (const stop of data.stops) {
             if (settings.stationMode === 'terminal' && !stop.terminal) continue;
             if (stop.x < x || stop.x > x + size || stop.y < y || stop.y > y + size) continue;
             const px = origin.x + (dx * stop.x + sx * stop.y) / EXTENT;
             const py = origin.y + (dy * stop.x + sy * stop.y) / EXTENT;
             if (px < -stationRadius || py < -stationRadius || px > width + stationRadius || py > height + stationRadius) continue;
-            const lines = stop.lines.filter(name => !settings.blocked(name));
-            if (stop.lines.length && !lines.length) continue;
-            const [lng, lat] = tileLngLat([source.x + stop.x / EXTENT, source.y + stop.y / EXTENT], source.z);
-            const key = `tile:${stop.city}:${stop.id}:${stop.name}:${lng.toFixed(5)},${lat.toFixed(5)}`;
-            if (stops.has(key)) continue;
-            stops.set(key, { ...stop, lines, location: { lng, lat }, key, isBusStop: true });
+            let station = metadata.stops.get(stop);
+            if (station === undefined) {
+              const lines = stop.lines.filter(name => !settings.blocked(name));
+              if (stop.lines.length && !lines.length) station = null;
+              else {
+                const [lng, lat] = tileLngLat([source.x + stop.x / EXTENT, source.y + stop.y / EXTENT], source.z);
+                const key = `tile:${stop.city}:${stop.id}:${stop.name}:${lng.toFixed(5)},${lat.toFixed(5)}`;
+                station = { ...stop, lines, location: { lng, lat }, key, isBusStop: true };
+              }
+              metadata.stops.set(stop, station);
+            }
+            if (!station || stops.has(station.key)) continue;
+            stops.set(station.key, station);
+            const { lines } = station;
             const color = settings.stationMode === 'terminal' ? '#52525b'
               : settings.stationLineStats && lines.length ? lines.length <= 2 ? '#5e8271' : lines.length <= 6 ? '#c29b63' : '#b56666' : '#3576bc';
             const path = stationPaths.get(color) ?? new Path2D();
@@ -281,12 +316,14 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
         // Keep the current coverage until the next paint evaluates the viewport.
         cache.pause();
       }
-      function end() {
+      function end(event?: unknown) {
+        requestTimelineSummary();
         schedulePaint();
         clearTimeout(settled);
         clearTimeout(idle);
         clearTimeout(retry);
-        settled = setTimeout(() => request(false), 75);
+        if (event) settled = setTimeout(() => request(false), 75);
+        else request(false);
         idle = setTimeout(() => request(true), 350);
         const retryVisible = () => { request(false); retry = setTimeout(retryVisible, 11000); };
         if (tileLevel() !== null) retry = setTimeout(retryVisible, 11000);
@@ -324,6 +361,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
       };
       repaint.current = schedulePaint;
       updateTileRequests.current = () => {
+        requestTimelineSummary();
         if (options.current.suspendNeighborPrefetch) {
           clearTimeout(idle);
           request(false);

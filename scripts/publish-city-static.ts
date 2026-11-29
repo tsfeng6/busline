@@ -11,7 +11,7 @@ import { isCityParts, validateCityPart, CITY_FILE_BYTES } from '../src/utils/cit
 import { cityDataKey } from '../src/utils/cityDataset';
 import {CityOverviewTiles,TILE_MIN_ZOOM,TILE_MAX_ZOOM,TILE_PIXEL_RATIO} from './city-overview-tiles';
 import {cityOverviewPNG} from './city-overview-png';
-import { cityThumbnail, type CityOverview } from '../src/utils/cityOverview';
+import { cityThumbnail, overviewTileLocation, validTileIndex, type CityOverview } from '../src/utils/cityOverview';
 import { cityBvpkManifest, cityBvpkPartPath, resolveCityStorage } from '../src/utils/cityBvpk';
 import { readNodeCityBvpkPart, verifyNodeCityBvpkPart } from './city-bvpk-files';
 import { TransitTilePublisher } from './transit-tiles';
@@ -250,7 +250,16 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   for(const city of changed){for(const key of previousCities[city]?.overviewKeys||[])affectedOverview.add(key);for(const key of contributions.get(city)?.overviewKeys||[])affectedOverview.add(key);}
   if(!restored)for(const contribution of contributions.values())for(const key of contribution.overviewKeys)affectedOverview.add(key);
   for(const layer of effectiveLayers.values())tiles.mergeSerializedLayer(layer.coverage,affectedOverview);
-  for(const file of tiles.files(`city-data/v1/${tileBase}`))await copy(file.path,file.content);
+  const rasterPrefix = `city-data/v1/${tileBase}`;
+  const fingerprintTile = (content: Uint8Array) => createHash('sha256').update(content).digest('hex');
+  const rasterDigests = new Map<string, string>();
+  const cachedOverview = restored ? await readJson<{tiles?: unknown}>(join(output, 'city-data/v1/overview-map.json')) : undefined;
+  const previousGroups = validTileIndex(cachedOverview?.tiles) ? cachedOverview.tiles.groups : undefined;
+  for (const file of tiles.files(rasterPrefix)) {
+    const key = file.path.slice(rasterPrefix.length + 1, -4);
+    rasterDigests.set(key, fingerprintTile(file.content));
+    await copy(file.path, file.content);
+  }
 
   const cachedTransit=restored?await readJson<TransitTileIndex>(join(output,'city-data/v1/transit.json')):undefined;
   const allGroups=new Set<string>(); for(const contribution of contributions.values())for(const group of contribution.groups)allGroups.add(group);
@@ -283,9 +292,43 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     const hours = hoursByCity.get(city.replace(/市$/, ''));
     return hours?.length ? [{ city, center, hours }] : [];
   });
-  await copy('city-data/v1/transit.json', JSON.stringify({ schemaVersion: 1, base: TRANSIT_TILE_BASE, revision: commit, groups, timelineCities }));
+  const transitIndex = { schemaVersion: 1, base: TRANSIT_TILE_BASE, revision: commit, groups };
+  await copy('city-data/v1/transit-map.json', JSON.stringify(transitIndex));
+  await copy('city-data/v1/transit-timeline.json', JSON.stringify({ schemaVersion: 1, timelineCities }));
+  // Keep the combined index for clients loaded before the map index was split.
+  await copy('city-data/v1/transit.json', JSON.stringify({ ...transitIndex, timelineCities }));
+  const locateRaster = (key: string) => {
+    const [z,x,y] = key.split('/').map(Number);
+    return overviewTileLocation(z,x,y);
+  };
+  const changedRasterGroups = new Set([...affectedOverview].map(key => locateRaster(key).group));
+  const rasterGroups = new Map<string, {mask:bigint;tiles:string[]}>();
+  for (const key of overviewKeys) {
+    const {group,slot} = locateRaster(key);
+    const value = rasterGroups.get(group) ?? {mask:0n,tiles:[]};
+    value.mask |= 1n << BigInt(slot);
+    value.tiles.push(key);
+    rasterGroups.set(group,value);
+  }
+  const compactGroups: Record<string,[string,string]> = {};
+  for (const [group, value] of rasterGroups) {
+    const mask = value.mask.toString(16).padStart(16,'0');
+    const cached = previousGroups?.[group];
+    if (cached?.[0] === mask && !changedRasterGroups.has(group)) {
+      compactGroups[group] = cached;
+      continue;
+    }
+    const hash = createHash('sha256');
+    for (const key of value.tiles) {
+      const digest = rasterDigests.get(key) ?? fingerprintTile(await readFile(join(output,rasterPrefix,key+'.png')));
+      hash.update(`${key}:${digest}\n`);
+    }
+    compactGroups[group] = [mask,hash.digest('hex').slice(0,16)];
+  }
   const overviewRevision = createHash('sha1').update(`${commit}:raster:${CITY_OVERVIEW_RASTER_VERSION}`).digest('hex');
-  await copy('city-data/v1/overview.json',JSON.stringify({schemaVersion:3,cities:overviews,tiles:{base:tileBase,pixelRatio:TILE_PIXEL_RATIO,revision:overviewRevision,minZoom:TILE_MIN_ZOOM,maxZoom:TILE_MAX_ZOOM,keys:overviewKeys}}));
+  const overviewTileMetadata = {base:tileBase,pixelRatio:TILE_PIXEL_RATIO,revision:overviewRevision,minZoom:TILE_MIN_ZOOM,maxZoom:TILE_MAX_ZOOM};
+  await copy('city-data/v1/overview-map.json',JSON.stringify({schemaVersion:3,cities:overviews,tiles:{...overviewTileMetadata,groups:compactGroups}}));
+  await copy('city-data/v1/overview.json',JSON.stringify({schemaVersion:3,cities:overviews,tiles:{...overviewTileMetadata,keys:overviewKeys}}));
   await mkdir(join(output, 'city-data/v1'), { recursive: true });
   await writeFile(join(output, 'city-data/v1/publication.json'), JSON.stringify({ commit, cities, historySnapshots, bytes, publishedAt: new Date().toISOString() }));
   if(layersDir)await saveLayers(layersDir,newLayers);

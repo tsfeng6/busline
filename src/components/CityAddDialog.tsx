@@ -141,95 +141,182 @@ function ImportPreview({ dataset, city }: { dataset: CityImportGeometry; city: s
   </section>;
 }
 
+type ImportFile = {
+  id: number;
+  file: File;
+  format: CityImportFormat;
+  city: string;
+  crs: ImportCrs;
+  source: string;
+  rightsConfirmed: boolean;
+  cityChecked: boolean;
+  geometry?: CityImportGeometry;
+  match?: ImportCityMatch;
+  error?: string;
+};
+
+function fileFormat(name: string): CityImportFormat | undefined {
+  const suffix = '.' + name.split('.').at(-1)?.toLowerCase();
+  return (Object.keys(importFormats) as CityImportFormat[]).find(format => importFormats[format].accept.split(',').includes(suffix));
+}
+
 export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSearch, jobs, drafts, setDrafts }: {
   initialCity: string; onClose: () => void; onSearch: () => void; canSearch: boolean; jobs: CityUpdateJob[];
   drafts: CityImportDraft[]; setDrafts: Dispatch<SetStateAction<CityImportDraft[]>>;
   onUpload: (dataset: CityDataset, importInfo: { key: string; source?: string }, progress: (percent: number) => void, capacityWait: CityImportCapacityWait) => Promise<void>;
 }) {
   const [method, setMethod] = useState<'search' | 'file'>(jobs.length || drafts.length ? 'file' : 'search');
-  const [format, setFormat] = useState<CityImportFormat>('bundle');
-  const [city, setCity] = useState(initialCity === '全国' ? '' : initialCity);
-  const [crs, setCrs] = useState<ImportCrs>(defaultImportCrs);
-  const [file, setFile] = useState<File | null>(null);
-  const [source, setSource] = useState('');
+  const [files, setFiles] = useState<ImportFile[]>([]);
+  const [selectedId, setSelectedId] = useState<number>();
+  const [bulkConfirmed, setBulkConfirmed] = useState(false);
+  const nextFileId = useRef(0);
   const [key, setKey] = useState('');
-  const [rightsConfirmed, setRightsConfirmed] = useState(false);
-  const [geometry, setGeometry] = useState<CityImportGeometry | null>(null);
-  const [cityMatch, setCityMatch] = useState<ImportCityMatch | null>(null);
-  const [cityChecked, setCityChecked] = useState(false);
-  const [detectingCity, setDetectingCity] = useState(false);
   const [busy, setBusy] = useState<'preview' | 'upload' | null>(null);
-  const [progress, setProgress] = useState(0);
-  const [uploadingCity, setUploadingCity] = useState('');
-  const [waitingForSlot, setWaitingForSlot] = useState(false);
+  const [previewingFile, setPreviewingFile] = useState('');
+  const [uploads, setUploads] = useState<Record<string, { city: string; progress: number; waiting: boolean }>>({});
   const batchController = useRef<AbortController | null>(null);
+  const previewController = useRef<AbortController | null>(null);
   const [error, setError] = useState('');
-  const worker = useRef<Worker | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
-  useEffect(() => () => { worker.current?.terminate(); worker.current = null; batchController.current?.abort(); }, []);
-  const resetPreview = () => {
-    setGeometry(null); setCityMatch(null); setCityChecked(false); setRightsConfirmed(false); setError('');
-  };
-  const changeCity = (next: string) => {
-    setCity(next); setCityChecked(false); setRightsConfirmed(false); setError('');
-  };
+  useEffect(() => () => {
+    previewController.current?.abort();
+    batchController.current?.abort();
+  }, []);
+  const selected = files.find(item => item.id === selectedId);
+  const geometry = selected?.geometry;
+  const cityMatch = selected?.match;
+  const city = selected?.city ?? '';
+  const format = selected?.format ?? 'bundle';
   let cityKey = '';
   try { cityKey = cityDataKey(city); } catch { /* The city can be blank until the preview is ready. */ }
   const conflictingCity = cityMatch?.kind === 'matched' && cityKey && cityKey !== cityMatch.city.trim().replace(/市$/, '');
   const needsCityReview = conflictingCity || cityMatch?.kind === 'mixed';
+  const reservedCities = new Set(drafts.map(draft => draft.cityKey));
+  const readyCities = files.flatMap(item => {
+    if (!item.geometry || item.error || item.match?.kind !== 'matched') return [];
+    const key = item.city.trim().replace(/市$/, '');
+    if (key !== item.match.city.trim().replace(/市$/, '') || reservedCities.has(key)) return [];
+    return [{item, key}];
+  });
+  const cityCounts = new Map<string, number>();
+  for (const item of files) {
+    const key = item.city.trim().replace(/市$/, '');
+    if (key) cityCounts.set(key, (cityCounts.get(key) ?? 0) + 1);
+  }
+  const bulkReady = readyCities.filter(({key}) => cityCounts.get(key) === 1);
+  const patchFile = (id: number, patch: Partial<ImportFile>) => {
+    setBulkConfirmed(false);
+    setFiles(list => list.map(item => item.id === id ? { ...item, ...patch } : item));
+  };
+  const changeSelected = (patch: Partial<ImportFile>) => {
+    if (selected) patchFile(selected.id, patch);
+  };
+  const changeCity = (value: string) => changeSelected({ city: value, cityChecked: false, rightsConfirmed: false });
+  const removeFile = (id: number) => {
+    setBulkConfirmed(false);
+    const remaining = files.filter(item => item.id !== id);
+    setFiles(remaining);
+    if (selectedId === id) setSelectedId(remaining[0]?.id);
+  };
 
-  const preview = () => {
-    if (!file || busy) return;
-    resetPreview();
+  const previewFiles = async (entries: ImportFile[]) => {
+    if (!entries.length || previewController.current) return;
+    const controller = new AbortController();
+    previewController.current = controller;
+    setError('');
     setBusy('preview');
+    setPreviewingFile(entries[0].file.name);
+    let worker: Worker | undefined;
     try {
-      const job = new Worker(new URL('../utils/cityFileImport.worker.ts', import.meta.url), { type: 'module' });
-      worker.current = job;
-      const finish = async (data: { geometry?: CityImportGeometry; error?: string }) => {
-        job.terminate();
-        if (worker.current !== job) return;
-        if (data.geometry) {
-          setDetectingCity(true);
-          const catalog = await Promise.race([
-            loadPublishedCities().catch(() => []),
-            new Promise<PublishedCity[]>(resolve => window.setTimeout(() => resolve([]), 2500)),
-          ]);
-          if (worker.current !== job) return;
-          const match = await detectImportCity(data.geometry, catalog, makeImportCityLookup())
+      const parser = worker = new Worker(new URL('../utils/cityFileImport.worker.ts', import.meta.url), { type: 'module' });
+      const parse = (item: ImportFile) => new Promise<CityImportGeometry>((resolve, reject) => {
+        const abort = () => reject(controller.signal.reason);
+        controller.signal.addEventListener('abort', abort, { once: true });
+        parser.onmessage = ({ data }: MessageEvent<{ geometry?: CityImportGeometry; error?: string }>) => {
+          controller.signal.removeEventListener('abort', abort);
+          if (data.geometry) resolve(data.geometry);
+          else reject(Error(data.error || '无法解析文件。'));
+        };
+        parser.onerror = event => {
+          event.preventDefault();
+          controller.signal.removeEventListener('abort', abort);
+          reject(Error('读取文件失败。'));
+        };
+        parser.postMessage({ file: item.file, crs: item.crs, format: item.format });
+      });
+      const catalogTask = Promise.race([
+        loadPublishedCities().catch(() => []),
+        new Promise<PublishedCity[]>(resolve => window.setTimeout(() => resolve([]), 2500)),
+      ]);
+      const lookup = makeImportCityLookup();
+      for (const item of entries) {
+        if (controller.signal.aborted) break;
+        setPreviewingFile(item.file.name);
+        patchFile(item.id, { geometry: undefined, match: undefined, error: undefined, cityChecked: false, rightsConfirmed: false });
+        try {
+          const data = await parse(item);
+          if (controller.signal.aborted) break;
+          const match = await detectImportCity(data, await catalogTask, lookup)
             .catch((): ImportCityMatch => ({ kind: 'unknown', candidates: [] }));
-          if (worker.current !== job) return;
-          setGeometry(data.geometry);
-          setCityMatch(match);
-          if (match.kind === 'matched' && !city.trim()) setCity(match.city);
+          if (controller.signal.aborted) break;
+          patchFile(item.id, { geometry: data, match, city: item.city || (match.kind === 'matched' ? match.city : '') });
+        } catch (failure) {
+          if (!controller.signal.aborted) patchFile(item.id, { error: failure instanceof Error ? failure.message : '读取文件失败。' });
         }
-        worker.current = null;
-        setDetectingCity(false);
-        setError(data.error ?? '');
-        setBusy(null);
-      };
-      job.onmessage = event => void finish(event.data);
-      job.onerror = () => void finish({ error: '读取文件失败。' });
-      job.postMessage({ file, crs, format });
+      }
     } catch {
-      worker.current?.terminate();
-      worker.current = null;
-      setError('无法创建文件预览。');
-      setBusy(null);
+      if (!controller.signal.aborted) setError('无法创建文件预览。');
+    } finally {
+      worker?.terminate();
+      previewController.current = null;
+      if (!controller.signal.aborted) { setBusy(null); setPreviewingFile(''); }
     }
   };
+
+  const selectFiles = (incoming: FileList | null) => {
+    const entries = Array.from(incoming ?? [], (file): ImportFile => {
+      const detectedFormat = fileFormat(file.name);
+      return {
+        id: ++nextFileId.current, file, format: detectedFormat ?? 'bundle', crs: defaultImportCrs,
+        city: '', source: '', rightsConfirmed: false, cityChecked: false,
+        error: detectedFormat ? undefined : '请选择文件格式后重新预览。',
+      };
+    });
+    if (!entries.length) return;
+    setBulkConfirmed(false);
+    setFiles(list => [...list, ...entries]);
+    setSelectedId(entries[0].id);
+    void previewFiles(entries.filter(item => !item.error));
+  };
+
   const addCity = () => {
-    if (!geometry || !cityKey || (needsCityReview && !cityChecked) || !rightsConfirmed || busy) return;
+    if (!selected || !geometry || !cityKey || (needsCityReview && !selected.cityChecked) || !selected.rightsConfirmed || busy) return;
     let dataset: CityDataset;
     try { dataset = makeCityImportDataset(geometry, city); }
-    catch (error) { setError(error instanceof Error ? error.message : '无法准备城市数据。'); return; }
-    const draft = { cityKey, dataset, source: source.trim() || undefined };
+    catch (failure) { setError(failure instanceof Error ? failure.message : '无法准备城市数据。'); return; }
+    const draft = { cityKey, dataset, source: selected.source.trim() || undefined };
     setDrafts(list => [...list.filter(item => item.cityKey !== cityKey), draft]);
-    resetPreview();
-    setCity('');
-    setFile(null);
-    setSource('');
-    setCrs(defaultImportCrs);
-    if (fileInput.current) fileInput.current.value = '';
+    removeFile(selected.id);
+    setError('');
+  };
+
+  const addRecognizedCities = () => {
+    if (!bulkConfirmed || busy || !bulkReady.length) return;
+    const additions: CityImportDraft[] = [];
+    const addedIds = new Set<number>();
+    for (const {item, key} of bulkReady) {
+      try {
+        if (!item.geometry) continue;
+        additions.push({ cityKey: key, dataset: makeCityImportDataset(item.geometry, item.city), source: item.source.trim() || undefined });
+        addedIds.add(item.id);
+      } catch (failure) {
+        patchFile(item.id, { error: failure instanceof Error ? failure.message : '无法准备城市数据。' });
+      }
+    }
+    setDrafts(list => [...list, ...additions]);
+    const remaining = files.filter(item => !addedIds.has(item.id));
+    setFiles(list => list.filter(item => !addedIds.has(item.id)));
+    if (selectedId !== undefined && addedIds.has(selectedId)) setSelectedId(remaining[0]?.id);
+    setBulkConfirmed(false);
   };
 
   const submitAll = async () => {
@@ -238,30 +325,45 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
     setBusy('upload');
     const controller = new AbortController();
     batchController.current = controller;
-    try {
-      for (const draft of drafts) {
-        if (controller.signal.aborted) break;
-        setUploadingCity(draft.dataset.city);
-        setProgress(0);
+    let next = 0;
+    let stopped = false;
+    const submitWorker = async () => {
+      while (!stopped && !controller.signal.aborted && next < drafts.length) {
+        const draft = drafts[next++];
+        const id = draft.cityKey;
+        const report = (patch: Partial<{ progress: number; waiting: boolean }>) => setUploads(active => ({
+          ...active, [id]: { city: draft.dataset.city, progress: 0, waiting: false, ...(active[id] ?? {}), ...patch },
+        }));
+        report({});
         try {
-          await onUpload({ ...draft.dataset, capturedAt: new Date().toISOString() }, { key, source: draft.source }, setProgress,
-            { signal: controller.signal, onWaiting: setWaitingForSlot });
-          setDrafts(list => list.filter(item => item.cityKey !== draft.cityKey));
-        } catch (error) {
-          const message = error instanceof Error ? error.message : '提交失败。';
-          if (controller.signal.aborted) break;
-          const failure = error as { status?: number; code?: string };
-          if (failure?.status === 401 || failure?.code === 'upload_capacity') {
+          await onUpload({ ...draft.dataset, capturedAt: new Date().toISOString() }, { key, source: draft.source },
+            progress => report({ progress }), { signal: controller.signal, onWaiting: waiting => report({ waiting }) });
+          setDrafts(list => list.filter(item => item.cityKey !== id));
+        } catch (failure) {
+          if (controller.signal.aborted) return;
+          const message = failure instanceof Error ? failure.message : '提交失败。';
+          const status = failure as { status?: number; code?: string };
+          if (status?.status === 401 || status?.code === 'upload_capacity') {
+            stopped = true;
+            controller.abort();
             setError(message);
-            break;
+            return;
           }
-          setDrafts(list => list.map(item => item.cityKey === draft.cityKey ? { ...item, error: message } : item));
+          setDrafts(list => list.map(item => item.cityKey === id ? { ...item, error: message } : item));
+        } finally {
+          setUploads(active => {
+            const remaining = { ...active };
+            delete remaining[id];
+            return remaining;
+          });
         }
       }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(2, drafts.length) }, submitWorker));
     } finally {
       batchController.current = null;
-      setWaitingForSlot(false);
-      setUploadingCity('');
+      setUploads({});
       setBusy(null);
     }
   };
@@ -303,41 +405,68 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
         </button>
       </fieldset>}
       {busy === 'upload' && <div className="space-y-1 text-sm">
-        <p role="status">{waitingForSlot ? `${uploadingCity} · 等待上传名额，空出后会自动继续。`
-          : progress ? `${uploadingCity} · 正在上传 ${progress}%` : `正在准备${uploadingCity}的数据…`}</p>
-        {waitingForSlot && <button type="button" className="font-bold text-m3-primary" onClick={() => batchController.current?.abort()}>
-          停止等待
-        </button>}
+        {Object.entries(uploads).map(([id, task]) => <p key={id} role="status">
+          {task.waiting ? `${task.city} · 等待上传名额，空出后会自动继续。`
+            : task.progress ? `${task.city} · 正在上传 ${task.progress}%` : `正在准备${task.city}的数据…`}
+        </p>)}
+        {Object.values(uploads).some(task => task.waiting) && <button type="button" className="font-bold text-m3-primary"
+          onClick={() => batchController.current?.abort()}>停止等待</button>}
       </div>}
       {method === 'search' ? <>
         <p className="text-sm">从地图当前所在城市检索公交线路。</p>
         <button type="button" disabled={!canSearch} className={buttonClass} onClick={onSearch}>开始检索</button>
       </> : <>
-        <fieldset disabled={!!busy} className="grid gap-3 text-sm">
-          {(jobs.length > 0 || drafts.length > 0) && <legend className="mb-2 font-bold">继续添加城市</legend>}
-          <label>城市<input className={inputClass} value={city} maxLength={60} placeholder="可留空，预览时自动识别" onChange={e => changeCity(e.target.value)} /></label>
-          <label>文件格式<select className={inputClass} value={format} onChange={e => {
-            const next = e.target.value as CityImportFormat;
-            setFormat(next); setFile(null); resetPreview();
-            setCrs(defaultImportCrs);
-          }}>
+        <label className="block text-sm font-bold">线路文件
+          <input type="file" multiple disabled={!!busy} className={inputClass}
+            accept={Object.values(importFormats).map(item => item.accept).join(',')}
+            onChange={event => { selectFiles(event.currentTarget.files); event.currentTarget.value = ''; }} />
+        </label>
+        {previewingFile && <p role="status" className="text-xs">正在识别 {previewingFile}</p>}
+        {files.length > 0 && <ul aria-label="待核对文件" className="max-h-44 space-y-1 overflow-y-auto text-sm">
+          {files.map(item => <li key={item.id} className="flex items-center gap-2">
+            <button type="button" disabled={!!busy} aria-pressed={item.id === selectedId} onClick={() => { setSelectedId(item.id); setError(''); }}
+              className="min-w-0 flex-1 rounded-xl bg-m3-surface-container px-3 py-2 text-left aria-pressed:bg-m3-primary-container">
+              <span className="block break-all font-bold">{item.file.name}</span>
+              <span className="text-xs">{item.error || (item.match?.kind === 'mixed' ? '涉及多个城市，待核对'
+                : item.match?.kind === 'matched' && item.city.trim().replace(/市$/, '') !== item.match.city.trim().replace(/市$/, '')
+                  ? '城市填报与识别结果不一致' : item.city || (item.geometry ? '待确认城市' : '待识别'))}</span>
+            </button>
+            <button type="button" disabled={!!busy} aria-label={`移除文件 ${item.file.name}`} className="text-xs text-m3-primary"
+              onClick={() => removeFile(item.id)}>移除</button>
+          </li>)}
+        </ul>}
+        {bulkReady.length > 1 && <fieldset disabled={!!busy} className="space-y-2 rounded-xl bg-m3-surface-container p-3 text-sm">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={bulkConfirmed} onChange={event => setBulkConfirmed(event.target.checked)} />
+            我确认这 {bulkReady.length} 份文件可公开发布，并同意替换对应城市的当前线网
+          </label>
+          <button type="button" className={buttonClass} disabled={!bulkConfirmed || !!busy} onClick={addRecognizedCities}>
+            批量加入待提交列表
+          </button>
+        </fieldset>}
+        {selected && <fieldset disabled={!!busy} className="grid gap-3 text-sm">
+          <legend className="mb-2 font-bold">核对所选文件</legend>
+          <label>城市<input className={inputClass} value={city} maxLength={60}
+            placeholder={initialCity === '全国' ? '请核对识别结果' : `当前地图为 ${initialCity}`} onChange={e => changeCity(e.target.value)} /></label>
+          <label>文件格式<select className={inputClass} value={format} onChange={e => changeSelected({
+            format: e.target.value as CityImportFormat, geometry: undefined, match: undefined, error: undefined, rightsConfirmed: false,
+          })}>
             {Object.entries(importFormats).map(([id, options]) => <option key={id} value={id}>{options.label}</option>)}
           </select></label>
           {format === 'csv' && <a className="text-m3-primary underline" download="busline-template.csv"
             href={`data:text/csv;charset=utf-8,${encodeURIComponent('\ufeff' + csvTemplate)}`}>下载 CSV 模板</a>}
           {format === 'xlsx' && <p className="text-xs text-slate-600">工作表 routes 用 route_id、name、first_time、last_time，stops 用 route_id、sequence、name、lng、lat，tracks 用 route_id、sequence、lng、lat。</p>}
           {format === 'geojson' && <p className="text-xs text-slate-600">使用 LineString 和 Point，属性中以 route_id 关联，name 填写线路名或站名，站点用 sequence 标明站序。</p>}
-          <label>源文件坐标系<select className={inputClass} value={crs} onChange={e => { setCrs(e.target.value as ImportCrs); resetPreview(); }}>
+          <label>源文件坐标系<select className={inputClass} value={selected.crs} onChange={e => changeSelected({
+            crs: e.target.value as ImportCrs, geometry: undefined, match: undefined, error: undefined, rightsConfirmed: false,
+          })}>
             <option value="wgs84">WGS84（GPS）</option>
             <option value="gcj02">GCJ-02（高德）</option><option value="bd09">BD-09（百度）</option>
           </select></label>
-          <label>线路文件<input ref={fileInput} key={format} type="file" className={inputClass} accept={importFormats[format].accept}
-            onChange={e => { setFile(e.target.files?.[0] ?? null); resetPreview(); }} /></label>
-          <button type="button" className={buttonClass} disabled={!file || !!busy} onClick={preview}>
-            {busy === 'preview' ? (detectingCity ? '正在识别城市…' : '正在读取文件…') : '预览线路'}
-          </button>
-        </fieldset>
-        {geometry && <>
+          {selected.error && <p role="alert" className="text-m3-error">{selected.error}</p>}
+          <button type="button" className={buttonClass} disabled={!!busy} onClick={() => void previewFiles([selected])}>重新识别所选文件</button>
+        </fieldset>}
+        {selected && geometry && <>
           <div role="status" className={`rounded-xl px-3 py-2 text-sm ${needsCityReview ? 'bg-amber-50 text-amber-900' : 'bg-m3-surface-container'}`}>
             {cityMatch?.kind === 'matched' && (conflictingCity
               ? <>识别到 <strong>{cityMatch.city}</strong>，与所填城市不一致。 <button type="button" disabled={!!busy}
@@ -346,20 +475,20 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
             {cityMatch?.kind === 'mixed' && <>线路分布在多个城市（{cityMatch.candidates.join('、')}），请核对文件和发布城市。</>}
             {cityMatch?.kind === 'unknown' && <>无法确定城市{cityMatch.candidates.length ? `（候选：${cityMatch.candidates.join('、')}）` : ''}，请核对地图后填写。</>}
           </div>
-          <ImportPreview dataset={geometry} city={city.trim()} />
+          <ImportPreview key={selected.id} dataset={geometry} city={city.trim()} />
           <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">发布后将替换该城市当前的全部线路和站点，原版本可在历史记录查看。</p>
           <fieldset disabled={!!busy} className="space-y-3 text-sm">
-            <label className="block">数据来源（选填）<input className={inputClass} value={source} maxLength={200}
-              onChange={e => setSource(e.target.value)} placeholder="机构名称或数据链接" /></label>
+            <label className="block">数据来源（选填）<input className={inputClass} value={selected.source} maxLength={200}
+              onChange={e => changeSelected({ source: e.target.value })} placeholder="机构名称或数据链接" /></label>
             {needsCityReview && <label className="flex items-center gap-2">
-              <input type="checkbox" checked={cityChecked} onChange={e => setCityChecked(e.target.checked)} />
+              <input type="checkbox" checked={selected.cityChecked} onChange={e => changeSelected({ cityChecked: e.target.checked })} />
               我已核对城市，确认这份文件应发布到{city.trim() || '所选城市'}
             </label>}
             <label className="flex items-center gap-2">
-              <input type="checkbox" checked={rightsConfirmed} onChange={e => setRightsConfirmed(e.target.checked)} />
+              <input type="checkbox" checked={selected.rightsConfirmed} onChange={e => changeSelected({ rightsConfirmed: e.target.checked })} />
               我已核对预览，确认数据可以公开发布并替换当前线网
             </label>
-            <button type="button" className={buttonClass} disabled={!cityKey || (needsCityReview && !cityChecked) || !rightsConfirmed || !!busy} onClick={addCity}>
+            <button type="button" className={buttonClass} disabled={!cityKey || (needsCityReview && !selected.cityChecked) || !selected.rightsConfirmed || !!busy} onClick={addCity}>
               {drafts.some(draft => draft.cityKey === cityKey) ? '替换该城市的待提交数据' : '加入待提交列表'}
             </button>
           </fieldset>

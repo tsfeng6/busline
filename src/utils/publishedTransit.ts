@@ -1,25 +1,34 @@
-import {normalizeQuizCatalog} from './cityOverview';
+import {cityThumbnailURL,normalizeQuizCatalog,type OverviewTileIndex} from './cityOverview';
 import type {PublishedCity} from './localTransit';
 import {cityDataCache} from './spatialLoader';
 import type {CityDataset} from './cityDataset';
 import {loadSharedCityForGame} from './sharedCityClient';
-let catalogTask:Promise<PublishedCity[]>|undefined;
+type PublishedOverview = {cities: PublishedCity[]; schemaVersion?: number; tiles?: OverviewTileIndex};
+let catalogTask:Promise<PublishedOverview>|undefined;
 let catalogAt=0,revision='';
-export function loadPublishedCities(refresh=false):Promise<PublishedCity[]>{
+export function loadPublishedOverview(refresh=false):Promise<PublishedOverview>{
  if(catalogTask&&catalogAt&&(refresh||Date.now()-catalogAt>60000)){catalogTask=undefined;catalogAt=0;}
  if(!catalogTask)catalogTask=(async()=>{
-  const response=await globalThis.fetch(`${import.meta.env.BASE_URL}city-data/v1/overview.json?v=local-games-v1`,{cache:'no-cache',signal:AbortSignal.timeout(30000)});
-  if(!response.ok)throw Error('暂时无法读取已收录城市，请稍后重试。');
-  const data=await response.json();
-  if(!Array.isArray(data.cities))throw Error('城市目录格式无效。');
+  const read = async (file: string) => {
+   const response=await globalThis.fetch(`${import.meta.env.BASE_URL}city-data/v1/${file}?v=local-games-v1`,
+    {cache:'no-cache',redirect:'error',signal:AbortSignal.timeout(30000)});
+   if(!response.ok)throw Error('暂时无法读取已收录城市，请稍后重试。');
+   const value=await response.json();
+   if(!Array.isArray(value.cities))throw Error('城市目录格式无效。');
+   return value;
+  };
+  const data=await read('overview-map.json').catch(()=>read('overview.json'));
   const nextRevision=String(data.tiles?.revision||'');if(revision&&nextRevision!==revision)cityDataCache.invalidate();revision=nextRevision;catalogAt=Date.now();
-  return normalizeQuizCatalog(data.cities);
+  return {cities:normalizeQuizCatalog(data.cities),schemaVersion:data.schemaVersion,tiles:data.tiles};
  })().catch(error=>{catalogTask=undefined;throw error;});
  return catalogTask;
 }
+export async function loadPublishedCities(refresh=false):Promise<PublishedCity[]>{
+ return (await loadPublishedOverview(refresh)).cities;
+}
 export async function loadGameCityImage(city: PublishedCity, signal: AbortSignal) {
  if (!city.thumbnail?.endsWith('.png')) throw Error('暂时无法读取城市线网题图。');
- const response = await fetch(`${import.meta.env.BASE_URL}city-data/v1/${city.thumbnail}`, { signal });
+ const response = await fetch(cityThumbnailURL(import.meta.env.BASE_URL, city), { signal, cache:'force-cache' });
  if (!response.ok) throw Error('暂时无法读取城市线网题图。');
  const blob = await response.blob();
  if (blob.type !== 'image/png' || blob.size > 2 * 1024 * 1024) throw Error('城市线网题图格式无效。');

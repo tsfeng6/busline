@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {cityThumbnail,overviewPixel,mercatorY,validCityOverview,overviewStrokeWidth,transitStrokeWidth} from '../src/utils/cityOverview';
+import {cityThumbnail,overviewPixel,mercatorY,validCityOverview,overviewTileLookup,validTileIndex,overviewStrokeWidth,transitStrokeWidth} from '../src/utils/cityOverview';
 import {tileLngLat} from '../src/utils/transitTiles';
 
 test('default line width matches the raster at handoff and only increases in the final zoom level', () => {
@@ -66,6 +66,20 @@ test('publication creates a tiny national index and a thumbnail for every valid 
  git('add','.');git('commit','-m','fixtures');
  const output=join(root,'out');await mirrorCitySnapshots('HEAD',output,root);
  const text=readFileSync(join(output,'city-data/v1/overview.json'),'utf8'),index=JSON.parse(text);
+ assert.equal(validTileIndex(index.tiles),true);
+ const readTransit = (file: string) => JSON.parse(readFileSync(join(output,'city-data/v1',file),'utf8'));
+ const {timelineCities,...mapIndex} = readTransit('transit.json');
+ assert.deepEqual(readTransit('transit-map.json'),mapIndex);
+ assert.deepEqual(readTransit('transit-timeline.json'),{schemaVersion:1,timelineCities});
+ const compact=readTransit('overview-map.json');
+ assert.equal(validTileIndex(compact.tiles),true);
+ const lookup=overviewTileLookup(compact.tiles);
+ assert.ok(index.tiles.keys.every((key: string) => {
+   const [z,x,y]=key.split('/').map(Number);
+   return /^[0-9a-f]{16}$/.test(lookup(z,x,y)??'');
+ }));
+ assert.equal(lookup(13,0,0),undefined);
+ assert.deepEqual(compact.cities,index.cities);
  assert.equal(index.cities.length,2);assert.equal(index.cities.find((city:any)=>city.city==='北京市').province,'北京市');assert.equal(index.cities.find((city:any)=>city.city==='北京市').countySeats[0].name,'海淀区');assert.ok(text.length<3000);assert.ok(!text.includes('"path"'));
  for(const city of index.cities){const png=readFileSync(join(output,'city-data/v1',decodeURIComponent(city.thumbnail)));assert.deepEqual([...png.subarray(0,8)],[137,80,78,71,13,10,26,10]);assert.equal(city.lineDirections,1);}
  }finally{rmSync(root,{recursive:true,force:true});}
@@ -78,16 +92,38 @@ test('incremental publish reuses unchanged city tile layers', async () => {
     const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
     git('init'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
     const prefix = join(root, 'city-data/v1', '北京'); mkdirSync(prefix, { recursive: true });
-    writeFileSync(join(prefix, 'latest.json'), JSON.stringify({ schemaVersion: 1, city: '北京市', capturedAt: '2026-11-17T00:00:00Z', lines: [{ path: [[116, 39], [116.2, 39.5]] }], stops: [] }));
+    writeFileSync(join(prefix, 'latest.json'), JSON.stringify({ schemaVersion: 1, city: '北京市', capturedAt: '2026-11-17T00:00:00Z', lines: [{ id:'r1', name:'1路', path: [[116, 39], [116.2, 39.5]] }], stops: [] }));
     writeFileSync(join(prefix, 'meta.json'), JSON.stringify({ schemaVersion: 1, city: '北京市', capturedAt: '2026-11-17T00:00:00Z', retrievalComplete: true, filtered: false, lineDirections: 1, stops: 0, snapshotId: '2026-11-17T00-00-00-000Z-abcdef123456' }));
+    const far = join(root, 'city-data/v1', '上海');
+    mkdirSync(far, {recursive:true});
+    writeFileSync(join(far, 'latest.json'), JSON.stringify({schemaVersion:1,city:'上海市',capturedAt:'2026-11-17T00:00:00Z',
+      lines:[{id:'r1',name:'1路',path:[[121.4,31.2],[121.41,31.21]]}],stops:[]}));
     git('add', '.'); git('commit', '-m', 'fixtures');
-    const layersDir = join(root, 'layers');
-    const first = await mirrorCitySnapshots('HEAD', join(root, 'out1'), root, layersDir);
+    const layersDir = join(root, 'layers'), cacheDir = join(root, 'publication-cache');
+    const readIndex = (folder: string) => JSON.parse(readFileSync(join(root, folder, 'city-data/v1/overview.json'), 'utf8'));
+    const first = await mirrorCitySnapshots('HEAD', join(root, 'out1'), root, layersDir, cacheDir);
     assert.equal(first.reused, 0);
-    const second = await mirrorCitySnapshots('HEAD', join(root, 'out2'), root, layersDir);
-    assert.equal(second.reused, 1);
-    assert.deepEqual(readFileSync(join(root, 'out1', 'city-data/v1/overview.json')), readFileSync(join(root, 'out2', 'city-data/v1/overview.json')));
+    const second = await mirrorCitySnapshots('HEAD', join(root, 'out2'), root, layersDir, cacheDir);
+    assert.equal(second.reused, 2);
+    assert.deepEqual(readIndex('out1'),readIndex('out2'));
     assert.ok(existsSync(join(layersDir, '北京', 'coverage.gz')));
+    writeFileSync(join(prefix, 'latest.json'), JSON.stringify({schemaVersion:1,city:'北京市',capturedAt:'2026-11-18T00:00:00Z',
+      lines:[{id:'r1',name:'1路',path:[[116,39],[116.25,39.5]]}],stops:[]}));
+    git('add', 'city-data'); git('commit', '-m', 'update one city');
+    await mirrorCitySnapshots('HEAD', join(root, 'out3'), root, layersDir, cacheDir);
+    const before = readIndex('out1').tiles, after = readIndex('out3').tiles;
+    const readCompact = (folder: string) => JSON.parse(readFileSync(join(root,folder,'city-data/v1/overview-map.json'),'utf8')).tiles;
+    const beforeVersion = overviewTileLookup(readCompact('out1')), afterVersion = overviewTileLookup(readCompact('out3'));
+    assert.notEqual(before.revision, after.revision);
+    const key = before.keys.find((tile: string) => tile.startsWith('13/') && +tile.split('/')[1] >= 6800);
+    assert.ok(key);
+    const tile = key.split('/').map(Number) as [number,number,number];
+    assert.ok(beforeVersion(...tile));
+    assert.equal(beforeVersion(...tile),afterVersion(...tile));
+    assert.ok(after.keys.some((key: string) => {
+      const [z,x,y] = key.split('/').map(Number);
+      return before.keys.includes(key) && beforeVersion(z,x,y) !== afterVersion(z,x,y);
+    }));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

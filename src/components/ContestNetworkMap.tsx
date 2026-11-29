@@ -1,7 +1,7 @@
 import { Globe2, Map as MapIcon } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { useMemo } from 'react';
-import { mercatorY } from '../utils/cityOverview';
+import { cityThumbnailURL, mercatorY } from '../utils/cityOverview';
 import { contestDistrictPolygons } from '../utils/contestQuestions';
 import type { Point, PublishedCity } from '../utils/localTransit';
 
@@ -40,7 +40,7 @@ export function ContestNetworkMap({ catalog, region, loading }: Props) {
       const [minLng, minLat, maxLng, maxLat] = city.bounds;
       const [x, y] = project([minLng, maxLat]);
       const [right, bottom] = project([maxLng, minLat]);
-      return { href: city.thumbnail, x, y, width: right - x, height: bottom - y };
+      return { href: cityThumbnailURL(import.meta.env.BASE_URL, city), x, y, width: right - x, height: bottom - y };
     });
     const paths = cityScope ? contestDistrictPolygons(cityScope).map(polygon =>
       polygon.map(ring => ring.map(project))) : [];
@@ -56,7 +56,7 @@ export function ContestNetworkMap({ catalog, region, loading }: Props) {
       animate={{ viewBox: map.fullFrame }}
       transition={{ duration: reduceMotion ? 0 : .48, ease: [0.22, 1, 0.36, 1] }}>
       {map.images.map(({ href, ...geometry }) => <image key={href} {...geometry}
-        href={`${import.meta.env.BASE_URL}city-data/v1/${href}`} preserveAspectRatio="none" />)}
+        href={href} preserveAspectRatio="none" />)}
     </motion.svg> : <div className="flex h-full items-center justify-center px-2 text-center text-xs text-m3-primary">
       {!cityScope && !provinceScope ? <Globe2 aria-hidden="true" className="h-1/2 max-h-28 w-1/2 opacity-75" strokeWidth={1} />
         : <span role="status"><MapIcon aria-hidden="true" className="mx-auto mb-1.5 opacity-70" size={22} />

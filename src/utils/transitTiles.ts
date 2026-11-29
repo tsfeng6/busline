@@ -56,15 +56,18 @@ export function transitPackLocation(tile: TransitTile) {
   };
 }
 
+export function validTimelineCities(value: unknown): value is TimelineCity[] {
+  return Array.isArray(value) && value.length <= 1000 && value.every(entry =>
+    typeof entry?.city === 'string' && Array.isArray(entry.center) && entry.center.length === 2 && entry.center.every(Number.isFinite)
+    && Array.isArray(entry.hours) && entry.hours.every((slot: unknown) =>
+      Array.isArray(slot) && slot.length === 3 && /^\d{2}:\d{2}$/.test(slot[0]) && /^\d{2}:\d{2}$/.test(slot[1])
+      && Number.isSafeInteger(slot[2]) && slot[2] > 0));
+}
+
 export function validTransitTileIndex(value: any): value is TransitTileIndex {
   if (value?.base !== TRANSIT_TILE_BASE || !/^[a-f0-9]{40}$/.test(value.revision)
     || !value.groups || typeof value.groups !== 'object' || Array.isArray(value.groups)) return false;
-  if (value.timelineCities !== undefined && (!Array.isArray(value.timelineCities) || value.timelineCities.length > 1000
-    || !value.timelineCities.every((entry: TimelineCity) =>
-      typeof entry?.city === 'string' && Array.isArray(entry.center) && entry.center.length === 2 && entry.center.every(Number.isFinite)
-      && Array.isArray(entry.hours) && entry.hours.every(slot =>
-        Array.isArray(slot) && slot.length === 3 && /^\d{2}:\d{2}$/.test(slot[0]) && /^\d{2}:\d{2}$/.test(slot[1])
-        && Number.isSafeInteger(slot[2]) && slot[2] > 0)))) return false;
+  if (value.timelineCities !== undefined && !validTimelineCities(value.timelineCities)) return false;
   const entries = Object.entries(value.groups);
   return entries.length <= 50000 && entries.every(([key, entry]) => {
     if (!/^(10|13|15)\/\d+\/\d+$/.test(key) || !Array.isArray(entry) || entry.length !== 2) return false;
@@ -77,11 +80,17 @@ export function validTransitTileIndex(value: any): value is TransitTileIndex {
 }
 
 export function transitTileIndexed(index: TransitTileIndex) {
-  const masks = new Map(Object.entries(index.groups).map(([key, [mask]]) => [key, BigInt('0x' + mask)]));
+  const masks = new Map<string, bigint>();
   return (tile: TransitTile) => {
     const { key, slot } = transitPackLocation(tile);
-    const mask = masks.get(key);
-    return mask !== undefined && (mask & (1n << BigInt(slot))) !== 0n;
+    let mask = masks.get(key);
+    if (mask === undefined) {
+      const descriptor = index.groups[key];
+      if (!descriptor) return false;
+      mask = BigInt('0x' + descriptor[0]);
+      masks.set(key, mask);
+    }
+    return (mask & (1n << BigInt(slot))) !== 0n;
   };
 }
 
