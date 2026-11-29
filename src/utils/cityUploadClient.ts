@@ -4,6 +4,7 @@ import type { CityUpdateJob } from './cityUpdateJobs';
 export type CityImportCapacityWait = {
   signal: AbortSignal;
   onWaiting: (waiting: boolean) => void;
+  chunkConcurrency?: number;
 };
 
 function waitForCapacity(ms: number, signal: AbortSignal) {
@@ -68,7 +69,7 @@ export async function uploadCitySnapshot(base:string,input:CityDataset,onProgres
     const headers={'Content-Type':'application/octet-stream','x-city-upload-token':upload.token};
     let done=0,next=0,stopped=false;
     const parts=Math.ceil(bytes.size/chunkSize);
-    const transfers=await Promise.allSettled(Array.from({length:Math.min(3,parts)},async()=>{
+    const transfers=await Promise.allSettled(Array.from({length:Math.min(capacityWait?.chunkConcurrency ?? 3,parts)},async()=>{
       while(next<parts&&!stopped){const index=next++;let error:unknown;
         for(let attempt=0;attempt<3;attempt++){
           try{await request(`/uploads/${upload.id}/chunks/${index}`,{method:'PUT',headers,body:bytes.slice(index*chunkSize,(index+1)*chunkSize)});error=null;break;}catch(e){error=e;}

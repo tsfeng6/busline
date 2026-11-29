@@ -325,6 +325,8 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
     setBusy('upload');
     const controller = new AbortController();
     batchController.current = controller;
+    const parallelCities = Math.min(8, drafts.length);
+    const chunkConcurrency = Math.min(3, Math.floor(8 / parallelCities));
     let next = 0;
     let stopped = false;
     const submitWorker = async () => {
@@ -337,7 +339,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
         report({});
         try {
           await onUpload({ ...draft.dataset, capturedAt: new Date().toISOString() }, { key, source: draft.source },
-            progress => report({ progress }), { signal: controller.signal, onWaiting: waiting => report({ waiting }) });
+            progress => report({ progress }), { signal: controller.signal, chunkConcurrency, onWaiting: waiting => report({ waiting }) });
           setDrafts(list => list.filter(item => item.cityKey !== id));
         } catch (failure) {
           if (controller.signal.aborted) return;
@@ -360,7 +362,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
       }
     };
     try {
-      await Promise.all(Array.from({ length: Math.min(2, drafts.length) }, submitWorker));
+      await Promise.all(Array.from({ length: parallelCities }, submitWorker));
     } finally {
       batchController.current = null;
       setUploads({});
