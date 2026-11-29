@@ -1,0 +1,226 @@
+import { parse } from 'acorn';
+import { unzipSync } from 'fflate';
+import Papa from 'papaparse';
+import readXlsxFile from 'read-excel-file/universal';
+import { normalizeCityDataset } from './cityDataset';
+import { gpsToMap, type Point } from './localTransit';
+
+import type { CityImportFormat, ImportCrs } from './cityImportFormats';
+
+type Row = Record<string, string>;
+type Route = { id: string; name: string; path: Point[]; stops: { id?: string; name: string; point: Point }[]; first?: string; last?: string };
+const maxBytes = 64 * 1024 * 1024;
+const value = (data: unknown) => String(data ?? '').trim();
+const point = (x: unknown, y: unknown): Point => {
+  if ((typeof x !== 'number' && typeof x !== 'string') || (typeof y !== 'number' && typeof y !== 'string')
+    || !value(x) || !value(y)) throw Error('存在缺少经纬度的记录。');
+  const lng = Number(x), lat = Number(y);
+  if (!Number.isFinite(lng) || !Number.isFinite(lat) || Math.abs(lng) > 180 || Math.abs(lat) > 90) throw Error('经纬度超出有效范围。');
+  return [lng, lat];
+};
+const ordered = (rows: Row[], key: string) => {
+  if (rows.some(row => !row[key] || !Number.isSafeInteger(Number(row[key])) || Number(row[key]) < 0)
+    || new Set(rows.map(row => Number(row[key]))).size !== rows.length) throw Error('站序或轨迹点序号无效或重复。');
+  return [...rows].sort((a, b) => Number(a[key]) - Number(b[key]));
+};
+function group(rows: Row[], key: string) {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const entries = groups.get(row[key]);
+    if (entries) entries.push(row);
+    else groups.set(row[key], [row]);
+  }
+  return groups;
+}
+function csv(text: string) {
+  const result = Papa.parse<Row>(text, { header: true, delimiter: ',', skipEmptyLines: 'greedy', transformHeader: value, transform: value });
+  if (result.errors.length || !result.meta.fields?.length) throw Error('CSV 表格格式无效。');
+  return result.data;
+}
+
+function readBundle(text: string): Route[] {
+  // Read a whitelist of literals. Never evaluate uploaded JavaScript or load it as a script.
+  const program = parse(text, { ecmaVersion: 'latest' });
+  const assignments = new Map<string, any>();
+  for (const statement of program.body) {
+    if (statement.type !== 'ExpressionStatement') continue;
+    const expression = statement.expression;
+    if (expression.type !== 'AssignmentExpression' || expression.operator !== '=') continue;
+    const left = expression.left;
+    if (left.type === 'MemberExpression' && !left.computed && left.object.type === 'Identifier'
+      && left.object.name === 'window' && left.property.type === 'Identifier') assignments.set(left.property.name, expression.right);
+  }
+  const fields = (node: any) => new Map<string, any>((node?.type === 'ObjectExpression' ? node.properties : [])
+    .filter((field: any) => field.type === 'Property' && field.kind === 'init' && !field.computed)
+    .map((field: any) => [field.key.name ?? field.key.value, field.value]));
+  const literal = (node: any) => node?.type === 'Literal' ? node.value
+    : node?.type === 'UnaryExpression' && node.operator === '-' && node.argument.type === 'Literal'
+      && typeof node.argument.value === 'number' ? -node.argument.value : undefined;
+  const array = (node: any) => (node?.type === 'ArrayExpression' ? node.elements : []).map(literal);
+  const files = fields(assignments.get('MANIFEST')).get('files');
+  const entries = fields(assignments.get('DATA'));
+  if (files?.type !== 'ArrayExpression' || !entries.size) throw Error('缺少 Bundle 的 MANIFEST 或 DATA。');
+  return files.elements.flatMap((row: any): Route[] => {
+    const meta = fields(row);
+    if (literal(meta.get('category')) !== 'overlay/bus') return [];
+    const id = value(literal(meta.get('id'))), data = fields(entries.get(id));
+    const xy = (part: string) => {
+      const item = fields(data.get(part)), x = array(item.get('x')), y = array(item.get('y'));
+      if (!x.length || x.length !== y.length) throw Error(`线路 ${id} 的坐标数组不匹配。`);
+      return { x, y, text: array(item.get('text')) };
+    };
+    const line = xy('line'), stops = xy('points');
+    const path = line.x.flatMap((x: unknown, i: number) => {
+      if (x === null && line.y[i] === null && (i === 0 || i === line.x.length - 1)) return [];
+      return [point(x, line.y[i])];
+    });
+    if (stops.text.length !== stops.x.length) throw Error(`线路 ${id} 缺少部分站名。`);
+    return [{
+      id, name: value(literal(data.get('name')) ?? literal(meta.get('label'))), path,
+      stops: stops.x.map((x: unknown, i: number) => ({ name: value(stops.text[i]), point: point(x, stops.y[i]) })),
+    }];
+  });
+}
+
+function checkZip(bytes: Uint8Array, include: (name: string) => boolean, inspectOnly = false) {
+  let expanded = 0;
+  return unzipSync(bytes, { filter: file => {
+    if (!include(file.name)) return false;
+    expanded += file.originalSize;
+    if (expanded > maxBytes) throw Error('解压后的线路文件超过 64 MB。');
+    return !inspectOnly;
+  } });
+}
+
+function readGtfs(bytes: Uint8Array): Route[] {
+  const names = ['routes', 'trips', 'stops', 'stop_times', 'shapes'];
+  const zip = checkZip(bytes, name => names.includes(name.split('/').at(-1)?.replace(/\.txt$/, '') ?? '') && name.endsWith('.txt'));
+  const read = (table: string) => {
+    const paths = Object.keys(zip).filter(name => name.split('/').at(-1) === table + '.txt');
+    if (paths.length !== 1) throw Error(`GTFS 必须包含一份 ${table}.txt。`);
+    return csv(new TextDecoder().decode(zip[paths[0]]));
+  };
+  const routes = new Map(read('routes').filter(row => Number(row.route_type) === 3 || /^7\d\d$/.test(row.route_type)).map(row => [row.route_id, row]));
+  const tripStops = group(read('stop_times'), 'trip_id');
+  const shapePoints = group(read('shapes'), 'shape_id');
+  const stations = new Map(read('stops').map(row => [row.stop_id, row]));
+  const seen = new Set<string>(), paths = new Map<string, Point[]>();
+  return read('trips').flatMap((trip): Route[] => {
+    const route = routes.get(trip.route_id);
+    if (!route) return [];
+    const stopRows = ordered(tripStops.get(trip.trip_id) ?? [], 'stop_sequence');
+    const id = JSON.stringify([trip.route_id, trip.direction_id, trip.shape_id, stopRows.map(row => row.stop_id)]);
+    if (seen.has(id)) return [];
+    seen.add(id);
+    let path = paths.get(trip.shape_id);
+    if (!path) {
+      const shape = shapePoints.get(trip.shape_id);
+      if (!shape?.length) throw Error(`GTFS 班次 ${trip.trip_id} 缺少实际轨迹。`);
+      path = ordered(shape, 'shape_pt_sequence').map(row => point(row.shape_pt_lon, row.shape_pt_lat));
+      paths.set(trip.shape_id, path);
+    }
+    return [{ id: trip.trip_id, name: route.route_short_name || route.route_long_name, path,
+      stops: stopRows.map(row => {
+        const station = stations.get(row.stop_id);
+        if (!station) throw Error(`GTFS 缺少站点 ${row.stop_id}。`);
+        return { id: row.stop_id, name: station.stop_name, point: point(station.stop_lon, station.stop_lat) };
+      }),
+    }];
+  });
+}
+
+function tableRoutes(lines: Row[], stops: Row[], tracks: Row[]): Route[] {
+  const stopsByRoute = group(stops, 'route_id'), tracksByRoute = group(tracks, 'route_id');
+  const ids = new Set(lines.map(row => row.route_id));
+  if (ids.size !== lines.length || ids.has(undefined) || ids.has('') ||
+    [...stopsByRoute.keys(), ...tracksByRoute.keys()].some(id => !ids.has(id))) throw Error('线路方向 ID 重复、缺失或无法关联。');
+  return lines.map(row => ({
+    id: row.route_id, name: row.name, first: row.first_time, last: row.last_time,
+    path: ordered(tracksByRoute.get(row.route_id) ?? [], 'sequence').map(item => point(item.lng, item.lat)),
+    stops: ordered(stopsByRoute.get(row.route_id) ?? [], 'sequence').map(item => ({ name: item.name, point: point(item.lng, item.lat) })),
+  }));
+}
+
+function readCsv(text: string) {
+  const rows = group(csv(text), 'type');
+  return tableRoutes(rows.get('route') ?? [], rows.get('stop') ?? [], rows.get('track') ?? []);
+}
+
+async function readExcel(bytes: Uint8Array) {
+  checkZip(bytes, () => true, true);
+  const workbook = await readXlsxFile(bytes);
+  const table = (sheet: string) => {
+    const data = workbook.find(item => item.sheet === sheet)?.data;
+    if (!data?.length) throw Error(`Excel 缺少 ${sheet} 工作表。`);
+    const fields = data[0].map(value);
+    return data.slice(1).filter(row => row.some(cell => value(cell)))
+      .map(row => Object.fromEntries(fields.map((field, i) => [field, value(row[i])])));
+  };
+  return tableRoutes(table('routes'), table('stops'), table('tracks'));
+}
+
+function readGeoJson(text: string): Route[] {
+  const data = JSON.parse(text);
+  if (data?.type !== 'FeatureCollection' || !Array.isArray(data.features)) throw Error('需要 GeoJSON FeatureCollection。');
+  const stops: Row[] = [];
+  const routes: Route[] = [];
+  for (const feature of data.features) {
+    const properties = feature?.properties, geometry = feature?.geometry;
+    const id = value(properties?.route_id);
+    if (geometry?.type === 'Point') {
+      const [lng, lat] = point(geometry.coordinates?.[0], geometry.coordinates?.[1]);
+      stops.push({ route_id: id, name: value(properties?.name), sequence: value(properties?.sequence), lng: String(lng), lat: String(lat) });
+    } else if (geometry?.type === 'LineString' && Array.isArray(geometry.coordinates)) {
+      routes.push({ id, name: value(properties?.name), path: geometry.coordinates.map((p: any) => point(p?.[0], p?.[1])),
+        first: value(properties?.first_time), last: value(properties?.last_time), stops: [] });
+    }
+  }
+  const byRoute = group(stops, 'route_id');
+  const ids = new Set(routes.map(route => route.id));
+  if ([...byRoute.keys()].some(id => !ids.has(id))) throw Error('GeoJSON 中有站点无法关联到线路方向。');
+  return routes.map(route => ({ ...route, stops: ordered(byRoute.get(route.id) ?? [], 'sequence')
+    .map(stop => ({ name: stop.name, point: point(stop.lng, stop.lat) })) }));
+}
+
+export async function readCityImport(file: Blob, format: CityImportFormat, city: string, crs: ImportCrs) {
+  if (!file.size || file.size > maxBytes) throw Error('请选择不超过 64 MB 的文件。');
+  const read = {
+    bundle: async () => readBundle(await file.text()),
+    gtfs: async () => readGtfs(new Uint8Array(await file.arrayBuffer())),
+    geojson: async () => readGeoJson(await file.text()),
+    xlsx: async () => readExcel(new Uint8Array(await file.arrayBuffer())),
+    csv: async () => readCsv(await file.text()),
+  };
+  const routes = await read[format]();
+  const toMap = ([lng, lat]: Point): Point => {
+    if (crs === 'wgs84') return gpsToMap([lng, lat]);
+    if (crs === 'bd09') {
+      const x = lng - 0.0065, y = lat - 0.006, pi = Math.PI * 3000 / 180;
+      const r = Math.hypot(x, y) - 0.00002 * Math.sin(y * pi);
+      const theta = Math.atan2(y, x) - 0.000003 * Math.cos(x * pi);
+      return [r * Math.cos(theta), r * Math.sin(theta)];
+    }
+    return [lng, lat];
+  };
+  if (!routes.length || routes.length > 10000) throw Error('文件中没有可导入的公交线路，或线路数超出限制。');
+  const ids = new Set<string>();
+  const lines = routes.map(route => {
+    if (!route.id || ids.has(route.id) || !route.name || route.path.length < 2 || route.stops.length < 2 || route.stops.length > 5000
+      || route.stops.some(stop => !stop.name)) throw Error(`线路 ${route.name || route.id} 缺少唯一编号、轨迹或有效站点。`);
+    ids.add(route.id);
+    const via_stops = route.stops.map((stop, index) => {
+      const [lng, lat] = toMap(stop.point);
+      return { id: stop.id || `${route.id}:${index}`, name: stop.name, location: { lng, lat } };
+    });
+    const start_stop = via_stops[0].name, end_stop = via_stops.at(-1)!.name;
+    const name = /[（(].+--.+[）)]$/.test(route.name) ? route.name : `${route.name}(${start_stop}--${end_stop})`;
+    const time = (raw: string | undefined) => /^\d{1,2}:[0-5]\d$/.test(raw ?? '') ? raw : undefined;
+    return { id: route.id, name, city, path: route.path.map(toMap), stops: [], via_stops,
+      start_stop, end_stop, stime: time(route.first), etime: time(route.last) };
+  });
+  return normalizeCityDataset({
+    schemaVersion: 1, city, scope: 'city', capturedAt: new Date().toISOString(), coverage: 'observed',
+    filtered: false, retrievalComplete: false, lines,
+    stops: lines.flatMap(line => line.via_stops.map(stop => ({ ...stop, address: line.name }))),
+  });
+}

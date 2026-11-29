@@ -1,6 +1,6 @@
 # EdgeOne 上传网关迁移
 
-网站和共享线路读取继续使用 GitHub Pages。此网关只接收用户已确认提交的本地检索结果，通过 Actions 校验后写入 `busline-data`。不重复调用高德，不移动或删除已有城市数据。
+网站和共享线路读取继续使用 GitHub Pages。此网关接收用户确认后的本地检索结果和线路文件导入结果，通过 Actions 校验后写入 `busline-data`。不重复调用高德，不移动或删除已有城市数据。
 
 ## 项目部署
 
@@ -18,6 +18,7 @@ Production 环境变量（不得使用 `VITE_` 前缀）：
 | `GITHUB_DISPATCH_TOKEN` | 仅目标仓库的 Actions 读写 Token |
 | `CALLBACK_SECRET` | 与 GitHub Actions Secret `CITY_UPDATE_CALLBACK_SECRET` 一致 |
 | `RATE_LIMIT_SALT` | 独立随机盐 |
+| `CITY_FILE_UPLOAD_KEY` | 「数据添加 → 上传文件」的服务端密钥 |
 | `GITHUB_REPO` | 可选，默认 `tsfeng6/busline` |
 | `GITHUB_WORKFLOW_REF` | 可选，默认 `main` |
 | `ALLOWED_ORIGINS` | 可选，默认 `https://busline.cc,https://www.busline.cc` |
@@ -60,6 +61,8 @@ Production 环境变量（不得使用 `VITE_` 前缀）：
 ## 接口与边界
 
 兼容现有 `/uploads`、`/uploads/:id/chunks/:n`、`/uploads/:id/complete`、`/uploads/:id`、`/jobs/:id`、`/jobs/callback`。不提供 `/jobs` 后台高德采集接口或共享数据代理。
+
+文件导入使用 `POST /imports` 验证密钥并开启上传会话。Actions 根据网关的上传清单识别导入任务，生成 BVPK1，最新上传整份替换该城市的当前线路与站点，旧快照保留在历史中。数据来源写入该次 Actions 的校验报告。
 
 - 分片256KiB，协议上限1GiB；实际能否提交受平台剩余存储、操作次数、函数执行时间和网络限制。免费版总存储并非每个上传各有1GiB，不保证免费额度能容纳任意1GiB文件。
 - 会话2小时过期；完成/取消时清理最多64个分片，其余由后续创建上传时的过期/终态扫描逐步清理。无后续流量时不会自动唤醒清理。任务状态和限流元数据也会占少量持久存储，需定期关注控制台用量。

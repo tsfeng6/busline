@@ -3,7 +3,7 @@ import { createGunzip } from 'node:zlib';
 import { MAX_CITY_BYTES, CITY_CHUNK_BYTES, CITY_UPLOAD_FORMAT, CITY_RECORD_FORMAT } from '../src/utils/cityTransfer';
 import { createHmac, createHash } from 'node:crypto';
 import { normalizeCityDataset, cityDataKey } from '../src/utils/cityDataset';
-export async function readCityUpload(endpoint:URL,id:string,city:string,secret:string,transport:typeof fetch=fetch){
+export async function readCityUpload(endpoint:URL,id:string,city:string,secret:string,transport:typeof fetch=fetch,onManifest?:(fileImport:boolean,source:string)=>void){
   const read=async(part?:number)=>{
     const at=Date.now(),message=`${id}:${part===undefined?'manifest':part}:${at}`;
     const response=await transport(new URL(`/uploads/${id}${part===undefined?'':`/chunks/${part}`}`,endpoint),{headers:{'x-city-timestamp':String(at),'x-city-signature':createHmac('sha256',secret).update(message).digest('hex')},signal:AbortSignal.timeout(20000)});
@@ -50,7 +50,14 @@ export async function readCityUpload(endpoint:URL,id:string,city:string,secret:s
   } finally { source.destroy();inflate.destroy(); }
   if(size!==meta.bytes||hash.digest('hex')!==meta.sha256)throw Error('上传数据完整性校验失败。');
   if(records){pending+=decoder.decode();if(pending)consume(pending);}
-  const data=normalizeCityDataset(records?dataset:JSON.parse(Buffer.concat(parts).toString('utf8')));
+  const input=records?dataset:JSON.parse(Buffer.concat(parts).toString('utf8'));
+  if (meta.fileImport === true) {
+    if (!Number.isSafeInteger(meta.createdAt) || meta.createdAt <= 0 || !input) throw Error('导入时间无效。');
+    input.capturedAt = new Date(meta.createdAt).toISOString();
+    input.retrievalComplete = false;
+  }
+  const data=normalizeCityDataset(input);
   if(cityDataKey(data.city)!==cityDataKey(city)||data.filtered)throw Error('不能将其他城市或已过滤结果发布为全市数据。');
+  onManifest?.(meta.fileImport === true, typeof meta.source === 'string' ? meta.source : '');
   return data;
 }

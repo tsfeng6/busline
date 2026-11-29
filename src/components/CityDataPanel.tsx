@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Upload, History, Loader2, RefreshCw, X } from 'lucide-react';
+import { Upload, History, Loader2, X } from 'lucide-react';
 import type { PublishedCity } from '../utils/localTransit';
 import type { CityDataset, CitySnapshotMeta } from '../utils/cityDataset';
 import { listSharedCityHistory, sharedCityDataEnabled } from '../utils/sharedCityClient';
 
-export function CityDataPanel({ data, summary, status, onRefresh, onUpload }: { data: CityDataset | null; summary?: PublishedCity | null; status: string; onRefresh?: () => void; onUpload?: () => void }) {
+export function CityDataPanel({ data, summary, status, onAdd, onUpload }: { data: CityDataset | null; summary?: PublishedCity | null; status: string; onAdd?: () => void; onUpload?: () => void }) {
   const [open, setOpen] = useState(false);
   const [records, setRecords] = useState<CitySnapshotMeta[]>([]);
   const [busy, setBusy] = useState(false);
@@ -21,11 +21,11 @@ export function CityDataPanel({ data, summary, status, onRefresh, onUpload }: { 
   return <section className="rounded-2xl border border-m3-outline-variant/40 p-4 space-y-3">
     <div className="flex items-center justify-between gap-3">
       <div><h3 className="text-sm font-bold text-slate-800">城市线路数据</h3>
-        <p className="text-xs text-slate-500 mt-1">{status || (summary ? '当前线网来自网站已收录数据。' : '全市检索后可查看城市线路数据及更新记录。')}</p></div>
+        <p className="text-xs text-slate-500 mt-1">{status || (summary ? '当前线网来自网站已收录数据。' : '添加数据后可查看城市线路及更新记录。')}</p></div>
       <div className="flex gap-2 shrink-0">
         {onUpload && <button type="button" aria-label="提交当前结果到远端" title="提交当前结果到远端" onClick={onUpload} className="p-2 rounded-full bg-m3-primary-container text-m3-on-primary-container"><Upload className="w-5 h-5" /></button>}
-        {onRefresh && <button type="button" aria-label="重新检索并更新城市快照" title="重新检索并更新城市快照" disabled={!city} onClick={onRefresh}
-          className="p-2 rounded-full bg-m3-primary-container text-m3-on-primary-container disabled:opacity-35"><RefreshCw className="w-5 h-5" /></button>}
+        {onAdd && <button type="button" onClick={onAdd}
+          className="rounded-xl bg-m3-primary-container px-3 text-xs font-bold text-m3-on-primary-container">数据添加</button>}
         <button type="button" aria-label="查看城市线路历史" title="查看城市线路历史" disabled={!city || !sharedCityDataEnabled}
           onClick={showHistory} className="p-2 rounded-full bg-m3-primary-container text-m3-on-primary-container disabled:opacity-35"><History className="w-5 h-5" /></button>
       </div>

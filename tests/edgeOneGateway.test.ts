@@ -5,9 +5,11 @@ import {handleEdgeOneGateway,gatewaySignature,type UploadStore} from '../edgeone
 import {uploadCitySnapshot} from '../src/utils/cityUploadClient';
 import {readCityUpload} from '../scripts/read-city-upload';
 import {cityBlobHash,CITY_CHUNK_BYTES} from '../src/utils/cityTransfer';
+import { readCityImport } from '../src/utils/cityFileImport';
+import { zipSync, strToU8 } from 'fflate';
 import {createCocomapSearchServices} from '../src/utils/cocomap';
 const env={GITHUB_DISPATCH_TOKEN:'fake-test-token',CALLBACK_SECRET:'test-only-callback-secret-1234567890',RATE_LIMIT_SALT:'test-only-rate-salt-12345',ADMIN_PASSWORD:'buslineadmin',ADMIN_SESSION_SECRET:'test-only-admin-session-secret'};
-function fixture(){
+function fixture(options: Record<string, string> = {}){
  const data=new Map<string,string|ArrayBuffer>(),requests:string[]=[];
  const store:UploadStore={
   async get(key,options){const v=data.get(key);if(v===undefined)return null;if(options?.type==='json')return JSON.parse(String(v));return v;},
@@ -15,7 +17,7 @@ function fixture(){
   async list(options){return {blobs:[...data.keys()].filter(k=>k.startsWith(options?.prefix||'')).map(key=>({key}))};}
  };
  const upstream:typeof fetch=async(input,init)=>{requests.push(String(input));assert.ok(String(input).startsWith('https://api.github.com/repos/tsfeng6/busline/actions/'));const body=JSON.parse(String(init?.body));assert.equal(body.inputs.uploaded,true);return new Response(null,{status:204});};
- const transport:typeof fetch=async(input,init)=>handleEdgeOneGateway(new Request(String(input),init),env,store,upstream);
+ const transport:typeof fetch=async(input,init)=>handleEdgeOneGateway(new Request(String(input),init),{...env,...options},store,upstream);
  const browser:typeof fetch=(input,init)=>transport(input,{...init,headers:{...Object.fromEntries(new Headers(init?.headers)),Origin:'https://busline.cc'}});
  return {data,store,transport,browser,requests};
 }
@@ -189,6 +191,50 @@ test('EdgeOne browser upload -> HMAC Actions download preserves exact coordinate
  const status=await (await f.browser('https://upload.example/jobs/'+job.id)).json();assert.equal(status.state,'completed');assert.ok(!JSON.stringify(status).includes('tokenHash'));
  assert.equal((await f.transport('https://upload.example/jobs/callback',{method:'POST',headers:{'x-city-signature':gatewaySignature(env.CALLBACK_SECRET,raw)},body:raw})).status,200);
 });
+test('file imports require a separate gateway key and preserve their provenance through Actions download', async () => {
+ const original = { ...sample(), capturedAt: '2021-01-01T00:00:00.000Z', retrievalComplete: true };
+ const key = 'fixture-import-key', source = '公交开放数据测试样本';
+ const f = fixture({ CITY_FILE_UPLOAD_KEY: key });
+ await assert.rejects(uploadCitySnapshot('https://upload.example', original, undefined, f.browser,
+   { key: 'incorrect', source }), /密钥不正确/);
+ assert.equal(f.requests.length, 0);
+ assert.equal([...f.data.keys()].some(name => name.startsWith('sessions/')), false);
+ const job = await uploadCitySnapshot('https://upload.example', original, undefined, f.browser, { key, source });
+ let provenance: [boolean, string] | undefined;
+ const restored = await readCityUpload(new URL('https://upload.example'), job.id!, original.city, env.CALLBACK_SECRET,
+   f.transport, (...info) => { provenance = info; });
+ assert.deepEqual(provenance, [true, source]);
+ assert.equal(restored.lines.length, 1);
+ assert.equal(restored.retrievalComplete, false);
+ assert.ok(Date.parse(restored.capturedAt) > Date.parse(original.capturedAt));
+});
+
+test('bundle import reads literal bus data, skips other layers, and never evaluates uploaded JavaScript', async () => {
+ const file = new Blob([`throw new Error('this must never run');
+  window.MANIFEST = {files:[{id:'r',category:'overlay/bus'},{id:'rail',category:'base/rail'}]};
+  window.DATA = {r:{name:'1路',line:{x:[116,116.1,null],y:[39,39.1,null]},
+    points:{x:[116,116.1],y:[39,39.1],text:['甲','乙']}},rail:{name:'铁路'}};
+ `]);
+ const data = await readCityImport(file, 'bundle', '北京市', 'gcj02');
+ assert.deepEqual(data.lines.map(line => line.name), ['1路(甲--乙)']);
+ assert.deepEqual(data.lines[0].path, [[116,39],[116.1,39.1]]);
+ assert.deepEqual(data.lines[0].via_stops?.map(stop => stop.name), ['甲','乙']);
+});
+
+test('GTFS uses the recorded shape and orders the trips and stations without fabricating a path', async () => {
+ const bytes = zipSync({
+   'routes.txt': strToU8('route_id,route_short_name,route_type\nr,1,3'),
+   'trips.txt': strToU8('route_id,trip_id,direction_id,shape_id\nr,t,0,g\nr,t2,0,g'),
+   'stops.txt': strToU8('stop_id,stop_name,stop_lon,stop_lat\na,甲,116,39\nb,乙,116.1,39.1'),
+   'stop_times.txt': strToU8('trip_id,stop_id,stop_sequence\nt,b,2\nt,a,1\nt2,b,2\nt2,a,1'),
+   'shapes.txt': strToU8('shape_id,shape_pt_lon,shape_pt_lat,shape_pt_sequence\ng,116.1,39.1,3\ng,116,39,1\ng,116.1,39,2'),
+ });
+ const data = await readCityImport(new Blob([new Uint8Array(bytes)]), 'gtfs', '北京市', 'gcj02');
+ assert.equal(data.lines.length, 1);
+ assert.deepEqual(data.lines[0].path, [[116,39],[116.1,39],[116.1,39.1]]);
+ assert.equal(data.lines[0].start_stop, '甲');
+});
+
 test('EdgeOne rejects unauthorized origins, forged signatures, oversized manifests and wrong tokens',async()=>{
  const f=fixture();assert.equal((await f.transport('https://upload.example/uploads',{method:'POST',body:'{}'})).status,403);
  assert.equal((await f.browser('https://upload.example/jobs/callback',{method:'POST',body:'{}'})).status,401);

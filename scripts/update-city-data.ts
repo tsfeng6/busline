@@ -33,11 +33,11 @@ export async function runCityUpdate(env:NodeJS.ProcessEnv=process.env,transport:
       await report('completed','共享数据仍然有效，已跳过重复检索。',{promoted:true,lineDirections:old.lines.length,stops:old.stops.length});
       return {skipped:true};
     }
-    let dataset,collection;
+    let dataset,collection,fileImport=false,importSource='';
     if(env.CITY_UPDATE_UPLOADED==='true'){
       await report('running','正在校验您提交的线路数据，不会重复检索高德。');
-      dataset=await readCityUpload(endpoint,id,city,secret,transport);
-      collection={counts:{district:0,poi:0,line:0},failedQueries:[],interruptions:[],candidateNames:0,source:'browser-upload'};
+      dataset=await readCityUpload(endpoint,id,city,secret,transport,(value,source)=>{fileImport=value;importSource=source;});
+      collection={counts:{district:0,poi:0,line:0},failedQueries:[],interruptions:[],candidateNames:0,source:fileImport?'file-import':'browser-upload',...(fileImport?{importSource}:{})};
     }else{
       if(!env.AMAP_WEB_SERVICE_KEY)throw new Error('未配置 Web 服务类型的高德 Key。');
       const collected=await collectCityDataset(city,env.AMAP_WEB_SERVICE_KEY,{
@@ -51,8 +51,8 @@ export async function runCityUpdate(env:NodeJS.ProcessEnv=process.env,transport:
     const saved=await store.publish(dataset);
     const after=await store.latest(city);
     const published=!!after&&(saved.promoted||!!saved.unchanged);
-    await report(published?'completed':'retained',published?(after!.retrievalComplete?'城市线路已更新，可以查看。':'最新上传已发布，可以查看；本次检索不完整。'):'本次检索时间较早，当前共享版本继续生效。',{
-      promoted:published,lineDirections:dataset.lines.length,stops:dataset.stops.length,snapshotId:saved.id||'',
+    await report(published?'completed':'retained',published?(fileImport?'已用导入文件更新城市线网，可以查看。':after!.retrievalComplete?'城市线路已更新，可以查看。':'最新上传已发布，可以查看；本次检索不完整。'):'本次数据时间较早，当前共享版本继续生效。',{
+      promoted:published,lineDirections:after?.lines.length ?? dataset.lines.length,stops:after?.stops.length ?? dataset.stops.length,snapshotId:saved.id||'',
     });
     return {skipped:false,...saved};
   } catch(error:any) {

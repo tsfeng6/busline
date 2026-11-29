@@ -18,7 +18,7 @@ export interface UploadStore {
   list(options?:any):Promise<{blobs:{key:string}[]}>;
 }
 type Env=Record<string,string|undefined>;
-type Session={id:string;city:string;bytes:number;parts:number;sha256:string;format:string;tokenHash:string;expires:number};
+type Session={id:string;city:string;bytes:number;parts:number;sha256:string;format:string;fileImport?:boolean;source?:string;createdAt?:number;tokenHash:string;expires:number};
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const terminal=new Set(['completed','retained','failed']);
 const fail=(status:number,message:string)=>Object.assign(Error(message),{status});
@@ -617,7 +617,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
       if(!uuid.test(id)||!Number.isFinite(at)||Math.abs(Date.now()-at)>300000||!equal(gatewaySignature(env.CALLBACK_SECRET!,`${id}:${index===undefined?'manifest':index}:${at}`),request.headers.get('x-city-signature')||''))throw fail(401,'下载认证失败。');
       const session:Session|null=await get(sessionKey(id)),job=await get(jobKey(id));
       if(!session||session.expires<=Date.now()||!job||!['queued','running'].includes(job.state)||!job.submitted)throw fail(409,'上传未完成或已过期。');
-      if(index===undefined)return json({id,city:session.city,bytes:session.bytes,parts:session.parts,sha256:session.sha256,format:session.format});
+      if(index===undefined)return json({id,city:session.city,bytes:session.bytes,parts:session.parts,sha256:session.sha256,format:session.format,fileImport:session.fileImport===true,source:session.source,createdAt:session.createdAt});
       const number=Number(index);if(!Number.isInteger(number)||number<0||number>=session.parts)throw fail(400,'片段编号无效。');
       const part=await store.get(`chunks/${id}/${number}`,{type:'arrayBuffer',consistency:'strong'});
       if(!part)throw fail(404,'片段不存在。');
@@ -632,17 +632,32 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
       }
       return json({id:job.id,city:job.city,state:job.state,message:job.message,createdAt:job.createdAt,updatedAt:job.updatedAt,result:job.result});
     }
-    if(path==='/uploads'&&request.method==='POST'){
-      const input=await jsonBody(request,1024);try{cityDataKey(input.city);}catch{throw fail(400,'城市名称无效。');}
+    if((path==='/uploads'||path==='/imports')&&request.method==='POST'){
+      const fileImport=path==='/imports';
+      const input=await jsonBody(request,fileImport?4096:1024);try{cityDataKey(input.city);}catch{throw fail(400,'城市名称无效。');}
+      const source=fileImport&&typeof input.source==='string'?input.source.trim():'';
+      if(fileImport&&(!source||source.length>200))throw fail(400,'请填写数据来源。');
       const size=input.bytes,parts=input.parts;
       if(!Number.isInteger(size)||size<2||size>MAX_CITY_BYTES||parts!==Math.ceil(size/CITY_CHUNK_BYTES)||!/^[a-f0-9]{64}$/.test(input.sha256||'')||![CITY_UPLOAD_FORMAT,CITY_RECORD_FORMAT,'json'].includes(input.format||'json'))throw fail(400,'上传信息无效或超过1GB（1GiB）。');
       return await serial('create',async()=>{
+        if(fileImport){
+          if(!env.CITY_FILE_UPLOAD_KEY)throw fail(503,'文件上传密钥尚未配置。');
+          const attemptKey=`import-rate/${gatewaySignature(env.RATE_LIMIT_SALT!,clientIp||origin).slice(0,40)}.json`;
+          const now=Date.now(),previous=await get(attemptKey);
+          const attempts=previous&&now-previous.at<600_000?previous:{at:now,count:0};
+          if(attempts.count>=6)throw fail(429,'密钥尝试次数过多，请稍后再试。');
+          if(typeof input.key!=='string'||!equal(hash(input.key),hash(env.CITY_FILE_UPLOAD_KEY))){
+            await put(attemptKey,{at:attempts.at,count:attempts.count+1});
+            throw fail(401,'文件上传密钥不正确。');
+          }
+          if(attempts.count)await store.delete(attemptKey);
+        }
         const {active,reserved}=await gc();if(active>=8||reserved+size>MAX_CITY_BYTES*1.5)throw fail(429,'上传任务繁忙，请稍后重试。');
         if(clientIp){const key=`rate/${gatewaySignature(env.RATE_LIMIT_SALT!,clientIp).slice(0,40)}.json`,last=await get(key);
           if(last&&Date.now()-last.at<60000)throw fail(429,'提交过于频繁，请稍后重试。');await put(key,{at:Date.now()});}
         const id=randomUUID(),token=randomBytes(32).toString('hex'),now=Date.now(),expires=now+2*3600000;
-        await put(sessionKey(id),{id,city:input.city,bytes:size,parts,sha256:input.sha256,format:input.format||'json',tokenHash:hash(token),expires});
-        await put(jobKey(id),{id,city:input.city,state:'queued',message:'正在接收本地检索结果。',createdAt:now,updatedAt:now,expires,submitted:false});
+        await put(sessionKey(id),{id,city:input.city,bytes:size,parts,sha256:input.sha256,format:input.format||'json',fileImport,source:fileImport?source:undefined,createdAt:now,tokenHash:hash(token),expires});
+        await put(jobKey(id),{id,city:input.city,state:'queued',message:fileImport?'正在接收导入线路。':'正在接收本地检索结果。',createdAt:now,updatedAt:now,expires,submitted:false});
         return json({id,token,chunkSize:CITY_CHUNK_BYTES});
       });
     }

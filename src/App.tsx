@@ -22,8 +22,9 @@ import { CityUploadDialog } from './components/CityUploadDialog';
 import { uploadCitySnapshot } from './utils/cityUploadClient';
 import { CityUpdateStatus } from './components/CityUpdateStatus';
 import type { CityUpdateJob } from './utils/cityUpdateJobs';
+import { CityAddDialog } from './components/CityAddDialog';
 import { CityDataPanel } from './components/CityDataPanel';
-import { cityDatasetExpiresAt, normalizeCityDataset, type CityDataset } from './utils/cityDataset';
+import { normalizeCityDataset, type CityDataset } from './utils/cityDataset';
 import { actionsCityUpdatesEnabled, cityUpdateJobs, loadSharedCity, invalidateSharedCityRead, gatewayBase, citySnapshotFresh, citySnapshotPreviewable, sharedCityDataEnabled } from './utils/sharedCityClient';
 import { lineBaseIdentity, matchesLineQuery, matchesReturnedLine } from './utils/lineIdentity';
 import { resolveSearchCity } from './utils/searchCity';
@@ -909,6 +910,7 @@ export default function App() {
     pendingCityUploadRef.current = data;
     setPendingCityUploadState(data);
   };
+  const [cityAddTarget, setCityAddTarget] = useState<string | null>(null);
   const [cityUploadBusy, setCityUploadBusy] = useState(false);
   const [cityUploadProgress, setCityUploadProgress] = useState(0);
   const [cityUploadError, setCityUploadError] = useState('');
@@ -5505,6 +5507,14 @@ export default function App() {
     }
   };
 
+  const submitCityFile = async (dataset: CityDataset, importInfo: { key: string; source: string }, progress: (percent: number) => void) => {
+    const job = await uploadCitySnapshot(gatewayBase, dataset, progress, undefined, importInfo);
+    setCityDataNotice(null);
+    setCityUpdateJob(job);
+    setSharedCityStatus(job.message);
+    void watchCityActionJob(job);
+  };
+
   const submitCityUpload = async () => {
     if (!pendingCityUpload || cityUploadBusy) return;
     const dataset = pendingCityUpload;
@@ -6768,16 +6778,20 @@ export default function App() {
       {nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
+      {cityAddTarget !== null && <CityAddDialog initialCity={cityAddTarget} canSearch={!isSearching && !loading}
+        onClose={() => setCityAddTarget(null)}
+        onSearch={() => { setCityAddTarget(null); void handleSearch(true); }}
+        onUpload={submitCityFile} />}
       <CityUploadDialog data={pendingCityUpload} busy={cityUploadBusy} progress={cityUploadProgress} error={cityUploadError}
         onSubmit={() => void submitCityUpload()} onClose={() => { if (!cityUploadBusy) setPendingCityUpload(null); }} />
       {!loading && !showMinigameModal && onboardingStep===0 && <MapActivityIndicator raised={showMoreInfo} progress={searchProgress} mode={searchActivity==='manual'||(isSearching&&searchActivity!=='auto')?'search':searchActivity==='auto'?'city':null} />}
       <CityUpdateStatus job={cityUpdateJob} onClose={() => { cityJobWatchRef.current?.abort(); setCityUpdateJob(null); }} />
       {cityDataNotice && !cityUpdateJob && !isSearching && <div role="status" className="absolute top-24 left-4 sm:left-6 z-30 max-w-sm rounded-2xl bg-m3-surface/95 border border-m3-outline-variant/40 p-4 shadow-lg flex items-center gap-3">
         <div className="text-xs text-slate-600"><p className="font-bold text-slate-800 mb-1">{cityDataNotice.city}</p>
-          {cityDataNotice.kind === 'expired' ? '共享线路已超过两个月或尚不完整，请全市检索更新。'
+          {cityDataNotice.kind === 'expired' ? '共享线路已过期或尚不完整，可添加数据更新。'
             : cityDataNotice.kind === 'busy' ? '已有城市更新任务，请稍后再试。'
-            : cityDataNotice.kind === 'unavailable' ? '暂时无法读取共享线路，您仍可手动进行全市检索。' : '暂无可用的全市线路，请检索后共享给其他用户。'}</div>
-        <button type="button" aria-label="全市检索" title="全市检索" onClick={() => void handleSearch(true)} className="p-3 shrink-0 rounded-full bg-m3-primary text-m3-on-primary"><Search className="w-5 h-5" /></button>
+            : cityDataNotice.kind === 'unavailable' ? '暂时无法读取共享线路，可添加数据。' : '暂无可用的全市线路，可添加数据。'}</div>
+        <button type="button" onClick={() => setCityAddTarget(cityDataNotice.city)} className="px-3 py-2 shrink-0 rounded-xl bg-m3-primary text-xs font-bold text-m3-on-primary">数据添加</button>
         <button type="button" aria-label="关闭城市数据提示" onClick={() => setCityDataNotice(null)} className="text-slate-400"><X className="w-4 h-4" /></button>
       </div>}
 
@@ -7977,8 +7991,7 @@ export default function App() {
         >
                     {settingsTab === 'general' && <div className="mb-6"><CityDataPanel data={lastCityDataset}
                       summary={publishedCitySummary?.city.replace(/市$/, '') === currentCity.replace(/市$/, '') ? publishedCitySummary : null}
-                      status={sharedCityStatus} onUpload={lastCityDataset && !lastCityDataset.filtered ? () => { setShowSettings(false); setCityUploadError(''); setPendingCityUpload(lastCityDataset); } : undefined} onRefresh={(lastCityDataset ? !citySnapshotFresh(lastCityDataset)
-                        : !!publishedCitySummary && Date.now() >= cityDatasetExpiresAt(publishedCitySummary)) ? () => { if (!isSearching) { setShowSettings(false); void handleSearch(true); } } : undefined} /></div>}
+                      status={sharedCityStatus} onUpload={lastCityDataset && !lastCityDataset.filtered ? () => { setShowSettings(false); setCityUploadError(''); setPendingCityUpload(lastCityDataset); } : undefined} onAdd={() => { setShowSettings(false); setCityAddTarget(currentCity); }} /></div>}
 
                     {settingsTab === 'general' ? (
                       <div className="space-y-5">
