@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { GithubCityStore } from '../src/server/cityData';
 import { cityDataKey, usableCityDataset } from '../src/utils/cityDataset';
 import { collectCityDataset } from './collect-city-data';
-import { MAX_PARALLEL_CITY_UPLOADS } from '../src/utils/cityTransfer';
+import { MAX_BATCH_EXPANDED_BYTES, MAX_PARALLEL_CITY_UPLOADS } from '../src/utils/cityTransfer';
 
 export async function runCityUpdate(env:NodeJS.ProcessEnv=process.env,transport:typeof fetch=fetch,reportPath='city-update-report.json') {
   const city=env.CITY_UPDATE_CITY||'',id=env.CITY_UPDATE_REQUEST_ID||'';
@@ -89,7 +89,6 @@ async function runImportBatch(
 
   type Prepared = ReturnType<GithubCityStore['prepare']>;
   let bytesInUse = 0;
-  const expandedLimit = 512 * 1024 * 1024;
   const outcomes = new Map<string, { city: string; state: string; message: string; source?: string }>();
   const failed = async (entry: BatchCity, error: unknown, claimed = true) => {
     const message = (error instanceof Error ? error.message : '城市更新失败，请稍后重试。').slice(0, 180);
@@ -107,7 +106,7 @@ async function runImportBatch(
         if (!fileImport) throw Error('批量保存仅接受导入文件。');
         source = importSource;
       }, count => {
-        if (entries.length > 1 && bytesInUse + count > expandedLimit) throw Error('这批文件解压后体积过大，请单独重试此城市。');
+        if (entries.length > 1 && bytesInUse + count > MAX_BATCH_EXPANDED_BYTES) throw Error('这批文件解压后体积过大，请单独重试此城市。');
         bytesInUse += count;
         expanded += count;
       });

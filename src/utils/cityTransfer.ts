@@ -2,7 +2,8 @@ import type { CityDataset } from './cityDataset';
 // One shared budget throughout the browser, gateway and publisher (1 GiB).
 export const MAX_CITY_BYTES = 1024 * 1024 * 1024;
 export const CITY_CHUNK_BYTES = 256 * 1024;
-export const MAX_PARALLEL_CITY_UPLOADS = 12;
+export const MAX_PARALLEL_CITY_UPLOADS = 24;
+export const MAX_BATCH_EXPANDED_BYTES = 512 * 1024 * 1024;
 export const CITY_RECORD_FORMAT = 'city-records-v1';
 export const CITY_UPLOAD_FORMAT = 'city-records-gzip-v1';
 /** Bounded records avoid V8's maximum string size and a city-sized stringify copy. */

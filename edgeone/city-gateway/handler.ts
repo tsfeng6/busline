@@ -21,6 +21,7 @@ type Env=Record<string,string|undefined>;
 type Session={id:string;city:string;bytes:number;parts:number;sha256:string;format:string;fileImport?:boolean;source?:string;createdAt?:number;tokenHash:string;expires:number};
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const terminal=new Set(['completed','retained','failed']);
+const maxOutstandingUploads = MAX_PARALLEL_CITY_UPLOADS * 2;
 const fail=(status:number,message:string)=>Object.assign(Error(message),{status});
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const equal=(a:string,b:string)=>Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -526,16 +527,20 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
   const gc=async()=>{
     const entries=await store.list({prefix:'sessions/',consistency:'strong'});
     let receiving=0,pendingSave=0,reserved=0,swept=0;
-    for(const item of entries.blobs){const session:Session|null=await get(item.key);if(!session)continue;
-      if(session.expires<=Date.now()){if(swept++<2)await cleanup(session.id);}
-      else{
-        const job=await get(jobKey(session.id));
-        if(terminal.has(job?.state)){if(swept++<2)await cleanup(session.id);}
-        else {
-          if (job?.submitted || job?.staged) pendingSave++;
-          else receiving++;
-          reserved += session.bytes;
-        }
+    for (let offset = 0; offset < entries.blobs.length; offset += 8) {
+      const sessions = await Promise.all(entries.blobs.slice(offset, offset + 8).map(async item => {
+        const session: Session | null = await get(item.key);
+        if (!session) return null;
+        if (session.expires <= Date.now()) return { session, expired: true, pending: false };
+        const job = await get(jobKey(session.id));
+        return { session, expired: terminal.has(job?.state), pending: job?.submitted || job?.staged };
+      }));
+      for (const entry of sessions) {
+        if (!entry) continue;
+        if (entry.expired) { if (swept++ < 2) await cleanup(entry.session.id); continue; }
+        if (entry.pending) pendingSave++;
+        else receiving++;
+        reserved += entry.session.bytes;
       }
     }
     return {receiving,pendingSave,reserved};
@@ -730,7 +735,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
           if(attempts.count)await store.delete(attemptKey);
         }
         const {receiving,pendingSave,reserved}=await gc();
-        if(receiving>=MAX_PARALLEL_CITY_UPLOADS||receiving+pendingSave>=24||reserved+size>MAX_CITY_BYTES*1.5){
+        if(receiving>=MAX_PARALLEL_CITY_UPLOADS||receiving+pendingSave>=maxOutstandingUploads||reserved+size>MAX_CITY_BYTES*1.5){
           return json({error:'上传任务繁忙，请稍后重试。',code:'upload_capacity',retryAfterSeconds:10},429);
         }
         if(clientIp){

@@ -1,11 +1,12 @@
 import { MAX_CITY_BYTES, CITY_CHUNK_BYTES, CITY_UPLOAD_FORMAT, CITY_RECORD_FORMAT, cityUploadBlob, cityBlobHash } from './cityTransfer';
 import { normalizeCityDataset, type CityDataset } from './cityDataset';
 import type { CityUpdateJob } from './cityUpdateJobs';
-export type StagedCityUpload = { id: string; token: string };
+export type StagedCityUpload = { id: string; token: string; expandedBytes: number };
 export type CityImportCapacityWait = {
   signal: AbortSignal;
   onWaiting: (waiting: boolean) => void;
   chunkConcurrency?: number;
+  prepare?: <T>(work: () => Promise<T>) => Promise<T>;
   onStaged?: (upload: StagedCityUpload) => void;
 };
 
@@ -25,7 +26,7 @@ async function uploadRequest(base: string, transport: typeof fetch, path: string
 
 export async function publishCityImportBatch(base: string, uploads: StagedCityUpload[], transport: typeof fetch = browserFetch): Promise<CityUpdateJob[]> {
   const { jobs } = await uploadRequest(base, transport, '/imports/batch', { method: 'POST',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uploads }) });
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uploads: uploads.map(({ id, token }) => ({ id, token })) }) });
   const expected = new Set(uploads.map(upload => upload.id));
   if (!Array.isArray(jobs) || jobs.length !== expected.size
     || !jobs.every(job => typeof job.city === 'string' && job.state === 'queued' && expected.delete(job.id))) {
@@ -59,19 +60,23 @@ export async function uploadCitySnapshot(base:string,input:CityDataset,onProgres
   if(!base)throw Error('远端上传入口未配置；本地地图不受影响。');
   const target=new URL(base);
   if(target.protocol!=='https:'&&!(target.protocol==='http:'&&['localhost','127.0.0.1'].includes(target.hostname)))throw Error('远端上传地址未正确配置。');
-  const data=normalizeCityDataset(input);
-  if(data.filtered)throw Error('开启线路过滤的结果不能提交为全市共享数据。');
-  let bytes=await cityUploadBlob(data);
   const compressed=typeof CompressionStream!=='undefined';
-  if(compressed)bytes=await new Response(bytes.stream().pipeThrough(new CompressionStream('gzip'))).blob();
   const chunkSize=CITY_CHUNK_BYTES;
-  if(bytes.size>MAX_CITY_BYTES)throw Error('本次数据超过1GB（1GiB），仍可在当前地图中查看。');
-  const hash=await cityBlobHash(bytes);
+  const prepare = async () => {
+    if (capacityWait?.signal.aborted) throw capacityWait.signal.reason;
+    const data = normalizeCityDataset(input);
+    if (data.filtered) throw Error('开启线路过滤的结果不能提交为全市共享数据。');
+    const raw = await cityUploadBlob(data);
+    const bytes = compressed ? await new Response(raw.stream().pipeThrough(new CompressionStream('gzip'))).blob() : raw;
+    if(bytes.size>MAX_CITY_BYTES)throw Error('本次数据超过1GB（1GiB），仍可在当前地图中查看。');
+    return { city: data.city, bytes, expandedBytes: raw.size, hash: await cityBlobHash(bytes) };
+  };
+  const { city, bytes, expandedBytes, hash } = await (capacityWait?.prepare ? capacityWait.prepare(prepare) : prepare());
   const request=(path:string,init:RequestInit={})=>uploadRequest(base,transport,path,init);
   let upload:any=null,submitted=false;
   try{
     const start = () => request(fileImport ? '/imports' : '/uploads', {method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({city:data.city,bytes:bytes.size,parts:Math.ceil(bytes.size/chunkSize),sha256:hash,
+      body:JSON.stringify({city,bytes:bytes.size,parts:Math.ceil(bytes.size/chunkSize),sha256:hash,
         format:compressed?CITY_UPLOAD_FORMAT:CITY_RECORD_FORMAT,...fileImport})});
     const waitUntil = Date.now() + 30 * 60_000;
     try {
@@ -107,9 +112,9 @@ export async function uploadCitySnapshot(base:string,input:CityDataset,onProgres
     if(failed)throw failed.reason;
     const staged = fileImport && capacityWait?.onStaged;
     const job=await request(`/uploads/${upload.id}/${staged ? 'stage' : 'complete'}`,{method:'POST',headers:{'x-city-upload-token':upload.token}}) as CityUpdateJob;
-    if(job.id!==upload.id||job.city!==data.city||!['queued','running','completed','retained'].includes(job.state))throw Error('远端任务状态异常。');
+    if(job.id!==upload.id||job.city!==city||!['queued','running','completed','retained'].includes(job.state))throw Error('远端任务状态异常。');
     submitted=true;
-    staged?.({ id: upload.id, token: upload.token });
+    staged?.({ id: upload.id, token: upload.token, expandedBytes });
     return job;
   }finally{
     if(upload&&!submitted)try{await request(`/uploads/${upload.id}`,{method:'DELETE',headers:{'x-city-upload-token':upload.token}});}catch{/* Expired sessions are also cleaned by the gateway. */}

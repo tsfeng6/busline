@@ -146,8 +146,9 @@ test('retries optimistic ref conflicts and retains one consistent snapshot', asy
   assert.equal(mock.writes.filter(write => write.pathname === '/git/refs/heads/busline-data').length, 2);
 });
 
-const importBatchCities = ['北京市', '上海市', '武汉市', '赤峰市', '广州市', '南京市', '杭州市', '成都市', '西安市', '长沙市', '福州市', '南宁市'];
-for (const count of [3, 12]) test(`batch of ${count} uploads validates all cities in parallel and commits only valid cities together`, async t => {
+const importBatchCities = ['北京市', '上海市', '武汉市', '赤峰市', '广州市', '南京市', '杭州市', '成都市', '西安市', '长沙市', '福州市', '南宁市',
+  '重庆市', '天津市', '石家庄市', '郑州市', '兰州市', '昆明市', '贵阳市', '南昌市', '合肥市', '沈阳市', '长春市', '哈尔滨市'];
+for (const count of [3, 24]) test(`batch of ${count} uploads validates all cities in parallel and commits only valid cities together`, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'busline-import-batch-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const github = githubMock();

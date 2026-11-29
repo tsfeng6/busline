@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import type { CityImportCapacityWait, StagedCityUpload } from '../utils/cityUploadClient';
-import { MAX_PARALLEL_CITY_UPLOADS } from '../utils/cityTransfer';
+import { MAX_BATCH_EXPANDED_BYTES, MAX_PARALLEL_CITY_UPLOADS } from '../utils/cityTransfer';
 import type { CityUpdateJob } from '../utils/cityUpdateJobs';
 import { cityDataKey, type CityDataset } from '../utils/cityDataset';
 import { importFormats, makeCityImportDataset, type CityImportGeometry, type CityImportDraft, type CityImportFormat, type ImportCrs } from '../utils/cityImportFormats';
@@ -330,88 +330,109 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
     setBusy('upload');
     const controller = new AbortController();
     batchController.current = controller;
-    const batches: CityImportDraft[][] = [];
-    // Retry previously transferred cities together before opening new upload sessions.
-    const staged = drafts.filter(draft => draft.staged);
     const fresh = drafts.filter(draft => !draft.staged);
-    for (const group of [staged, fresh]) {
-      for (let offset = 0; offset < group.length; offset += MAX_PARALLEL_CITY_UPLOADS) {
-        batches.push(group.slice(offset, offset + MAX_PARALLEL_CITY_UPLOADS));
+    const parallelCities = Math.min(MAX_PARALLEL_CITY_UPLOADS, fresh.length);
+    const chunkConcurrency = Math.min(3, Math.floor(MAX_PARALLEL_CITY_UPLOADS / Math.max(1, parallelCities)));
+    let preparing = 0;
+    const preparationQueue: (() => void)[] = [];
+    const prepare = async <T,>(work: () => Promise<T>) => {
+      if (preparing < 4) preparing++;
+      else await new Promise<void>(resolve => preparationQueue.push(resolve));
+      try { return await work(); }
+      finally {
+        const resume = preparationQueue.shift();
+        if (resume) resume();
+        else preparing--;
       }
-    }
+    };
+
     const updateDraft = (id: string, patch: Partial<CityImportDraft>) =>
       setDrafts(list => list.map(item => item.cityKey === id ? { ...item, ...patch } : item));
     const removeDrafts = (ids: Set<string>) => setDrafts(list => list.filter(item => !ids.has(item.cityKey)));
+    const ready: { draft: CityImportDraft; upload: StagedCityUpload }[] = [];
+    let readyBytes = 0;
+    let publishing = Promise.resolve();
+    let capacityFlush: ReturnType<typeof setTimeout> | undefined;
+    const waiting = new Set<string>();
+    const flush = () => {
+      clearTimeout(capacityFlush);
+      capacityFlush = undefined;
+      if (!ready.length) return;
+      const uploads = ready.splice(0);
+      readyBytes = 0;
+      publishing = publishing.then(async () => {
+        try {
+          await onPublish(uploads);
+          removeDrafts(new Set(uploads.map(item => item.draft.cityKey)));
+        } catch (failure) {
+          const message = failure instanceof Error ? failure.message : '批量提交失败。';
+          const status = (failure as { status?: number })?.status;
+          for (const { draft, upload } of uploads) {
+            if (status === 409) onDiscard(upload);
+            updateDraft(draft.cityKey, { error: message, ...(status === 409 ? { staged: undefined } : {}) });
+          }
+        }
+      });
+    };
+    const flushForCapacity = () => {
+      if (waiting.size && ready.length && !capacityFlush) capacityFlush = setTimeout(flush, 250);
+    };
+    const stage = (draft: CityImportDraft, upload: StagedCityUpload) => {
+      updateDraft(draft.cityKey, { staged: upload, error: undefined });
+      if (readyBytes + upload.expandedBytes > MAX_BATCH_EXPANDED_BYTES) flush();
+      ready.push({ draft, upload });
+      readyBytes += upload.expandedBytes;
+      if (ready.length === MAX_PARALLEL_CITY_UPLOADS || readyBytes >= MAX_BATCH_EXPANDED_BYTES) flush();
+      else flushForCapacity();
+    };
+
+    const individually = drafts.length === 1 && fresh.length === 1;
+    let next = 0;
+    const submitWorker = async () => {
+      while (!controller.signal.aborted && next < fresh.length) {
+        const draft = fresh[next++];
+        const id = draft.cityKey;
+        const report = (patch: Partial<{ progress: number; waiting: boolean }>) => setUploads(active => ({
+          ...active, [id]: { city: draft.dataset.city, progress: 0, waiting: false, ...(active[id] ?? {}), ...patch },
+        }));
+        report({});
+        try {
+          await onUpload({ ...draft.dataset, capturedAt: new Date().toISOString() }, { key, source: draft.source },
+            progress => report({ progress }), { signal: controller.signal, chunkConcurrency, prepare,
+              onStaged: individually ? undefined : upload => stage(draft, upload),
+              onWaiting(isWaiting) {
+                report({ waiting: isWaiting });
+                if (isWaiting) { waiting.add(id); flushForCapacity(); }
+                else waiting.delete(id);
+              },
+            });
+          if (individually) removeDrafts(new Set([id]));
+        } catch (failure) {
+          if (controller.signal.aborted) return;
+          const message = failure instanceof Error ? failure.message : '提交失败。';
+          const status = failure as { status?: number; code?: string };
+          if (status?.status === 401 || status?.code === 'upload_capacity') {
+            controller.abort();
+            setError(message);
+          } else updateDraft(id, { error: message });
+        } finally {
+          waiting.delete(id);
+          setUploads(active => {
+            const remaining = { ...active };
+            delete remaining[id];
+            return remaining;
+          });
+        }
+      }
+    };
 
     try {
-      for (const batch of batches) {
-        if (controller.signal.aborted) break;
-        const chunkConcurrency = Math.min(3, Math.floor(MAX_PARALLEL_CITY_UPLOADS / batch.length));
-        const ready: { draft: CityImportDraft; upload: StagedCityUpload }[] = [];
-        const waiting = new Set<string>();
-        let publishing = Promise.resolve();
-        const flush = () => {
-          if (!ready.length) return;
-          const uploads = ready.splice(0);
-          publishing = publishing.then(async () => {
-            try {
-              await onPublish(uploads);
-              removeDrafts(new Set(uploads.map(item => item.draft.cityKey)));
-            } catch (failure) {
-              const message = failure instanceof Error ? failure.message : '批量提交失败。';
-              const status = (failure as { status?: number })?.status;
-              for (const { draft, upload } of uploads) {
-                if (status === 409) onDiscard(upload);
-                updateDraft(draft.cityKey, { error: message, ...(status === 409 ? { staged: undefined } : {}) });
-              }
-            }
-          });
-        };
-        await Promise.all(batch.map(async draft => {
-          const id = draft.cityKey;
-          const report = (patch: Partial<{ progress: number; waiting: boolean }>) => setUploads(active => ({
-            ...active, [id]: { city: draft.dataset.city, progress: 0, waiting: false, ...(active[id] ?? {}), ...patch },
-          }));
-          const stage = (upload: StagedCityUpload) => {
-            updateDraft(id, { staged: upload, error: undefined });
-            ready.push({ draft, upload });
-            if (waiting.size) flush();
-          };
-          if (draft.staged) { stage(draft.staged); return; }
-          report({});
-          try {
-            const individually = drafts.length === 1;
-            await onUpload({ ...draft.dataset, capturedAt: new Date().toISOString() }, { key, source: draft.source },
-              progress => report({ progress }), { signal: controller.signal, chunkConcurrency,
-                onStaged: individually ? undefined : stage,
-                onWaiting(isWaiting) {
-                  report({ waiting: isWaiting });
-                  if (isWaiting) { waiting.add(id); flush(); }
-                  else waiting.delete(id);
-                },
-              });
-            if (individually) removeDrafts(new Set([id]));
-          } catch (failure) {
-            if (controller.signal.aborted) return;
-            const message = failure instanceof Error ? failure.message : '提交失败。';
-            const status = failure as { status?: number; code?: string };
-            if (status?.status === 401 || status?.code === 'upload_capacity') {
-              controller.abort();
-              setError(message);
-            } else updateDraft(id, { error: message });
-          } finally {
-            waiting.delete(id);
-            setUploads(active => {
-              const remaining = { ...active };
-              delete remaining[id];
-              return remaining;
-            });
-          }
-        }));
-        flush();
-        await publishing;
-      }
+      for (const draft of drafts) if (draft.staged) stage(draft, draft.staged);
+      await Promise.all(Array.from({ length: parallelCities }, submitWorker));
+      flush();
+      await publishing;
     } finally {
+      clearTimeout(capacityFlush);
       batchController.current = null;
       setUploads({});
       setBusy(null);
