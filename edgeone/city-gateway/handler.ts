@@ -123,6 +123,12 @@ async function handleWechatGateway(request:Request,env:Env,json:(data:unknown,st
   const eventKey=msgId?`msg:${msgId}`:`body:${hash(`${from}\n${to}\n${xmlValue(raw,'CreateTime')}\n${content||event+rawScene}`)}`;
   const claimed=await admin('/rest/v1/rpc/claim_wechat_inbound',{method:'POST',body:JSON.stringify({p_event_key:eventKey})});
   if(claimed!==true)return xml('success');
+  if (msgType === 'text' && content === '上传密钥') {
+    const key = env.CITY_FILE_UPLOAD_KEY;
+    return xml(wechatReply(from, to, key
+      ? `文件上传密钥：${key}\n请在巴士线路图的「数据添加 → 上传文件」中填写。`
+      : '文件上传密钥暂未配置，请稍后再试。'));
+  }
   const binding=await admin('/rest/v1/wechat_bindings?openid=eq.'+encodeURIComponent(from)+'&select=user_id');
   const userId=Array.isArray(binding)&&binding[0]?.user_id?String(binding[0].user_id):'';
   const scene=(event==='subscribe'?rawScene.replace(/^qrscene_/i,''):rawScene).toLowerCase();
@@ -134,7 +140,7 @@ async function handleWechatGateway(request:Request,env:Env,json:(data:unknown,st
     return xml(wechatReply(from,to,`欢迎使用巴士线路图。请在 15 分钟内打开链接完成注册：${appUrl}/?wechat=register&token=${encodeURIComponent(token)}\n请勿转发给他人。`));
   }
   const registrationLink=async()=>{const profile=await wechatProfile(from),token=randomBytes(32).toString('base64url'),expires=new Date(Date.now()+15*60_000).toISOString();await admin('/rest/v1/rpc/create_wechat_link_token',{method:'POST',body:JSON.stringify({p_openid:from,p_purpose:'register',p_token_hash:hash(token),p_expires_at:expires})});await admin('/rest/v1/wechat_link_tokens?token_hash=eq.'+hash(token),{method:'PATCH',headers:{Prefer:'return-minimal'},body:JSON.stringify({nickname:profile.nickname,avatar_url:profile.avatarUrl||null})});return `${appUrl}/?wechat=register&token=${encodeURIComponent(token)}`;};
-  let purpose:'bind'|'login'|null=null,message='可发送“账户登录”、“账户注册”或“账号状态”。';
+  let purpose:'bind'|'login'|null=null,message='可发送“账户登录”、“账户注册”、“账号状态”或“上传密钥”。';
   const desktop=/^(?:登录|login)([A-Z0-9]{8})$/i.exec(content);
   if(desktop){if(!userId)message='尚未注册。请先发送“注册账号”，再重新输入登录码。';else {const approved=await admin('/rest/v1/rpc/approve_wechat_web_login',{method:'POST',body:JSON.stringify({p_code_hash:hash(desktop[1].toUpperCase()),p_user_id:userId})});message=approved===true?'登录已确认，请回网页继续。':'登录码无效或已过期，请在网页重新获取。';}}
   else if(content==='账户登录'||content==='登录'){

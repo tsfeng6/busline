@@ -323,6 +323,31 @@ test('WeChat callback verifies its signature and sends first-time users a regist
  assert.equal((await handleEdgeOneGateway(new Request('https://gateway.example/wechat/callback?timestamp='+timestamp+'&nonce='+nonce+'&signature=bad',{method:'POST',body:raw}),wechatEnv,store,transport)).status,401);
 });
 
+test('WeChat replies with the configured file upload key after verifying and claiming the message', async () => {
+ const {store} = fixture();
+ const key = 'fixture-upload-key';
+ const wechatEnv = {...env, CITY_FILE_UPLOAD_KEY:key, SUPABASE_URL:'https://project.supabase.co',
+   SUPABASE_SERVICE_ROLE_KEY:'server-only-test-key', WECHAT_CALLBACK_TOKEN:'wechat-callback-test-token',
+   PUBLIC_APP_URL:'https://busline.cc', PUBLIC_GATEWAY_URL:'https://gateway.busline.cc'};
+ const timestamp = String(Math.floor(Date.now()/1000));
+ const nonce = 'upload-key-test';
+ const signature = createHash('sha1').update([wechatEnv.WECHAT_CALLBACK_TOKEN,timestamp,nonce].sort().join('')).digest('hex');
+ const body = '<xml><ToUserName>busline</ToUserName><FromUserName>reader</FromUserName><MsgType>text</MsgType><Content><![CDATA[上传密钥]]></Content><MsgId>48</MsgId></xml>';
+ const send = (configuredKey: string, signed = signature, claimed = true) => handleEdgeOneGateway(
+   new Request(`https://gateway.example/wechat/callback?timestamp=${timestamp}&nonce=${nonce}&signature=${signed}`, {method:'POST',body}),
+   {...wechatEnv, CITY_FILE_UPLOAD_KEY:configuredKey}, store, async input => {
+     assert.equal(new URL(String(input)).pathname, '/rest/v1/rpc/claim_wechat_inbound');
+     return Response.json(claimed);
+   });
+ const response = await send(key);
+ assert.equal(response.status, 200);
+ assert.equal(response.headers.get('Cache-Control'), 'no-store');
+ assert.match(await response.text(), /文件上传密钥：fixture-upload-key/);
+ assert.match(await (await send('')).text(), /暂未配置/);
+ assert.equal((await send(key, 'bad')).status, 401);
+ assert.equal(await (await send(key, signature, false)).text(), 'success');
+});
+
 test('ranked gateway exposes only the drawing until the server grades the answer', async () => {
  const {store} = fixture();
  const id = '00000000-0000-0000-0000-000000000001', run = '00000000-0000-0000-0000-000000000002';
