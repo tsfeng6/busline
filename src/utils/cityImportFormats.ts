@@ -1,4 +1,4 @@
-import type { CityDataset } from './cityDataset';
+import { normalizeCityDataset, type CityDataset } from './cityDataset';
 
 export const importFormats = {
   bundle: { label: '线路数据 Bundle (.js)', accept: '.js' },
@@ -11,3 +11,12 @@ export type CityImportFormat = keyof typeof importFormats;
 export type ImportCrs = 'gcj02' | 'wgs84' | 'bd09';
 
 export type CityImportDraft = { cityKey: string; dataset: CityDataset; source: string; error?: string };
+
+export type CityImportGeometry = Pick<CityDataset, 'lines' | 'stops'> & { agencyNames: string[] };
+
+export function makeCityImportDataset(geometry: CityImportGeometry, city: string): CityDataset {
+  return normalizeCityDataset({
+    schemaVersion: 1, city, scope: 'city', capturedAt: new Date().toISOString(), coverage: 'observed',
+    filtered: false, retrievalComplete: false, lines: geometry.lines, stops: geometry.stops,
+  });
+}

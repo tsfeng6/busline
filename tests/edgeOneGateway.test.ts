@@ -5,7 +5,10 @@ import {handleEdgeOneGateway,gatewaySignature,type UploadStore} from '../edgeone
 import {uploadCitySnapshot} from '../src/utils/cityUploadClient';
 import {readCityUpload} from '../scripts/read-city-upload';
 import {cityBlobHash,CITY_CHUNK_BYTES} from '../src/utils/cityTransfer';
-import { readCityImport } from '../src/utils/cityFileImport';
+import { readCityImport, readCityImportGeometry } from '../src/utils/cityFileImport';
+import { detectImportCity } from '../src/utils/cityImportDetection';
+import { makeCityImportDataset, type CityImportGeometry } from '../src/utils/cityImportFormats';
+import type { Point, PublishedCity } from '../src/utils/localTransit';
 import { distanceMeters } from '../src/utils/localTransit';
 import { zipSync, strToU8 } from 'fflate';
 import {createCocomapSearchServices} from '../src/utils/cocomap';
@@ -257,15 +260,40 @@ test('bundle import reads literal bus data, skips other layers, and never evalua
  assert.deepEqual(converted.stops[0].location, { lng, lat });
 });
 
+test('file preview suggests the dominant city and flags conflicting city clusters', async () => {
+ const route = (id: string, name: string, point: Point) => ({id,name,path:[point, point],stops:[]});
+ const geometry = (lines: CityImportGeometry['lines'], agencyNames: string[] = []): CityImportGeometry =>
+   ({lines, agencyNames, stops:[{id:'s',name:'中心站',address:'1路',location:{lng:115.05,lat:35.8}}]});
+ const city = (name: string, center: Point, bounds: PublishedCity['bounds']): PublishedCity =>
+   ({city:name,province:'河南省',center,bounds,countySeats:[],lineDirections:1,capturedAt:'2026-11-29'});
+ const puyang = city('濮阳市', [115.05,35.8], [114.9,35.6,115.3,36]);
+ const zhengzhou = city('郑州市', [113.7,34.7], [113.5,34.4,114,35]);
+ const local = geometry([
+   route('1','1路',[115.01,35.77]), route('2','2路',[115.05,35.8]), route('3','3路',[115.09,35.85]),
+   route('4','4路',[115.10,35.74]), route('5','濮阳机场巴士',[115.09,35.76]),
+ ], ['濮阳市公交公司']);
+ const suggested = await detectImportCity(local, [puyang, zhengzhou], async () => assert.fail('matching catalog and agency need no lookups'));
+ assert.deepEqual(suggested, {kind:'matched',city:'濮阳市'});
+ const mixed = geometry([local.lines[0], local.lines[1], route('6','6路',[113.7,34.7]), route('7','7路',[113.75,34.75])]);
+ const split = await detectImportCity(mixed, [], async ([lng]) => lng > 115 ? '濮阳市' : '郑州市');
+ assert.equal(split.kind, 'mixed');
+ if (split.kind === 'mixed') assert.deepEqual(new Set(split.candidates), new Set(['濮阳市','郑州市']));
+ assert.deepEqual(await detectImportCity(local, []), {kind:'unknown',candidates:['濮阳市']});
+ assert.equal(makeCityImportDataset(local,'濮阳市').lines[0].city, '濮阳市');
+});
+
 test('GTFS uses the recorded shape and orders the trips and stations without fabricating a path', async () => {
  const bytes = zipSync({
+   'agency.txt': strToU8('agency_name\n北京市公交集团'),
    'routes.txt': strToU8('route_id,route_short_name,route_type\nr,1,3'),
    'trips.txt': strToU8('route_id,trip_id,direction_id,shape_id\nr,t,0,g\nr,t2,0,g'),
    'stops.txt': strToU8('stop_id,stop_name,stop_lon,stop_lat\na,甲,116,39\nb,乙,116.1,39.1'),
    'stop_times.txt': strToU8('trip_id,stop_id,stop_sequence\nt,b,2\nt,a,1\nt2,b,2\nt2,a,1'),
    'shapes.txt': strToU8('shape_id,shape_pt_lon,shape_pt_lat,shape_pt_sequence\ng,116.1,39.1,3\ng,116,39,1\ng,116.1,39,2'),
  });
- const data = await readCityImport(new Blob([new Uint8Array(bytes)]), 'gtfs', '北京市', 'gcj02');
+ const geometry = await readCityImportGeometry(new Blob([new Uint8Array(bytes)]), 'gtfs', 'gcj02');
+ assert.deepEqual(geometry.agencyNames, ['北京市公交集团']);
+ const data = makeCityImportDataset(geometry, '北京市');
  assert.equal(data.lines.length, 1);
  assert.deepEqual(data.lines[0].path, [[116,39],[116.1,39],[116.1,39.1]]);
  assert.equal(data.lines[0].start_stop, '甲');

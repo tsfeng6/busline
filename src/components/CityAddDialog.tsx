@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import { createPortal } from 'react-dom';
 import type { CityUpdateJob } from '../utils/cityUpdateJobs';
 import { cityDataKey, type CityDataset } from '../utils/cityDataset';
-import { importFormats, type CityImportDraft, type CityImportFormat, type ImportCrs } from '../utils/cityImportFormats';
-import type { Point } from '../utils/localTransit';
+import { importFormats, makeCityImportDataset, type CityImportGeometry, type CityImportDraft, type CityImportFormat, type ImportCrs } from '../utils/cityImportFormats';
+import type { Point, PublishedCity } from '../utils/localTransit';
+import { loadPublishedCities } from '../utils/publishedTransit';
+import { detectImportCity, makeImportCityLookup, type ImportCityMatch } from '../utils/cityImportDetection';
 
 const inputClass = 'w-full rounded-xl border border-m3-outline-variant bg-m3-surface px-3 py-2 text-sm';
 const buttonClass = 'rounded-xl bg-m3-primary px-4 py-2 font-bold text-m3-on-primary disabled:opacity-40';
@@ -16,7 +18,7 @@ const csvTemplate = [
   'track,route-1,,2,116.42,39.92,,',
 ].join('\n');
 
-function ImportPreview({ dataset }: { dataset: CityDataset }) {
+function ImportPreview({ dataset, city }: { dataset: CityImportGeometry; city: string }) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const map = useRef<any>(null);
   const [basemapReady, setBasemapReady] = useState(false);
@@ -121,7 +123,7 @@ function ImportPreview({ dataset }: { dataset: CityDataset }) {
     }
   }, [dataset, line, basemapUnavailable]);
   return <section className="space-y-2">
-    <p className="text-sm font-bold">{dataset.city} · {dataset.lines.length} 个线路方向 · {dataset.stops.length} 个站点</p>
+    <p className="text-sm font-bold">{city || '待确认城市'} · {dataset.lines.length} 个线路方向 · {dataset.stops.length} 个站点</p>
     <select aria-label="预览线路方向" className={inputClass} value={index} onChange={event => setIndex(Number(event.target.value))}>
       <option value={-1}>全部线路</option>
       {dataset.lines.map((route, i) => <option key={route.id} value={i}>{route.name}</option>)}
@@ -150,15 +152,27 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
   const [source, setSource] = useState('');
   const [key, setKey] = useState('');
   const [rightsConfirmed, setRightsConfirmed] = useState(false);
-  const [dataset, setDataset] = useState<CityDataset | null>(null);
+  const [geometry, setGeometry] = useState<CityImportGeometry | null>(null);
+  const [cityMatch, setCityMatch] = useState<ImportCityMatch | null>(null);
+  const [cityChecked, setCityChecked] = useState(false);
+  const [detectingCity, setDetectingCity] = useState(false);
   const [busy, setBusy] = useState<'preview' | 'upload' | null>(null);
   const [progress, setProgress] = useState(0);
   const [uploadingCity, setUploadingCity] = useState('');
   const [error, setError] = useState('');
   const worker = useRef<Worker | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  useEffect(() => () => { worker.current?.terminate(); }, []);
-  const resetPreview = () => { setDataset(null); setRightsConfirmed(false); setError(''); };
+  useEffect(() => () => { worker.current?.terminate(); worker.current = null; }, []);
+  const resetPreview = () => {
+    setGeometry(null); setCityMatch(null); setCityChecked(false); setRightsConfirmed(false); setError('');
+  };
+  const changeCity = (next: string) => {
+    setCity(next); setCityChecked(false); setRightsConfirmed(false); setError('');
+  };
+  let cityKey = '';
+  try { cityKey = cityDataKey(city); } catch { /* The city can be blank until the preview is ready. */ }
+  const conflictingCity = cityMatch?.kind === 'matched' && cityKey && cityKey !== cityMatch.city.trim().replace(/市$/, '');
+  const needsCityReview = conflictingCity || cityMatch?.kind === 'mixed';
 
   const preview = () => {
     if (!file || !crs || busy) return;
@@ -167,16 +181,31 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
     try {
       const job = new Worker(new URL('../utils/cityFileImport.worker.ts', import.meta.url), { type: 'module' });
       worker.current = job;
-      const finish = (data: { dataset?: CityDataset; error?: string }) => {
+      const finish = async (data: { geometry?: CityImportGeometry; error?: string }) => {
         job.terminate();
+        if (worker.current !== job) return;
+        if (data.geometry) {
+          setDetectingCity(true);
+          const catalog = await Promise.race([
+            loadPublishedCities().catch(() => []),
+            new Promise<PublishedCity[]>(resolve => window.setTimeout(() => resolve([]), 2500)),
+          ]);
+          if (worker.current !== job) return;
+          const match = await detectImportCity(data.geometry, catalog, makeImportCityLookup())
+            .catch((): ImportCityMatch => ({ kind: 'unknown', candidates: [] }));
+          if (worker.current !== job) return;
+          setGeometry(data.geometry);
+          setCityMatch(match);
+          if (match.kind === 'matched' && !city.trim()) setCity(match.city);
+        }
         worker.current = null;
-        setDataset(data.dataset ?? null);
+        setDetectingCity(false);
         setError(data.error ?? '');
         setBusy(null);
       };
-      job.onmessage = event => finish(event.data);
-      job.onerror = () => finish({ error: '读取文件失败。' });
-      job.postMessage({ file, city, crs, format });
+      job.onmessage = event => void finish(event.data);
+      job.onerror = () => void finish({ error: '读取文件失败。' });
+      job.postMessage({ file, crs, format });
     } catch {
       worker.current?.terminate();
       worker.current = null;
@@ -185,8 +214,10 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
     }
   };
   const addCity = () => {
-    if (!dataset || !source.trim() || !rightsConfirmed || busy) return;
-    const cityKey = cityDataKey(dataset.city);
+    if (!geometry || !cityKey || (needsCityReview && !cityChecked) || !source.trim() || !rightsConfirmed || busy) return;
+    let dataset: CityDataset;
+    try { dataset = makeCityImportDataset(geometry, city); }
+    catch (error) { setError(error instanceof Error ? error.message : '无法准备城市数据。'); return; }
     const draft = { cityKey, dataset, source: source.trim() };
     setDrafts(list => [...list.filter(item => item.cityKey !== cityKey), draft]);
     resetPreview();
@@ -265,7 +296,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
       </> : <>
         <fieldset disabled={!!busy} className="grid gap-3 text-sm">
           {(jobs.length > 0 || drafts.length > 0) && <legend className="mb-2 font-bold">继续添加城市</legend>}
-          <label>城市<input className={inputClass} value={city} maxLength={60} onChange={e => { setCity(e.target.value); resetPreview(); }} /></label>
+          <label>城市<input className={inputClass} value={city} maxLength={60} placeholder="可留空，预览时自动识别" onChange={e => changeCity(e.target.value)} /></label>
           <label>文件格式<select className={inputClass} value={format} onChange={e => {
             const next = e.target.value as CityImportFormat;
             setFormat(next); setFile(null); resetPreview();
@@ -283,22 +314,34 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
           </select></label>
           <label>线路文件<input ref={fileInput} key={format} type="file" className={inputClass} accept={importFormats[format].accept}
             onChange={e => { setFile(e.target.files?.[0] ?? null); resetPreview(); }} /></label>
-          <button type="button" className={buttonClass} disabled={!city.trim() || !file || !crs || !!busy} onClick={preview}>
-            {busy === 'preview' ? '正在读取文件…' : '预览线路'}
+          <button type="button" className={buttonClass} disabled={!file || !crs || !!busy} onClick={preview}>
+            {busy === 'preview' ? (detectingCity ? '正在识别城市…' : '正在读取文件…') : '预览线路'}
           </button>
         </fieldset>
-        {dataset && <>
-          <ImportPreview dataset={dataset} />
+        {geometry && <>
+          <div role="status" className={`rounded-xl px-3 py-2 text-sm ${needsCityReview ? 'bg-amber-50 text-amber-900' : 'bg-m3-surface-container'}`}>
+            {cityMatch?.kind === 'matched' && (conflictingCity
+              ? <>识别到 <strong>{cityMatch.city}</strong>，与所填城市不一致。 <button type="button" disabled={!!busy}
+                className="font-bold underline" onClick={() => changeCity(cityMatch.city)}>使用识别结果</button></>
+              : <>识别到 <strong>{cityMatch.city}</strong>，请核对城市及地图。</>)}
+            {cityMatch?.kind === 'mixed' && <>线路分布在多个城市（{cityMatch.candidates.join('、')}），请核对文件和发布城市。</>}
+            {cityMatch?.kind === 'unknown' && <>无法确定城市{cityMatch.candidates.length ? `（候选：${cityMatch.candidates.join('、')}）` : ''}，请核对地图后填写。</>}
+          </div>
+          <ImportPreview dataset={geometry} city={city.trim()} />
           <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">发布后将替换该城市当前的全部线路和站点，原版本可在历史记录查看。</p>
           <fieldset disabled={!!busy} className="space-y-3 text-sm">
             <label className="block">数据来源<input className={inputClass} value={source} maxLength={200}
               onChange={e => setSource(e.target.value)} placeholder="机构名称或数据链接" /></label>
+            {needsCityReview && <label className="flex items-center gap-2">
+              <input type="checkbox" checked={cityChecked} onChange={e => setCityChecked(e.target.checked)} />
+              我已核对城市，确认这份文件应发布到{city.trim() || '所选城市'}
+            </label>}
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={rightsConfirmed} onChange={e => setRightsConfirmed(e.target.checked)} />
               我已核对预览，确认数据可以公开发布并替换当前线网
             </label>
-            <button type="button" className={buttonClass} disabled={!source.trim() || !rightsConfirmed || !!busy} onClick={addCity}>
-              {drafts.some(draft => draft.cityKey === cityDataKey(dataset.city)) ? '替换该城市的待提交数据' : '加入待提交列表'}
+            <button type="button" className={buttonClass} disabled={!cityKey || (needsCityReview && !cityChecked) || !source.trim() || !rightsConfirmed || !!busy} onClick={addCity}>
+              {drafts.some(draft => draft.cityKey === cityKey) ? '替换该城市的待提交数据' : '加入待提交列表'}
             </button>
           </fieldset>
         </>}

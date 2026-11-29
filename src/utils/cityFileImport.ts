@@ -2,10 +2,9 @@ import { parse } from 'acorn';
 import { unzipSync } from 'fflate';
 import Papa from 'papaparse';
 import readXlsxFile from 'read-excel-file/universal';
-import { normalizeCityDataset } from './cityDataset';
 import { gpsToMap, type Point } from './localTransit';
 
-import type { CityImportFormat, ImportCrs } from './cityImportFormats';
+import { makeCityImportDataset, type CityImportGeometry, type CityImportFormat, type ImportCrs } from './cityImportFormats';
 
 type Row = Record<string, string>;
 type Route = { id: string; name: string; path: Point[]; stops: { id?: string; name: string; point: Point }[]; first?: string; last?: string };
@@ -92,11 +91,12 @@ function checkZip(bytes: Uint8Array, include: (name: string) => boolean, inspect
   } });
 }
 
-function readGtfs(bytes: Uint8Array): Route[] {
-  const names = ['routes', 'trips', 'stops', 'stop_times', 'shapes'];
+function readGtfs(bytes: Uint8Array) {
+  const names = ['routes', 'trips', 'stops', 'stop_times', 'shapes', 'agency'];
   const zip = checkZip(bytes, name => names.includes(name.split('/').at(-1)?.replace(/\.txt$/, '') ?? '') && name.endsWith('.txt'));
-  const read = (table: string) => {
+  const read = (table: string, optional = false) => {
     const paths = Object.keys(zip).filter(name => name.split('/').at(-1) === table + '.txt');
+    if (optional && !paths.length) return [];
     if (paths.length !== 1) throw Error(`GTFS 必须包含一份 ${table}.txt。`);
     return csv(new TextDecoder().decode(zip[paths[0]]));
   };
@@ -105,7 +105,7 @@ function readGtfs(bytes: Uint8Array): Route[] {
   const shapePoints = group(read('shapes'), 'shape_id');
   const stations = new Map(read('stops').map(row => [row.stop_id, row]));
   const seen = new Set<string>(), paths = new Map<string, Point[]>();
-  return read('trips').flatMap((trip): Route[] => {
+  const lines = read('trips').flatMap((trip): Route[] => {
     const route = routes.get(trip.route_id);
     if (!route) return [];
     const stopRows = ordered(tripStops.get(trip.trip_id) ?? [], 'stop_sequence');
@@ -127,6 +127,7 @@ function readGtfs(bytes: Uint8Array): Route[] {
       }),
     }];
   });
+  return { lines, agencyNames: read('agency', true).map(row => row.agency_name).filter(Boolean) };
 }
 
 function tableRoutes(lines: Row[], stops: Row[], tracks: Row[]): Route[] {
@@ -182,17 +183,18 @@ function readGeoJson(text: string): Route[] {
     .map(stop => ({ name: stop.name, point: point(stop.lng, stop.lat) })) }));
 }
 
-export async function readCityImport(file: Blob, format: CityImportFormat, city: string, crs: ImportCrs) {
+export async function readCityImportGeometry(file: Blob, format: CityImportFormat, crs: ImportCrs): Promise<CityImportGeometry> {
   if (!['gcj02', 'wgs84', 'bd09'].includes(crs)) throw Error('请选择源文件坐标系。');
   if (!file.size || file.size > maxBytes) throw Error('请选择不超过 64 MB 的文件。');
   const read = {
     bundle: async () => readBundle(await file.text()),
-    gtfs: async () => readGtfs(new Uint8Array(await file.arrayBuffer())),
     geojson: async () => readGeoJson(await file.text()),
     xlsx: async () => readExcel(new Uint8Array(await file.arrayBuffer())),
     csv: async () => readCsv(await file.text()),
   };
-  const routes = await read[format]();
+  const { lines: routes, agencyNames } = format === 'gtfs'
+    ? readGtfs(new Uint8Array(await file.arrayBuffer()))
+    : { lines: await read[format](), agencyNames: [] };
   const toMap = ([lng, lat]: Point): Point => {
     if (crs === 'wgs84') return gpsToMap([lng, lat]);
     if (crs === 'bd09') {
@@ -206,7 +208,7 @@ export async function readCityImport(file: Blob, format: CityImportFormat, city:
   if (!routes.length || routes.length > 10000) throw Error('文件中没有可导入的公交线路，或线路数超出限制。');
   const ids = new Set<string>();
   const lines = routes.map(route => {
-    if (!route.id || ids.has(route.id) || !route.name || route.path.length < 2 || route.stops.length < 2 || route.stops.length > 5000
+    if (!route.id || ids.has(route.id) || !route.name || route.path.length < 2 || route.path.length > 50000 || route.stops.length < 2 || route.stops.length > 5000
       || route.stops.some(stop => !stop.name)) throw Error(`线路 ${route.name || route.id} 缺少唯一编号、轨迹或有效站点。`);
     ids.add(route.id);
     const via_stops = route.stops.map((stop, index) => {
@@ -216,12 +218,18 @@ export async function readCityImport(file: Blob, format: CityImportFormat, city:
     const start_stop = via_stops[0].name, end_stop = via_stops.at(-1)!.name;
     const name = /[（(].+--.+[）)]$/.test(route.name) ? route.name : `${route.name}(${start_stop}--${end_stop})`;
     const time = (raw: string | undefined) => /^\d{1,2}:[0-5]\d$/.test(raw ?? '') ? raw : undefined;
-    return { id: route.id, name, city, path: route.path.map(toMap), stops: [], via_stops,
+    return { id: route.id, name, path: route.path.map(toMap), stops: [], via_stops,
       start_stop, end_stop, stime: time(route.first), etime: time(route.last) };
   });
-  return normalizeCityDataset({
-    schemaVersion: 1, city, scope: 'city', capturedAt: new Date().toISOString(), coverage: 'observed',
-    filtered: false, retrievalComplete: false, lines,
-    stops: lines.flatMap(line => line.via_stops.map(stop => ({ ...stop, address: line.name }))),
-  });
+  const stops = new Map<string, CityImportGeometry['stops'][number]>();
+  for (const line of lines) for (const stop of line.via_stops) {
+    const key = `${stop.name}:${stop.location.lng},${stop.location.lat}`;
+    stops.set(key, { ...stop, address: line.name });
+  }
+  if (stops.size > 100000) throw Error('文件中的站点数超出限制。');
+  return { lines, stops: [...stops.values()], agencyNames };
+}
+
+export async function readCityImport(file: Blob, format: CityImportFormat, city: string, crs: ImportCrs) {
+  return makeCityImportDataset(await readCityImportGeometry(file, format, crs), city);
 }
