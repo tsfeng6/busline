@@ -6,6 +6,7 @@ import {uploadCitySnapshot} from '../src/utils/cityUploadClient';
 import {readCityUpload} from '../scripts/read-city-upload';
 import {cityBlobHash,CITY_CHUNK_BYTES} from '../src/utils/cityTransfer';
 import { readCityImport } from '../src/utils/cityFileImport';
+import { distanceMeters } from '../src/utils/localTransit';
 import { zipSync, strToU8 } from 'fflate';
 import {createCocomapSearchServices} from '../src/utils/cocomap';
 const env={GITHUB_DISPATCH_TOKEN:'fake-test-token',CALLBACK_SECRET:'test-only-callback-secret-1234567890',RATE_LIMIT_SALT:'test-only-rate-salt-12345',ADMIN_PASSWORD:'buslineadmin',ADMIN_SESSION_SECRET:'test-only-admin-session-secret'};
@@ -219,6 +220,11 @@ test('bundle import reads literal bus data, skips other layers, and never evalua
  assert.deepEqual(data.lines.map(line => line.name), ['1路(甲--乙)']);
  assert.deepEqual(data.lines[0].path, [[116,39],[116.1,39.1]]);
  assert.deepEqual(data.lines[0].via_stops?.map(stop => stop.name), ['甲','乙']);
+ const converted = await readCityImport(file, 'bundle', '北京市', 'wgs84');
+ const [lng, lat] = converted.lines[0].path[0];
+ assert.ok(distanceMeters([lng, lat], data.lines[0].path[0]) > 100);
+ assert.deepEqual(converted.lines[0].via_stops?.[0].location, { lng, lat });
+ assert.deepEqual(converted.stops[0].location, { lng, lat });
 });
 
 test('GTFS uses the recorded shape and orders the trips and stations without fabricating a path', async () => {

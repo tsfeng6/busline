@@ -16,10 +16,75 @@ const csvTemplate = [
 ].join('\n');
 
 function ImportPreview({ dataset }: { dataset: CityDataset }) {
+  const mapContainer = useRef<HTMLDivElement>(null);
+  const map = useRef<any>(null);
+  const [basemapReady, setBasemapReady] = useState(false);
+  const [basemapUnavailable, setBasemapUnavailable] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [index, setIndex] = useState(-1);
   const line = dataset.lines[index];
   useEffect(() => {
+    const AMap = (window as any).AMap;
+    if (!AMap?.Map || !mapContainer.current) {
+      setBasemapUnavailable(true);
+      return;
+    }
+    let previewMap: any;
+    const ready = () => {
+      window.clearTimeout(timeout);
+      setBasemapReady(true);
+    };
+    const timeout = window.setTimeout(() => {
+      previewMap.off('complete', ready);
+      previewMap.destroy();
+      map.current = null;
+      setBasemapUnavailable(true);
+    }, 12000);
+    try {
+      previewMap = new AMap.Map(mapContainer.current, {
+        center: dataset.lines[0].path[0], zoom: 14, viewMode: '2D',
+        mapStyle: 'amap://styles/light', features: ['bg', 'point', 'road', 'building'], lang: 'zh_cn',
+      });
+      map.current = previewMap;
+      previewMap.on('complete', ready);
+    } catch {
+      window.clearTimeout(timeout);
+      previewMap?.destroy();
+      map.current = null;
+      setBasemapUnavailable(true);
+      return;
+    }
+    return () => {
+      window.clearTimeout(timeout);
+      if (map.current !== previewMap) return;
+      previewMap.off('complete', ready);
+      previewMap.destroy();
+      map.current = null;
+    };
+  }, [dataset]);
+
+  useEffect(() => {
+    const previewMap = map.current;
+    if (!previewMap || !basemapReady) return;
+    const AMap = (window as any).AMap;
+    const lines = line ? [line] : dataset.lines;
+    const overlays = lines.map(route => new AMap.Polyline({
+      path: route.path, strokeColor: '#3269aa', strokeWeight: line ? 5 : 3,
+      strokeOpacity: line ? 0.95 : 0.65, strokeJoin: 'round',
+    }));
+    for (const stop of line?.via_stops ?? []) {
+      overlays.push(new AMap.CircleMarker({
+        center: [stop.location.lng, stop.location.lat], radius: 4,
+        fillColor: '#3269aa', fillOpacity: 1, strokeColor: '#fff', strokeWeight: 1.5,
+      }));
+    }
+    previewMap.add(overlays);
+    previewMap.setFitView(overlays, false, [24, 24, 24, 24], 17);
+    return () => { if (map.current === previewMap) previewMap.remove(overlays); };
+  }, [dataset, line, basemapReady]);
+
+  useEffect(() => {
+    if (!basemapUnavailable) return;
     const ctx = canvas.current?.getContext('2d');
     if (!ctx) return;
     const lines = line ? [line] : dataset.lines;
@@ -53,15 +118,18 @@ function ImportPreview({ dataset }: { dataset: CityDataset }) {
       ctx.fill();
       ctx.stroke();
     }
-  }, [dataset, line]);
+  }, [dataset, line, basemapUnavailable]);
   return <section className="space-y-2">
     <p className="text-sm font-bold">{dataset.city} · {dataset.lines.length} 个线路方向 · {dataset.stops.length} 个站点</p>
     <select aria-label="预览线路方向" className={inputClass} value={index} onChange={event => setIndex(Number(event.target.value))}>
       <option value={-1}>全部线路</option>
       {dataset.lines.map((route, i) => <option key={route.id} value={i}>{route.name}</option>)}
     </select>
-    <canvas ref={canvas} width={720} height={340} role="img" aria-label={line ? `${line.name}的轨迹与站点` : '导入线路的轨迹预览'}
+    {basemapUnavailable ? <canvas ref={canvas} width={720} height={340} role="img" aria-label="导入线路的轨迹预览"
       className="w-full rounded-xl bg-m3-primary-container/35" />
+      : <div ref={mapContainer} aria-label="高德底图上的导入线路" className="h-64 w-full rounded-xl bg-m3-primary-container/35 sm:h-80" />}
+    <p className="text-xs text-slate-600" role="status">{basemapUnavailable ? '高德底图不可用，当前预览只能查看轨迹形状。'
+      : basemapReady ? '可缩放到熟悉的路口核对。若线路整体偏离道路，请更改源文件坐标系后重新预览。' : '正在加载高德底图…'}</p>
     {line && <ol aria-label="站点顺序" className="max-h-24 overflow-y-auto rounded-xl bg-m3-surface-container px-3 py-2 text-xs">
       {line.via_stops?.map((stop, i) => <li key={i}>{i + 1}. {stop.name}</li>)}
     </ol>}
@@ -150,7 +218,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
             href={`data:text/csv;charset=utf-8,${encodeURIComponent('\ufeff' + csvTemplate)}`}>下载 CSV 模板</a>}
           {format === 'xlsx' && <p className="text-xs text-slate-600">工作表 routes 用 route_id、name、first_time、last_time，stops 用 route_id、sequence、name、lng、lat，tracks 用 route_id、sequence、lng、lat。</p>}
           {format === 'geojson' && <p className="text-xs text-slate-600">使用 LineString 和 Point，属性中以 route_id 关联，name 填写线路名或站名，站点用 sequence 标明站序。</p>}
-          <label>坐标系<select className={inputClass} value={crs} onChange={e => { setCrs(e.target.value as ImportCrs); resetPreview(); }}>
+          <label>源文件坐标系<select className={inputClass} value={crs} onChange={e => { setCrs(e.target.value as ImportCrs); resetPreview(); }}>
             <option value="">请选择源文件坐标系</option><option value="gcj02">GCJ-02（高德）</option>
             <option value="wgs84">WGS84（GPS）</option><option value="bd09">BD-09（百度）</option>
           </select></label>
@@ -170,7 +238,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
               onChange={e => setKey(e.target.value)} /></label>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={rightsConfirmed} onChange={e => setRightsConfirmed(e.target.checked)} />
-              我确认数据可以公开发布，并同意替换当前线网
+              我已核对预览，确认数据可以公开发布并替换当前线网
             </label>
             <button type="button" className={buttonClass} disabled={!key || !source.trim() || !rightsConfirmed || !!busy} onClick={() => void upload()}>
               {busy === 'upload' ? '正在提交…' : '压缩并上传'}

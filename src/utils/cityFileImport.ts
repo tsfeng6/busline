@@ -183,6 +183,7 @@ function readGeoJson(text: string): Route[] {
 }
 
 export async function readCityImport(file: Blob, format: CityImportFormat, city: string, crs: ImportCrs) {
+  if (!['gcj02', 'wgs84', 'bd09'].includes(crs)) throw Error('请选择源文件坐标系。');
   if (!file.size || file.size > maxBytes) throw Error('请选择不超过 64 MB 的文件。');
   const read = {
     bundle: async () => readBundle(await file.text()),
