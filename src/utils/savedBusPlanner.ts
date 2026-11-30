@@ -483,9 +483,12 @@ export async function planLongWalkingBus(
   initialPlan?: BusPlan,
   walkingLimit = Infinity,
   priority: BusPlanPriority = '推荐',
+  firstOnly = false,
 ): Promise<BusPlan[]> {
   const start = stopAt(origin.name, origin.location), end = stopAt(destination.name, destination.location);
   if (cancelled()) return [];
+  const baseline = initialPlan && initialPlan.walking <= walkingLimit ? initialPlan : undefined;
+  if (firstOnly && baseline) return [baseline];
   const network = await indexSavedNetworkAsync(lines, cancelled);
   if (!network) return [];
   const verified: WalkResults = new Map();
@@ -496,7 +499,6 @@ export async function planLongWalkingBus(
   }
   const reverse = nearbyEnd < nearbyStart;
   const [searchStart, searchEnd] = reverse ? [end, start] : [start, end];
-  const baseline = initialPlan && initialPlan.walking <= walkingLimit ? initialPlan : undefined;
   for (const step of baseline?.steps ?? []) {
     if (step.mode === 'WALK' && step.from && step.to) verified.set(walkKey({
       from: stopAt('', step.from), to: stopAt('', step.to),
@@ -575,6 +577,7 @@ export async function planLongWalkingBus(
     }
     if (complete && walking <= walkingLimit) {
       const plan = { steps, walking, buses, distance: steps.reduce((sum, step) => sum + step.distance, 0), time: 0 };
+      if (firstOnly) return cancelled() ? [] : [plan];
       alternatives.push(plan);
       if (!best || scorePlan(plan) < scorePlan(best)) {
         if (!best) compareUntil = Date.now() + 4_000;
@@ -733,6 +736,7 @@ export async function planSavedBus(
   cancelled: () => boolean,
   onCandidates?: () => void,
   priority: BusPlanPriority = '推荐',
+  firstOnly = false,
 ): Promise<BusPlan[]> {
   const verified: WalkResults = new Map();
   const plans: BusPlan[] = [];
@@ -747,9 +751,12 @@ export async function planSavedBus(
   while (!cancelled()) {
     const candidates: Candidate[] = [];
     let lastYield = Date.now();
-    for (const weight of priority === '推荐' ? [BUS_DISTANCE_WEIGHT, 0] : [0]) {
+    collect: for (const weight of priority === '推荐' ? [BUS_DISTANCE_WEIGHT, 0] : [0]) {
       for (const candidate of findCandidates(network, origin, destination, walkingLimit, verified, weight)) {
-        if (candidate) candidates.push(candidate);
+        if (candidate) {
+          candidates.push(candidate);
+          if (firstOnly) break collect;
+        }
         if (Date.now() - lastYield >= 16) {
           await new Promise(resolve => setTimeout(resolve, 0));
           if (cancelled()) return [];
@@ -794,11 +801,13 @@ export async function planSavedBus(
           const ride = candidate.rides[index];
           return [...(walk ? [walk] : []), ...(ride ? [rideStep(ride)] : [])];
         });
-        plans.push({
+        const plan = {
           steps, walking, buses: candidate.rides.length,
           distance: steps.reduce((sum, step) => sum + step.distance, 0),
           time: 0,
-        });
+        };
+        if (firstOnly) return cancelled() ? [] : [plan];
+        plans.push(plan);
       }
     }
     if (checks === before || checks >= alternativeChecksUntil) break;

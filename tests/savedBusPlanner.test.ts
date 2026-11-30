@@ -37,6 +37,27 @@ test('keeps both the direct bus and the shorter verified walk with a transfer', 
   assert.equal(plans[1].walking, (await verify(point(116.020), point(116.021))).distance);
 });
 
+test('fast recommendations return the first usable plan without checking alternative walking legs', async () => {
+  const checked: [number, number][] = [];
+  const plans = await planSavedBus(network, place(116), place(116.040), 3000, async (from, to) => {
+    checked.push([from[0], to[0]]);
+    return verify(from, to);
+  }, () => false, undefined, '推荐', true);
+  assert.deepEqual(plans.map(plannerBusSequence), ['1路']);
+  assert.deepEqual(checked, [[116, 116.006], [116.034, 116.040]]);
+});
+
+test('fast recommendations keep searching when the first candidate fails walking verification', async () => {
+  let rejected = false;
+  const plans = await planSavedBus(network, place(116), place(116.040), 2000, async (from, to) => {
+    if (from[0] === 116 && to[0] === 116.006) { rejected = true; return null; }
+    return verify(from, to);
+  }, () => false, undefined, '推荐', true);
+  assert.equal(rejected, true);
+  assert.equal(plans.length, 1);
+  assert.equal(plannerBusSequence(plans[0]), '2路 → 3路');
+});
+
 test('respects one-way bus direction and excludes subway routes', () => {
   const lines = [bus('1路', 116, 116.040), bus('地铁9号线', 116.040, 116)];
   assert.equal(savedBusCandidates(lines, place(116.040), place(116), 100, new Map()).length, 0);
@@ -224,6 +245,15 @@ test('returns the shortest verified long connection after the preferred walking 
   assert.equal(shortest.walking, (await verify(point(116.10), point(116.28))).distance);
   assert.equal(hasLongWalking(shortest, 10000), true);
   assert.ok(plans.some(plan => plan.buses < shortest.buses && plan.walking > shortest.walking));
+});
+
+test('fast recommendations stop after the first valid long walking connection', async () => {
+  let candidates = 0;
+  const plans = await planLongWalkingBus([bus('1路', 116, 116.1), bus('2路', 116.23, 116.6)],
+    place(116), place(116.6), estimateWalking, () => false, () => candidates++, undefined, Infinity, '推荐', true);
+  assert.equal(candidates, 1);
+  assert.equal(plans.length, 1);
+  assert.equal(plannerBusSequence(plans[0]), '1路 → 2路');
 });
 
 test('uses the nearby outward platform before a long walk without riding a large detour', async () => {

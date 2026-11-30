@@ -1,6 +1,8 @@
 import type { PlannerPoint } from './busPlanner';
 import { distanceMeters, type Point, type PublishedCity } from './localTransit';
 
+export const LONG_PLANNER_TRIP_METERS = 250_000;
+
 export function plannerCorridorWidths(from: PlannerPoint, to: PlannerPoint): number[] {
   const wide = Math.ceil(distanceMeters(from.location, to.location) * .15 / 1000);
   const widths = wide > 100 ? [30, 100, wide] : [30, 100];
@@ -114,7 +116,7 @@ export function likelyPlannerCities(
   catalog: readonly PublishedCity[], from: PlannerPoint, to: PlannerPoint, corridor: readonly string[],
 ): string[] {
   const distance = distanceMeters(from.location, to.location);
-  if (plannerCityKey(from.city) === plannerCityKey(to.city) || distance < 250_000) return [];
+  if (plannerCityKey(from.city) === plannerCityKey(to.city) || distance < LONG_PLANNER_TRIP_METERS) return [];
 
   const endpoints = new Set([plannerCityKey(from.city), plannerCityKey(to.city)]);
   const allowed = new Set(corridor.map(plannerCityKey));

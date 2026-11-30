@@ -4,7 +4,7 @@ import { motion } from 'motion/react';
 import { X, ArrowDownUp, Copy, Plus, Loader2, Footprints, Bus, Search, ChevronUp, ChevronDown } from 'lucide-react';
 import { BusPlan, PlannerPoint, plannerBusSequence, plannerDistance, plannerPlanText, plannerTransferMarkers, plannerWalkingLabel, plannerMinimumDuration, plannerLineExcluded, samePlannerMapSelection, type PlannerMapSelection, type PlannerTransferChange } from '../utils/busPlanner';
 import { loadGameCity, loadPublishedCities } from '../utils/publishedTransit';
-import { likelyPlannerCities, plannerCityKey, plannerCorridorCities, plannerCorridorWidths, prioritizePlannerCities, preloadPlannerCities } from '../utils/plannerCityCoverage';
+import { LONG_PLANNER_TRIP_METERS, likelyPlannerCities, plannerCityKey, plannerCorridorCities, plannerCorridorWidths, prioritizePlannerCities, preloadPlannerCities } from '../utils/plannerCityCoverage';
 import { collectPlannerStations, matchPlannerStations } from '../utils/plannerStops';
 import { PlannerStationField, type PlannerStationInput } from './PlannerStationField';
 import { busPlanScore, combineBusPlans, hasLongWalking, LONG_WALK_WARNING, paretoBusPlans, planLongWalkingBus, planSavedBus, recommendedBusPlans, replaceShortTransferRides, transfers, type BusPlanPriority } from '../utils/savedBusPlanner';
@@ -195,11 +195,13 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
       const attempted = new Set<string>();
       let corridorLines: BusLine[] = [];
       let knownPlans: BusPlan[] = [];
+      const tripDistance = distanceMeters(from.location, to.location);
+      const firstOnly = priority === '推荐' && tripDistance >= LONG_PLANNER_TRIP_METERS;
       // A high-transfer result is still available, but warrants searching the
       // wider corridor for a more practical route before returning it.
-      const typicalTransfers = 4 + Math.ceil(distanceMeters(from.location, to.location) / 30_000);
+      const typicalTransfers = 4 + Math.ceil(tripDistance / 30_000);
       const simplify = async (candidates: BusPlan[]) => {
-        if (priority !== '推荐') return candidates;
+        if (priority !== '推荐' || firstOnly) return candidates;
         const services = new Map<string, BusLine[]>();
         for (const line of corridorLines) {
           const matching = services.get(line.name) ?? [];
@@ -249,8 +251,9 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
           if (isCurrent()) onPreload(false);
         }
         check();
-        setStatus('正在比较换乘次数与步行距离…');
-        const results = await planSavedBus(corridorLines, from, to, priority === '推荐' ? Math.min(preferredWalking, remainingWalking) : remainingWalking, resolveWalking, () => !isCurrent(), onWalking, priority);
+        setStatus(firstOnly ? '正在查找可接通的公交方案…' : '正在比较换乘次数与步行距离…');
+        const results = await planSavedBus(corridorLines, from, to, priority === '推荐' ? Math.min(preferredWalking, remainingWalking) : remainingWalking, resolveWalking, () => !isCurrent(), onWalking, priority, firstOnly);
+        if (firstOnly && results.length) return results;
         knownPlans = paretoBusPlans([...knownPlans, ...results]);
         if (knownPlans.some(plan => priority === '少换乘' ? transfers(plan) === 0 && (!Number.isFinite(walkingLimit) || !waypoints.length || plan.walking === 0)
           : priority === '少步行' ? plan.walking === 0
@@ -258,7 +261,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
       }
       setStatus('正在搜索周边城市的长距离接驳…');
       const baseline = [...knownPlans].sort(comparePlans(priority))[0];
-      const alternatives = await planLongWalkingBus(corridorLines, from, to, resolveWalking, () => !isCurrent(), onWalking, baseline, remainingWalking, priority);
+      const alternatives = await planLongWalkingBus(corridorLines, from, to, resolveWalking, () => !isCurrent(), onWalking, baseline, remainingWalking, priority, firstOnly);
       return simplify(paretoBusPlans([...knownPlans, ...alternatives]));
     };
     try {
@@ -348,7 +351,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
   const selectMapDetail = (selection: PlannerMapSelection) => {
     onDetailSelection(samePlannerMapSelection(mapSelection, selection) ? null : { ...selection, fromDetails: true });
   };
-  const visibleStatus = busy && !showDetails ? '正在加载中…' : status;
+  const visibleStatus = status || (busy ? '正在规划…' : '');
   const selectPlan = (index: number) => {
     try { onDraw(plans[index]); setSelected(index); setCopyState('idle'); }
     catch { setError('地图状态已改变，请重新规划。'); }
