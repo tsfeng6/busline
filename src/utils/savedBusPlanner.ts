@@ -158,23 +158,52 @@ export function recommendedBusPlans(plans: BusPlan[]): BusPlan[] {
 }
 
 // The caller keeps the same immutable line list while comparing a corridor.
-const savedNetworkCache = new WeakMap<readonly BusLine[], ReturnType<typeof buildSavedNetwork>>();
+type SavedNetwork = {
+  platforms: Map<string, Stop>;
+  routes: { line: BusLine; stops: Stop[]; distances: number[] }[];
+  routesByPlatform: Map<string, number[]>;
+  transfersFrom: (stop: Stop) => TransferLink[];
+};
+const savedNetworkCache = new WeakMap<readonly BusLine[], SavedNetwork>();
 
 function indexSavedNetwork(lines: readonly BusLine[]) {
   let network = savedNetworkCache.get(lines);
   if (!network) {
-    network = buildSavedNetwork(lines);
+    const build = buildSavedNetwork(lines);
+    let next = build.next();
+    while (!next.done) next = build.next();
+    network = next.value;
     savedNetworkCache.set(lines, network);
   }
   return network;
 }
 
-function buildSavedNetwork(lines: readonly BusLine[]) {
+async function indexSavedNetworkAsync(lines: readonly BusLine[], cancelled: () => boolean) {
+  const cached = savedNetworkCache.get(lines);
+  if (cached) return cached;
+  const build = buildSavedNetwork(lines);
+  let lastYield = performance.now();
+  for (let next = build.next(); !cancelled(); next = build.next()) {
+    if (next.done) {
+      savedNetworkCache.set(lines, next.value);
+      return next.value;
+    }
+    if (performance.now() - lastYield < 16) continue;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (cancelled()) break;
+    lastYield = performance.now();
+  }
+  return null;
+}
+
+function* buildSavedNetwork(lines: readonly BusLine[]): Generator<void, SavedNetwork> {
   const platforms = new Map<string, Stop>();
   const routes: { line: BusLine; stops: Stop[]; distances: number[] }[] = [];
   const routesByPlatform = new Map<string, number[]>();
   const routeKeys = new Set<string>();
+  let processed = 0;
   for (const line of lines) {
+    if (++processed % 128 === 0) yield;
     if (!isLocalBusLine(line.name) || !line.via_stops || line.via_stops.length < 2) continue;
     const stops = line.via_stops.flatMap(stop => {
       const point: Point = Array.isArray(stop?.location) ? stop.location as Point
@@ -202,15 +231,22 @@ function buildSavedNetwork(lines: readonly BusLine[]) {
   }
   const grid = new Map<string, Stop[]>();
   for (const stop of platforms.values()) {
+    if (++processed % 256 === 0) yield;
     const key = gridKey(Math.floor(stop.point[0] / gridSize), Math.floor(stop.point[1] / gridSize));
     const cell = grid.get(key) ?? [];
     cell.push(stop);
     grid.set(key, cell);
   }
   const links = new Map<string, TransferLink[]>();
+  const maxCachedLinks = 250_000;
+  let cachedLinks = 0;
   const transfersFrom = (stop: Stop) => {
     const cached = links.get(stop.key);
-    if (cached) return cached;
+    if (cached) {
+      links.delete(stop.key);
+      links.set(stop.key, cached);
+      return cached;
+    }
     const nearby: TransferLink[] = [];
     const x = Math.floor(stop.point[0] / gridSize), y = Math.floor(stop.point[1] / gridSize);
     const horizontalCells = Math.ceil(MAX_TRANSFER_RADIUS / (111000 * gridSize * Math.max(.1, Math.cos(stop.point[1] * Math.PI / 180))));
@@ -222,7 +258,15 @@ function buildSavedNetwork(lines: readonly BusLine[]) {
         }
       }
     }
-    links.set(stop.key, nearby);
+    if (nearby.length <= maxCachedLinks) {
+      while (cachedLinks + nearby.length > maxCachedLinks) {
+        const oldest = links.entries().next().value!;
+        cachedLinks -= oldest[1].length;
+        links.delete(oldest[0]);
+      }
+      links.set(stop.key, nearby);
+      cachedLinks += nearby.length;
+    }
     return nearby;
   };
   return { platforms, routes, routesByPlatform, transfersFrom };
@@ -441,7 +485,9 @@ export async function planLongWalkingBus(
   priority: BusPlanPriority = '推荐',
 ): Promise<BusPlan[]> {
   const start = stopAt(origin.name, origin.location), end = stopAt(destination.name, destination.location);
-  const network = indexSavedNetwork(lines);
+  if (cancelled()) return [];
+  const network = await indexSavedNetworkAsync(lines, cancelled);
+  if (!network) return [];
   const verified: WalkResults = new Map();
   let nearbyStart = 0, nearbyEnd = 0;
   for (const platform of network.platforms.values()) {
@@ -576,7 +622,9 @@ function* findCandidates(
 
   let boardable = new Map<string, Label>();
   const finalWalks = new Map<string, number>();
+  let processed = 0;
   for (const stop of platforms.values()) {
+    if (++processed % 256 === 0) yield undefined;
     keep(boardable, stop, { walk: walkCost(start, stop), busDistance: 0 });
     const walk = walkCost(stop, end);
     if (walk <= walkingLimit) finalWalks.set(stop.key, walk);
@@ -588,6 +636,7 @@ function* findCandidates(
     const arrivals = new Map<string, Label>();
     const activeRoutes = new Set<number>();
     for (const platform of boardable.keys()) {
+      if (++processed % 256 === 0) yield undefined;
       for (const route of routesByPlatform.get(platform) ?? []) activeRoutes.add(route);
     }
     for (const route of activeRoutes) {
@@ -595,6 +644,7 @@ function* findCandidates(
       let boarding: { index: number; label: Label } | undefined;
       let boardingScore = Infinity;
       for (let index = 0; index < stops.length; index++) {
+        if (++processed % 256 === 0) yield undefined;
         const stop = stops[index];
         if (boarding) keep(arrivals, stop, {
           walk: boarding.label.walk,
@@ -614,11 +664,13 @@ function* findCandidates(
     let best: Label | undefined;
     boardable = new Map();
     for (const [key, label] of arrivals) {
+      if (++processed % 256 === 0) yield undefined;
       const stop = platforms.get(key)!;
       const finish = label.walk + (finalWalks.get(key) ?? Infinity);
       if (finish <= walkingLimit && (!best || finish + label.busDistance * busWeight < score(best))) best = { ...label, walk: finish };
       const verifiedLinks = verifiedByStart.get(key);
       for (const { stop: next, distance } of transfersFrom(stop)) {
+        if (++processed % 256 === 0) yield undefined;
         const result = verifiedLinks?.get(next.key);
         if (result === null) continue;
         const walk = label.walk + (result?.distance ?? distance);
@@ -685,7 +737,9 @@ export async function planSavedBus(
   const verified: WalkResults = new Map();
   const plans: BusPlan[] = [];
   const accepted = new Set<string>();
-  const network = indexSavedNetwork(lines);
+  if (cancelled()) return [];
+  const network = await indexSavedNetworkAsync(lines, cancelled);
+  if (!network) return [];
   let checks = 0;
   let alternativeChecksUntil = Infinity;
   // Straight-line distances only rank candidates. Every displayed walking leg
@@ -696,7 +750,7 @@ export async function planSavedBus(
     for (const weight of priority === '推荐' ? [BUS_DISTANCE_WEIGHT, 0] : [0]) {
       for (const candidate of findCandidates(network, origin, destination, walkingLimit, verified, weight)) {
         if (candidate) candidates.push(candidate);
-        if (Date.now() - lastYield >= 32) {
+        if (Date.now() - lastYield >= 16) {
           await new Promise(resolve => setTimeout(resolve, 0));
           if (cancelled()) return [];
           lastYield = Date.now();

@@ -109,6 +109,39 @@ export function plannerCorridorCities(
   return [...cities.values()];
 }
 
+/** Prioritize a continuous strip of cities using the ranges of their saved bus routes. */
+export function likelyPlannerCities(
+  catalog: readonly PublishedCity[], from: PlannerPoint, to: PlannerPoint, corridor: readonly string[],
+): string[] {
+  const distance = distanceMeters(from.location, to.location);
+  if (plannerCityKey(from.city) === plannerCityKey(to.city) || distance < 250_000) return [];
+
+  const endpoints = new Set([plannerCityKey(from.city), plannerCityKey(to.city)]);
+  const allowed = new Set(corridor.map(plannerCityKey));
+  const candidates = catalog.filter(({ city }) => allowed.has(plannerCityKey(city)) && !endpoints.has(plannerCityKey(city)));
+  const selected = new Map([[plannerCityKey(from.city), from.city]]);
+  const segments = Math.ceil(distance / 90_000);
+  for (let index = 0; index < segments; index++) {
+    const fraction = (index + .5) / segments;
+    const point: Point = [
+      from.location[0] + (to.location[0] - from.location[0]) * fraction,
+      from.location[1] + (to.location[1] - from.location[1]) * fraction,
+    ];
+    let best: PublishedCity | undefined;
+    let bestScore = Infinity;
+    for (const city of candidates) {
+      const [west, south, east, north] = city.bounds;
+      const nearest: Point = [Math.max(west, Math.min(east, point[0])), Math.max(south, Math.min(north, point[1]))];
+      // The city center breaks ties between large, overlapping snapshot bounds.
+      const score = distanceMeters(point, nearest) + .35 * distanceMeters(point, city.center);
+      if (score < bestScore) { best = city; bestScore = score; }
+    }
+    if (best) selected.set(plannerCityKey(best.city), best.city);
+  }
+  selected.set(plannerCityKey(to.city), to.city);
+  return selected.size < allowed.size ? [...selected.values()] : [];
+}
+
 export async function preloadPlannerCities<T>(
   cities: readonly string[],
   readCity: (city: string) => Promise<T>,

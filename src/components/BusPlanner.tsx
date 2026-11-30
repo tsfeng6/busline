@@ -4,7 +4,7 @@ import { motion } from 'motion/react';
 import { X, ArrowDownUp, Copy, Plus, Loader2, Footprints, Bus, Search, ChevronUp, ChevronDown } from 'lucide-react';
 import { BusPlan, PlannerPoint, plannerBusSequence, plannerDistance, plannerPlanText, plannerTransferMarkers, plannerWalkingLabel, plannerMinimumDuration, plannerLineExcluded, samePlannerMapSelection, type PlannerMapSelection, type PlannerTransferChange } from '../utils/busPlanner';
 import { loadGameCity, loadPublishedCities } from '../utils/publishedTransit';
-import { plannerCityKey, plannerCorridorCities, plannerCorridorWidths, prioritizePlannerCities, preloadPlannerCities } from '../utils/plannerCityCoverage';
+import { likelyPlannerCities, plannerCityKey, plannerCorridorCities, plannerCorridorWidths, prioritizePlannerCities, preloadPlannerCities } from '../utils/plannerCityCoverage';
 import { collectPlannerStations, matchPlannerStations } from '../utils/plannerStops';
 import { PlannerStationField, type PlannerStationInput } from './PlannerStationField';
 import { busPlanScore, combineBusPlans, hasLongWalking, LONG_WALK_WARNING, paretoBusPlans, planLongWalkingBus, planSavedBus, recommendedBusPlans, replaceShortTransferRides, transfers, type BusPlanPriority } from '../utils/savedBusPlanner';
@@ -217,22 +217,29 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
         if (preciseWalking) setStatus('正在核验步行接驳…');
         onCandidates();
       };
-      for (const radius of plannerCorridorWidths(from, to)) {
+      const corridors = plannerCorridorWidths(from, to).map(radius => plannerCorridorCities(catalog, from, to, radius));
+      const likelyCities = likelyPlannerCities(catalog, from, to, corridors[0]);
+      const stages = likelyCities.length ? [likelyCities, ...corridors] : corridors;
+      for (const stage of stages) {
         check();
-        const pendingCities = plannerCorridorCities(catalog, from, to, radius).filter(city => !attempted.has(plannerCityKey(city)));
+        const prioritized = stage === likelyCities;
+        const pendingCities = stage.filter(city => !attempted.has(plannerCityKey(city)));
         if (!pendingCities.length) continue;
         onPreload(true);
         try {
-          setStatus('正在确认沿途城市…');
-          const cities = await prioritizePlannerCities(AMap, pendingCities, from, to, () => !isCurrent());
+          setStatus(prioritized ? '已自动选出优先搜索的沿途城市…' : '正在扩展沿途线网搜索范围…');
+          const cities = prioritized ? pendingCities : await prioritizePlannerCities(AMap, pendingCities, from, to, () => !isCurrent());
           check();
-          const loaded = await preloadPlannerCities(cities, readCity, () => !isCurrent(),
-            completed => setStatus(`正在预载沿途线网（${completed}/${cities.length}）…`));
+          const loaded = await preloadPlannerCities(cities, async city => {
+            const data = await readCity(city);
+            return data.lines.filter(line => !plannerLineExcluded(line.name, excludedKeywords))
+              .map(line => line.city ? line : { ...line, city: data.city });
+          }, () => !isCurrent(), completed => setStatus(
+            `${prioritized ? '正在预载优先城市' : '正在预载沿途线网'}（${completed}/${cities.length}）…`));
           check();
           const added = loaded.flatMap(({ city, data }) => {
             attempted.add(plannerCityKey(city));
-            if (data) return data.lines.filter(line => !plannerLineExcluded(line.name, excludedKeywords))
-              .map(line => line.city ? line : { ...line, city: data.city });
+            if (data) return data;
             unavailableCities.add(city);
             return [];
           });

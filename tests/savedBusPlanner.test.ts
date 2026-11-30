@@ -5,7 +5,7 @@ import type { PlannerPoint, PlannerStep } from '../src/utils/busPlanner';
 import { plannerBusSequence, plannerPlanText, plannerMinimumDuration, estimatePlannerBusSeconds, plannerLineExcluded, samePlannerMapSelection, plannerTransferMarkers, plannerTransferPoints } from '../src/utils/busPlanner';
 import { distanceMeters, type Point, type PublishedCity } from '../src/utils/localTransit';
 import type { CityDataset } from '../src/utils/cityDataset';
-import { plannerCorridorCities, plannerCorridorWidths, prioritizePlannerCities, preloadPlannerCities } from '../src/utils/plannerCityCoverage';
+import { likelyPlannerCities, plannerCorridorCities, plannerCorridorWidths, prioritizePlannerCities, preloadPlannerCities } from '../src/utils/plannerCityCoverage';
 import { pickPlannerMapSelection } from '../src/utils/plannerMapSelection';
 import { RouteRenderIndex } from '../src/utils/routeRenderIndex';
 import { estimateWalking, verifyWalking } from '../src/utils/plannerWalking';
@@ -75,6 +75,30 @@ const catalog = [
   city('保定', '河北', [116.4, 39.3, 116.8, 39.6]),
   city('石家庄', '河北', [114.3, 38.0, 114.7, 38.4]),
 ];
+
+test('long trips automatically select cities along the whole trip and retain alternatives for expansion', () => {
+  const from = { ...place(116), city: '北京' };
+  const to = { ...place(120), city: '终点市' };
+  const along = [116.5, 117.5, 118.5, 119.5].map((lng, index) => ({
+    ...city(`沿途${index}市`, '河北', [lng - .25, 39.95, lng + .25, 40.05]), center: [lng, 40] as Point,
+  }));
+  const detour = { ...city('绕行市', '河北', [117, 39.75, 119, 39.8]), center: [118, 39.78] as Point };
+  const available = [detour, ...along];
+  const corridor = plannerCorridorCities(available, from, to, 30);
+  assert.deepEqual(likelyPlannerCities(available, from, to, corridor), [from.city, ...along.map(city => city.city), to.city]);
+  assert.ok(corridor.includes(detour.city));
+  assert.deepEqual(likelyPlannerCities(catalog, crossBorderOrigin, crossBorderDestination, ['北京市', '天津市', '廊坊']), []);
+});
+
+test('can cancel a large search while its network is being built', async () => {
+  let checks = 0;
+  const lines = Array.from({ length: 512 }, (_, index) => bus(`${index + 1}路`, 116, 117));
+  const cancelled = () => ++checks >= 3;
+  const plans = await planSavedBus(lines, place(116), place(117), 0,
+    async () => assert.fail('cancelled indexing must not start verifying routes'), cancelled);
+  assert.ok(checks >= 3);
+  assert.deepEqual(plans, []);
+});
 
 test('includes a third city across provincial borders, expanding the corridor when needed', async () => {
   assert.deepEqual(plannerCorridorCities(catalog, crossBorderOrigin, crossBorderDestination, 30), ['北京市', '天津市', '廊坊']);
