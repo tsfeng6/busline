@@ -730,6 +730,14 @@ function rideStep({ line, stops, from, to }: Ride): PlannerStep {
   return { mode: 'BUS', instruction: `${line.name}：${stops[from].name} → ${stops[to].name}`, distance, time: estimatePlannerBusSeconds(distance, line.name, line.city, to - from), path, from: stops[from].point, to: stops[to].point, fromName: stops[from].name, toName: stops[to].name };
 }
 
+export function plannerRideStep(line: BusLine, from: number, to: number) {
+  const stops = (line.via_stops ?? []).map(stop => stopAt(stop.name,
+    Array.isArray(stop.location) ? stop.location as Point : [stop.location.lng, stop.location.lat]));
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || !stops[to]
+    || !line.path?.length || !stops.every(stop => stop.point.every(Number.isFinite))) return null;
+  return rideStep({ line, stops, from, to, route: 0 });
+}
+
 export async function planSavedBus(
   lines: readonly BusLine[], origin: PlannerPoint, destination: PlannerPoint, walkingLimit: number,
   verify: (from: PlannerPoint['location'], to: PlannerPoint['location']) => Promise<PlannerStep | null>,

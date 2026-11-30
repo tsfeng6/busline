@@ -3,7 +3,7 @@ import {provinceForCity,savedCountySeats} from '../src/utils/localTransit';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cp, mkdir, writeFile, mkdtemp, rename, rm, readFile } from 'node:fs/promises';
-import { readdirSync, existsSync, readFileSync } from 'node:fs';
+import { readdirSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,16 +17,20 @@ import { readNodeCityBvpkPart, verifyNodeCityBvpkPart } from './city-bvpk-files'
 import { TransitTilePublisher } from './transit-tiles';
 import { TRANSIT_TILE_BASE, type TransitTileIndex } from '../src/utils/transitTiles';
 import { cityStorageFiles } from './city-storage-files';
+import { publishPlannerCity, type PlannerCityContribution } from './planner-tiles';
+import { PLANNER_TILES_BASE, type PlannerIndex } from '../src/utils/plannerTileData';
 
 const CITY_OVERVIEW_RASTER_VERSION = 6;
 // GitHub Pages has a 1 GiB site limit.  The source branch intentionally keeps
 // readable JSON, but the static mirror must split and gzip sizeable legacy
 // snapshots or latest/history copies exhaust that limit before deployment.
 const STATIC_CITY_PART_BYTES = 512 * 1024;
+const STATIC_SITE_LIMIT = 900 * 1024 * 1024;
 interface CityLayer { id: string; overview: CityOverview; thumbnail: Buffer; coverage: Buffer; }
 interface CityContribution {
   fingerprint: string; groups: string[]; overviewKeys: string[];
   hours?: NonNullable<TransitTileIndex['timelineCities']>[number]['hours'];
+  planner?: PlannerCityContribution;
 }
 interface PublicationCache { version: 1; cities: Record<string, CityContribution>; }
 const PUBLICATION_CACHE_VERSION = 1;
@@ -106,10 +110,17 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const changed = new Set<string>();
   try {
   const copied = new Set<string>();
+  let newPlannerBytes = 0;
+  const writePlanner = async (path: string, content: string | Uint8Array) => {
+    const destination = join(output, path);
+    await mkdir(dirname(destination), { recursive: true });
+    await writeFile(destination, content);
+    newPlannerBytes += typeof content === 'string' ? Buffer.byteLength(content) : content.byteLength;
+  };
   const copy = async (path: string, content: string | Uint8Array) => {
     if (copied.has(path)) return;
     bytes += typeof content==='string'?Buffer.byteLength(content):content.byteLength;
-    if (bytes > 900 * 1024 * 1024) throw Error('Shared city files exceed static publication budget');
+    if (bytes > STATIC_SITE_LIMIT) throw Error('Shared city files exceed static publication budget');
     await mkdir(dirname(join(output, path)), { recursive: true });
     await writeFile(join(output, path), content); copied.add(path);
   };
@@ -159,6 +170,9 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     }
     return parsed;
   };
+  const readLatest = (active: unknown, prefix: string) =>
+    resolveCityStorage(active, async part => JSON.parse(source(`${prefix}/${part}`)),
+      descriptor => readNodeCityBvpkPart(descriptor, async part => sourceBytes(`${prefix}/${part}`)));
   for (const file of files) {
     const match = /^city-data\/v1\/([^/]+)\/latest\.json$/.exec(file);
     if (!match) continue;
@@ -182,13 +196,21 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     if (unchanged) {
       reused++;
       overviews.push(cached.overview);
-      contributions.set(city, previous);
+      if (previous.planner && existsSync(join(output, PLANNER_TILES_BASE, city, previous.planner.revision))) {
+        contributions.set(city, previous);
+      } else {
+        const active = JSON.parse(source(file));
+        const latest = await readLatest(active, prefix);
+        const planner = await publishPlannerCity(city, fingerprint, latest, cityBvpkManifest(active), writePlanner);
+        contributions.set(city, { ...previous, planner });
+      }
     }else{
       changed.add(city);
       if (files.has(metaPath)) await copy(metaPath, source(metaPath));
       const active = await snapshot(prefix, file, currentId);
-      const latest = await resolveCityStorage(active, async part => JSON.parse(source(`${prefix}/${part}`)),
-        descriptor => readNodeCityBvpkPart(descriptor, async part => sourceBytes(`${prefix}/${part}`)));
+      const latest = await readLatest(active, prefix);
+      await rm(join(output, PLANNER_TILES_BASE, city), { recursive: true, force: true });
+      const planner = await publishPlannerCity(city, fingerprint, latest, cityBvpkManifest(active), writePlanner);
       const cityTransit = new TransitTilePublisher(join(tileCache, 'contributions', city));
       cityTransit.add(latest);
       const cityTiles=new CityOverviewTiles({cacheDirectory:join(tileCache,city),maxResidentTiles:128});
@@ -208,7 +230,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
         else schedules.set(key, [first, last, 1]);
       }
       const contribution: CityContribution = {
-        fingerprint, groups: [...cityTransit.groups()].sort(), overviewKeys, hours: [...schedules.values()],
+        fingerprint, groups: [...cityTransit.groups()].sort(), overviewKeys, hours: [...schedules.values()], planner,
       };
       contributions.set(city,contribution);
       if(publicationCacheDir){
@@ -242,6 +264,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   for (const city of Object.keys(previousCities)) if (!contributions.has(city)) {
     changed.add(city);
     await rm(join(output, 'city-data/v1', city), { recursive: true, force: true });
+    await rm(join(output, PLANNER_TILES_BASE, city), { recursive: true, force: true });
     for (const version of ['v3', 'v4']) await rm(join(output, 'city-data/v1/thumbnails', `${city}-geo-${version}.png`), { force: true });
   }
   const tileBase='tiles/xyz-v1';
@@ -285,6 +308,13 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   }
   for(const group of Object.keys(groups))if(!allGroups.has(group))delete groups[group];
   const overviewKeys=[...new Set([...contributions.values()].flatMap(contribution=>contribution.overviewKeys))].sort();
+  const plannerIndex: PlannerIndex = { version: 1, cities: Object.create(null), tiles: Object.create(null) };
+  for (const [city, { planner }] of contributions) {
+    if (!planner?.tiles.length) continue;
+    plannerIndex.cities[city] = planner.revision;
+    for (const key of planner.tiles) (plannerIndex.tiles[key] ??= []).push(city);
+  }
+  await writePlanner(`${PLANNER_TILES_BASE}/index.json`, JSON.stringify(plannerIndex));
   // Write indexes last.  A deployed reader therefore sees all immutable
   // snapshots and packs before an index can point at them.
   const hoursByCity = new Map([...contributions].map(([city, data]) => [city.replace(/市$/, ''), data.hours]));
@@ -329,6 +359,14 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const overviewTileMetadata = {base:tileBase,pixelRatio:TILE_PIXEL_RATIO,revision:overviewRevision,minZoom:TILE_MIN_ZOOM,maxZoom:TILE_MAX_ZOOM};
   await copy('city-data/v1/overview-map.json',JSON.stringify({schemaVersion:3,cities:overviews,tiles:{...overviewTileMetadata,groups:compactGroups}}));
   await copy('city-data/v1/overview.json',JSON.stringify({schemaVersion:3,cities:overviews,tiles:{...overviewTileMetadata,keys:overviewKeys}}));
+  const plannerDirectory = join(output, PLANNER_TILES_BASE);
+  const staticBytes = readdirSync(join(output, 'city-data/v1'), { withFileTypes: true, recursive: true })
+    .reduce((total, entry) => total + (entry.isFile() ? statSync(join(entry.parentPath, entry.name)).size : 0), 0);
+  if (staticBytes > STATIC_SITE_LIMIT) {
+    // Do not block an otherwise valid map update due to the optional planning index.
+    console.warn('Static planning tiles exceed the publication budget; retaining city-based routing.');
+    await rm(plannerDirectory, { recursive: true, force: true });
+  } else bytes += newPlannerBytes;
   await mkdir(join(output, 'city-data/v1'), { recursive: true });
   await writeFile(join(output, 'city-data/v1/publication.json'), JSON.stringify({ commit, cities, historySnapshots, bytes, publishedAt: new Date().toISOString() }));
   if(layersDir)await saveLayers(layersDir,newLayers);

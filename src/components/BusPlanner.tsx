@@ -9,6 +9,7 @@ import { collectPlannerStations, matchPlannerStations } from '../utils/plannerSt
 import { PlannerStationField, type PlannerStationInput } from './PlannerStationField';
 import { busPlanScore, combineBusPlans, hasLongWalking, LONG_WALK_WARNING, paretoBusPlans, planLongWalkingBus, planSavedBus, recommendedBusPlans, replaceShortTransferRides, transfers, type BusPlanPriority } from '../utils/savedBusPlanner';
 import { estimateWalking, verifyWalking } from '../utils/plannerWalking';
+import { finishPlannerTilePlan, queryPlannerTiles } from '../utils/plannerTileClient';
 import { distanceMeters } from '../utils/localTransit';
 import type { BusLine } from '../types';
 interface Props {
@@ -79,6 +80,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
   const [resolved, setResolved] = useState<PlannerPoint[]>([]);
   const sessionRef = useRef(0);
+  const tileSearch = useRef<AbortController | null>(null);
   const cityReads = useRef(new Map<string, ReturnType<typeof loadGameCity>>());
   const stationData = useRef(new Map<string, Promise<ReturnType<typeof collectPlannerStations>>>());
   const readCity = useCallback((city: string) => {
@@ -121,7 +123,10 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
     });
   };
   useEffect(() => { if (disabled || hidden) stopPicking(); }, [disabled, hidden, stopPicking]);
-  useEffect(() => () => { onMapPick(null); onPreload(false); sessionRef.current++; }, [onMapPick, onPreload]);
+  useEffect(() => () => {
+    tileSearch.current?.abort();
+    onMapPick(null); onPreload(false); sessionRef.current++;
+  }, [onMapPick, onPreload]);
   const showResult = (result: { plans: BusPlan[]; points: PlannerPoint[]; status: string }) => {
     onClear();
     onDraw(result.plans[0]);
@@ -166,7 +171,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
       pointCache.set(key, matches[0]);
       return matches[0];
     };
-    const catalogTask = loadPublishedCities().then(cities => ({ cities, failed: false }), () => ({ cities: [], failed: true }));
+    let catalogTask: Promise<{ cities: Awaited<ReturnType<typeof loadPublishedCities>>; failed: boolean }> | undefined;
     const unavailableCities = new Set<string>();
     let catalogFailed = false;
     const walkingCache = new Map<string, ReturnType<typeof verifyWalking>>();
@@ -189,14 +194,38 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
         walkingCache.set(key, pending);
         return pending;
       } : estimateWalking;
+      const tripDistance = distanceMeters(from.location, to.location);
+      const firstOnly = priority === '推荐' && tripDistance >= LONG_PLANNER_TRIP_METERS;
+      if (firstOnly) {
+        const controller = new AbortController();
+        tileSearch.current = controller;
+        const base = new URL(import.meta.env.BASE_URL, document.baseURI).href;
+        const limit = Math.min(preferredWalking, remainingWalking);
+        onPreload(true);
+        setStatus('正在按站点和换乘瓦片搜索…');
+        try {
+          const rides = await queryPlannerTiles(base, from, to, limit, excludedKeywords, controller.signal);
+          check();
+          if (rides?.length) {
+            setStatus('已找到候选路线，正在核对接驳和绘图数据…');
+            const plan = await finishPlannerTilePlan(base, from, to, rides, limit, resolveWalking,
+              async city => (await readCity(city)).lines, controller.signal);
+            check();
+            if (plan) return [plan];
+          }
+        } catch { check(); /* Older publications and failed reads use the saved city search. */ }
+        finally {
+          if (tileSearch.current === controller) tileSearch.current = null;
+          if (isCurrent()) onPreload(false);
+        }
+      }
       setStatus('正在查找沿途已收录线网…');
+      catalogTask ??= loadPublishedCities().then(cities => ({ cities, failed: false }), () => ({ cities: [], failed: true }));
       const { cities: catalog, failed } = await catalogTask;
       catalogFailed ||= failed;
       const attempted = new Set<string>();
       let corridorLines: BusLine[] = [];
       let knownPlans: BusPlan[] = [];
-      const tripDistance = distanceMeters(from.location, to.location);
-      const firstOnly = priority === '推荐' && tripDistance >= LONG_PLANNER_TRIP_METERS;
       // A high-transfer result is still available, but warrants searching the
       // wider corridor for a more practical route before returning it.
       const typicalTransfers = 4 + Math.ceil(tripDistance / 30_000);
@@ -311,6 +340,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
   };
   const cancel = () => {
     sessionRef.current++;
+    tileSearch.current?.abort();
     onPreload(false);
     setBusy(false);
     setStatus('已取消规划。');

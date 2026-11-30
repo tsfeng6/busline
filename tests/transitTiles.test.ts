@@ -14,6 +14,7 @@ import { TransitTileCache } from '../src/utils/transitTileCache';
 import { nearbyTileRoutes } from '../src/utils/nearbyTransitTiles';
 import { isLineOperating } from '../src/utils/timeline';
 import { decodeTransitTile } from '../src/utils/transitTileDecode';
+import { PLANNER_TILES_BASE, plannerStopTile } from '../src/utils/plannerTileData';
 import {
   tileKey, tileLngLat, tilesInBounds, tileAncestor, transitLevel, timelineTransitLevel, TIMELINE_TILE_ZOOM, transitTileSource, transitPackTile, transitPackLocation, transitTileIndexed, validTransitTileIndex,
   type TransitTileData,
@@ -77,7 +78,8 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
         schemaVersion: 1, scope: 'city', coverage: 'observed', city: name + '市', capturedAt: '2026-11-22T00:00:00Z',
         filtered: false, retrievalComplete: true,
         stops: [{ id: 's', name: '边界站', address: '1路', location: stop }],
-        lines: [{ id: 'route', name: '1路', stime: '05:30', etime: '22:00', path: [[116.17, 39.5], [116.23, 39.5]], via_stops: [{ name: '边界站', location: stop }] }],
+        lines: [{ id: 'route', name: '1路', stime: '05:30', etime: '22:00', path: [[116.17, 39.5], [116.25, 39.5]],
+          via_stops: [{ name: '边界站', location: stop }, { name: '下一站', location: [116.25, 39.5] }] }],
       });
       put(prefix + '/meta.json', JSON.stringify({ snapshotId: id }));
       if (i === 0) {
@@ -97,6 +99,15 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
     assert.equal(result.cities, 3);
     const repeated = await mirrorCitySnapshots('HEAD', out, root, layers, publicationCache);
     assert.equal(repeated.reused, 3, 'unchanged cities reuse both contribution and overview caches');
+    const readPlannerIndex = () => JSON.parse(readFileSync(join(out, PLANNER_TILES_BASE, 'index.json'), 'utf8'));
+    const planning = readPlannerIndex();
+    assert.deepEqual(planning.tiles[plannerStopTile([stop[0], stop[1]])].sort(), [...cities].sort());
+    for (const name of cities) {
+      const packed = readFileSync(join(out, PLANNER_TILES_BASE, name, planning.cities[name], 'routes/0.gz'));
+      const [first] = JSON.parse(gunzipSync(packed).toString());
+      assert.deepEqual(first[2].map(([,, station]: [number, number, string]) => station), ['边界站', '下一站']);
+      assert.equal(!!first[3], name === '北京');
+    }
     const index = JSON.parse(readFileSync(join(out, 'city-data/v1/transit.json'), 'utf8'));
     assert.ok(validTransitTileIndex(index));
     assert.equal(index.revision, git('rev-parse', 'HEAD'));
@@ -126,6 +137,11 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
     git('add', '.'); git('commit', '-m', 'update baoding');
     const incremental = await mirrorCitySnapshots('HEAD', out, root, layers, publicationCache);
     assert.equal(incremental.reused, 2);
+    const nextPlanning = readPlannerIndex();
+    assert.equal(nextPlanning.cities['北京'], planning.cities['北京']);
+    assert.equal(nextPlanning.cities['廊坊'], planning.cities['廊坊']);
+    assert.notEqual(nextPlanning.cities['保定'], planning.cities['保定']);
+    assert.deepEqual(nextPlanning.tiles[plannerStopTile([stop[0], stop[1]])].sort(), [...cities].sort());
     const nextIndex = JSON.parse(readFileSync(join(out, 'city-data/v1/transit.json'), 'utf8'));
     const [tile] = tilesInBounds([stop[0], stop[1], stop[0], stop[1]], 13);
     const group = transitPackLocation(tile);
