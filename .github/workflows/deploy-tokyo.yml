@@ -28,7 +28,7 @@ jobs:
           VITE_CITY_UPDATE_MODE: ${{ vars.VITE_CITY_UPDATE_MODE }}
           VITE_CITY_UPDATE_GATEWAY_URL: ${{ vars.VITE_CITY_UPDATE_GATEWAY_URL }}
           VITE_GAME_GATEWAY_URL: ${{ vars.VITE_GAME_GATEWAY_URL }}
-          VITE_CITY_FILE_GATEWAY: same-origin
+          VITE_CITY_FILE_GATEWAY: ${{ vars.TOKYO_FILE_UPLOADS_ENABLED == 'true' && 'same-origin' || '' }}
       - name: Publish frontend files over SSH
         env:
           TOKYO_DEPLOY_KEY: ${{ secrets.TOKYO_DEPLOY_KEY }}

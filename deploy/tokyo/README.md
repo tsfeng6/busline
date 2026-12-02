@@ -32,6 +32,7 @@ sudo install -m 0644 deploy/tokyo/city-data.nginx /etc/nginx/snippets/busline-ci
 在 GitHub Actions 配置：
 
 - Variable `BUSLINE_SITE_HOST` 为 `tokyo`。
+- 上传服务已通过验证后，将 Variable `TOKYO_FILE_UPLOADS_ENABLED` 改为 `true`。
 - Variable `TOKYO_DEPLOY_TARGET` 为 `部署用户名@43.153.147.45`。
 - Secret `TOKYO_DEPLOY_KEY` 为专用部署私钥，公钥写入部署用户的 `authorized_keys`。
 - Secret `TOKYO_KNOWN_HOSTS` 为通过服务器控制台核验过的 SSH 主机公钥记录。
