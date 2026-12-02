@@ -25,5 +25,5 @@
       "vite/client"
     ]
   },
-  "include": ["src", "scripts", "server.ts", "vite-api-plugin.ts", "vite.config.ts"]
+  "include": ["src", "scripts", "functions", "server.ts", "vite-api-plugin.ts", "vite.config.ts"]
 }

@@ -1,0 +1,76 @@
+name: Publish Cloudflare Pages and R2
+on:
+  push:
+    branches: [codex/cloudflare-r2-trial]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Cloudflare Pages deployment branch
+        type: string
+        default: r2-trial
+  workflow_call:
+    inputs:
+      branch:
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: busline-cloudflare-r2
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      CITY_PUBLICATION_TARGET: r2
+      CITY_STATIC_OUTPUT_DIR: .r2-publication
+      CITY_PUBLICATION_CACHE_DIR: .city-publication-cache-r2
+      CITY_R2_BUCKET: ${{ vars.CITY_R2_BUCKET }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+      PAGES_BRANCH: ${{ inputs.branch || 'r2-trial' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check Cloudflare configuration
+        run: |
+          : "${CITY_R2_BUCKET:?Set CITY_R2_BUCKET}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID}"
+          : "${CLOUDFLARE_PAGES_PROJECT:?Set CLOUDFLARE_PAGES_PROJECT}"
+          aws --version
+      - run: npm ci
+      - name: Restore city publication cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .city-layers
+            .city-publication-cache-r2
+          key: city-publication-r2-v1-${{ github.run_id }}
+          restore-keys: city-publication-r2-v1-
+      - name: Prepare the R2 data files
+        run: node --import tsx scripts/publish-city-static.ts
+      - name: Build the Pages frontend
+        run: |
+          npm run build:vite
+          test ! -d dist/city-data
+          cp cloudflare/pages-routes.json dist/_routes.json
+        env:
+          VITE_AMAP_KEY: ${{ secrets.VITE_AMAP_KEY }}
+          VITE_AMAP_SECURITY_CODE: ${{ secrets.VITE_AMAP_SECURITY_CODE }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_CITY_DATA_ENABLED: ${{ vars.VITE_CITY_DATA_ENABLED }}
+          VITE_CITY_UPDATE_MODE: ${{ vars.VITE_CITY_UPDATE_MODE }}
+          VITE_CITY_UPDATE_GATEWAY_URL: ${{ vars.VITE_CITY_UPDATE_GATEWAY_URL }}
+          VITE_GAME_GATEWAY_URL: ${{ vars.VITE_GAME_GATEWAY_URL }}
+      - name: Publish the city data release to R2
+        run: node --import tsx scripts/publish-city-r2.ts
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CITY_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CITY_R2_SECRET_ACCESS_KEY }}
+          CITY_R2_RELEASE_LABEL: ${{ vars.CITY_R2_RELEASE_LABEL || 'v1' }}
+      - name: Deploy the frontend to Cloudflare Pages
+        run: npx --yes wrangler@4 pages deploy dist --project-name "$CLOUDFLARE_PAGES_PROJECT" --branch "$PAGES_BRANCH"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

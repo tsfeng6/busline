@@ -15,3 +15,7 @@ public/city-data/
 .city-layers/
 .city-publication-cache/
 .geometry-experiment/
+
+# Generated Cloudflare city-data release and publication cache
+.r2-publication/
+.city-publication-cache-r2/

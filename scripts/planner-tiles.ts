@@ -13,6 +13,7 @@ export async function publishPlannerCity(
   write: (path: string, content: Uint8Array) => Promise<void>,
 ): Promise<PlannerCityContribution> {
   const revision = createHash('sha256').update(fingerprint).digest('hex').slice(0, 20);
+  if (!Array.isArray(data?.lines)) return { revision, tiles: [] };
   const root = `${PLANNER_TILES_BASE}/${city}/${revision}`;
   const stops = new Map<string, Map<string, PlannerStopTileRow>>();
   const routes: (PlannerRouteRow | null)[] = [];

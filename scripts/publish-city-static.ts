@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, writeFile, mkdtemp, rename, rm, readFile } from 'node:fs/promises';
 import { readdirSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isCityParts, validateCityPart, CITY_FILE_BYTES } from '../src/utils/cityStorage';
 import { cityDataKey } from '../src/utils/cityDataset';
@@ -86,7 +86,8 @@ async function saveLayers(layersDir: string, layers: Map<string, CityLayer>): Pr
 
 const snapshotId = /^[\dTZ-]+-[a-f0-9]{12}$/;
 /** Publish latest AND indexed history, including all referenced immutable pieces. No live gateway is needed to read. */
-export async function mirrorCitySnapshots(ref: string, output = 'public', repo = process.cwd(), layersDir?: string, publicationCacheDir?: string) {
+export async function mirrorCitySnapshots(ref: string, output = 'public', repo = process.cwd(), layersDir?: string, publicationCacheDir?: string,
+  { siteLimit = STATIC_SITE_LIMIT }: { siteLimit?: number } = {}) {
   const git = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: 35 * 1024 * 1024 });
   const commit = git(['rev-parse', '--verify', ref]).trim();
   const files = new Set(git(['ls-tree', '-r', '-z', '--name-only', commit, '--', 'city-data/v1']).split('\0').filter(Boolean));
@@ -120,7 +121,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const copy = async (path: string, content: string | Uint8Array) => {
     if (copied.has(path)) return;
     bytes += typeof content==='string'?Buffer.byteLength(content):content.byteLength;
-    if (bytes > STATIC_SITE_LIMIT) throw Error('Shared city files exceed static publication budget');
+    if (bytes > siteLimit) throw Error('Shared city files exceed static publication budget');
     await mkdir(dirname(join(output, path)), { recursive: true });
     await writeFile(join(output, path), content); copied.add(path);
   };
@@ -196,7 +197,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     if (unchanged) {
       reused++;
       overviews.push(cached.overview);
-      if (previous.planner && existsSync(join(output, PLANNER_TILES_BASE, city, previous.planner.revision))) {
+      if (previous.planner && (!previous.planner.tiles.length || existsSync(join(output, PLANNER_TILES_BASE, city, previous.planner.revision)))) {
         contributions.set(city, previous);
       } else {
         const active = JSON.parse(source(file));
@@ -360,9 +361,11 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   await copy('city-data/v1/overview-map.json',JSON.stringify({schemaVersion:3,cities:overviews,tiles:{...overviewTileMetadata,groups:compactGroups}}));
   await copy('city-data/v1/overview.json',JSON.stringify({schemaVersion:3,cities:overviews,tiles:{...overviewTileMetadata,keys:overviewKeys}}));
   const plannerDirectory = join(output, PLANNER_TILES_BASE);
-  const staticBytes = readdirSync(join(output, 'city-data/v1'), { withFileTypes: true, recursive: true })
-    .reduce((total, entry) => total + (entry.isFile() ? statSync(join(entry.parentPath, entry.name)).size : 0), 0);
-  if (staticBytes > STATIC_SITE_LIMIT) {
+  const staticBytes = Number.isFinite(siteLimit)
+    ? readdirSync(join(output, 'city-data/v1'), { withFileTypes: true, recursive: true })
+      .reduce((total, entry) => total + (entry.isFile() ? statSync(join(entry.parentPath, entry.name)).size : 0), 0)
+    : 0;
+  if (staticBytes > siteLimit) {
     // Do not block an otherwise valid map update due to the optional planning index.
     console.warn('Static planning tiles exceed the publication budget; retaining city-based routing.');
     await rm(plannerDirectory, { recursive: true, force: true });
@@ -436,7 +439,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(1);
   }
   try {
-    console.log(await mirrorCitySnapshots('FETCH_HEAD', 'public', process.cwd(), process.env.CITY_LAYERS_DIR || '.city-layers', process.env.CITY_PUBLICATION_CACHE_DIR || '.city-publication-cache'));
+    const r2 = process.env.CITY_PUBLICATION_TARGET === 'r2';
+    const output = process.env.CITY_STATIC_OUTPUT_DIR || (r2 ? '.r2-publication' : 'public');
+    const relativeToPublic = relative(resolve('public'), resolve(output));
+    if (r2 && (relativeToPublic !== '..' && !relativeToPublic.startsWith('..' + sep))) {
+      throw Error('R2 data must be built outside the frontend public directory');
+    }
+    console.log(await mirrorCitySnapshots('FETCH_HEAD', output, process.cwd(), process.env.CITY_LAYERS_DIR || '.city-layers',
+      process.env.CITY_PUBLICATION_CACHE_DIR || (r2 ? '.city-publication-cache-r2' : '.city-publication-cache'),
+      { siteLimit: r2 ? Infinity : STATIC_SITE_LIMIT }));
   } catch (error: any) {
     console.error('Unable to publish shared city snapshots:', redact(error.message, token));
     process.exit(1);

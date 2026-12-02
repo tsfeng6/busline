@@ -10,7 +10,14 @@ concurrency:
   group: github-pages
   cancel-in-progress: true
 jobs:
+  deploy-cloudflare:
+    if: vars.BUSLINE_SITE_HOST == 'cloudflare'
+    uses: ./.github/workflows/deploy-cloudflare.yml
+    with:
+      branch: ${{ vars.CLOUDFLARE_PAGES_BRANCH || 'main' }}
+    secrets: inherit
   build-and-deploy:
+    if: vars.BUSLINE_SITE_HOST != 'cloudflare'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
