@@ -6362,9 +6362,9 @@ export default function App() {
       };
     }
 
-    const match = lineStr.match(/^(.+?)\((.+?)--(.+?)\)$/);
-    if (match) {
-      return { name: match[1].trim(), start: match[2].trim(), end: match[3].trim() };
+    const direction = contestRouteEndpoints(lineStr);
+    if (direction) {
+      return { name: lineStr.split(/[（(]/, 1)[0].trim(), ...direction };
     }
 
     let info = fetchedLinesCache.current.get(lineStr);

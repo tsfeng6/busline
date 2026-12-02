@@ -8,6 +8,31 @@ import ts from 'typescript';
 import { previewableCityDataset, normalizeCityDataset } from '../src/utils/cityDataset';
 import { resolveSearchCity } from '../src/utils/searchCity';
 import { lineBaseIdentity, matchesReturnedLine } from '../src/utils/lineIdentity';
+import { contestRouteEndpoints } from '../src/utils/contestRouteName';
+
+test('map route cards keep branch annotations out of Pinghu 317 station names', () => {
+  const ast = ts.createSourceFile('App.tsx', fs.readFileSync('src/App.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let declaration: ts.VariableDeclaration | undefined;
+  const visit = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(ast) === 'parseLineInfo') declaration = node;
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
+  assert.ok(declaration);
+  const code = ts.transpile(`const ${declaration.getText(ast)};`, { target: ts.ScriptTarget.ES2022 });
+  const parse = new Function('contestRouteEndpoints', 'showUserSubmittedData', 'fetchedLinesCache',
+    `${code}\nreturn parseLineInfo;`)(contestRouteEndpoints, false, { current: new Map() });
+  for (const [variant, start, end] of [
+    ['萃贞', '野桥村', '新埭站'],
+    ['萃贞', '新埭站', '野桥村'],
+    ['吕青公路', '新埭站', '吕青公路'],
+    ['吕青公路', '吕青公路', '新埭站'],
+  ]) {
+    assert.deepEqual(parse(`平湖317路(${variant})(${start}--${end})`), { name: '平湖317路', start, end });
+  }
+  assert.deepEqual(parse('1路(甲(东门)--乙)'), { name: '1路', start: '甲(东门)', end: '乙' });
+  assert.deepEqual(parse('环一线外环'), { name: '环一线外环', start: '-', end: '-' });
+});
 
 test('fresh shared data draws directly and a remote cache miss starts browser search without an Actions collection', async () => {
   const snapshot = normalizeCityDataset({ schemaVersion: 1, city: '北京市', scope: 'city', coverage: 'observed',
