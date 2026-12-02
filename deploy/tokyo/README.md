@@ -27,7 +27,7 @@ sudo install -m 0644 deploy/tokyo/city-data.nginx /etc/nginx/snippets/busline-ci
 
 ## GitHub 只发布前端
 
-创建专用 SSH 部署用户，只让它写 `/var/www/busline-frontend`。初次切换可以让该目录的 `current` 指向原试部署站点，再把 HTTPS 虚拟主机的 `root` 改为 `/var/www/busline-frontend/current`。独立数据仍由上面的 Nginx 片段从 `/srv/busline-data` 提供。
+创建专用 SSH 部署用户，只让它写 `/var/www/busline-frontend`。将 `receive-frontend.sh` 安装为 root 所有的 `/usr/local/sbin/busline-receive-frontend`（权限 0755）。部署公钥在 `authorized_keys` 中使用 `restrict,command="/usr/local/sbin/busline-receive-frontend"`。初次切换可以让该目录的 `current` 指向原试部署站点，再把 HTTPS 虚拟主机的 `root` 改为 `/var/www/busline-frontend/current`。独立数据仍由上面的 Nginx 片段从 `/srv/busline-data` 提供。
 
 在 GitHub Actions 配置：
 

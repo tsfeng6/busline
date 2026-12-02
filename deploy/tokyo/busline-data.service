@@ -10,7 +10,7 @@ WorkingDirectory=/opt/busline-server
 EnvironmentFile=/etc/busline-data.env
 Environment=BUSLINE_DATA_ROOT=/srv/busline-data
 Environment=TMPDIR=/srv/busline-data/tmp
-ExecStart=/usr/bin/node --import tsx scripts/tokyo-upload-server.ts
+ExecStart=/usr/bin/env node --import tsx scripts/tokyo-upload-server.ts
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

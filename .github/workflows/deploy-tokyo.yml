@@ -47,16 +47,4 @@ jobs:
           printf '%s\n' "$TOKYO_KNOWN_HOSTS" > "$dir/known_hosts"
           ssh_opts=(-i "$dir/key" -o "UserKnownHostsFile=$dir/known_hosts" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes)
           release="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          tar -C dist -czf - . | ssh "${ssh_opts[@]}" "$TOKYO_DEPLOY_TARGET" "bash -c '
-            set -euo pipefail
-            root=/var/www/busline-frontend
-            release=$release
-            mkdir -p \"\$root/releases\"
-            next=\"\$root/releases/\$release\"
-            mkdir \"\$next\"
-            tar -xzf - -C \"\$next\"
-            test -f \"\$next/index.html\"
-            test ! -e \"\$next/city-data\"
-            ln -s \"releases/\$release\" \"\$root/.next-\$release\"
-            mv -Tf \"\$root/.next-\$release\" \"\$root/current\"
-          '"
+          tar -C dist -czf - . | ssh "${ssh_opts[@]}" "$TOKYO_DEPLOY_TARGET" "deploy $release"
