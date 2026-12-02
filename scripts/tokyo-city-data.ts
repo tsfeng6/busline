@@ -16,12 +16,16 @@ export async function optionalRead(path: string) {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
 }
 
-async function publishRelease(root: string, build: (output: string) => Promise<void>) {
-  await mkdir(join(root, 'releases'), { recursive: true });
-  const previous = await readlink(join(root, 'current')).catch(error => {
+async function currentRelease(root: string) {
+  return readlink(join(root, 'current')).catch(error => {
     if (error.code === 'ENOENT') return '';
     throw error;
   });
+}
+
+async function publishRelease(root: string, build: (output: string) => Promise<void>, expectedPrevious?: string) {
+  await mkdir(join(root, 'releases'), { recursive: true });
+  const previous = expectedPrevious ?? await currentRelease(root);
   const id = randomUUID();
   const release = join(root, 'releases', id);
   const temporaryLink = join(root, `.current-${id}`);
@@ -37,6 +41,7 @@ async function publishRelease(root: string, build: (output: string) => Promise<v
       throw Error('Province index count does not match the publication manifest');
     }
     await symlink(join('releases', id), temporaryLink);
+    if (await currentRelease(root) !== previous) throw Error('Active release changed during publication');
     await rename(temporaryLink, join(root, 'current'));
     activated = true;
     // Keep the last active generation for rollback. Clean only directories
@@ -85,9 +90,18 @@ export async function seedTokyoData(root: string, source: string) {
     }
     await publishRelease(root, async release => {
       await mkdir(dirname(join(release, dataPath)), { recursive: true });
-      await cp(data, join(release, dataPath), { recursive: true });
+      await cp(data, join(release, dataPath), { recursive: true, verbatimSymlinks: true });
     });
   } finally { await rm(seed, { recursive: true, force: true }); }
+}
+
+export async function reorganizeTokyoData(root: string) {
+  const active = await readlink(join(root, 'current'));
+  const data = join(root, active, dataPath);
+  await publishRelease(root, async release => {
+    await mkdir(dirname(join(release, dataPath)), { recursive: true });
+    await cp(data, join(release, dataPath), { recursive: true, verbatimSymlinks: true });
+  }, active);
 }
 
 export async function commitTokyoSnapshot(repo: string, files: { path: string; content: string | Buffer }[]) {
@@ -115,6 +129,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     if (process.argv[2] === 'seed' && process.argv[3]) await seedTokyoData(root, resolve(process.argv[3]));
     else if (process.argv[2] === 'publish') await publishTokyoData(root);
-    else throw Error('Usage: tokyo-city-data.ts seed EXISTING_WEB_ROOT | publish');
+    else if (process.argv[2] === 'reorganize') await reorganizeTokyoData(root);
+    else throw Error('Usage: tokyo-city-data.ts seed EXISTING_WEB_ROOT | publish | reorganize');
   } catch (error) { console.error(error); process.exitCode = 1; }
 }

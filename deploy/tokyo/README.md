@@ -1,6 +1,6 @@
 # 东京数据源与前端发布
 
-线上读取路径保持为 `/city-data/v1/`。Nginx 从 `/srv/busline-data/current/city-data/` 读取。相对路径 `provinces/index.json` 列出省级分组，各省索引列出城市、地区或原有非城市数据集。现有快照、历史、瓦片路径继续使用。未知条目归入「未归类」，可在数据根目录的 `province-overrides.json` 用数据集目录名指定省级名称。
+线上读取路径保持为 `/city-data/v1/`。Nginx 从 `/srv/busline-data/current/city-data/` 读取。相对路径 `provinces/index.json` 列出省级分组，各省索引列出城市、地区或原有非城市数据集。实际快照存放在 `provinces/省份/数据集/`，旧城市地址由相对符号链接保留。共享瓦片保留原有空间路径。未知条目归入「未归类」，可在数据根目录的 `province-overrides.json` 用数据集目录名指定省级名称。
 
 ## 安装现有数据及上传服务
 
@@ -20,10 +20,24 @@ sudo -u busline-data node --import tsx scripts/tokyo-city-data.ts seed /var/www/
 sudo install -m 0644 deploy/tokyo/busline-data.service /etc/systemd/system/busline-data.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now busline-data
+sudo install -m 0644 deploy/tokyo/city-data-cache.nginx /etc/nginx/conf.d/00-busline-data-cache.conf
 sudo install -m 0644 deploy/tokyo/city-data.nginx /etc/nginx/snippets/busline-city-data.conf
 ```
 
 在 `busline.cc` 的 HTTPS `server` 块加上 `include /etc/nginx/snippets/busline-city-data.conf;`。若已有同名 `location`，用片段中的定义替换。执行 `sudo nginx -t && sudo systemctl reload nginx`。先验证主域名的 `/city-data/v1/publication.json`、`/city-data/v1/provinces/index.json` 和一个旧瓦片。切换后的第一批上传会补建规划瓦片并预热发布缓存，所需时间和临时空间高于后续增量更新。查看进度用 `sudo journalctl -u busline-data -f`。
+
+## 重排已上线的数据
+
+更新服务器的发布脚本后，在上传队列空闲时暂停上传服务。重排命令复制当前数据到新发布目录、校验总数，然后一次切换 `current`，无需重新计算瓦片。它保留上一份发布目录。复制前确认数据盘有足够空间容纳一次现有发布。
+
+```bash
+cd /opt/busline-server
+sudo systemctl stop busline-data
+sudo -u busline-data node --import tsx scripts/tokyo-city-data.ts reorganize
+sudo systemctl start busline-data
+```
+
+安装更新后的两个 Nginx 配置文件，测试后重载。JSON 响应按请求压缩。带哈希的 BVPK 和线路瓦片允许缓存 30 天，目录和版本指针继续校验。
 
 ## GitHub 只发布前端
 

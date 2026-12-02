@@ -1,7 +1,12 @@
 location ^~ /city-data/ {
     alias /srv/busline-data/current/city-data/;
     add_header X-Busline-Origin tokyo always;
-    add_header Cache-Control "no-cache";
+    gzip on;
+    gzip_types application/json;
+    gzip_vary on;
+    gzip_min_length 1024;
+
+    add_header Cache-Control $busline_data_cache;
 }
 
 location ^~ /city-upload/ {

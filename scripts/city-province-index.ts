@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, readlink, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cityDataKey } from '../src/utils/cityDataset';
 import { provinceForCity } from '../src/utils/localTransit';
@@ -32,19 +32,37 @@ export async function writeCityProvinceIndex(data: string, overrides: Record<str
   const saved = new Map(overview.cities.map(entry => [cityDataKey(entry.city), entry]));
   const groups = new Map<string, { id: string; name: string; latest: string }[]>();
   for (const entry of await readdir(data, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     const key = entry.name;
+    const original = join(data, key);
+    const currentPath = entry.isSymbolicLink() ? await readlink(original) : key;
+    if (entry.isSymbolicLink()) {
+      const [folder, province, dataset, ...rest] = currentPath.split('/');
+      if (folder !== 'provinces' || dataset !== key || rest.length || (!known.has(province) && province !== '未归类')) {
+        throw Error(`Unexpected snapshot symlink: ${key}`);
+      }
+    }
     let snapshot;
     try { snapshot = JSON.parse(await readFile(join(data, key, 'latest.json'), 'utf8')); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
     const name = snapshot.header?.city ?? snapshot.city ?? saved.get(key)?.city ?? key;
     if (cityDataKey(name) !== key) throw Error(`Snapshot directory does not match its name: ${key}`);
-    const province = overrides[key] || saved.get(key)?.province || provinceForCity(name) || extraProvinces.get(key)
+    const savedProvince = saved.get(key)?.province;
+    const override = Object.hasOwn(overrides, key) ? overrides[key] : undefined;
+    if (override && !known.has(override)) throw Error(`Unknown province for ${key}: ${override}`);
+    const province = override || (savedProvince && known.has(savedProvince) ? savedProvince : undefined)
+      || provinceForCity(name) || extraProvinces.get(key)
       || [...known].find(province => province === name || cityDataKey(province) === key)
       || '未归类';
-    if (overrides[key] && !known.has(province)) throw Error(`Unknown province for ${key}: ${province}`);
+    const target = `provinces/${province}/${key}`;
+    if (currentPath !== target) {
+      await mkdir(join(data, 'provinces', province), { recursive: true });
+      await rename(join(data, currentPath), join(data, target));
+      if (entry.isSymbolicLink()) await unlink(original);
+      await symlink(target, original);
+    }
     const datasets = groups.get(province) ?? [];
-    datasets.push({ id: key, name, latest: `../${encodeURIComponent(key)}/latest.json` });
+    datasets.push({ id: key, name, latest: `${encodeURIComponent(province)}/${encodeURIComponent(key)}/latest.json` });
     groups.set(province, datasets);
   }
   const provinces = [];

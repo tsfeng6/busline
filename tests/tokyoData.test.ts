@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { seedTokyoData } from '../scripts/tokyo-city-data';
+import { reorganizeTokyoData, seedTokyoData } from '../scripts/tokyo-city-data';
 import { normalizeCityDataset } from '../src/utils/cityDataset';
 import { publishCityImportBatch, uploadCitySnapshot, type StagedCityUpload } from '../src/utils/cityUploadClient';
 
@@ -37,6 +37,12 @@ test('migrates published data and batch uploads update the independent source an
     assert.equal(provinces.provinces[0].name, '台湾省');
     const taiwan = await readJson(join(live, 'provinces', decodeURIComponent(provinces.provinces[0].index)));
     assert.equal(taiwan.datasets[0].name, '台湾数据1');
+    const physicalTaiwan = join(live, 'provinces', '台湾省', '台湾数据1');
+    assert.ok((await lstat(physicalTaiwan)).isDirectory());
+    assert.equal(await readlink(join(live, '台湾数据1')), 'provinces/台湾省/台湾数据1');
+    assert.equal(decodeURIComponent(taiwan.datasets[0].latest), '台湾省/台湾数据1/latest.json');
+    await reorganizeTokyoData(root);
+    assert.deepEqual(await readJson(join(physicalTaiwan, 'latest.json')), await readJson(join(old, '台湾数据1', 'latest.json')));
 
     const origin = 'https://busline.cc';
     const key = 'fixture-upload-key';
@@ -75,7 +81,11 @@ test('migrates published data and batch uploads update the independent source an
     } while (!states.every(job => job.state === 'completed'));
     assert.equal((await readJson(join(live, 'publication.json'))).cities, 3);
     assert.equal((await readJson(join(live, 'provinces', '海南省.json'))).datasets[0].name, '海南诸县');
-    assert.equal((await readJson(join(live, 'provinces', '广东省.json'))).datasets[0].name, '广州市');
+    const guangzhou = (await readJson(join(live, 'provinces', '广东省.json'))).datasets[0];
+    assert.equal(guangzhou.name, '广州市');
+    assert.equal(await readlink(join(live, guangzhou.id)), 'provinces/广东省/广州');
+    assert.deepEqual(await readJson(join(live, 'provinces', decodeURIComponent(guangzhou.latest))),
+      await readJson(join(live, guangzhou.id, 'latest.json')));
     assert.ok((await readJson(join(live, 'planner-v1', 'index.json'))).cities);
     assert.equal((await readJson(join(old, 'publication.json'))).cities, 1);
   } finally {
