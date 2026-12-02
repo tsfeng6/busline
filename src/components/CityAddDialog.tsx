@@ -176,7 +176,8 @@ function fileFormat(name: string): CityImportFormat | undefined {
   return (Object.keys(importFormats) as CityImportFormat[]).find(format => importFormats[format].accept.split(',').includes(suffix));
 }
 
-export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSearch, jobs, drafts, setDrafts, onPublish, onDiscard }: {
+export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSearch, jobs, drafts, setDrafts, onPublish, onDiscard, serverImports }: {
+  serverImports?: boolean;
   initialCity: string; onClose: () => void; onSearch: () => void; canSearch: boolean; jobs: CityUpdateJob[];
   drafts: CityImportDraft[]; setDrafts: Dispatch<SetStateAction<CityImportDraft[]>>;
   onPublish: (uploads: { draft: CityImportDraft; upload: StagedCityUpload }[]) => Promise<void>;
@@ -481,7 +482,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
         <label className="block">文件上传密钥<input className={inputClass} type="password" autoComplete="off" value={key}
           onChange={e => setKey(e.target.value)} /></label>
         <button type="button" className={buttonClass} disabled={!key || !!busy} onClick={() => void submitAll()}>
-          一键提交到 GitHub
+          {serverImports ? '一键提交到服务器' : '一键提交到 GitHub'}
         </button>
       </fieldset>}
       {busy === 'upload' && <div className="space-y-1 text-sm">

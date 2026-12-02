@@ -506,7 +506,8 @@ async function serial<T>(key:string,action:()=>Promise<T>):Promise<T>{
   const previous=tasks.get(key)||Promise.resolve();const task=previous.catch(()=>{}).then(action);tasks.set(key,task);
   try{return await task;}finally{if(tasks.get(key)===task)tasks.delete(key);}
 }
-export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadStore,transport:typeof fetch=fetch,clientIp=''){
+export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadStore,transport:typeof fetch=fetch,clientIp='', localDispatch?: (entries: {id: string; city: string}[]) => Promise<Response>){
+  const destination = localDispatch ? '服务器' : 'GitHub';
   const origin=request.headers.get('Origin')||'';
   const allowed=(env.ALLOWED_ORIGINS||'https://busline.cc,https://www.busline.cc').split(',').map(x=>x.trim());
   const cors:Record<string,string>=allowed.includes(origin)?{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Credentials':'true','Vary':'Origin'}:{};
@@ -548,7 +549,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
   try{
     const path=new URL(request.url).pathname;
     if(path==='/health'&&request.method==='GET')return json({service:'busline-city-gateway',platform:'edgeone',version:1,
-      configured:!!env.GITHUB_DISPATCH_TOKEN&&(env.CALLBACK_SECRET?.length||0)>=32&&(env.RATE_LIMIT_SALT?.length||0)>=16});
+      configured:(!!localDispatch || !!env.GITHUB_DISPATCH_TOKEN)&&(env.CALLBACK_SECRET?.length||0)>=32&&(env.RATE_LIMIT_SALT?.length||0)>=16});
     if(request.method==='OPTIONS')return new Response(null,{status:204,headers:{...cors,'Access-Control-Allow-Methods':'GET,POST,PUT,DELETE,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization,x-admin-session,x-city-upload-token','Access-Control-Max-Age':'600'}});
     if (path === '/transit/realtime/beijing') {
       if (request.method !== 'GET') return json({ state: 'unavailable' }, 405);
@@ -610,7 +611,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
     }
     const wechatResponse=await handleWechatGateway(request,env,json,transport);if(wechatResponse)return wechatResponse;
     const gameResponse=await handleGameGateway(request,env,json,transport);if(gameResponse)return gameResponse;
-    if(!env.GITHUB_DISPATCH_TOKEN||(env.CALLBACK_SECRET?.length||0)<32||(env.RATE_LIMIT_SALT?.length||0)<16)throw fail(503,'上传入口尚未配置完成。');
+    if((!localDispatch && !env.GITHUB_DISPATCH_TOKEN)||(env.CALLBACK_SECRET?.length||0)<32||(env.RATE_LIMIT_SALT?.length||0)<16)throw fail(503,'上传入口尚未配置完成。');
     const repo=env.GITHUB_REPO||'tsfeng6/busline',ref=env.GITHUB_WORKFLOW_REF||'main';
     if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!/^[-\w/]+$/.test(ref))throw fail(503,'仓库配置无效。');
     if(path==='/jobs/callback'&&request.method==='POST'){
@@ -681,7 +682,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
               if (job.batch === batch && job.submitted) return;
               if (job.state !== 'queued') throw fail(409, '上传已提交。');
               await put(jobKey(id), { ...job, batch, batchTokenHash: hash(token), submitted: true,
-                message: '上传完成，等待批量校验并保存到 GitHub。', updatedAt: Date.now() });
+                message: `上传完成，等待批量校验并保存到 ${destination}。`, updatedAt: Date.now() });
             })));
           const failedClaim = claims.find(claim => claim.status === 'rejected');
           if (failedClaim?.status === 'rejected') {
@@ -689,19 +690,19 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
             throw failedClaim.reason;
           }
           const [first] = entries;
-          const response = await transport(`https://api.github.com/repos/${repo}/actions/workflows/update-city-data.yml/dispatches`, {
+          const response = await (localDispatch ? localDispatch(entries) : transport(`https://api.github.com/repos/${repo}/actions/workflows/update-city-data.yml/dispatches`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`, Accept: 'application/vnd.github+json',
               'User-Agent': 'Busline-EdgeOne-Gateway', 'Content-Type': 'application/json' },
             body: JSON.stringify({ ref, inputs: { city: first.city, request_id: first.id, uploaded: true, batch: JSON.stringify(entries) } }),
             signal: AbortSignal.timeout(15000),
-          }).catch(() => null);
+          })).catch(() => null);
           if (response && !response.ok && response.status < 500) await releaseClaims();
-          if (!response?.ok) throw fail(502, '未能确认 GitHub 批量任务，请重试此批次。');
+          if (!response?.ok) throw fail(502, `未能确认 ${destination} 批量任务，请重试此批次。`);
           await put(marker, { at: Date.now() });
         }
         return json({ jobs: jobs.map(job => ({ id: job.id, city: job.city, state: 'queued',
-          message: '已提交，等待批量校验并保存到 GitHub。' })) }, 202);
+          message: `已提交，等待批量校验并保存到 ${destination}。` })) }, 202);
       });
     }
     if(request.method==='GET'&&/^\/jobs\/[^/]+$/.test(path)){
@@ -805,11 +806,11 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
         await put(jobKey(id), { ...job, staged: true, batchTokenHash: session.tokenHash, message, updatedAt: Date.now() });
         return json({ id, city: job.city, state: 'queued', message }, 202);
       }
-      await put(jobKey(id),{...job,submitted:true,message:'上传完成，等待校验并保存到 GitHub。',updatedAt:Date.now()});
+      await put(jobKey(id),{...job,submitted:true,message:`上传完成，等待校验并保存到 ${destination}。`,updatedAt:Date.now()});
       let response:Response;
-      try{response=await transport(`https://api.github.com/repos/${repo}/actions/workflows/update-city-data.yml/dispatches`,{method:'POST',headers:{Authorization:`Bearer ${env.GITHUB_DISPATCH_TOKEN}`,Accept:'application/vnd.github+json','User-Agent':'Busline-EdgeOne-Gateway','Content-Type':'application/json'},body:JSON.stringify({ref,inputs:{city:session.city,request_id:id,uploaded:true}}),signal:AbortSignal.timeout(15000)});}catch{response=new Response(null,{status:502});}
+      try{response=localDispatch ? await localDispatch([{ id, city: session.city }]) : await transport(`https://api.github.com/repos/${repo}/actions/workflows/update-city-data.yml/dispatches`,{method:'POST',headers:{Authorization:`Bearer ${env.GITHUB_DISPATCH_TOKEN}`,Accept:'application/vnd.github+json','User-Agent':'Busline-EdgeOne-Gateway','Content-Type':'application/json'},body:JSON.stringify({ref,inputs:{city:session.city,request_id:id,uploaded:true}}),signal:AbortSignal.timeout(15000)});}catch{response=new Response(null,{status:502});}
       if(!response.ok){await put(jobKey(id),{...job,submitted:true,state:'failed',message:'无法确认远端保存任务是否启动，请稍后检查任务。',updatedAt:Date.now()});throw fail(502,'无法启动远端保存；本地地图不受影响。');}
-      return json({id,city:job.city,state:'queued',message:'已提交，等待校验并保存到 GitHub。'},202);
+      return json({id,city:job.city,state:'queued',message:`已提交，等待校验并保存到 ${destination}。`},202);
     });
   }catch(error:any){const status=[400,401,403,404,405,409,410,413,429,502,503].includes(error.status)?error.status:503;
     return json({error:status===503?'上传服务暂时不可用，请稍后重试。':error.message},status);}

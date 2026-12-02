@@ -1,0 +1,19 @@
+[Unit]
+Description=Busline Tokyo city data uploads
+After=network.target
+
+[Service]
+Type=simple
+User=busline-data
+Group=busline-data
+WorkingDirectory=/opt/busline-server
+EnvironmentFile=/etc/busline-data.env
+Environment=BUSLINE_DATA_ROOT=/srv/busline-data
+Environment=TMPDIR=/srv/busline-data/tmp
+ExecStart=/usr/bin/node --import tsx scripts/tokyo-upload-server.ts
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

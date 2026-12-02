@@ -17,7 +17,7 @@ jobs:
       branch: ${{ vars.CLOUDFLARE_PAGES_BRANCH || 'main' }}
     secrets: inherit
   build-and-deploy:
-    if: vars.BUSLINE_SITE_HOST != 'cloudflare'
+    if: vars.BUSLINE_SITE_HOST != 'cloudflare' && vars.BUSLINE_SITE_HOST != 'tokyo'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
