@@ -613,7 +613,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
     const gameResponse=await handleGameGateway(request,env,json,transport);if(gameResponse)return gameResponse;
     if((!localDispatch && !env.GITHUB_DISPATCH_TOKEN)||(env.CALLBACK_SECRET?.length||0)<32||(env.RATE_LIMIT_SALT?.length||0)<16)throw fail(503,'上传入口尚未配置完成。');
     const repo=env.GITHUB_REPO||'tsfeng6/busline',ref=env.GITHUB_WORKFLOW_REF||'main';
-    if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!/^[-\w/]+$/.test(ref))throw fail(503,'仓库配置无效。');
+    if(!localDispatch && (!/^[\w.-]+\/[\w.-]+$/.test(repo)||!/^[-\w/]+$/.test(ref)))throw fail(503,'仓库配置无效。');
     if(path==='/jobs/callback'&&request.method==='POST'){
       const raw=new TextDecoder().decode(await bodyBytes(request,8192));
       if(!equal(gatewaySignature(env.CALLBACK_SECRET!,raw),request.headers.get('x-city-signature')||''))throw fail(401,'回调认证失败。');

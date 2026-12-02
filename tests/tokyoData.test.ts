@@ -42,7 +42,8 @@ test('migrates published data and batch uploads update the independent source an
     const key = 'fixture-upload-key';
     child = spawn(process.execPath, ['--import', 'tsx', 'scripts/tokyo-upload-server.ts'], {
       env: { ...process.env, BUSLINE_DATA_ROOT: root, BUSLINE_UPLOAD_PORT: '0', CITY_FILE_UPLOAD_KEY: key,
-        CALLBACK_SECRET: 'a'.repeat(64), RATE_LIMIT_SALT: 'b'.repeat(64) },
+        CALLBACK_SECRET: 'a'.repeat(64), RATE_LIMIT_SALT: 'b'.repeat(64),
+        GITHUB_WORKFLOW_REF: 'tsfeng6/busline/.github/workflows/test-city-bvpk.yml@refs/pull/20/merge' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let logs = '';
