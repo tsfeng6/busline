@@ -1,0 +1,62 @@
+name: Deploy Busline frontend to Tokyo
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: busline-tokyo-frontend
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: vars.BUSLINE_SITE_HOST == 'tokyo'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:vite
+        env:
+          VITE_AMAP_KEY: ${{ secrets.VITE_AMAP_KEY }}
+          VITE_AMAP_SECURITY_CODE: ${{ secrets.VITE_AMAP_SECURITY_CODE }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_CITY_DATA_ENABLED: 'true'
+          VITE_CITY_UPDATE_MODE: ${{ vars.VITE_CITY_UPDATE_MODE }}
+          VITE_CITY_UPDATE_GATEWAY_URL: ${{ vars.VITE_CITY_UPDATE_GATEWAY_URL }}
+          VITE_GAME_GATEWAY_URL: ${{ vars.VITE_GAME_GATEWAY_URL }}
+          VITE_CITY_FILE_GATEWAY: same-origin
+      - name: Publish frontend files over SSH
+        env:
+          TOKYO_DEPLOY_KEY: ${{ secrets.TOKYO_DEPLOY_KEY }}
+          TOKYO_KNOWN_HOSTS: ${{ secrets.TOKYO_KNOWN_HOSTS }}
+          TOKYO_DEPLOY_TARGET: ${{ vars.TOKYO_DEPLOY_TARGET }}
+        run: |
+          set -euo pipefail
+          : "${TOKYO_DEPLOY_KEY:?}" "${TOKYO_KNOWN_HOSTS:?}" "${TOKYO_DEPLOY_TARGET:?}"
+          [[ "$TOKYO_DEPLOY_TARGET" =~ ^[a-z_][a-z0-9_-]*@[a-zA-Z0-9.-]+$ ]]
+          test -f dist/index.html
+          test ! -e dist/city-data
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$TOKYO_DEPLOY_KEY" > "$dir/key"
+          printf '%s\n' "$TOKYO_KNOWN_HOSTS" > "$dir/known_hosts"
+          ssh_opts=(-i "$dir/key" -o "UserKnownHostsFile=$dir/known_hosts" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes)
+          release="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          tar -C dist -czf - . | ssh "${ssh_opts[@]}" "$TOKYO_DEPLOY_TARGET" "bash -c '
+            set -euo pipefail
+            root=/var/www/busline-frontend
+            release=$release
+            mkdir -p \"\$root/releases\"
+            next=\"\$root/releases/\$release\"
+            mkdir \"\$next\"
+            tar -xzf - -C \"\$next\"
+            test -f \"\$next/index.html\"
+            test ! -e \"\$next/city-data\"
+            ln -s \"releases/\$release\" \"\$root/.next-\$release\"
+            mv -Tf \"\$root/.next-\$release\" \"\$root/current\"
+          '"

@@ -1,0 +1,120 @@
+import { execFileSync } from 'node:child_process';
+import { cp, mkdir, readFile, readdir, readlink, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { join, dirname, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { mirrorCitySnapshots } from './publish-city-static';
+import { writeCityProvinceIndex } from './city-province-index';
+
+const dataPath = 'city-data/v1';
+export const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+const commit = (repo: string, message: string) =>
+  git(repo, '-c', 'user.name=Busline', '-c', 'user.email=busline@localhost', 'commit', '-m', message);
+
+export async function optionalRead(path: string) {
+  try { return await readFile(path); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+}
+
+async function publishRelease(root: string, build: (output: string) => Promise<void>) {
+  await mkdir(join(root, 'releases'), { recursive: true });
+  const previous = await readlink(join(root, 'current')).catch(error => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+  const id = randomUUID();
+  const release = join(root, 'releases', id);
+  const temporaryLink = join(root, `.current-${id}`);
+  let activated = false;
+  try {
+    await mkdir(release);
+    await build(release);
+    const data = join(release, dataPath);
+    const manifest = JSON.parse(await readFile(join(data, 'publication.json'), 'utf8'));
+    const overrides = JSON.parse((await optionalRead(join(root, 'province-overrides.json')))?.toString() ?? '{}');
+    const provinces = await writeCityProvinceIndex(data, overrides);
+    if (!provinces.length || provinces.reduce((sum, province) => sum + province.count, 0) !== manifest.cities) {
+      throw Error('Province index count does not match the publication manifest');
+    }
+    await symlink(join('releases', id), temporaryLink);
+    await rename(temporaryLink, join(root, 'current'));
+    activated = true;
+    // Keep the last active generation for rollback. Clean only directories
+    // created by this publisher and only after the new release is in service.
+    const releases = join(root, 'releases');
+    try {
+      for (const entry of await readdir(releases, { withFileTypes: true })) {
+        if (entry.isDirectory() && /^[a-f0-9-]{36}$/.test(entry.name)
+          && entry.name !== id && join('releases', entry.name) !== previous) {
+          await rm(join(releases, entry.name), { recursive: true });
+        }
+      }
+    } catch (error) { console.warn('Could not remove old data releases', error); }
+  } finally {
+    await rm(temporaryLink, { force: true });
+    if (!activated) await rm(release, { recursive: true, force: true });
+  }
+}
+
+export async function seedTokyoData(root: string, source: string) {
+  const repo = join(root, 'snapshots');
+  const initialized = await stat(join(repo, '.git')).then(() => true, error => {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  });
+  if (initialized && await optionalRead(join(root, 'current', dataPath, 'publication.json')))
+    throw Error('Snapshot repository already initialized');
+  await mkdir(root, { recursive: true });
+  const seed = join(root, `.seed-${randomUUID()}`);
+  try {
+    await mkdir(join(seed, dataPath), { recursive: true });
+    const data = join(source, dataPath);
+    if (!initialized) {
+      git(seed, 'init', '-q');
+      for (const entry of await readdir(data, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const isSnapshot = await stat(join(data, entry.name, 'latest.json')).then(() => true, error => {
+          if (error.code === 'ENOENT') return false;
+          throw error;
+        });
+        if (isSnapshot) await cp(join(data, entry.name), join(seed, dataPath, entry.name), { recursive: true });
+      }
+      git(seed, 'add', '--', dataPath);
+      commit(seed, 'Import existing Busline snapshots');
+      await rename(seed, repo);
+    }
+    await publishRelease(root, async release => {
+      await mkdir(dirname(join(release, dataPath)), { recursive: true });
+      await cp(data, join(release, dataPath), { recursive: true });
+    });
+  } finally { await rm(seed, { recursive: true, force: true }); }
+}
+
+export async function commitTokyoSnapshot(repo: string, files: { path: string; content: string | Buffer }[]) {
+  if (!files.length) return;
+  for (const { path, content } of files) {
+    const file = join(repo, path);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, content);
+  }
+  git(repo, 'add', '--', dataPath);
+  if (git(repo, 'diff', '--cached', '--name-only')) commit(repo, 'Save uploaded Busline snapshot');
+}
+
+export async function publishTokyoData(root: string) {
+  const repo = join(root, 'snapshots');
+  const head = git(repo, 'rev-parse', 'HEAD');
+  const active = JSON.parse((await optionalRead(join(root, 'current', dataPath, 'publication.json')))?.toString() ?? '{}');
+  if (active.commit === head) return;
+  await publishRelease(root, output => mirrorCitySnapshots(head, output, repo, join(root, 'layers'), join(root, 'cache'),
+    { siteLimit: Infinity }).then(() => undefined));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const root = resolve(process.env.BUSLINE_DATA_ROOT || '/srv/busline-data');
+  try {
+    if (process.argv[2] === 'seed' && process.argv[3]) await seedTokyoData(root, resolve(process.argv[3]));
+    else if (process.argv[2] === 'publish') await publishTokyoData(root);
+    else throw Error('Usage: tokyo-city-data.ts seed EXISTING_WEB_ROOT | publish');
+  } catch (error) { console.error(error); process.exitCode = 1; }
+}

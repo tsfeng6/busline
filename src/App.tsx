@@ -26,7 +26,7 @@ import { CityAddDialog } from './components/CityAddDialog';
 import type { CityImportDraft } from './utils/cityImportFormats';
 import { CityDataPanel } from './components/CityDataPanel';
 import { cityDataKey, normalizeCityDataset, type CityDataset } from './utils/cityDataset';
-import { actionsCityUpdatesEnabled, cityUpdateJobs, loadSharedCity, invalidateSharedCityRead, gatewayBase, citySnapshotFresh, citySnapshotPreviewable, sharedCityDataEnabled } from './utils/sharedCityClient';
+import { actionsCityUpdatesEnabled, cityUpdateJobs, cityFileJobsClient, cityFileGatewayBase, serverCityImports, loadSharedCity, invalidateSharedCityRead, gatewayBase, citySnapshotFresh, citySnapshotPreviewable, sharedCityDataEnabled } from './utils/sharedCityClient';
 import { lineBaseIdentity, matchesLineQuery, matchesReturnedLine } from './utils/lineIdentity';
 import { resolveSearchCity } from './utils/searchCity';
 import { discoverStationLines, expandSavedStationCoverage, segmentGridKeys, type StationCoverageDepth } from './utils/stationCoverage';
@@ -5511,7 +5511,7 @@ export default function App() {
       setCityFileJobs(list => list.map(item => item.id === initial.id ? job : item));
     };
     try {
-      const result = await cityUpdateJobs.watch(initial, update, controller.signal, 5000, 2 * 60 * 60_000);
+      const result = await cityFileJobsClient.watch(initial, update, controller.signal, 5000, 2 * 60 * 60_000);
       if (!controller.signal.aborted && result.state === 'failed' && draft) {
         setCityFileDrafts(list => list.some(item => item.cityKey === draft.cityKey) ? list :
           [...list, { ...draft, staged: undefined, error: result.message }]);
@@ -5539,14 +5539,14 @@ export default function App() {
   };
 
   const submitCityFile = async (dataset: CityDataset, importInfo: { key: string; source?: string }, progress: (percent: number) => void, capacityWait: CityImportCapacityWait) => {
-    const job = await uploadCitySnapshot(gatewayBase, dataset, progress, undefined, importInfo, capacityWait);
+    const job = await uploadCitySnapshot(cityFileGatewayBase, dataset, progress, undefined, importInfo, capacityWait);
     if (capacityWait.onStaged) return;
     setCityFileJobs(list => [...list, job]);
     void watchCityFileJob(job, { cityKey: cityDataKey(dataset.city), dataset, source: importInfo.source });
   };
 
   const submitCityFileBatch = async (entries: { draft: CityImportDraft; upload: StagedCityUpload }[]) => {
-    const jobs = await publishCityImportBatch(gatewayBase, entries.map(item => item.upload));
+    const jobs = await publishCityImportBatch(cityFileGatewayBase, entries.map(item => item.upload));
     setCityFileJobs(list => [...list, ...jobs.filter(job => !list.some(item => item.id === job.id))]);
     for (const job of jobs) void watchCityFileJob(job, entries.find(item => item.upload.id === job.id)?.draft);
   };
@@ -6817,7 +6817,8 @@ export default function App() {
       {cityAddTarget !== null && <CityAddDialog initialCity={cityAddTarget} jobs={cityFileJobs} drafts={cityFileDrafts} setDrafts={setCityFileDrafts} canSearch={!isSearching && !loading}
         onClose={() => setCityAddTarget(null)}
         onSearch={() => { setCityAddTarget(null); void handleSearch(true); }}
-        onUpload={submitCityFile} onPublish={submitCityFileBatch} onDiscard={upload => void cancelStagedCityUpload(gatewayBase, upload)} />}
+        onUpload={submitCityFile} onPublish={submitCityFileBatch} serverImports={serverCityImports}
+        onDiscard={upload => void cancelStagedCityUpload(cityFileGatewayBase, upload)} />}
       <CityUploadDialog data={pendingCityUpload} busy={cityUploadBusy} progress={cityUploadProgress} error={cityUploadError}
         onSubmit={() => void submitCityUpload()} onClose={() => { if (!cityUploadBusy) setPendingCityUpload(null); }} />
       {!loading && !showMinigameModal && onboardingStep===0 && <MapActivityIndicator raised={showMoreInfo} progress={searchProgress} mode={searchActivity==='manual'||(isSearching&&searchActivity!=='auto')?'search':searchActivity==='auto'?'city':null} />}

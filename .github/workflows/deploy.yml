@@ -11,6 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build-and-deploy:
+    if: vars.BUSLINE_SITE_HOST != 'tokyo'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
