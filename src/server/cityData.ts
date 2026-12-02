@@ -42,6 +42,67 @@ type PreparedSnapshot = {
 type SnapshotFile = { path: string; content: string | Buffer };
 type SnapshotPlan = { result: PublishedSnapshot; files: SnapshotFile[] };
 
+export function prepareCitySnapshot(input: unknown): PreparedSnapshot {
+  let data: CityDataset;
+  try { data = normalizeCityDataset(input); } catch (error: any) { throw apiError(400, error.message); }
+  cityContentBytes(data);
+  if (data.filtered) throw apiError(400, '开启线路过滤时不能发布全市共享快照。');
+  const capturedAt = Date.parse(data.capturedAt);
+  if (capturedAt > Date.now() + 300000 || capturedAt < Date.now() - 86400000) throw apiError(400, '请提交最近完成的城市检索。');
+  const hash = cityContentHash(data);
+  const id = `${data.capturedAt.replace(/[:.]/g, '-')}-${hash.slice(0, 12)}`;
+  const prefix = routePath(data.city);
+  let source: CityDataset | undefined = data;
+  let packed: Promise<Awaited<ReturnType<typeof packCitySnapshot>>> | undefined;
+  const pack = () => {
+    if (source) {
+      packed = packCitySnapshot(source, prefix, id);
+      source = undefined;
+    }
+    return packed!;
+  };
+  return { city: data.city, prefix, hash, id, capturedAt: data.capturedAt, lineDirections: data.lines.length,
+    stops: data.stops.length, retrievalComplete: data.retrievalComplete, packed: pack };
+}
+
+export async function planCitySnapshot(data: PreparedSnapshot, read: (path: string) => Promise<any>, partBytes: (path: string) => Promise<Uint8Array>): Promise<SnapshotPlan> {
+  const { prefix, hash, id } = data;
+  const [oldFile, records] = await Promise.all([
+    read(`${prefix}/latest.json`), read(`${prefix}/history.json`),
+  ]);
+  const history: CitySnapshotMeta[] = Array.isArray(records) ? records : [];
+  const oldManifest = cityBvpkManifest(oldFile);
+  const old = oldFile ? await resolveCityStorage(oldFile, name => read(`${prefix}/${name}`),
+    descriptor => readNodeCityBvpkPart(descriptor, name => partBytes(`${prefix}/${name}`))) : null;
+  const oldTime = old?.capturedAt;
+  const oldHash = old ? cityContentHash({ ...normalizeCityDataset(old), capturedAt: '' }) : '';
+  const skip = (unchanged: boolean, id?: string): SnapshotPlan =>
+    ({ result: { saved: false, promoted: false, unchanged, id }, files: [] });
+  if (hash === oldHash && Date.parse(data.capturedAt) <= Date.parse(oldTime || '')) return skip(true, oldManifest?.snapshotId);
+  if (history.some(item => item.id === id && item.hash === hash)) return skip(false, id);
+  const promoted = !oldTime || Date.parse(data.capturedAt) >= Date.parse(oldTime);
+  const meta: CitySnapshotMeta = { id, city: data.city, capturedAt: data.capturedAt, hash,
+    lineDirections: data.lineDirections, stops: data.stops, retrievalComplete: data.retrievalComplete, promoted };
+  const retained = [meta, ...history.filter(item => item.id !== id)]
+    .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt)).slice(0, 5);
+  if (!retained.some(item => item.id === id)) return skip(false);
+  if (await read(`${prefix}/history/${id}.json`)) throw apiError(409, '存档版本已存在，请使用新的检索时间。');
+  const packed = await data.packed();
+  const pointer = JSON.stringify(packed.manifest);
+  return { result: { saved: true, promoted, unchanged: false, id }, files: [
+    { path: `${prefix}/history/${id}.json`, content: pointer },
+    { path: `${prefix}/history.json`, content: JSON.stringify(retained) },
+    ...(promoted ? [
+      { path: `${prefix}/latest.json`, content: pointer },
+      { path: `${prefix}/meta.json`, content: JSON.stringify({ schemaVersion: 1, storage: CITY_BVPK_FORMAT, city: data.city,
+        capturedAt: data.capturedAt, expiresAt: cityDatasetExpiresAt(data), retrievalComplete: data.retrievalComplete,
+        filtered: false, lineDirections: data.lineDirections, stops: data.stops, snapshotId: id }) },
+    ] : []),
+    ...packed.files,
+  ] };
+}
+
+
 /** Atomic snapshot commits, optimistic ref updates and bounded conflict retries. */
 export class GithubCityStore {
   constructor(private settings: Config, private transport: Transport = fetch) {
@@ -90,62 +151,12 @@ export class GithubCityStore {
     }
   }
   prepare(input: unknown): PreparedSnapshot {
-    let data: CityDataset;
-    try { data = normalizeCityDataset(input); } catch (error: any) { throw apiError(400, error.message); }
-    cityContentBytes(data);
-    if (data.filtered) throw apiError(400, '开启线路过滤时不能发布全市共享快照。');
-    const capturedAt = Date.parse(data.capturedAt);
-    if (capturedAt > Date.now() + 300000 || capturedAt < Date.now() - 86400000) throw apiError(400, '请提交最近完成的城市检索。');
-    const hash = cityContentHash(data);
-    const id = `${data.capturedAt.replace(/[:.]/g, '-')}-${hash.slice(0, 12)}`;
-    const prefix = routePath(data.city);
-    let source: CityDataset | undefined = data;
-    let packed: Promise<Awaited<ReturnType<typeof packCitySnapshot>>> | undefined;
-    const pack = () => {
-      if (source) {
-        packed = packCitySnapshot(source, prefix, id);
-        source = undefined;
-      }
-      return packed!;
-    };
-    return { city: data.city, prefix, hash, id, capturedAt: data.capturedAt, lineDirections: data.lines.length,
-      stops: data.stops.length, retrievalComplete: data.retrievalComplete, packed: pack };
+    return prepareCitySnapshot(input);
   }
 
-  private async plan(data: PreparedSnapshot, ref: string): Promise<SnapshotPlan> {
-    const { prefix, hash, id } = data;
-    const [oldFile, records] = await Promise.all([
-      this.file(`${prefix}/latest.json`, ref), this.file(`${prefix}/history.json`, ref),
-    ]);
-    const history: CitySnapshotMeta[] = Array.isArray(records) ? records : [];
-    const oldManifest = cityBvpkManifest(oldFile);
-    const old = oldFile ? await this.resolve(oldFile, prefix, ref) : null;
-    const oldTime = old?.capturedAt;
-    const oldHash = old ? cityContentHash({ ...normalizeCityDataset(old), capturedAt: '' }) : '';
-    const skip = (unchanged: boolean, id?: string): SnapshotPlan =>
-      ({ result: { saved: false, promoted: false, unchanged, id }, files: [] });
-    if (hash === oldHash && Date.parse(data.capturedAt) <= Date.parse(oldTime || '')) return skip(true, oldManifest?.snapshotId);
-    if (history.some(item => item.id === id && item.hash === hash)) return skip(false, id);
-    const promoted = !oldTime || Date.parse(data.capturedAt) >= Date.parse(oldTime);
-    const meta: CitySnapshotMeta = { id, city: data.city, capturedAt: data.capturedAt, hash,
-      lineDirections: data.lineDirections, stops: data.stops, retrievalComplete: data.retrievalComplete, promoted };
-    const retained = [meta, ...history.filter(item => item.id !== id)]
-      .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt)).slice(0, 5);
-    if (!retained.some(item => item.id === id)) return skip(false);
-    if (await this.file(`${prefix}/history/${id}.json`, ref)) throw apiError(409, '存档版本已存在，请使用新的检索时间。');
-    const packed = await data.packed();
-    const pointer = JSON.stringify(packed.manifest);
-    return { result: { saved: true, promoted, unchanged: false, id }, files: [
-      { path: `${prefix}/history/${id}.json`, content: pointer },
-      { path: `${prefix}/history.json`, content: JSON.stringify(retained) },
-      ...(promoted ? [
-        { path: `${prefix}/latest.json`, content: pointer },
-        { path: `${prefix}/meta.json`, content: JSON.stringify({ schemaVersion: 1, storage: CITY_BVPK_FORMAT, city: data.city,
-          capturedAt: data.capturedAt, expiresAt: cityDatasetExpiresAt(data), retrievalComplete: data.retrievalComplete,
-          filtered: false, lineDirections: data.lineDirections, stops: data.stops, snapshotId: id }) },
-      ] : []),
-      ...packed.files,
-    ] };
+  private plan(data: PreparedSnapshot, ref: string): Promise<SnapshotPlan> {
+    return planCitySnapshot(data, path => this.file(path, ref), path =>
+      this.api(`/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`, 'GET', undefined, 'bytes'));
   }
 
   async publishPreparedBatch(snapshots: PreparedSnapshot[]): Promise<PromiseSettledResult<PublishedSnapshot>[]> {

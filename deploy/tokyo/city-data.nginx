@@ -1,0 +1,11 @@
+location ^~ /city-data/ {
+    alias /srv/busline-data/current/city-data/;
+    add_header X-Busline-Origin tokyo always;
+    add_header Cache-Control "no-cache";
+}
+
+location ^~ /city-upload/ {
+    proxy_pass http://127.0.0.1:8471/;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    client_max_body_size 256k;
+}

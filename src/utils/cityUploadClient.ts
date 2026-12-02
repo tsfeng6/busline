@@ -51,7 +51,7 @@ async function retryUpload<T>(attempt: () => Promise<T>, count: number, { rateLi
 export async function publishCityImportBatch(base: string, uploads: StagedCityUpload[], transport: typeof fetch = browserFetch): Promise<CityUpdateJob[]> {
   const { jobs } = await retryUpload(() => uploadRequest(base, transport, '/imports/batch', { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uploads: uploads.map(({ id, token }) => ({ id, token })) }) },
-    '提交 GitHub 批量保存任务'), 2);
+    '提交批量保存任务'), 2);
   const expected = new Set(uploads.map(upload => upload.id));
   if (!Array.isArray(jobs) || jobs.length !== expected.size
     || !jobs.every(job => typeof job.city === 'string' && job.state === 'queued' && expected.delete(job.id))) {
@@ -148,7 +148,7 @@ export async function uploadCitySnapshot(base:string,input:CityDataset,onProgres
     if(failed)throw failed.reason;
     const staged = fileImport && capacityWait?.onStaged;
     const job=await retryUpload(() => request(`/uploads/${upload.id}/${staged ? 'stage' : 'complete'}`,
-      {method:'POST',headers:{'x-city-upload-token':upload.token}}, staged ? '确认文件已传完' : '提交 GitHub 保存任务'),
+      {method:'POST',headers:{'x-city-upload-token':upload.token}}, staged ? '确认文件已传完' : '提交保存任务'),
       2, { serverErrors: !!staged }) as CityUpdateJob;
     if (job.id === upload.id && job.city === city && job.state === 'failed') throw Error(job.message);
     if(job.id!==upload.id||job.city!==city||!['queued','running','completed','retained'].includes(job.state))throw Error('远端任务状态异常。');
