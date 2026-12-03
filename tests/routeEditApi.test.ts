@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import express from 'express';
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { createRouteEditApi } from '../src/server/routeEditApi';
+import type { BusLine } from '../src/types';
+
+const ids = { owner: randomUUID(), author: randomUUID(), tagged: randomUUID(), reviewer: randomUUID() };
+const origin = 'https://busline.cc';
+const baseLine: BusLine = {
+  id: 'test-route-1', name: '1路(甲--乙)', city: '上海市', path: [[121.4, 31.2], [121.5, 31.3]], stops: [],
+  via_stops: [{ id: 'first', name: '甲', location: { lng: 121.4, lat: 31.2 } },
+    { id: 'last', name: '乙', location: { lng: 121.5, lat: 31.3 } }],
+  stime: '06:00', etime: '21:00',
+};
+
+test('editing requires login, and review requires both role and matching city permissions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'route-edit-api-'));
+  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  await mkdir(city, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine] }));
+  const app = express();
+  const key = 'test-owner-key';
+  app.use('/route-editor', createRouteEditApi(root, {
+    ROUTE_ADMIN_OWNERS: ids.owner, ROUTE_ADMIN_KEY: key, ROUTE_ADMIN_SESSION_SECRET: 'a'.repeat(40),
+  }, async req => {
+    const id = req.headers.cookie?.match(/(?:^|; *)test-user=([^;]+)/)?.[1] ?? '';
+    if (!Object.values(ids).includes(id)) throw Object.assign(Error('请先登录。'), { status: 401 });
+    return { id, nickname: '测试用户' };
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const ip = server.address();
+  assert.ok(ip && typeof ip !== 'string');
+  let adminCookie = '';
+  const request = (subject: keyof typeof ids | '', path: string, method = 'GET', body?: unknown) =>
+    fetch(`http://127.0.0.1:${ip.port}/route-editor${path}`, {
+      method, headers: { 'Content-Type': 'application/json', Origin: origin,
+        Cookie: subject ? `test-user=${ids[subject]}${subject === 'owner' && adminCookie ? '; ' + adminCookie : ''}` : '' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    assert.equal((await request('', '/me')).status, 401);
+    for (const who of ['owner', 'author', 'tagged', 'reviewer'] as const) assert.equal((await request(who, '/me')).status, 200);
+    assert.equal((await request('author', '/admin/session', 'POST', { key })).status, 403);
+    assert.equal((await request('owner', '/admin/users')).status, 403);
+    const opened = await request('owner', '/admin/session', 'POST', { key });
+    assert.equal(opened.status, 200);
+    adminCookie = opened.headers.get('set-cookie')!.split(';')[0];
+    assert.match(opened.headers.get('set-cookie')!, /HttpOnly/);
+    const roles = (who: keyof typeof ids, admin: boolean, cities: string[]) =>
+      request('owner', '/admin/users/' + ids[who], 'PUT', { admin, cities, suspended: false });
+    assert.equal((await roles('tagged', false, ['上海市'])).status, 200);
+    assert.equal((await roles('reviewer', true, ['苏州市'])).status, 200);
+
+    const line = { ...baseLine, stime: '06:10' };
+    const newLine = { ...baseLine, id: 'test-route-2', name: '2路(甲--乙)' };
+    const preview = await request('author', '/preview', 'POST', { city: '上海', lines: [baseLine, line, newLine] });
+    assert.equal(preview.status, 200);
+    const { revision, changes } = await preview.json();
+    assert.deepEqual(changes.map((change: { kind: string; fields: string[] }) => [change.kind, change.fields]),
+      [['unchanged', []], ['modified', ['schedule']], ['new', []]]);
+
+    const order = await request('author', '/orders', 'POST', { city: '上海', mode: 'batch', revision });
+    assert.equal(order.status, 201);
+    const { id } = await order.json(), updatePath = `/orders/${id}/items/${randomUUID()}`;
+    assert.equal((await request('author', updatePath, 'PUT', { line, reason: '' })).status, 400);
+    assert.equal((await request('author', updatePath, 'PUT', { line, reason: '发车时间公告' })).status, 200);
+    const batch = `/orders/${id}/items`;
+    const batchItem = { id: randomUUID(), line: newLine, reason: '新增线路公告' };
+    assert.equal((await request('author', batch, 'PUT', { items: [batchItem, { id: randomUUID(), line }] })).status, 400);
+    const draft = await request('author', `/orders/${id}`).then(r => r.json());
+    assert.equal(draft.total, 1, 'a partially invalid batch must not persist any rows');
+    assert.equal((await request('author', batch, 'PUT', { items: [batchItem] })).status, 200);
+    const image = await request('author', `/orders/${id}/evidence`, 'POST', {
+      image: 'data:image/png;base64,iVBORw0KGgo=',
+    });
+    assert.equal(image.status, 201);
+    const { name } = await image.json();
+    const photo = `/orders/${id}/evidence/${name}`;
+    assert.equal((await request('author', `/orders/${id}/submit`, 'POST')).status, 200);
+    const review = `/orders/${id}/review`;
+    assert.equal((await request('tagged', '/orders?review=1')).status, 403);
+    assert.equal((await request('tagged', review, 'POST', { decision: 'approved' })).status, 403);
+    assert.equal((await request('reviewer', `/orders/${id}`)).status, 404);
+    assert.equal((await request('reviewer', photo)).status, 404);
+    assert.equal((await request('reviewer', review, 'POST', { decision: 'approved' })).status, 403);
+    assert.equal((await roles('reviewer', true, ['上海市'])).status, 200);
+    assert.equal((await request('reviewer', '/orders?review=1').then(r => r.json())).orders.length, 1);
+    assert.equal((await request('reviewer', photo)).status, 200);
+    const { items } = await request('reviewer', `/orders/${id}?field=schedule`).then(r => r.json());
+    assert.equal(items.length, 1);
+    const pair = await request('reviewer', `/orders/${id}/items/${items[0].item_id}`).then(r => r.json());
+    assert.equal(pair.old.stime, '06:00');
+    assert.equal(pair.proposed.stime, '06:10');
+    assert.equal((await request('reviewer', review, 'POST', { decision: 'approved' })).status, 200);
+    assert.equal((await request('author', photo)).status, 404);
+    assert.equal((await request('reviewer', review, 'POST', { decision: 'approved' })).status, 409);
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});

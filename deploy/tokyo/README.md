@@ -53,3 +53,11 @@ sudo systemctl start busline-data
 - 保留原有高德、游戏和检索网关配置。
 
 合并到 `main` 后，Actions 只构建并传输前端，原子切换网页目录。文件导入页用同域 `/city-upload/`，分片、校验、快照及瓦片发布均在东京完成。地图读取路径无需变化。公众号配置继续使用与东京服务相同的上传密钥。
+
+## 绘制线路图工单试运行
+
+`/edit` 提供地图绘制、批量差异工单及按城市审核，`/admin` 提供账号标签管理。审核通过的工单保留待发布状态，供后续增量发布流程消费。普通用户必须登录现有账号才能提交。审核权限由东京服务器上的工单数据库保存。
+
+在测试服务器的 `/etc/busline-data.env` 配置 `ROUTE_EDITOR_ENABLED=true`、`SUPABASE_URL`、`SUPABASE_ANON_KEY`、`ROUTE_ADMIN_KEY` 和至少 32 字符的独立 `ROUTE_ADMIN_SESSION_SECRET`。将可信维护账号的 ID 写入 `ROUTE_ADMIN_OWNERS`（逗号分隔）。这些账号登录并输入管理员密钥后，可为已访问编辑系统的用户分配标签。审核某城仍要求同时拥有管理员标签和该城市标签。生产前端入口通过 Actions 变量 `TOKYO_ROUTE_EDITOR_ENABLED=true` 开启。
+
+工单试运行会转交旧的文件上传入口。请在增量发布接入并完成验收后再对生产用户开启该开关。账号和成绩迁移独立进行。

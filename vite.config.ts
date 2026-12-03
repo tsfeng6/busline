@@ -9,7 +9,8 @@ export default defineConfig(({mode}) => {
   return {
     base: './',
     build: {
-      rollupOptions: { input: { map: path.resolve(__dirname, 'index.html'), game: path.resolve(__dirname, 'game/index.html') } },
+      rollupOptions: { input: { map: path.resolve(__dirname, 'index.html'), game: path.resolve(__dirname, 'game/index.html'),
+        edit: path.resolve(__dirname, 'edit/index.html'), admin: path.resolve(__dirname, 'admin/index.html') } },
     },
     plugins: [react(), tailwindcss(), viteApiPlugin()],
     define: {

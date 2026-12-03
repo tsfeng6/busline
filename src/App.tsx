@@ -22,6 +22,8 @@ import { CityUploadDialog } from './components/CityUploadDialog';
 import { cancelStagedCityUpload, publishCityImportBatch, uploadCitySnapshot, type CityImportCapacityWait, type StagedCityUpload } from './utils/cityUploadClient';
 import { CityUpdateStatus } from './components/CityUpdateStatus';
 import type { CityUpdateJob } from './utils/cityUpdateJobs';
+import { RouteEditPanel } from './components/RouteEditPanel';
+import { routeEditRequest, submitRouteEdit, type EditableLine } from './utils/routeEditClient';
 import { CityAddDialog } from './components/CityAddDialog';
 import type { CityImportDraft } from './utils/cityImportFormats';
 import { CityDataPanel } from './components/CityDataPanel';
@@ -289,6 +291,8 @@ const parseDataSourceImages = (val: string | null | undefined): string[] => {
 };
 
 export default function App() {
+  const routeEditorEnabled = import.meta.env.VITE_ROUTE_EDITOR_ENABLED === 'true';
+  const editorPage = /^\/edit(?:\/index\.html|\/)?$/.test(window.location.pathname);
   const gamePage = /^\/game(?:\/index\.html|\/)?$/.test(window.location.pathname);
   const [gameDivision, setGameDivision] = useState<'contest' | 'simulation'>('contest');
   const [contestRegion, setContestRegion] = useState<ContestRegionId | null>(null);
@@ -1521,6 +1525,11 @@ export default function App() {
   }, [isDrawingMode]);
 
   const [drawnPoints, setDrawnPoints] = useState<any[]>([]);
+  const [editorTarget, setEditorTarget] = useState<(EditableLine & { originalPoints: any[] }) | null>(null);
+  const [editorVersion, setEditorVersion] = useState(0);
+  const openedEditorLine = useRef('');
+  const [editorFirst, setEditorFirst] = useState('');
+  const [editorLast, setEditorLast] = useState('');
   const drawnPointsRef = useRef(drawnPoints);
   useEffect(() => {
     drawnPointsRef.current = drawnPoints;
@@ -3770,8 +3779,64 @@ export default function App() {
     setSelectedPointIdx(next.length > 0 ? next.length - 1 : null);
   };
 
+  const startEditorDrawing = (target?: EditableLine) => {
+    if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
+    const points: any[] = [];
+    if (target) {
+      const { path, via_stops: stops = [] } = target.line;
+      let previous = 0;
+      points.push({ id: 'start', lng: path[0][0], lat: path[0][1], isStop: false, name: '' });
+      for (const [i, stop] of stops.entries()) {
+        const { lng, lat } = stop.location;
+        let index = previous, distance = Infinity;
+        for (let j = previous; j < path.length; j++) {
+          const nearby = (path[j][0] - lng) ** 2 + (path[j][1] - lat) ** 2;
+          if (nearby < distance) { index = j; distance = nearby; }
+          if (nearby === 0) break;
+        }
+        points.push({ id: String(stop.id || 'stop') + ':' + i, lng, lat, name: stop.name, isStop: true,
+          pathFromPrev: path.slice(previous, index + 1).map(([lng, lat]) => ({ lng, lat })) });
+        previous = index;
+      }
+      const [lng, lat] = path.at(-1)!;
+      points.push({ id: 'end', lng, lat, name: '', isStop: false,
+        pathFromPrev: path.slice(previous).map(([lng, lat]) => ({ lng, lat })) });
+    }
+    setEditorTarget(target ? { ...target, originalPoints: points } : null);
+    setSubmitLineName(target?.line.name || '');
+    setSubmitDataSourceText('');
+    setSubmitDataSourceImages([]);
+    setEditorFirst(target?.line.stime || ''); setEditorLast(target?.line.etime || '');
+    setIsDrawingMode(true);
+    setDrawnPoints(points); setUndoStack([]); setRedoStack([]); setSelectedPointIdx(null);
+    setShowExitConfirm(false); setIsBoxSelectMode(false); setBoxSelectedStops([]);
+  };
+
+  const editQuery = new URLSearchParams(window.location.search);
+  const openEditorLine = async () => {
+    try {
+      const target = await routeEditRequest<EditableLine>('/line?' + new URLSearchParams({
+        city: editQuery.get('city') || '', id: editQuery.get('id') || '', name: editQuery.get('name') || '',
+      }));
+      startEditorDrawing(target);
+      if (target.line.path[0]) mapInstance?.setZoomAndCenter(14, target.line.path[0]);
+    } catch (error) { alert(error instanceof Error ? error.message : '无法读取线路。'); }
+  };
+
+  useEffect(() => {
+    const search = window.location.search;
+    if (!editorPage || !gameAccount || !mapInstance || !editQuery.has('name') || openedEditorLine.current === search) return;
+    openedEditorLine.current = search;
+    void openEditorLine();
+  }, [editorPage, gameAccount, mapInstance]);
+
   const handleOpenSubmitDialog = () => {
     if (drawnPoints.length < 2) return;
+    if (editorPage && editorTarget) {
+      setSubmitCity(editorTarget.line.city || editQuery.get('city') || currentCity);
+      setShowSubmitModal(true);
+      return;
+    }
 
     const AMap = (window as any).AMap;
     if (AMap && AMap.Geocoder) {
@@ -3798,10 +3863,10 @@ export default function App() {
 
   const handleSubmitSubmission = async () => {
     const lineName = submitLineName.trim();
-    const nickname = submitUserNickname.trim();
+    const nickname = editorPage ? gameAccount?.displayName || gameAccount?.id || '' : submitUserNickname.trim();
 
     if (!lineName || !nickname) {
-      alert('全部文本字段（线路名称、绘图者昵称）均为必填项！');
+      alert(editorPage ? '请先登录并填写线路名称。' : '全部文本字段（线路名称、绘图者昵称）均为必填项！');
       return;
     }
 
@@ -3845,6 +3910,28 @@ export default function App() {
       dataSourceImage: submitDataSourceImages.length > 0 ? JSON.stringify(submitDataSourceImages) : null,
       timestamp: Date.now()
     };
+
+    if (editorPage) {
+      if (!gameAccount) { alert('请先登录。'); return; }
+      const original = editorTarget?.line;
+      const preserveGeometry = editorTarget?.originalPoints === drawnPoints;
+      const city = original?.city || submitCity;
+      const line: BusLine = {
+        ...original, id: original?.id || crypto.randomUUID(), name: lineName, city, stops: [],
+        path: preserveGeometry && original ? original.path : fullPolyline.map(p => [p.lng, p.lat]),
+        via_stops: preserveGeometry && original ? original.via_stops : stops,
+        stime: editorFirst.trim(), etime: editorLast.trim(),
+      };
+      setLoading(true);
+      try {
+        await submitRouteEdit(city, editorTarget ? 'edit' : 'draw',
+          [{ line, target: editorTarget?.target, reason: submitDataSourceText }], editorTarget?.revision, submitDataSourceImages);
+        setShowSubmitModal(false); setIsDrawingMode(false); setEditorTarget(null); setDrawnPoints([]);
+        setEditorVersion(value => value + 1);
+      } catch (error) { alert(error instanceof Error ? error.message : '提交失败。'); }
+      finally { setLoading(false); }
+      return;
+    }
 
     // Save locally
     const updatedHistory = [submissionData, ...historicalSubmissions];
@@ -6731,7 +6818,8 @@ export default function App() {
             <div className="flex min-h-11 w-full flex-wrap items-center justify-evenly gap-1 rounded-[1.25rem] border border-m3-outline-variant/40 bg-m3-surface/96 px-2 py-0.5 shadow-md backdrop-blur-xl pointer-events-auto md:mr-12 md:min-h-0 md:w-auto md:shrink-0 md:justify-start md:gap-2 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none md:pointer-events-none">
 
               {/* Custom Draw Mode Paintbrush FAB - hidden when showUserSubmittedData is disabled */}
-              {showUserSubmittedData && (
+              {routeEditorEnabled && !editorPage && <a className="pointer-events-auto shrink-0 rounded-xl bg-m3-surface px-3 py-2 text-sm font-bold" href="/edit">绘制线路图</a>}
+              {!routeEditorEnabled && showUserSubmittedData && (
                 <div className="pointer-events-auto shrink-0">
                   <button 
                     onClick={() => {
@@ -6814,7 +6902,10 @@ export default function App() {
       {nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
-      {cityAddTarget !== null && <CityAddDialog initialCity={cityAddTarget} jobs={cityFileJobs} drafts={cityFileDrafts} setDrafts={setCityFileDrafts} canSearch={!isSearching && !loading}
+      {editorPage && !isDrawingMode && <RouteEditPanel signedIn={Boolean(gameAccount)} loading={gameAuthLoading}
+        onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onDraw={() => startEditorDrawing()}
+        onOpenLine={editQuery.has('name') ? () => void openEditorLine() : undefined} version={editorVersion} />}
+      {cityAddTarget !== null && <CityAddDialog uploadRedirect={routeEditorEnabled ? '/edit' : undefined} initialCity={cityAddTarget} jobs={cityFileJobs} drafts={cityFileDrafts} setDrafts={setCityFileDrafts} canSearch={!isSearching && !loading}
         onClose={() => setCityAddTarget(null)}
         onSearch={() => { setCityAddTarget(null); void handleSearch(true); }}
         onUpload={submitCityFile} onPublish={submitCityFileBatch} serverImports={serverCityImports}
@@ -7335,6 +7426,7 @@ export default function App() {
                     <input
                       type="text"
                       value={submitCity}
+                      readOnly={editorPage && Boolean(editorTarget)}
                       onChange={e => setSubmitCity(e.target.value)}
                       className="px-3 py-2 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none text-xs font-bold w-full"
                     />
@@ -7350,6 +7442,12 @@ export default function App() {
                   </div>
                 </div>
 
+                {editorPage && <div className="flex gap-2">
+                  <label className="flex-1 text-xs">首班时间<input aria-label="首班时间" type="text" placeholder="06:00" value={editorFirst}
+                    onChange={event => setEditorFirst(event.target.value)} className="w-full rounded-xl border p-2" maxLength={20} /></label>
+                  <label className="flex-1 text-xs">末班时间<input aria-label="末班时间" type="text" placeholder="21:00" value={editorLast}
+                    onChange={event => setEditorLast(event.target.value)} className="w-full rounded-xl border p-2" maxLength={20} /></label>
+                </div>}
                 <div className="flex flex-col gap-1">
                   <label className="text-[10px] font-bold text-slate-400">线路名称 (必填)</label>
                   <input
@@ -7375,7 +7473,7 @@ export default function App() {
                 <div className="flex flex-col gap-1">
                   <label className="text-[10px] font-bold text-slate-400">数据来源 (可选)</label>
                   <textarea
-                    placeholder="例如：线路方案公示网站链接、公交迷公告网址"
+                    placeholder="例如：运营公告链接、生效日期或线路变更说明"
                     value={submitDataSourceText}
                     onChange={e => setSubmitDataSourceText(e.target.value)}
                     className="px-3 py-1.5 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-emerald-500 text-[11px] font-bold placeholder:text-slate-500 w-full h-12 resize-none"
@@ -8028,7 +8126,7 @@ export default function App() {
         >
                     {settingsTab === 'general' && <div className="mb-6"><CityDataPanel data={lastCityDataset}
                       summary={publishedCitySummary?.city.replace(/市$/, '') === currentCity.replace(/市$/, '') ? publishedCitySummary : null}
-                      status={sharedCityStatus} onUpload={lastCityDataset && !lastCityDataset.filtered ? () => { setShowSettings(false); setCityUploadError(''); setPendingCityUpload(lastCityDataset); } : undefined} onAdd={() => { setShowSettings(false); setCityAddTarget(currentCity); }} /></div>}
+                      status={sharedCityStatus} onUpload={!routeEditorEnabled && lastCityDataset && !lastCityDataset.filtered ? () => { setShowSettings(false); setCityUploadError(''); setPendingCityUpload(lastCityDataset); } : undefined} onAdd={() => { setShowSettings(false); setCityAddTarget(currentCity); }} /></div>}
 
                     {settingsTab === 'general' ? (
                       <div className="space-y-5">
@@ -8796,6 +8894,10 @@ export default function App() {
                       绘制者：{activeBusLine.creatorNickname}
                     </span>
                   )}
+                  {routeEditorEnabled && !editorPage && <a aria-label="修改此线路" title="修改此线路"
+                    className="absolute bottom-2 right-3 rounded-xl bg-m3-primary-container p-2 text-m3-on-primary-container"
+                    href={'/edit?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name })}>
+                    <Edit3 size={16} /></a>}
                   <span className="text-[10px] md:text-xs text-slate-500 font-medium truncate">
                     {parseLineInfo(activeBusLine.name).start !== '-' ? `${parseLineInfo(activeBusLine.name).start} - ${parseLineInfo(activeBusLine.name).end}` : '环线 / 方向未知'}
                   </span>

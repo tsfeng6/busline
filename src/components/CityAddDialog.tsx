@@ -176,8 +176,9 @@ function fileFormat(name: string): CityImportFormat | undefined {
   return (Object.keys(importFormats) as CityImportFormat[]).find(format => importFormats[format].accept.split(',').includes(suffix));
 }
 
-export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSearch, jobs, drafts, setDrafts, onPublish, onDiscard, serverImports }: {
+export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSearch, jobs, drafts, setDrafts, onPublish, onDiscard, serverImports, uploadRedirect }: {
   serverImports?: boolean;
+  uploadRedirect?: string;
   initialCity: string; onClose: () => void; onSearch: () => void; canSearch: boolean; jobs: CityUpdateJob[];
   drafts: CityImportDraft[]; setDrafts: Dispatch<SetStateAction<CityImportDraft[]>>;
   onPublish: (uploads: { draft: CityImportDraft; upload: StagedCityUpload }[]) => Promise<void>;
@@ -452,7 +453,7 @@ export function CityAddDialog({ initialCity, onClose, onSearch, onUpload, canSea
       </header>
       <div className="grid grid-cols-2 gap-2">
         {([['search', '检索线路'], ['file', '上传文件']] as const).map(([id, label]) => <button key={id} type="button"
-          disabled={!!busy} aria-pressed={method === id} onClick={() => setMethod(id)}
+          disabled={!!busy} aria-pressed={method === id} onClick={() => { if (id === 'file' && uploadRedirect) window.location.href = uploadRedirect; else setMethod(id); }}
           className={`rounded-xl px-3 py-2 text-sm font-bold ${method === id ? 'bg-m3-primary-container text-m3-on-primary-container' : 'bg-m3-surface-container'}`}>{label}</button>)}
       </div>
       {jobs.length > 0 && <section aria-label="城市提交记录" className="rounded-xl bg-m3-surface-container p-3 text-xs">

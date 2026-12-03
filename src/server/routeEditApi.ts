@@ -1,0 +1,380 @@
+import express, { type Request, type Response } from 'express';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { cityDataKey } from '../utils/cityDataset';
+import { RouteEditBaseline, normalizeProposedRoute } from './routeEditBaseline';
+
+const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const fail = (status: number, message: string) => Object.assign(Error(message), { status });
+const allowedMethods = new Set(['GET', 'HEAD']);
+type User = { id: string; nickname: string };
+type Role = { admin: boolean; cities: string[]; suspended: boolean };
+type Order = { id: string; author: string; city: string; mode: string; revision: string; state: string };
+type Row = Record<string, any>;
+const digest = (value: string) => createHash('sha256').update(value).digest();
+const secureEqual = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
+const cityKey = (value: unknown) => {
+  try { return cityDataKey(value as string); }
+  catch { throw fail(400, '城市名称无效。'); }
+};
+function cookie(req: Request, name: string) {
+  const pair = req.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(name + '='));
+  try { return pair ? decodeURIComponent(pair.slice(name.length + 1)) : ''; }
+  catch { return ''; }
+}
+function cleanReason(reason: unknown) {
+  if (typeof reason !== 'string' || reason.length > 2000) throw fail(400, '理由最多 2000 字。');
+  return reason.trim();
+}
+
+export function canReviewCity(role: Role, city: string) {
+  return !role.suspended && role.admin && role.cities.includes(cityKey(city));
+}
+
+async function authenticate(req: Request, env: NodeJS.ProcessEnv): Promise<User> {
+  const token = cookie(req, 'busline_game_session');
+  if (!token || token.length > 4096) throw fail(401, '请先登录。');
+  const url = env.SUPABASE_URL ?? '';
+  if (!/^https:\/\/[a-z0-9.-]+\.supabase\.co$/i.test(url) || !env.SUPABASE_ANON_KEY)
+    throw fail(503, '账号验证服务尚未配置。');
+  const response = await fetch(url + '/auth/v1/user', {
+    headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + token },
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => { throw fail(503, '暂时无法验证登录。'); });
+  if ([401, 403].includes(response.status)) throw fail(401, '登录已过期，请重新登录。');
+  if (!response.ok) throw fail(503, '暂时无法验证登录。');
+  const user = await response.json();
+  if (!idPattern.test(user?.id ?? '')) throw fail(401, '登录资料无效。');
+  return { id: user.id.toLowerCase(), nickname: String(user.user_metadata?.display_name || '').slice(0, 60) };
+}
+
+export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
+  identify: (req: Request) => Promise<User> = req => authenticate(req, env)) {
+  const router = express.Router();
+  const baseline = new RouteEditBaseline(root);
+  const evidenceRoot = join(root, 'route-edit-evidence');
+  const origin = new URL(env.BUSLINE_PUBLIC_ORIGIN || 'https://busline.cc').origin;
+  const owners = new Set((env.ROUTE_ADMIN_OWNERS || '').split(',').map(id => id.trim().toLowerCase()).filter(id => idPattern.test(id)));
+  const dbPath = join(root, 'route-edits.sqlite');
+  const db = new DatabaseSync(dbPath);
+  chmodSync(dbPath, 0o600);
+  db.exec(`
+    PRAGMA foreign_keys=ON;
+    PRAGMA journal_mode=WAL;
+    CREATE TABLE IF NOT EXISTS edit_users (
+      id TEXT PRIMARY KEY, nickname TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0,
+      cities TEXT NOT NULL DEFAULT '[]', suspended INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS edit_orders (
+      id TEXT PRIMARY KEY, author TEXT NOT NULL REFERENCES edit_users(id), city TEXT NOT NULL,
+      mode TEXT NOT NULL, revision TEXT NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL,
+      updated INTEGER NOT NULL, reviewer TEXT, decision TEXT
+    );
+    CREATE INDEX IF NOT EXISTS edit_orders_scope ON edit_orders(city,state,updated);
+    CREATE INDEX IF NOT EXISTS edit_orders_author ON edit_orders(author,updated);
+    CREATE TABLE IF NOT EXISTS edit_items (
+      order_id TEXT NOT NULL REFERENCES edit_orders(id) ON DELETE CASCADE, item_id TEXT NOT NULL,
+      target TEXT, name TEXT NOT NULL, kind TEXT NOT NULL, fields TEXT NOT NULL,
+      before TEXT, reason TEXT NOT NULL, line TEXT NOT NULL,
+      PRIMARY KEY(order_id,item_id), UNIQUE(order_id,target)
+    );
+    CREATE TABLE IF NOT EXISTS edit_admin_attempts (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires INTEGER NOT NULL);
+  `);
+  const one = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as Row | undefined;
+  const readRole = (id: string): Role => {
+    const row = one('SELECT admin,cities,suspended FROM edit_users WHERE id=?', id);
+    return { admin: row?.admin === 1, cities: row ? JSON.parse(row.cities) : [], suspended: row?.suspended === 1 };
+  };
+  const orderFor = (id: unknown) => {
+    const row = typeof id === 'string' && idPattern.test(id) && one('SELECT * FROM edit_orders WHERE id=?', id);
+    if (!row) throw fail(404, '工单不存在。');
+    return row as Order;
+  };
+  const belong = (order: Order, user: User) => {
+    if (order.author !== user.id) throw fail(404, '工单不存在。');
+  };
+  const draftOf = (req: Request, user: User) => {
+    const order = orderFor(req.params.id);
+    belong(order, user);
+    if (order.state !== 'draft') throw fail(409, '工单已提交。');
+    return order;
+  };
+  const shownOrder = (row: Row) => ({
+    id: row.id, city: row.city, mode: row.mode, state: row.state, updated: row.updated, decision: row.decision,
+    count: row.count,
+  });
+  const sign = (id: string, until: number) => createHmac('sha256', env.ROUTE_ADMIN_SESSION_SECRET!)
+    .update(`${id}:${until}`).digest('hex');
+  const adminConfigured = () => !!env.ROUTE_ADMIN_KEY && (env.ROUTE_ADMIN_SESSION_SECRET?.length ?? 0) >= 32;
+  const isManager = (req: Request, user: User) => {
+    if (!owners.has(user.id) || !adminConfigured()) return false;
+    const [time, signature, ...rest] = cookie(req, '__Host-busline_route_admin').split('.');
+    const expires = Number(time);
+    return !rest.length && Number.isSafeInteger(expires) && expires > Date.now()
+      && !!signature && secureEqual(signature, sign(user.id, expires));
+  };
+
+  router.use(express.json({ limit: '10mb' }));
+  const route = (fn: (req: Request, res: Response, user: User, role: Role) => unknown) => (req: Request, res: Response, next: express.NextFunction) => {
+    res.set('Cache-Control', 'no-store');
+    void Promise.resolve().then(async () => {
+      if (!allowedMethods.has(req.method) && req.get('Origin') !== origin) throw fail(403, '此来源不允许提交。');
+      const user = await identify(req);
+      if (!idPattern.test(user.id)) throw fail(401, '登录资料无效。');
+      db.prepare(`INSERT INTO edit_users(id,nickname) VALUES(?,?)
+        ON CONFLICT(id) DO UPDATE SET nickname=excluded.nickname WHERE edit_users.nickname!=excluded.nickname`)
+        .run(user.id, user.nickname);
+      const role = readRole(user.id);
+      if (role.suspended) throw fail(403, '该账号已暂停线路编辑和审核。');
+      return fn(req, res, user, role);
+    }).catch(next);
+  };
+
+  router.get('/me', route((req, res, user, role) =>
+    res.json({ id: user.id, nickname: user.nickname, reviewerCities: role.admin ? role.cities : [],
+      canManage: owners.has(user.id), adminUnlocked: isManager(req, user) })));
+
+  router.get('/line', route(async (req, res) => {
+    const city = cityKey(req.query.city);
+    const catalog = await baseline.get(city);
+    const result = await baseline.route(catalog, String(req.query.id ?? ''), String(req.query.name ?? ''));
+    if (!result) throw fail(404, '无法确定要编辑的线路方向。');
+    return res.json({ ...result, revision: catalog.revision });
+  }));
+
+  function proposed(city: string, input: unknown) {
+    try { return normalizeProposedRoute(city, input); }
+    catch (error) { throw fail(400, error instanceof Error ? error.message : '线路数据无效。'); }
+  }
+  router.post('/preview', route(async (req, res) => {
+    const city = cityKey(req.body?.city);
+    const lines = req.body?.lines;
+    if (!Array.isArray(lines) || !lines.length || lines.length > 32) throw fail(400, '每组比对可包含 1 到 32 个方向。');
+    const catalog = await baseline.get(city);
+    res.json({ revision: catalog.revision, changes: lines.map(line => baseline.compare(catalog, proposed(city, line))) });
+  }));
+
+  router.post('/orders', route(async (req, res, user) => {
+    const city = cityKey(req.body?.city), mode = req.body?.mode;
+    if (!['batch', 'draw', 'edit'].includes(mode)) throw fail(400, '工单类型无效。');
+    const catalog = await baseline.get(city);
+    if (req.body.revision && req.body.revision !== catalog.revision) throw fail(409, '城市数据已更新，请重新比对。');
+    const id = randomUUID(), now = Date.now();
+    db.prepare('INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,?,?,?,?,?,?)')
+      .run(id, user.id, city, mode, catalog.revision, 'draft', now, now);
+    res.status(201).json({ id });
+  }));
+
+  async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown }[]) {
+    const order = draftOf(req, user);
+    if (!Array.isArray(items) || !items.length || items.length > 32 || (order.mode !== 'batch' && items.length > 1))
+      throw fail(400, '提交条目数量无效。');
+    const catalog = await baseline.get(order.city);
+    if (catalog.revision !== order.revision) throw fail(409, '城市数据已更新，请重新比对。');
+    draftOf(req, user);
+    if (readRole(user.id).suspended) throw fail(403, '该账号已暂停线路编辑。');
+    const write = db.prepare(`INSERT INTO edit_items(order_id,item_id,target,name,kind,fields,before,reason,line) VALUES(?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(order_id,item_id) DO UPDATE SET target=excluded.target,name=excluded.name,kind=excluded.kind,
+      fields=excluded.fields,before=excluded.before,reason=excluded.reason,line=excluded.line`);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const updated = items.map(input => {
+        const item = input?.id;
+        if (typeof item !== 'string' || !idPattern.test(item)) throw fail(400, '工单条目无效。');
+        const reason = cleanReason(input.reason ?? '');
+        if (order.mode === 'batch' && !reason) throw fail(400, '批量新增和修改每条都需要理由。');
+        const line = proposed(order.city, input.line);
+        const target = typeof input.target === 'string' ? input.target : undefined;
+        if (order.mode === 'edit' && !target) throw fail(400, '请选择要修改的线路方向。');
+        if (order.mode !== 'edit' && target) throw fail(400, '该提交方式不支持指定替换目标。');
+        const delta = baseline.compare(catalog, line, target);
+        if (delta.kind === 'ambiguous') throw fail(409, '线路匹配不明确，请单独选择线路方向后修改。');
+        if (delta.kind === 'unchanged') throw fail(400, '线路没有变化。');
+        if (order.mode === 'draw' && delta.kind !== 'new') throw fail(409, '该方向已存在，请通过线路详情修改。');
+        if (order.mode === 'edit' && delta.kind !== 'modified') throw fail(409, '原线路已改变，请重新打开线路详情。');
+        if (order.mode !== 'batch' && one('SELECT item_id FROM edit_items WHERE order_id=? AND item_id!=?', order.id, item))
+          throw fail(409, '单线路工单只能包含一个方向。');
+        if (delta.target && one('SELECT item_id FROM edit_items WHERE order_id=? AND target=? AND item_id!=?', order.id, delta.target, item))
+          throw fail(409, '同一工单不能重复修改一个方向。');
+        write.run(order.id, item, delta.target ?? null, line.name, delta.kind, JSON.stringify(delta.fields),
+          delta.before ?? null, reason, JSON.stringify(line));
+        return { item, kind: delta.kind, fields: delta.fields };
+      });
+      if (one('SELECT count(*) AS count FROM edit_items WHERE order_id=?', order.id)!.count > 10000)
+        throw fail(400, '一张工单最多包含 10000 个方向。');
+      db.exec('COMMIT');
+      return updated;
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+  router.put('/orders/:id/items/:item', route(async (req, res, user) => {
+    const [item] = await writeItems(req, user, [{ ...req.body, id: req.params.item }]);
+    res.json(item);
+  }));
+  router.put('/orders/:id/items', route(async (req, res, user) => {
+    res.json({ items: await writeItems(req, user, req.body?.items) });
+  }));
+
+  const media = (name: string) => name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+  router.post('/orders/:id/evidence', route((req, res, user) => {
+    const order = draftOf(req, user), photo = req.body?.image;
+    if (typeof photo !== 'string' || photo.length > 1500000) throw fail(400, '每张审核图片最多 1 MB。');
+    const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(photo);
+    if (!match) throw fail(400, '审核图片须为 JPEG、PNG 或 WebP。');
+    const bytes = Buffer.from(match[2], 'base64');
+    const correctType = match[1] === 'jpeg' ? bytes.subarray(0,3).equals(Buffer.from([255,216,255]))
+      : match[1] === 'png' ? bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
+      : bytes.subarray(0,4).toString('ascii') === 'RIFF' && bytes.subarray(8,12).toString('ascii') === 'WEBP';
+    if (!correctType || bytes.length > 1024 ** 2) throw fail(400, '请使用有效且不超过 1 MB 的图片。');
+    const folder = join(evidenceRoot, order.id);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    if (readdirSync(folder).length >= 5) throw fail(400, '每张工单最多上传五张审核图片。');
+    const name = randomUUID() + '.' + match[1];
+    writeFileSync(join(folder, name), bytes, { mode: 0o600, flag: 'wx' });
+    res.status(201).json({ name });
+  }));
+
+  const mayReadOrder = (order: Order, user: User, role: Role) => {
+    if (order.author !== user.id && (order.state === 'draft' || !canReviewCity(role, order.city)))
+      throw fail(404, '工单不存在。');
+  };
+  router.get('/orders/:id/evidence/:file', route((req, res, user, role) => {
+    const order = orderFor(req.params.id);
+    mayReadOrder(order, user, role);
+    const file = String(req.params.file);
+    if (!['draft', 'pending'].includes(order.state) || !/^[a-f0-9-]{36}\.(?:jpeg|png|webp)$/.test(file))
+      throw fail(404, '图片已过期。');
+    try {
+      const data = readFileSync(join(evidenceRoot, order.id, file));
+      res.set('X-Content-Type-Options', 'nosniff').type(media(file)).send(data);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw fail(404, '图片已过期。');
+      throw error;
+    }
+  }));
+
+  router.post('/orders/:id/submit', route(async (req, res, user) => {
+    const order = draftOf(req, user);
+    if ((await baseline.get(order.city)).revision !== order.revision) throw fail(409, '城市数据已更新，请重新比对。');
+    if (!one('SELECT 1 FROM edit_items WHERE order_id=? LIMIT 1', order.id)) throw fail(400, '请先添加要提交的线路。');
+    const result = db.prepare("UPDATE edit_orders SET state='pending',updated=? WHERE id=? AND state='draft'").run(Date.now(), order.id);
+    if (!result.changes) throw fail(409, '工单已提交。');
+    res.json({ id: order.id, state: 'pending' });
+  }));
+
+  router.delete('/orders/:id', route((req, res, user) => {
+    const order = draftOf(req, user);
+    db.prepare("DELETE FROM edit_orders WHERE id=? AND state='draft'").run(order.id);
+    rmSync(join(evidenceRoot, order.id), { recursive: true, force: true });
+    res.json({ deleted: true });
+  }));
+
+  router.get('/orders', route((req, res, user, role) => {
+    if (req.query.review === '1') {
+      if (!role.admin || !role.cities.length) throw fail(403, '审核需要管理员标签和对应城市标签。');
+      const cities = role.cities.map(() => '?').join(',');
+      const rows = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o
+        WHERE o.state='pending' AND o.city IN (${cities}) ORDER BY updated DESC LIMIT 100`).all(...role.cities);
+      return res.json({ orders: rows.map(shownOrder) });
+    }
+    const rows = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o
+      WHERE author=? AND state!='draft' ORDER BY updated DESC LIMIT 100`).all(user.id);
+    res.json({ orders: rows.map(shownOrder) });
+  }));
+
+  router.get('/orders/:id', route((req, res, user, role) => {
+    const order = orderFor(req.params.id);
+    mayReadOrder(order, user, role);
+    const offset = Math.max(0, Math.min(10000, Number.parseInt(String(req.query.offset), 10) || 0));
+    const kind = ['new','modified'].includes(String(req.query.kind)) ? String(req.query.kind) : '';
+    const field = ['name','geometry','stops','schedule'].includes(String(req.query.field)) ? String(req.query.field) : '';
+    const where = "order_id=? AND (?='' OR kind=?) AND (?='' OR EXISTS(SELECT 1 FROM json_each(edit_items.fields) WHERE value=?))";
+    const filters = [order.id, kind, kind, field, field];
+    const items = db.prepare(`SELECT item_id,name,kind,fields,reason FROM edit_items WHERE ${where} ORDER BY rowid LIMIT 100 OFFSET ?`)
+      .all(...filters, offset).map(row => ({ ...row, fields: JSON.parse(String(row.fields)) }));
+    let evidence: string[] = [];
+    if (order.state === 'pending') {
+      try { evidence = readdirSync(join(evidenceRoot, order.id)); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    }
+    res.json({ order: shownOrder(order), items, evidence,
+      total: one(`SELECT count(*) AS count FROM edit_items WHERE ${where}`, ...filters)?.count });
+  }));
+
+  router.get('/orders/:id/items/:item', route(async (req, res, user, role) => {
+    const order = orderFor(req.params.id);
+    mayReadOrder(order, user, role);
+    const item = one('SELECT line,target FROM edit_items WHERE order_id=? AND item_id=?', order.id, String(req.params.item));
+    if (!item) throw fail(404, '工单条目不存在。');
+    const catalog = await baseline.get(order.city);
+    const entry = catalog.revision === order.revision && item.target ? catalog.byTarget.get(item.target) : undefined;
+    const old = entry ? (await catalog.readPart(entry.part)).lines[entry.index] : null;
+    mayReadOrder(orderFor(order.id), user, readRole(user.id));
+    res.json({ old, proposed: JSON.parse(item.line), baselineChanged: catalog.revision !== order.revision });
+  }));
+
+  router.post('/orders/:id/review', route(async (req, res, user, role) => {
+    const order = orderFor(req.params.id);
+    if (!canReviewCity(role, order.city)) throw fail(403, '你无权审核这个城市。');
+    if (order.author === user.id) throw fail(403, '请由其他审核员处理自己提交的工单。');
+    const decision = req.body?.decision;
+    if (!['approved', 'rejected'].includes(decision)) throw fail(400, '审核结论无效。');
+    const note = cleanReason(req.body?.reason ?? '');
+    if (decision === 'approved' && (await baseline.get(order.city)).revision !== order.revision)
+      throw fail(409, '城市基准已更新。请让提交者重新比对后提交。');
+    if (!canReviewCity(readRole(user.id), order.city)) throw fail(403, '审核权限已变更。');
+    const result = db.prepare("UPDATE edit_orders SET state=?,reviewer=?,decision=?,updated=? WHERE id=? AND state='pending'")
+      .run(decision, user.id, note, Date.now(), order.id);
+    if (!result.changes) throw fail(409, '该工单已被处理。');
+    rmSync(join(evidenceRoot, order.id), { recursive: true, force: true });
+    res.json({ state: decision });
+  }));
+
+  router.post('/admin/session', route((req, res, user) => {
+    if (!owners.has(user.id)) throw fail(403, '此账号无后台管理权限。');
+    if (!adminConfigured()) throw fail(503, '后台密钥尚未配置。');
+    const now = Date.now();
+    const row = one('SELECT attempts,expires FROM edit_admin_attempts WHERE id=?', user.id);
+    const attempts = row && row.expires > now ? row.attempts : 0;
+    if (attempts >= 5) throw fail(429, '尝试过多，请 15 分钟后重试。');
+    if (typeof req.body?.key !== 'string' || !secureEqual(req.body.key, env.ROUTE_ADMIN_KEY!)) {
+      db.prepare('INSERT OR REPLACE INTO edit_admin_attempts VALUES(?,?,?)').run(user.id, attempts + 1, attempts ? row!.expires : now + 900000);
+      throw fail(401, '管理员密钥不正确。');
+    }
+    db.prepare('DELETE FROM edit_admin_attempts WHERE id=?').run(user.id);
+    const until = now + 3600000;
+    res.cookie('__Host-busline_route_admin', until + '.' + sign(user.id, until),
+      { secure: true, httpOnly: true, sameSite: 'strict', path: '/', maxAge: 3600000 });
+    res.json({ unlocked: true });
+  }));
+
+  router.get('/admin/users', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const search = String(req.query.q ?? '').slice(0, 80).trim().toLowerCase();
+    const rows = db.prepare(`SELECT id,nickname,admin,cities,suspended FROM edit_users
+      WHERE instr(lower(nickname),?)>0 OR instr(id,?)>0 ORDER BY nickname,id LIMIT 100`).all(search, search);
+    res.json({ users: rows.map(row => ({ ...row, admin: row.admin === 1, suspended: row.suspended === 1,
+      cities: JSON.parse(String(row.cities)) })) });
+  }));
+
+  router.put('/admin/users/:id', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const id = String(req.params.id);
+    const { admin, cities, suspended } = req.body ?? {};
+    if (!idPattern.test(id) || typeof admin !== 'boolean' || !Array.isArray(cities) || cities.length > 400
+      || typeof suspended !== 'boolean') throw fail(400, '用户标签无效。');
+    if (suspended && owners.has(id)) throw fail(400, '后台管理账号不能在此暂停。');
+    const tags = [...new Set(cities.map(cityKey))];
+    if (!db.prepare('UPDATE edit_users SET admin=?,cities=?,suspended=? WHERE id=?')
+      .run(Number(admin), JSON.stringify(tags), Number(suspended), id).changes) throw fail(404, '该用户尚未访问编辑系统。');
+    res.json({ saved: true });
+  }));
+
+  router.use((error: any, _req: Request, res: Response, _next: express.NextFunction) => {
+    const status = [400, 401, 403, 404, 409, 413, 429, 503].includes(error.status) ? error.status : 500;
+    if (status === 500) console.error('Route edit request failed', error);
+    res.status(status).json({ error: status === 500 ? '线路编辑服务遇到错误。' : error.message });
+  });
+  return router;
+}

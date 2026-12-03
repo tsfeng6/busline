@@ -1,0 +1,56 @@
+import type { BusLine } from '../types';
+
+export type RouteEditUser = { id: string; nickname: string; reviewerCities: string[]; canManage: boolean; adminUnlocked: boolean };
+export type EditOrder = { id: string; city: string; mode: string; state: string; count?: number; updated: number; decision?: string };
+export type EditDelta = { name: string; kind: 'new' | 'modified' | 'unchanged' | 'ambiguous'; fields: string[] };
+export type EditItem = EditDelta & { item_id: string; reason: string };
+export type EditableLine = { line: BusLine; target: string; revision: string };
+
+export async function routeEditRequest<T>(path: string, init?: { method: string; body?: unknown }, signal?: AbortSignal): Promise<T> {
+  const response = await fetch('/route-editor' + path, {
+    method: init?.method ?? 'GET', credentials: 'same-origin', cache: 'no-store', signal,
+    headers: init?.body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result) throw Object.assign(Error(result?.error || '线路编辑服务暂时不可用。'), { status: response.status });
+  return result;
+}
+
+export function* routeEditChunks<T>(items: T[]) {
+  let batch: T[] = [], bytes = 0;
+  const encoder = new TextEncoder();
+  for (const item of items) {
+    const size = encoder.encode(JSON.stringify(item)).length + 1;
+    if (batch.length && (batch.length >= 24 || bytes + size > 7 * 1024 ** 2)) {
+      yield batch; batch = []; bytes = 0;
+    }
+    batch.push(item);
+    bytes += size;
+  }
+  if (batch.length) yield batch;
+}
+
+export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'batch',
+  items: { line: BusLine; target?: string; reason: string }[], revision?: string, evidence: string[] = [], signal?: AbortSignal) {
+  const { id } = await routeEditRequest<{ id: string }>('/orders', { method: 'POST', body: { city, mode, revision } }, signal);
+  try {
+    for (const batch of routeEditChunks(items)) {
+      await routeEditRequest(`/orders/${id}/items`, {
+        method: 'PUT', body: { items: batch.map(item => ({ ...item, id: crypto.randomUUID() })) },
+      }, signal);
+    }
+    for (const image of evidence) await routeEditRequest(`/orders/${id}/evidence`, { method: 'POST', body: { image } }, signal);
+    return await routeEditRequest<{ id: string; state: string }>(`/orders/${id}/submit`, { method: 'POST' }, signal);
+  } catch (error) {
+    await routeEditRequest(`/orders/${id}`, { method: 'DELETE' }).catch(() => {});
+    throw error;
+  }
+}
+
+export const routeEditFields: Record<string, string> = {
+  name: '名称', geometry: '走向', stops: '站点', schedule: '运营时间',
+};
+export const routeEditStates: Record<string, string> = {
+  pending: '待审核', approved: '已审核通过，待发布', rejected: '已驳回', published: '已发布',
+};

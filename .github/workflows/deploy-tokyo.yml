@@ -28,6 +28,7 @@ jobs:
           VITE_CITY_UPDATE_MODE: ${{ vars.VITE_CITY_UPDATE_MODE }}
           VITE_CITY_UPDATE_GATEWAY_URL: ${{ vars.VITE_CITY_UPDATE_GATEWAY_URL }}
           VITE_GAME_GATEWAY_URL: ${{ vars.VITE_GAME_GATEWAY_URL }}
+          VITE_ROUTE_EDITOR_ENABLED: ${{ vars.TOKYO_ROUTE_EDITOR_ENABLED }}
           VITE_CITY_FILE_GATEWAY: ${{ vars.TOKYO_FILE_UPLOADS_ENABLED == 'true' && 'same-origin' || '' }}
       - name: Publish frontend files over SSH
         env:

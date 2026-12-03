@@ -1,4 +1,5 @@
 import express from 'express';
+import { createRouteEditApi } from '../src/server/routeEditApi';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -153,10 +154,16 @@ await mkdir(storage, { recursive: true, mode: 0o700 });
 
 const app = express();
 app.set('trust proxy', 'loopback');
+const editorEnabled = env.ROUTE_EDITOR_ENABLED === 'true';
+if (editorEnabled) app.use('/route-editor', createRouteEditApi(root, env));
 app.use(express.raw({ type: () => true, limit: CITY_CHUNK_BYTES }));
 app.use(async (req, res, next) => {
   try {
     const path = req.path;
+    if (editorEnabled && (['/imports', '/imports/batch'].includes(path) || /\/(?:complete|stage)$/.test(path))) {
+      res.status(409).json({ error: '请登录绘制线路图页面提交审核。' });
+      return;
+    }
     const routes = /^\/(?:imports(?:\/batch)?|jobs\/[a-f0-9-]{36}|uploads(?:\/[a-f0-9-]{36}(?:\/(?:stage|complete|chunks\/\d+))?)?)$/;
     // The public service only exposes the keyed file-import flow and its job status.
     if (!routes.test(path) || path === '/uploads' || (req.method === 'GET' && path.startsWith('/uploads'))) {
