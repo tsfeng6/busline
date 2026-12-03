@@ -148,7 +148,7 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
           initial={{ scale: .96, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: .96, y: 12 }}
           transition={{ type: 'spring', damping: 24, stiffness: 220 }}
           onClick={event => event.stopPropagation()}
-          className="relative flex h-[680px] max-h-[86dvh] w-full max-w-[920px] flex-col overflow-hidden rounded-[28px] border border-m3-outline-variant/30 bg-m3-surface shadow-2xl md:flex-row">
+          className="profile-workspace relative flex h-[680px] max-h-[86dvh] w-full max-w-[920px] flex-col overflow-hidden rounded-[28px] border border-m3-outline-variant/30 bg-m3-surface shadow-2xl md:flex-row">
           <nav aria-label="个人主页导航" className="flex shrink-0 flex-wrap items-center gap-1.5 bg-m3-surface-container-highest p-3 pr-14 md:w-[210px] md:flex-col md:items-stretch md:border-r md:border-m3-outline-variant/20 md:p-4">
             {([{ id: 'profile', label: '个人主页' }, { id: 'general', label: '应用设置' }, { id: 'about', label: '关于' }] as const).filter(item => !profileOnly || item.id === 'profile').map(({ id, label }) => (
               <button key={id} type="button" disabled={!!busy} aria-current={tab === id ? 'page' : undefined}

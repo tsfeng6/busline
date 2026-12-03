@@ -175,10 +175,12 @@ test('daily location effect waits for onboarding and runs only once across openi
  const visit=(node:ts.Node)=>{if(ts.isCallExpression(node)&&node.expression.getText(ast)==='useEffect'&&node.arguments[0]?.getText(ast).includes('dailyLocationCheckedRef.current=true'))effect=node.arguments[0];ts.forEachChild(node,visit);};visit(ast);assert.ok(effect);
  const code=ts.transpile(`const effect=${effect.getText(ast)};`,{target:ts.ScriptTarget.ES2022});
  const values=new Map<string,string>(),storage={getItem:(key:string)=>values.get(key)||null,setItem:(key:string,value:string)=>values.set(key,value)};
- let attempts=0;const scope:any={dailyLocationCheckedRef:{current:false},mapInstance:{},loading:false,onboardingStep:2,showMinigameModal:false,navigator:{},localStorage:storage,claimDailyLocation,locateAndReadNearby:async()=>{attempts++;}};
+ let attempts=0;const scope:any={editorPage:false,gamePage:false,dailyLocationCheckedRef:{current:false},mapInstance:{},loading:false,onboardingStep:2,showMinigameModal:false,navigator:{},localStorage:storage,claimDailyLocation,locateAndReadNearby:async()=>{attempts++;}};
  const run=Function('scope',`with(scope){${code};return effect;}`)(scope);
  run();assert.equal(attempts,0);scope.onboardingStep=0;scope.showMinigameModal=true;run();assert.equal(attempts,0);
- scope.showMinigameModal=false;run();assert.equal(attempts,1);run();assert.equal(attempts,1);
+ scope.showMinigameModal=false;scope.editorPage=true;run();assert.equal(attempts,0);
+ scope.editorPage=false;scope.gamePage=true;run();assert.equal(attempts,0);
+ scope.gamePage=false;run();assert.equal(attempts,1);run();assert.equal(attempts,1);
  scope.dailyLocationCheckedRef.current=false;run();assert.equal(attempts,1);
 });
 

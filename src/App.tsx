@@ -2368,12 +2368,12 @@ export default function App() {
   };
   const handleLocate = () => {void locateAndReadNearby(true);};
   useEffect(()=>{
-    if(dailyLocationCheckedRef.current||!mapInstance||loading||onboardingStep!==0||showMinigameModal)return;
+    if(editorPage||gamePage||dailyLocationCheckedRef.current||!mapInstance||loading||onboardingStep!==0||showMinigameModal)return;
     dailyLocationCheckedRef.current=true;
     const locate=async()=>{if(claimDailyLocation(localStorage))await locateAndReadNearby();};
     if(navigator.locks)void navigator.locks.request('busline-daily-location',{ifAvailable:true},async lock=>{if(lock)await locate();}).catch(()=>locate());
     else void locate();
-  },[mapInstance,loading,onboardingStep,showMinigameModal]);
+  },[editorPage,gamePage,mapInstance,loading,onboardingStep,showMinigameModal]);
   useEffect(()=>()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();},[]);
 
 
@@ -4324,6 +4324,7 @@ export default function App() {
 
   useEffect(() => {
     let map: any;
+    let disposed = false;
     let watchdogTimer: any = null;
 
     AMapLoader.load({
@@ -4331,6 +4332,7 @@ export default function App() {
       version: '2.0',
       plugins: gamePage ? [] : ['AMap.Scale', 'AMap.ToolBar', 'AMap.Geocoder', 'AMap.Geolocation', 'AMap.Driving', 'AMap.Walking'],
     }).then((AMap) => {
+      if (disposed) return;
       if (watchdogTimer) clearTimeout(watchdogTimer);
       const savedCenter = localStorage.getItem('map_center');
       let initialCenter = [116.331398, 39.717646];
@@ -4455,6 +4457,7 @@ export default function App() {
       mapClickHandlerRef.current = defaultClickHandler;
       map.on('click', defaultClickHandler);
     }).catch(e => {
+      if (disposed) return;
       if (watchdogTimer) clearTimeout(watchdogTimer);
       console.error('AMapLoader load error:', e);
       setLoading(false);
@@ -4462,6 +4465,7 @@ export default function App() {
     });
 
     return () => {
+      disposed = true;
       if (watchdogTimer) clearTimeout(watchdogTimer);
       if (map) {
         if (satelliteLayerRef.current) {
@@ -4477,6 +4481,7 @@ export default function App() {
         timelineOverlaysRef.current.forEach(entry => (entry.overlay as any).destroy?.());
         timelineOverlaysRef.current = [];
         map.destroy();
+        if (mapRef.current === map) mapRef.current = null;
       }
     };
   }, []);
@@ -5259,13 +5264,13 @@ export default function App() {
 
   const geometryDebug = import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugGeometry');
   const isAnswering = showMinigameModal && gameState === 'playing';
-  const editorControl = 'rounded-xl bg-m3-surface-container px-3 py-2 text-sm font-bold text-m3-on-surface hover:bg-m3-primary-container disabled:opacity-40';
+  const editorControl = 'workspace-control rounded-xl bg-m3-surface-container px-3 py-2 text-sm font-bold text-m3-on-surface hover:bg-m3-primary-container disabled:opacity-40';
   const endEditorDrawing = () => {
     setIsDrawingMode(false); setDrawnPoints([]); setUndoStack([]); setRedoStack([]);
     setSelectedPointIdx(null); setEditorTarget(null); setShowExitConfirm(false);
   };
   const editorTools = isDrawingMode && <>
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="editor-tool-row">
       <button className={editorControl} onClick={openNoticeManually} aria-label="绘制帮助"><Info size={17}/></button>
       <button className={editorControl} onClick={() => setDrawingSubMode('snap')} aria-pressed={drawingSubMode === 'snap'}>智能吸附</button>
       <button className={editorControl} onClick={() => setDrawingSubMode('straight')} aria-pressed={drawingSubMode === 'straight'}>直线</button>
@@ -5273,7 +5278,7 @@ export default function App() {
       <button className={editorControl} onClick={handleRedo} disabled={!redoStack.length}>重做</button>
       <button className={editorControl} onClick={handleAddStopAtSelected} disabled={selectedPointIdx === null}>设置站点</button>
       <button className={editorControl} onClick={handleCloseLoop} disabled={drawnPoints.length < 2}>闭合环线</button>
-      <button className="rounded-xl bg-m3-primary px-3 py-2 text-sm font-bold text-m3-on-primary disabled:opacity-40"
+      <button className="workspace-control rounded-xl bg-m3-primary px-3 py-2 text-sm font-bold text-m3-on-primary disabled:opacity-40"
         onClick={handleOpenSubmitDialog} disabled={drawnPoints.length < 2}>提交审核</button>
       {showExitConfirm ? <>
         <button className={editorControl} onClick={endEditorDrawing}>放弃绘制</button>
@@ -5291,10 +5296,11 @@ export default function App() {
           setNamingStopIdx(index); setNamingValue(point.name || '');
         }}><Edit3 size={13}/></button>
       </div>)}</div>
-    </details> : <p className="text-xs text-m3-on-surface-variant">点击地图添加绘制点，选中点后可设为站点。</p>}
+    </details> : null}
   </>;
   if (!gamePage) return (
-    <div className="busline-map flex h-dvh w-full flex-col overflow-hidden bg-m3-surface-container-low font-sans text-slate-900 relative selection:bg-m3-primary/20">
+    <div className={'busline-map flex h-dvh w-full flex-col overflow-hidden bg-m3-surface-container-low font-sans text-slate-900 relative selection:bg-m3-primary/20' + (editorPage ? ' editor-workspace' : '')}
+      data-editor-state={editorPage ? reviewing ? 'review' : isDrawingMode ? 'editing' : gameAccount ? 'ready' : 'guest' : undefined}>
       {geometryDebug && mapInstance && <GeometryDebugPanel map={mapInstance} />}
       {/* Global API Quota / Error Banner */}
       <AnimatePresence>
@@ -5352,11 +5358,11 @@ export default function App() {
           }} onDraw={drawBusPlan} />}
       </AnimatePresence>
 
-      <header ref={mapDockRef} className={`busline-map-dock fixed inset-x-0 px-3 pointer-events-none md:top-0 md:px-4 md:pt-5 ${editorPage ? 'hidden' : showSuggestions ? 'z-[80]' : 'z-[60] md:z-20'}`}>
+      <header ref={mapDockRef} className={`busline-map-dock map-home-controls fixed inset-x-0 px-3 pointer-events-none md:top-0 md:px-4 md:pt-5 ${editorPage ? 'hidden' : showSuggestions ? 'z-[80]' : 'z-[60] md:z-20'}`}>
         {!isAnswering && !isDrawingMode && (
           <div className="flex w-full flex-col gap-1.5 md:h-[46px] md:flex-row md:items-start md:justify-between md:gap-2">
             {/* Pure Material 3 Search Bar (without logo, slightly narrower) */}
-            <div ref={searchContainerRef} className="relative flex h-12 w-full min-w-0 items-center rounded-[1.45rem] border border-m3-outline-variant/40 bg-m3-surface/98 shadow-lg backdrop-blur-xl pointer-events-auto md:h-[46px] md:max-w-[320px] md:flex-1 md:rounded-full md:shadow-sm">
+            <div ref={searchContainerRef} className="map-search-surface relative flex h-12 w-full min-w-0 items-center rounded-[1.45rem] border border-m3-outline-variant/40 bg-m3-surface/98 shadow-lg backdrop-blur-xl pointer-events-auto md:h-[46px] md:max-w-[320px] md:flex-1 md:rounded-full md:shadow-sm">
 
               {/* Search Lead Icon */}
               <div className="flex items-center justify-center pl-4 pr-1.5 shrink-0 text-m3-primary">
@@ -5460,11 +5466,11 @@ export default function App() {
             </div>
 
             {/* Quick Actions Container - Material Design 3 (Stations and Basemap moved to bottom hub) */}
-            <div className="flex min-h-11 w-full flex-wrap items-center justify-evenly gap-1 rounded-[1.25rem] border border-m3-outline-variant/40 bg-m3-surface/96 px-2 py-0.5 shadow-md backdrop-blur-xl pointer-events-auto md:mr-12 md:min-h-0 md:w-auto md:shrink-0 md:justify-start md:gap-2 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none md:pointer-events-none">
+            <div className="map-quick-actions flex min-h-11 w-full flex-wrap items-center justify-evenly gap-1 rounded-[1.25rem] border border-m3-outline-variant/40 bg-m3-surface/96 px-2 py-0.5 shadow-md backdrop-blur-xl pointer-events-auto md:mr-12 md:min-h-0 md:w-auto md:shrink-0 md:justify-start md:gap-2 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none md:pointer-events-none">
 
               {/* Custom Draw Mode Paintbrush FAB - hidden when showUserSubmittedData is disabled */}
               {routeEditorEnabled && !editorPage && <a aria-label="绘制" title="绘制"
-                className="pointer-events-auto grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-m3-surface text-m3-primary" href="/edit/"><Edit3 size={21} /></a>}
+                className="workspace-control pointer-events-auto grid h-[42px] w-[42px] shrink-0 place-items-center rounded-xl bg-m3-primary-container text-m3-on-primary-container" href="/edit/"><Edit3 size={21} /></a>}
               {!routeEditorEnabled && showUserSubmittedData && (
                 <div className="pointer-events-auto shrink-0">
                   <button 
@@ -5522,7 +5528,7 @@ export default function App() {
               )}
 
               <a href="/game"
-                className="pointer-events-auto inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-m3-primary px-3 text-[12px] font-extrabold text-white transition hover:bg-[#285489] active:scale-95 md:gap-2 md:rounded-full md:px-4 md:text-sm md:shadow-sm">
+                className="workspace-control pointer-events-auto inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-m3-primary px-3 text-[12px] font-extrabold text-white transition hover:bg-[#285489] active:scale-95 md:gap-2 md:rounded-full md:px-4 md:text-sm md:shadow-sm">
                 <Gamepad2 className="h-4 w-4 md:h-4.5 md:w-4.5" aria-hidden="true" />
                 巴士猜线
               </a>
@@ -5545,22 +5551,22 @@ export default function App() {
 
       </header>
 
-      {nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
+      {!editorPage && nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
       {editorPage && <RouteEditPanel signedIn={Boolean(gameAccount)} loading={gameAuthLoading}
         onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onDraw={() => startEditorDrawing()}
         onOpenLine={editQuery.has('name') ? () => void openEditorLine() : undefined} version={editorVersion}
         tab={editorTab} onTab={setEditorTab} onComparison={pair => { setReviewComparison(pair); setReviewView('both'); }}
-        tools={editorTools} editing={isDrawingMode} editorName={editorTarget?.line.name} />}
-      {cityDataNotice && !isSearching && <div role="status" className="absolute top-24 left-4 sm:left-6 z-30 max-w-sm rounded-2xl bg-m3-surface/95 border border-m3-outline-variant/40 p-4 shadow-lg flex items-center gap-3">
+        tools={editorTools} editing={isDrawingMode} editorName={editorTarget?.line.name}
+        accountName={gameAccount?.displayName} mapReady={Boolean(mapInstance)} linkedRouteName={editQuery.get('name')} />}
+      {!editorPage && cityDataNotice && !isSearching && <div role="status" className="absolute top-24 left-4 sm:left-6 z-30 max-w-sm rounded-2xl bg-m3-surface/95 border border-m3-outline-variant/40 p-4 shadow-lg flex items-center gap-3">
         <div className="text-xs text-slate-600"><p className="font-bold text-slate-800 mb-1">{cityDataNotice}</p>本站暂未收录该城市的公交线路。</div>
         <button type="button" aria-label="关闭城市数据提示" onClick={() => setCityDataNotice(null)} className="text-slate-400"><X className="w-4 h-4" /></button>
       </div>}
 
       <main className={editorPage
-        ? 'absolute inset-x-3 top-[4.5rem] rounded-2xl border border-m3-outline-variant sm:inset-x-5 ' +
-          (reviewing ? 'bottom-[calc(44dvh+1.5rem)] md:bottom-4 md:left-[21.75rem]' : 'bottom-40 md:bottom-44')
+        ? 'editor-map-frame'
         : 'relative flex-1'}>
         <div className="relative w-full h-full">
           <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showTimeline && !showMinigameModal} detailReady={viewportDetailReady} subdued={plannerRouteVisible} />
@@ -5572,7 +5578,7 @@ export default function App() {
             subdued={!tiledTimeline && (plannerRouteVisible || !!activeBusLine || coverageActive || timelineAvailable)}
             blocked={viewportLineBlocked} selection={viewportSelectionRef} onStats={setViewportStats} onDetailReady={setViewportDetailReady} />
           <div ref={containerRef} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
-          {reviewing && <div className="absolute inset-x-2 top-2 z-20 flex flex-wrap items-center gap-1 rounded-xl bg-m3-surface/95 p-2 text-xs">
+          {reviewing && <div className="editor-map-legend">
             {reviewComparison ? <>
               <strong className="mr-2">{reviewComparison.proposed.name}</strong>
               {([['both', '叠加'], ['before', '修改前'], ['after', '修改后']] as const).map(([value, label]) =>
@@ -5581,7 +5587,11 @@ export default function App() {
                   onClick={() => setReviewView(value)}>{label}</button>)}
               {reviewComparison.old && <span className="ml-1 text-m3-error">红色虚线 · 修改前</span>}
               <span className="ml-1 text-m3-primary">蓝色 · 修改后</span>
-            </> : <span>选择待审核线路以预览变更。</span>}
+            </> : <span>从审核队列选择线路，查看变更前后的走向。</span>}
+          </div>}
+          {editorPage && mapInstance && <div className="editor-zoom" role="group" aria-label="地图缩放">
+            <button type="button" className="workspace-control" aria-label="放大地图" onClick={() => mapInstance.zoomIn()}>＋</button>
+            <button type="button" className="workspace-control" aria-label="缩小地图" onClick={() => mapInstance.zoomOut()}>−</button>
           </div>}
           {isBoxSelectMode && (
             <div 
@@ -6755,7 +6765,7 @@ export default function App() {
           account={gameAccount}
           accessToken={gameAccessToken}
           authLoading={gameAuthLoading}
-          hideTrigger={isAnswering}
+          hideTrigger={isAnswering || editorPage}
           triggerClassName="hidden md:block"
           open={showSettings}
           tab={settingsTab}

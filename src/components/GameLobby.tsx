@@ -51,7 +51,7 @@ type LobbyProps = {
 };
 
 const control = 'mt-1 block w-full rounded-xl border border-m3-outline-variant/40 bg-m3-surface px-3 py-2.5 text-sm';
-const choice = (selected: boolean) => `rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${selected
+const choice = (selected: boolean) => `workspace-control rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${selected
   ? 'border-m3-primary bg-m3-primary-container text-m3-on-primary-container'
   : 'border-m3-outline-variant/40 bg-m3-surface text-slate-700 hover:bg-m3-surface-container'}`;
 
@@ -203,9 +203,9 @@ export function GameLobby(props: LobbyProps) {
     pane.current?.scrollTo({ top: 0, behavior: reduceMotion ? 'instant' : 'smooth' });
   };
 
-  return <main ref={pane} className="absolute inset-0 z-[90] overflow-y-auto bg-m3-background text-m3-on-surface">
+  return <main ref={pane} className="game-lobby absolute inset-0 z-[90] overflow-y-auto bg-m3-background text-m3-on-surface">
     <div className="mx-auto max-w-7xl px-4 py-5 sm:px-8 sm:py-8">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+      <header className="game-lobby-header flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <a href="/" aria-label="返回地图" title="返回地图" className="rounded-full bg-m3-surface p-2.5 text-m3-primary shadow-sm"><ArrowLeft size={20} /></a>
           <h1 className="text-2xl font-black tracking-tight sm:text-3xl">巴士猜线</h1>
@@ -218,7 +218,7 @@ export function GameLobby(props: LobbyProps) {
         <div className="flex gap-1 rounded-2xl border border-m3-outline-variant/30 bg-m3-surface p-1 shadow-sm">
           {(['contest', 'simulation'] as const).map(division => <button
             key={division} type="button" aria-pressed={props.division === division}
-            onClick={() => props.onDivision(division)} className={`flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition-colors sm:px-8 ${props.division === division
+            onClick={() => props.onDivision(division)} className={`workspace-control flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition-colors sm:px-8 ${props.division === division
               ? 'bg-m3-primary text-m3-on-primary' : 'text-m3-primary hover:bg-m3-primary-container'}`}>
             {division === 'contest' ? <><Trophy size={17} />竞赛</> : <><Gamepad2 size={17} />模拟</>}
           </button>)}
@@ -266,10 +266,10 @@ export function GameLobby(props: LobbyProps) {
               </div> : <h3 className="text-base font-bold text-white">{gameNames[props.contest.game]}</h3>}
               <GameOptions {...props} competitive />
             </motion.div>
-          </motion.article> : <div className="grid gap-4 md:grid-cols-2 sm:gap-5">
+          </motion.article> : <div className="workspace-enter grid gap-4 md:grid-cols-2 sm:gap-5">
             {contestRegions.map(item => <motion.article key={item.id}
               layoutId={reduceMotion ? undefined : `region-${item.id}`} style={{ borderRadius: 24 }}
-              className="contest-card contest-preview group relative grid min-h-48 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 p-3 sm:min-h-56 sm:gap-5 sm:p-4">
+              className="contest-card contest-preview game-region-card group relative grid min-h-48 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3 p-4 sm:min-h-56 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-5 sm:p-5">
               <ContestCardOutline region={item.id} />
               <div className="relative col-start-2 flex min-w-0 flex-col py-1 pr-1 text-white">
                 <h3 className="mb-3 text-right text-2xl font-black tracking-tight sm:mb-5 sm:text-4xl">{item.title}</h3>
@@ -283,7 +283,7 @@ export function GameLobby(props: LobbyProps) {
             </motion.article>)}
           </div>}
         </LayoutGroup>
-      </> : <div className="grid items-start gap-4 lg:grid-cols-[250px_minmax(0,1fr)]">
+      </> : <div className="workspace-enter grid items-start gap-4 lg:grid-cols-[250px_minmax(0,1fr)]">
         <section aria-label="选择项目" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
           {(Object.entries(gameNames) as [GameMode, string][]).map(([game, title]) => <button
             key={game} type="button" onClick={() => props.onMode(game)} aria-pressed={props.mode === game}
