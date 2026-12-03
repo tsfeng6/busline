@@ -177,3 +177,6 @@
 @media (max-width: 639px) {
   .game-region-card .contest-card-outline { width: 32%; opacity: .84; }
 }
+
+.workspace-icon, .editor-zoom button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 2.5rem; min-height: 2.5rem; padding: 0; }
+.editor-zoom button { display: grid; }

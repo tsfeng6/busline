@@ -96,7 +96,7 @@ function AdminOrders({ history, revision }: { history: boolean; revision: number
       onCancel={event => { event.preventDefault(); setSelected(undefined); }}>
       <div className="space-y-3 p-4 sm:p-5">
         <div className="flex items-center justify-between"><h2 id="console-detail-title" className="font-bold">{selected.city} · {routeEditStates[selected.state]}</h2>
-          <button className={button} onClick={() => setSelected(undefined)}>关闭详情</button></div>
+          <button className={button + " workspace-icon"} aria-label="关闭详情" title="关闭详情" onClick={() => setSelected(undefined)}><X size={17}/></button></div>
         {selected.reviewerName && <p className="text-sm">审核员：{selected.reviewerName}</p>}
         {selected.decision && <p className="whitespace-pre-wrap text-sm">审核意见：{selected.decision}</p>}
         {detail ? <><ul className="divide-y divide-slate-100">{detail.items.map(item => <li key={item.item_id} className="space-y-1 py-2 text-sm">
@@ -250,7 +250,7 @@ export function RouteAdminPage() {
       <main key={section} className="workspace-enter mx-auto w-full min-w-0 max-w-[1250px] space-y-5 px-3 py-6 sm:px-7 sm:py-8 xl:px-10">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-[1.7rem] font-bold tracking-tight md:text-3xl">{sectionTitles[section]}</h1>
-          {account?.adminUnlocked && <button className={button} onClick={() => setRevision(value => value + 1)} disabled={loading}><RefreshCw size={15} className={loading ? 'animate-spin' : ''}/>刷新</button>}
+          {account?.adminUnlocked && <button className={button + " workspace-icon"} aria-label="刷新" title="刷新" onClick={() => setRevision(value => value + 1)} disabled={loading}><RefreshCw size={17} className={loading ? 'animate-spin' : ''}/></button>}
         </div>
         {error && !editing && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
         {message && <p role="status" className="workspace-enter fixed right-4 bottom-4 z-30 flex items-center gap-2 rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm font-semibold text-teal-900 shadow-lg sm:right-8"><CheckCircle2 size={17}/>{message}</p>}
@@ -311,9 +311,9 @@ export function RouteAdminPage() {
                     <td data-label="角色" className="px-4 py-3">{[user.owner && '后台管理员', user.admin && '审核管理员'].filter(Boolean).join('、') || '普通用户'}</td>
                     <td data-label="审核城市" className="max-w-72 px-4 py-3"><div className="flex flex-wrap gap-1">{user.cities.length ? user.cities.map(city => <span key={city} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{city}</span>) : '—'}</div></td>
                     <td data-label="状态" className="px-4 py-3"><span className="console-badge" data-status={user.suspended ? 'pending' : 'published'}>{user.suspended ? '已暂停' : '正常'}</span></td>
-                    <td className="px-4 py-3"><button className={button + ' whitespace-nowrap'} onClick={() => {
+                    <td className="px-4 py-3"><button className={button + " workspace-icon"} aria-label="编辑权限" title="编辑权限" onClick={() => {
                       setMessage(''); setError(''); setEditing(user);
-                    }}><SlidersHorizontal size={14}/>编辑权限</button></td>
+                    }}><SlidersHorizontal size={17}/></button></td>
                   </tr>)}
                   {!listing?.users.length && <tr><td colSpan={5} className="px-4 py-12 text-center text-slate-500">{loading ? '正在读取账号…' : listing ? '没有找到匹配的账号。' : error ? '无法读取账号列表。' : '正在准备账号列表…'}</td></tr>}
                 </tbody>

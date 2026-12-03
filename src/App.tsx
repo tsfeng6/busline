@@ -43,7 +43,7 @@ import {
   getLineCacheStats,
   saveLinesToCache,
 } from './utils/lineCache';
-import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings } from 'lucide-react';
+import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import html2canvas from 'html2canvas';
 import { getGameHint, isGameHintComplete } from './utils/gameHint';
@@ -5265,25 +5265,26 @@ export default function App() {
   const geometryDebug = import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugGeometry');
   const isAnswering = showMinigameModal && gameState === 'playing';
   const editorControl = 'workspace-control rounded-xl bg-m3-surface-container px-3 py-2 text-sm font-bold text-m3-on-surface hover:bg-m3-primary-container disabled:opacity-40';
+  const editorIcon = editorControl + ' workspace-icon';
   const endEditorDrawing = () => {
     setIsDrawingMode(false); setDrawnPoints([]); setUndoStack([]); setRedoStack([]);
     setSelectedPointIdx(null); setEditorTarget(null); setShowExitConfirm(false);
   };
   const editorTools = isDrawingMode && <>
     <div className="editor-tool-row">
-      <button className={editorControl} onClick={openNoticeManually} aria-label="绘制帮助"><Info size={17}/></button>
+      <button className={editorIcon} onClick={openNoticeManually} aria-label="绘制帮助" title="绘制帮助"><Info size={17}/></button>
       <button className={editorControl} onClick={() => setDrawingSubMode('snap')} aria-pressed={drawingSubMode === 'snap'}>智能吸附</button>
       <button className={editorControl} onClick={() => setDrawingSubMode('straight')} aria-pressed={drawingSubMode === 'straight'}>直线</button>
-      <button className={editorControl} onClick={handleUndo} disabled={!undoStack.length}>撤销</button>
-      <button className={editorControl} onClick={handleRedo} disabled={!redoStack.length}>重做</button>
-      <button className={editorControl} onClick={handleAddStopAtSelected} disabled={selectedPointIdx === null}>设置站点</button>
-      <button className={editorControl} onClick={handleCloseLoop} disabled={drawnPoints.length < 2}>闭合环线</button>
+      <button className={editorIcon} onClick={handleUndo} disabled={!undoStack.length} aria-label="撤销" title="撤销"><Undo size={17}/></button>
+      <button className={editorIcon} onClick={handleRedo} disabled={!redoStack.length} aria-label="重做" title="重做"><Redo size={17}/></button>
+      <button className={editorIcon} onClick={handleAddStopAtSelected} disabled={selectedPointIdx === null} aria-label="设置站点" title="设置站点"><MapPin size={17}/></button>
+      <button className={editorIcon} onClick={handleCloseLoop} disabled={drawnPoints.length < 2} aria-label="闭合环线" title="闭合环线"><RotateCcw size={17}/></button>
       <button className="workspace-control rounded-xl bg-m3-primary px-3 py-2 text-sm font-bold text-m3-on-primary disabled:opacity-40"
         onClick={handleOpenSubmitDialog} disabled={drawnPoints.length < 2}>提交审核</button>
       {showExitConfirm ? <>
         <button className={editorControl} onClick={endEditorDrawing}>放弃绘制</button>
         <button className={editorControl} onClick={() => setShowExitConfirm(false)}>继续绘制</button>
-      </> : <button className={editorControl} onClick={() => drawnPoints.length ? setShowExitConfirm(true) : endEditorDrawing()}>退出编辑</button>}
+      </> : <button className={editorIcon} onClick={() => drawnPoints.length ? setShowExitConfirm(true) : endEditorDrawing()} aria-label="退出编辑" title="退出编辑"><X size={17}/></button>}
     </div>
     {drawnPoints.some(point => point.isStop) ? <details className="text-sm"><summary className="cursor-pointer font-bold">
       站点 · {drawnPoints.filter(point => point.isStop).length}</summary>
@@ -5590,8 +5591,9 @@ export default function App() {
             </> : <span>从审核队列选择线路，查看变更前后的走向。</span>}
           </div>}
           {editorPage && mapInstance && <div className="editor-zoom" role="group" aria-label="地图缩放">
-            <button type="button" className="workspace-control" aria-label="放大地图" onClick={() => mapInstance.zoomIn()}>＋</button>
-            <button type="button" className="workspace-control" aria-label="缩小地图" onClick={() => mapInstance.zoomOut()}>−</button>
+            <button type="button" className="workspace-control" aria-label="放大地图" title="放大地图" onClick={() => mapInstance.zoomIn()}><Plus size={18}/></button>
+            <button type="button" className="workspace-control" aria-label="缩小地图" title="缩小地图" onClick={() => mapInstance.zoomOut()}><Minus size={18}/></button>
+            {!reviewing && !isDrawingMode && <button type="button" className="workspace-control" aria-label="定位当前位置" title="定位当前位置" onClick={handleLocate}><Navigation size={16}/></button>}
           </div>}
           {isBoxSelectMode && (
             <div 
@@ -7612,7 +7614,7 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {!isAnswering && !isDrawingMode && (
+        {!editorPage && !isAnswering && !isDrawingMode && (
           <button 
             type="button"
             onClick={handleLocate}

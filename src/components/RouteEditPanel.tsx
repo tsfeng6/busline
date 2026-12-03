@@ -359,7 +359,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
           <span className="editor-dock-icon">{loading ? <Loader2 size={19} className="animate-spin"/> : signedIn ? <PencilLine size={19}/> : <LockKeyhole size={18}/>}</span>
           <div className="min-w-0">
             <h1 className="truncate text-sm font-bold sm:text-base">{editing ? editorName || '新线路' : linkedRouteName || '线路绘制'}</h1>
-            <p className="truncate text-xs text-m3-secondary">{loading ? '正在检查登录…' : !signedIn ? '登录后即可绘制或提交线路。' : !mapReady ? '正在准备地图…' : editing ? '点地图添加节点，拖动查看周边。' : '绘制新线路或导入线路文件。'}</p>
+            <p className="truncate text-xs text-m3-secondary">{loading ? '正在检查登录…' : !signedIn ? '登录后即可绘制或提交线路。' : !mapReady ? '正在准备地图…' : editing ? '点地图添加节点，拖动查看周边。' : ''}</p>
           </div>
         </div>
         {!signedIn && !loading && <button className={primary + ' shrink-0'} onClick={onSignIn}>登录</button>}
@@ -379,7 +379,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
       <div className="editor-dialog-inner">
         <header className="editor-dialog-heading">
           <h2 id="editor-dialog-title" className="text-lg font-bold">{drawer === 'orders' ? '我的工单' : '批量导入'}</h2>
-          <button type="button" aria-label="关闭" className={secondary} disabled={busy} onClick={() => setDrawer(undefined)}><X size={17}/></button>
+          <button type="button" aria-label="关闭" title="关闭" className={secondary + ' workspace-icon'} disabled={busy} onClick={() => setDrawer(undefined)}><X size={17}/></button>
         </header>
         <div className="p-4 sm:p-5">
           {signedIn && importOpened && <div hidden={drawer !== 'import'}><BatchImport onSent={() => setRefresh(value => value + 1)} /></div>}
