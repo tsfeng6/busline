@@ -5639,15 +5639,21 @@ export default function App() {
     for (const job of jobs) void watchCityFileJob(job, entries.find(item => item.upload.id === job.id)?.draft);
   };
 
-  const submitCityUpload = async () => {
+  const submitCityUpload = async (key: string) => {
     if (!pendingCityUpload || cityUploadBusy) return;
     const dataset = pendingCityUpload;
     setCityUploadBusy(true); setCityUploadError(''); setCityUploadProgress(0);
     try {
-      const job = await uploadCitySnapshot(gatewayBase, dataset, setCityUploadProgress);
+      const job = await uploadCitySnapshot(cityFileGatewayBase, dataset, setCityUploadProgress, undefined,
+        serverCityImports ? { key } : undefined);
       setPendingCityUpload(null);
-      setCityUpdateJob(job); setSharedCityStatus(job.message);
-      void watchCityActionJob(job);
+      if (serverCityImports) {
+        setCityFileJobs(list => [...list, job]);
+        void watchCityFileJob(job);
+      } else {
+        setCityUpdateJob(job); setSharedCityStatus(job.message);
+        void watchCityActionJob(job);
+      }
     } catch (error: any) {
       setCityUploadError(error.message || '远端提交失败；本地地图不受影响。');
     } finally { setCityUploadBusy(false); }
@@ -6912,7 +6918,7 @@ export default function App() {
         onUpload={submitCityFile} onPublish={submitCityFileBatch} serverImports={serverCityImports}
         onDiscard={upload => void cancelStagedCityUpload(cityFileGatewayBase, upload)} />}
       <CityUploadDialog data={pendingCityUpload} busy={cityUploadBusy} progress={cityUploadProgress} error={cityUploadError}
-        onSubmit={() => void submitCityUpload()} onClose={() => { if (!cityUploadBusy) setPendingCityUpload(null); }} />
+        requireKey={serverCityImports} onSubmit={key => void submitCityUpload(key)} onClose={() => { if (!cityUploadBusy) setPendingCityUpload(null); }} />
       {!loading && !showMinigameModal && onboardingStep===0 && <MapActivityIndicator raised={showMoreInfo} progress={searchProgress} mode={searchActivity==='manual'||(isSearching&&searchActivity!=='auto')?'search':searchActivity==='auto'?'city':null} />}
       <CityUpdateStatus job={cityUpdateJob} onClose={() => { cityJobWatchRef.current?.abort(); setCityUpdateJob(null); }} />
       {cityDataNotice && !cityUpdateJob && !isSearching && <div role="status" className="absolute top-24 left-4 sm:left-6 z-30 max-w-sm rounded-2xl bg-m3-surface/95 border border-m3-outline-variant/40 p-4 shadow-lg flex items-center gap-3">

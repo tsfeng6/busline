@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createTokyoAccountGateway } from '../scripts/tokyo-account-gateway';
+
+test('Tokyo proxies existing account sessions and preserves the public callback address', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'busline-tokyo-account-'));
+  const user = '8ba148b1-ddd5-4a3c-8a96-2efdb47796ab';
+  const callbackToken = 'testCallbackToken123';
+  const server = createTokyoAccountGateway({
+    SUPABASE_URL: 'https://project.supabase.co',
+    SUPABASE_ANON_KEY: 'test-public-key',
+    SUPABASE_SECRET_KEY: 'test-service-key',
+    WECHAT_CALLBACK_TOKEN: callbackToken,
+  }, state, async (input, init) => {
+    assert.equal(String(input), 'https://project.supabase.co/rest/v1/rpc/current_game_profile');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-session');
+    return Response.json({ id: user, display_name: '巴士用户' });
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base = `http://127.0.0.1:${address.port}`;
+  try {
+    const origin = 'https://busline.cc';
+    const profile = await fetch(base + '/game-auth/me', {
+      headers: { Origin: origin, Cookie: 'busline_game_session=test-session' },
+    });
+    assert.equal(profile.status, 200);
+    assert.equal(profile.headers.get('access-control-allow-origin'), origin);
+    assert.equal((await profile.json()).account.id, user);
+    const logout = await fetch(base + '/game-auth/logout', { method: 'POST', headers: { Origin: origin } });
+    assert.match(logout.headers.get('set-cookie') ?? '', /Domain=busline\.cc; Max-Age=0; Secure; HttpOnly/);
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = createHash('sha1').update([callbackToken, timestamp, '20'].sort().join('')).digest('hex');
+    const query = new URLSearchParams({ timestamp, nonce: '20', echostr: 'verified', signature });
+    const callback = await fetch(base + '/wechat/callback?' + query);
+    assert.equal(callback.status, 200);
+    assert.equal(await callback.text(), 'verified');
+    assert.equal((await fetch(base + '/wechat/callback')).status, 401);
+    assert.equal((await fetch(base + '/uploads', { method: 'POST' })).status, 404);
+    assert.deepEqual(await fetch(base + '/health').then(response => response.json()), { platform: 'tokyo', configured: true });
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(state, { recursive: true, force: true });
+  }
+});
