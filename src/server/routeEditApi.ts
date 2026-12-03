@@ -152,16 +152,16 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   };
   const orderFor = (id: unknown) => {
     const row = typeof id === 'string' && idPattern.test(id) && one('SELECT * FROM edit_orders WHERE id=?', id);
-    if (!row) throw fail(404, '工单不存在。');
+    if (!row) throw fail(404, '提交记录不存在。');
     return row as Order;
   };
   const belong = (order: Order, user: User) => {
-    if (order.author !== user.id) throw fail(404, '工单不存在。');
+    if (order.author !== user.id) throw fail(404, '提交记录不存在。');
   };
   const draftOf = (req: Request, user: User) => {
     const order = orderFor(req.params.id);
     belong(order, user);
-    if (order.state !== 'draft') throw fail(409, '工单已提交。');
+    if (order.state !== 'draft') throw fail(409, '已送审。');
     return order;
   };
   const shownOrder = (row: Row) => ({
@@ -222,7 +222,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.post('/orders', route(async (req, res, user) => {
     const city = cityKey(req.body?.city), mode = req.body?.mode;
-    if (!['batch', 'draw', 'edit'].includes(mode)) throw fail(400, '工单类型无效。');
+    if (!['batch', 'draw', 'edit'].includes(mode)) throw fail(400, '提交类型无效。');
     const catalog = await baseline.get(city);
     if (req.body.revision && req.body.revision !== catalog.revision) throw fail(409, '城市数据已更新，请重新比对。');
     const id = randomUUID(), now = Date.now();
@@ -246,7 +246,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     try {
       const updated = items.map(input => {
         const item = input?.id;
-        if (typeof item !== 'string' || !idPattern.test(item)) throw fail(400, '工单条目无效。');
+        if (typeof item !== 'string' || !idPattern.test(item)) throw fail(400, '提交条目无效。');
         const reason = cleanReason(input.reason ?? '');
         if (order.mode === 'batch' && !reason) throw fail(400, '批量新增和修改每条都需要理由。');
         const line = proposed(order.city, input.line);
@@ -259,15 +259,15 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         if (order.mode === 'draw' && delta.kind !== 'new') throw fail(409, '该方向已存在，请通过线路详情修改。');
         if (order.mode === 'edit' && delta.kind !== 'modified') throw fail(409, '原线路已改变，请重新打开线路详情。');
         if (order.mode !== 'batch' && one('SELECT item_id FROM edit_items WHERE order_id=? AND item_id!=?', order.id, item))
-          throw fail(409, '单线路工单只能包含一个方向。');
+          throw fail(409, '单线路提交只能包含一个方向。');
         if (delta.target && one('SELECT item_id FROM edit_items WHERE order_id=? AND target=? AND item_id!=?', order.id, delta.target, item))
-          throw fail(409, '同一工单不能重复修改一个方向。');
+          throw fail(409, '一次提交只能修改同一方向一次。');
         write.run(order.id, item, delta.target ?? null, line.name, delta.kind, JSON.stringify(delta.fields),
           delta.before ?? null, reason, JSON.stringify(line));
         return { item, kind: delta.kind, fields: delta.fields };
       });
       if (one('SELECT count(*) AS count FROM edit_items WHERE order_id=?', order.id)!.count > 10000)
-        throw fail(400, '一张工单最多包含 10000 个方向。');
+        throw fail(400, '一次提交最多包含 10000 个方向。');
       db.exec('COMMIT');
       return updated;
     } catch (error) { db.exec('ROLLBACK'); throw error; }
@@ -293,7 +293,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (!correctType || bytes.length > 1024 ** 2) throw fail(400, '请使用有效且不超过 1 MB 的图片。');
     const folder = join(evidenceRoot, order.id);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    if (readdirSync(folder).length >= 5) throw fail(400, '每张工单最多上传五张审核图片。');
+    if (readdirSync(folder).length >= 5) throw fail(400, '每次提交最多上传五张审核图片。');
     const name = randomUUID() + '.' + match[1];
     writeFileSync(join(folder, name), bytes, { mode: 0o600, flag: 'wx' });
     res.status(201).json({ name });
@@ -301,11 +301,11 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   const mayReadOrder = (req: Request, order: Order, user: User, role: Role) => {
     if (order.author !== user.id && (order.state === 'draft' || (!isManager(req, user) && !canReviewCity(role, order.city))))
-      throw fail(404, '工单不存在。');
+      throw fail(404, '提交记录不存在。');
   };
   router.get('/orders/:id/evidence/:file', route((req, res, user, role) => {
     const order = orderFor(req.params.id);
-    if (order.author !== user.id && (order.state === 'draft' || !canReviewCity(role, order.city))) throw fail(404, '工单不存在。');
+    if (order.author !== user.id && (order.state === 'draft' || !canReviewCity(role, order.city))) throw fail(404, '提交记录不存在。');
     const file = String(req.params.file);
     if (!['draft', 'pending'].includes(order.state) || !/^[a-f0-9-]{36}\.(?:jpeg|png|webp)$/.test(file))
       throw fail(404, '图片已过期。');
@@ -323,7 +323,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if ((await baseline.get(order.city)).revision !== order.revision) throw fail(409, '城市数据已更新，请重新比对。');
     if (!one('SELECT 1 FROM edit_items WHERE order_id=? LIMIT 1', order.id)) throw fail(400, '请先添加要提交的线路。');
     const result = db.prepare("UPDATE edit_orders SET state='pending',updated=? WHERE id=? AND state='draft'").run(Date.now(), order.id);
-    if (!result.changes) throw fail(409, '工单已提交。');
+    if (!result.changes) throw fail(409, '已送审。');
     res.json({ id: order.id, state: 'pending' });
   }));
 
@@ -374,7 +374,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const order = orderFor(req.params.id);
     mayReadOrder(req, order, user, role);
     const item = one('SELECT line,target FROM edit_items WHERE order_id=? AND item_id=?', order.id, String(req.params.item));
-    if (!item) throw fail(404, '工单条目不存在。');
+    if (!item) throw fail(404, '提交条目不存在。');
     const catalog = await baseline.get(order.city);
     const entry = catalog.revision === order.revision && item.target ? catalog.byTarget.get(item.target) : undefined;
     const old = entry ? (await catalog.readPart(entry.part)).lines[entry.index] : null;
@@ -385,7 +385,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   router.post('/orders/:id/review', route(async (req, res, user, role) => {
     const order = orderFor(req.params.id);
     if (!canReviewCity(role, order.city)) throw fail(403, '你无权审核这个城市。');
-    if (order.author === user.id) throw fail(403, '请由其他审核员处理自己提交的工单。');
+    if (order.author === user.id) throw fail(403, '请由其他审核员处理本次提交。');
     const decision = req.body?.decision;
     if (!['approved', 'rejected'].includes(decision)) throw fail(400, '审核结论无效。');
     const note = cleanReason(req.body?.reason ?? '');
@@ -397,7 +397,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     try {
       const result = db.prepare("UPDATE edit_orders SET state=?,reviewer=?,decision=?,updated=? WHERE id=? AND state='pending'")
         .run(decision, user.id, note, reviewedAt, order.id);
-      if (!result.changes) throw fail(409, '该工单已被处理。');
+      if (!result.changes) throw fail(409, '本次提交已审核。');
       if (decision === 'approved') {
         db.prepare('INSERT INTO edit_change_history(order_id,city,approved_at) VALUES(?,?,?)').run(order.id, order.city, reviewedAt);
         db.prepare(`DELETE FROM edit_change_history WHERE city=? AND order_id NOT IN (

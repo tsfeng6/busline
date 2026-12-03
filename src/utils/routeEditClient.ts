@@ -13,7 +13,12 @@ export async function routeEditRequest<T>(path: string, init?: { method: string;
     body: init?.body === undefined ? undefined : JSON.stringify(init.body),
   });
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw Object.assign(Error(result?.error || '线路编辑服务暂时不可用。'), { status: response.status });
+  if (!response.ok || !result) {
+    const message = typeof result?.error === 'string' ? result.error : '线路编辑服务暂时不可用。';
+    // Older deployed API versions still return the previous label in errors.
+    throw Object.assign(Error(message.replace(/(每张|一张|同一)?工单/g, (_term, prefix) =>
+      prefix === '每张' ? '每次提交' : prefix ? '一次提交' : '提交记录')), { status: response.status });
+  }
   return result;
 }
 

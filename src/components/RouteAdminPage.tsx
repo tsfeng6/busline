@@ -19,7 +19,7 @@ function currentSection() {
   const match = /^\/admin\/(users|orders|history)(?:\/|$)/.exec(window.location.pathname);
   return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
 }
-const sectionTitles: Record<string, string> = { overview: '概览', users: '用户管理', orders: '工单管理', history: '变更记录' };
+const sectionTitles: Record<string, string> = { overview: '概览', users: '用户管理', orders: '审核队列', history: '变更记录' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
 
 function AdminOrders({ history, revision }: { history: boolean; revision: number }) {
@@ -66,7 +66,7 @@ function AdminOrders({ history, revision }: { history: boolean; revision: number
     <div className="flex flex-wrap gap-2 p-4">
       {history ? <select aria-label="筛选城市" className={input} value={city} onChange={event => { setSelected(undefined); setOffset(0); setCity(event.target.value); }}>
         <option value="">全部城市</option>{cities.map(value => <option key={value}>{value}</option>)}</select> :
-        <select aria-label="筛选工单状态" className={input} value={state} onChange={event => {
+        <select aria-label="筛选审核状态" className={input} value={state} onChange={event => {
           setSelected(undefined); setState(event.target.value); setOffset(0);
         }}><option value="">全部状态</option>{Object.entries(routeEditStates).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>}
       {!history && <a href="/edit/?mode=review" className={button + ' ml-auto'}>打开审核地图 <ArrowUpRight size={15}/></a>}
@@ -85,7 +85,7 @@ function AdminOrders({ history, revision }: { history: boolean; revision: number
           }}>查看详情</button></td>
         </tr>)}
         {!rows.length && <tr><td colSpan={5} className="px-4 py-10 text-center text-slate-500">
-          {loading ? '正在读取…' : history ? '暂无变更记录。' : '没有匹配的工单。'}</td></tr>}
+          {loading ? '正在读取…' : history ? '暂无变更记录。' : '没有符合条件的提交。'}</td></tr>}
       </tbody>
     </table></div>
     {(offset > 0 || more) && <div className="flex justify-end gap-2 border-t border-slate-200 p-4">
@@ -106,7 +106,7 @@ function AdminOrders({ history, revision }: { history: boolean; revision: number
         </li>)}</ul>{detail.total > 100 && <div className="flex gap-2">
           <button className={button} disabled={!detailOffset} onClick={() => setDetailOffset(detailOffset - 100)}>上一组</button>
           <button className={button} disabled={detailOffset + 100 >= detail.total} onClick={() => setDetailOffset(detailOffset + 100)}>下一组</button>
-        </div>}</> : error ? <p role="alert" className="text-sm text-red-800">{error}</p> : <p className="text-sm">正在读取工单详情…</p>}
+        </div>}</> : error ? <p role="alert" className="text-sm text-red-800">{error}</p> : <p className="text-sm">正在读取提交详情…</p>}
       </div>
     </dialog>}
   </section>;
@@ -243,7 +243,7 @@ export function RouteAdminPage() {
         <nav aria-label="管理菜单" className="grid grid-cols-4 gap-1 md:space-y-1 md:block">
           <a className={navClass(section === 'overview')} aria-current={section === 'overview' ? 'page' : undefined} href="/admin/"><LayoutDashboard size={18}/>概览</a>
           <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="/admin/users/"><Users size={18}/>用户管理</a>
-          <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={18}/>工单管理</a>
+          <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={18}/>审核队列</a>
           <a className={navClass(section === 'history')} aria-current={section === 'history' ? 'page' : undefined} href="/admin/history/"><History size={18}/>变更记录</a>
         </nav>
       </aside>
@@ -272,8 +272,8 @@ export function RouteAdminPage() {
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{[
               { label: listing?.directory ? '注册账号' : '账号', value: totals?.total, icon: Users, href: '/admin/users/' },
               { label: '可审核账号', value: totals?.reviewers, icon: ShieldCheck, href: '/admin/users/?filter=reviewers' },
-              { label: '待审核工单', value: totals?.pending, icon: ClipboardCheck, href: '/admin/orders/?state=pending' },
-              { label: '待发布工单', value: totals?.waitingPublication, icon: Route, href: '/admin/orders/?state=approved' },
+              { label: '待审核', value: totals?.pending, icon: ClipboardCheck, href: '/admin/orders/?state=pending' },
+              { label: '待发布', value: totals?.waitingPublication, icon: Route, href: '/admin/orders/?state=approved' },
             ].map(item => <a className={panel + ' console-stat workspace-control group block p-4 sm:p-5'} href={item.href} key={item.label}>
               <span className="flex items-center justify-between gap-1.5">
                 <item.icon size={18} className="box-content rounded-xl bg-teal-50 p-2 text-teal-800"/>

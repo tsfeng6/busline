@@ -87,7 +87,7 @@ function BatchImport({ onSent }: { onSent: () => void }) {
 
   async function submit() {
     if (!draft || !draft.rows.length || draft.rows.some(row => !row.reason.trim())) return;
-    setBusy(true); setMessage('正在提交工单。');
+    setBusy(true); setMessage('正在提交审核…');
     try {
       await submitRouteEdit(draft.city, 'batch', draft.rows, draft.revision, evidence);
       setDraft(null); setEvidence([]); setFiles(previous => previous.filter((_, index) => index !== selected)); setSelected(0);
@@ -312,7 +312,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
     </div>}
     {tab === 'review' && open.order.state === 'pending' && <>
       <textarea className={input} value={note} placeholder="审核意见（可选）" aria-label="审核意见" maxLength={2000} onChange={event => setNote(event.target.value)} />
-      <div className="flex flex-wrap gap-2"><button className={primary} disabled={busy} onClick={() => void review('approved')}>批准工单</button>
+      <div className="flex flex-wrap gap-2"><button className={primary} disabled={busy} onClick={() => void review('approved')}>批准</button>
         <button className={secondary} disabled={busy} onClick={() => void review('rejected')}>驳回</button></div>
     </>}
   </div>;
@@ -342,8 +342,8 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
       </div>
       <div className="space-y-2 p-3 sm:p-4">
         {message && <p className="editor-feedback" role="status">{message}</p>}
-        <h2 className="flex items-center gap-2 text-sm font-bold"><ClipboardList size={16}/>待审核工单</h2>
-        {orderButtons.length ? orderButtons : <p className="editor-empty">{ordersLoading ? '正在读取工单…' : '暂无待审核工单。'}</p>}
+        <h2 className="flex items-center gap-2 text-sm font-bold"><ClipboardList size={16}/>审核队列</h2>
+        {orderButtons.length ? orderButtons : <p className="editor-empty">{ordersLoading ? '正在读取…' : '暂无待审核线路。'}</p>}
         {(listOffset > 0 || hasMore) && <div className="flex gap-2">
           <button className={button} disabled={busy || !listOffset} onClick={() => { setOpen(undefined); clearItem(); setListOffset(listOffset - 50); }}>上一批</button>
           <button className={button} disabled={busy || !hasMore} onClick={() => { setOpen(undefined); clearItem(); setListOffset(listOffset + 50); }}>下一批</button>
@@ -367,7 +367,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
           <button className={primary} onClick={onOpenLine || onDraw} disabled={!mapReady}><PencilLine size={16}/>{onOpenLine ? '打开线路' : '绘制新线路'}</button>
           {onOpenLine && <button className={secondary} onClick={onDraw} disabled={!mapReady}>新建</button>}
           <button className={secondary} onClick={() => { setImportOpened(true); setDrawer('import'); }}><FileUp size={16}/>批量导入</button>
-          <button className={secondary} onClick={() => { setOpen(undefined); clearItem(); setDrawer('orders'); }}><ClipboardList size={16}/>我的工单</button>
+          <button className={secondary} onClick={() => { setOpen(undefined); clearItem(); setDrawer('orders'); }}><ClipboardList size={16}/>我的提交</button>
         </div>}
       </div>
       {tools}
@@ -378,14 +378,14 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
       onClick={event => { if (event.currentTarget === event.target && !busy) setDrawer(undefined); }}>
       <div className="editor-dialog-inner">
         <header className="editor-dialog-heading">
-          <h2 id="editor-dialog-title" className="text-lg font-bold">{drawer === 'orders' ? '我的工单' : '批量导入'}</h2>
+          <h2 id="editor-dialog-title" className="text-lg font-bold">{drawer === 'orders' ? '我的提交' : '批量导入'}</h2>
           <button type="button" aria-label="关闭" title="关闭" className={secondary + ' workspace-icon'} disabled={busy} onClick={() => setDrawer(undefined)}><X size={17}/></button>
         </header>
         <div className="p-4 sm:p-5">
           {signedIn && importOpened && <div hidden={drawer !== 'import'}><BatchImport onSent={() => setRefresh(value => value + 1)} /></div>}
           {drawer === 'orders' && <div className="space-y-2">
             {message && <p role="status" className="editor-feedback">{message}</p>}
-            {orderButtons.length ? orderButtons : <p className="editor-empty">{ordersLoading ? '正在读取工单…' : '暂无工单。'}</p>}{details}
+            {orderButtons.length ? orderButtons : <p className="editor-empty">{ordersLoading ? '正在读取…' : '暂无提交记录。'}</p>}{details}
           </div>}
         </div>
       </div>
