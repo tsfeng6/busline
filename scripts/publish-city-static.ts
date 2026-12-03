@@ -34,6 +34,14 @@ interface CityContribution {
 }
 interface PublicationCache { version: 1; cities: Record<string, CityContribution>; }
 const PUBLICATION_CACHE_VERSION = 1;
+type CityCheckpoint = { contribution: CityContribution; changed: boolean; hasLayer: boolean;
+  bytes: number; plannerBytes: number; historySnapshots: number };
+
+async function writeCheckpoint(path: string, value: unknown) {
+  const temporary = path + '.next';
+  await writeFile(temporary, JSON.stringify(value));
+  await rename(temporary, path);
+}
 
 async function readJson<T>(path: string): Promise<T | undefined> {
   try { return JSON.parse(await readFile(path, 'utf8')) as T; } catch { return undefined; }
@@ -87,7 +95,7 @@ async function saveLayers(layersDir: string, layers: Map<string, CityLayer>): Pr
 const snapshotId = /^[\dTZ-]+-[a-f0-9]{12}$/;
 /** Publish latest AND indexed history, including all referenced immutable pieces. No live gateway is needed to read. */
 export async function mirrorCitySnapshots(ref: string, output = 'public', repo = process.cwd(), layersDir?: string, publicationCacheDir?: string,
-  { siteLimit = STATIC_SITE_LIMIT }: { siteLimit?: number } = {}) {
+  { siteLimit = STATIC_SITE_LIMIT, resume = false }: { siteLimit?: number; resume?: boolean } = {}) {
   const git = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: 35 * 1024 * 1024 });
   const commit = git(['rev-parse', '--verify', ref]).trim();
   const files = new Set(git(['ls-tree', '-r', '-z', '--name-only', commit, '--', 'city-data/v1']).split('\0').filter(Boolean));
@@ -99,14 +107,25 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   let bytes = 0, cities = 0, historySnapshots = 0, reused = 0;
   const overviews:CityOverview[]=[];
   const tileCache=await mkdtemp(join(tmpdir(),'busline-tile-work-'));
-  const tiles=new CityOverviewTiles({cacheDirectory:tileCache,maxResidentTiles:128});
   const transit=new TransitTilePublisher(join(tileCache,'transit'));
   const cachedLayers=layersDir?loadLayers(layersDir):new Map<string,CityLayer>();
   const newLayers=new Map<string,CityLayer>();
   const cacheFile = publicationCacheDir ? join(publicationCacheDir, 'manifest.json') : '';
   const previousCache = publicationCacheDir ? await readJson<PublicationCache>(cacheFile) : undefined;
   const previousCities = previousCache?.version === PUBLICATION_CACHE_VERSION ? previousCache.cities : {};
-  const restored = publicationCacheDir ? await restorePublication(publicationCacheDir, output) : false;
+  if (resume && (!publicationCacheDir || Number.isFinite(siteLimit))) throw Error('Checkpoints require an independent publication cache');
+  const checkpoints = resume ? join(output, '.city-checkpoints') : '';
+  const resumeFile = join(checkpoints, 'publication.json');
+  const initial = resume ? await readJson<{ commit: string; rasterVersion: number; restored: boolean }>(resumeFile) : undefined;
+  if (initial && (initial.commit !== commit || initial.rasterVersion !== CITY_OVERVIEW_RASTER_VERSION)) {
+    throw Error('City checkpoints belong to a different publication');
+  }
+  const restored = initial?.restored ?? (publicationCacheDir ? await restorePublication(publicationCacheDir, output) : false);
+  if (resume && !initial) {
+    await mkdir(checkpoints, { recursive: true });
+    await writeCheckpoint(resumeFile, { commit, rasterVersion: CITY_OVERVIEW_RASTER_VERSION, restored });
+  }
+  const resumedLayers = initial ? loadLayers(join(checkpoints, 'layers')) : new Map<string, CityLayer>();
   const contributions = new Map<string, CityContribution>();
   const changed = new Set<string>();
   try {
@@ -192,6 +211,26 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     const cached=cachedLayers.get(city);
     const previous = previousCities[city];
     const contributionDir = publicationCacheDir ? join(publicationCacheDir, 'transit', city) : '';
+    const checkpointFile = join(checkpoints, city + '.json');
+    const checkpoint = initial ? await readJson<CityCheckpoint>(checkpointFile) : undefined;
+    const resumedLayer = resumedLayers.get(city);
+    if (checkpoint?.contribution.fingerprint === fingerprint && existsSync(contributionDir) &&
+      existsSync(join(output, file)) &&
+      (!checkpoint.hasLayer || resumedLayer?.id === fingerprint)) {
+      cities++;
+      contributions.set(city, checkpoint.contribution);
+      if (checkpoint.changed) changed.add(city);
+      if (resumedLayer?.id === fingerprint && checkpoint.hasLayer) {
+        newLayers.set(city, resumedLayer);
+        overviews.push(resumedLayer.overview);
+      } else if (!checkpoint.changed && cached) overviews.push(cached.overview);
+      bytes += checkpoint.bytes;
+      newPlannerBytes += checkpoint.plannerBytes;
+      historySnapshots += checkpoint.historySnapshots;
+      console.log(`Prepared ${city} (checkpoint)`);
+      continue;
+    }
+    const totals = { bytes, newPlannerBytes, historySnapshots };
     const unchanged = Boolean(publicationCacheDir && restored && previous?.fingerprint === fingerprint && existsSync(contributionDir) && cached?.id === fingerprint);
     cities++;
     if (unchanged) {
@@ -251,7 +290,6 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       await rm(join(tileCache,city),{recursive:true,force:true});
     }
     await rm(join(output, 'city-data/v1/thumbnails', `${city}-geo-v3.png`), { force: true });
-    console.log(`Prepared ${city}${unchanged ? ' (reused)' : ''}`);
     if (!unchanged && files.has(historyPath)) {
       const text = source(historyPath), records = JSON.parse(text);
       await copy(historyPath, text);
@@ -260,6 +298,16 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
         await snapshot(prefix, `${prefix}/history/${record.id}.json`, record.id); historySnapshots++;
       }
     }
+    if (resume) {
+      const layer = newLayers.get(city);
+      if (layer) await saveLayers(join(checkpoints, 'layers'), new Map([[city, layer]]));
+      await writeCheckpoint(checkpointFile, {
+        contribution: contributions.get(city), changed: !unchanged, hasLayer: Boolean(layer),
+        bytes: bytes - totals.bytes, plannerBytes: newPlannerBytes - totals.newPlannerBytes,
+        historySnapshots: historySnapshots - totals.historySnapshots,
+      } satisfies Omit<CityCheckpoint, 'contribution'> & { contribution: CityContribution | undefined });
+    }
+    console.log(`Prepared ${city}${unchanged ? ' (reused)' : ''}`);
   }
   // A disappeared city must not leave stale snapshots or a stale contribution
   // in the next publication.  Its former shared tiles are rebuilt below.
@@ -274,11 +322,15 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const affectedOverview=new Set<string>();
   for(const city of changed){for(const key of previousCities[city]?.overviewKeys||[])affectedOverview.add(key);for(const key of contributions.get(city)?.overviewKeys||[])affectedOverview.add(key);}
   if(!restored)for(const contribution of contributions.values())for(const key of contribution.overviewKeys)affectedOverview.add(key);
+  // A single city has a fixed guard, but the nationwide merge admits the
+  // deduplicated union of validated city contributions.
+  const tiles=new CityOverviewTiles({cacheDirectory:tileCache,maxResidentTiles:128,maxTiles:Math.max(1,affectedOverview.size)});
+  console.log(`Merging ${affectedOverview.size} overview tiles`);
   for(const layer of effectiveLayers.values())await tiles.mergeSerializedLayer(layer.coverage,affectedOverview);
   const rasterPrefix = `city-data/v1/${tileBase}`;
   const fingerprintTile = (content: Uint8Array) => createHash('sha256').update(content).digest('hex');
   const rasterDigests = new Map<string, string>();
-  const cachedOverview = restored ? await readJson<{tiles?: unknown}>(join(output, 'city-data/v1/overview-map.json')) : undefined;
+  const cachedOverview = restored ? await readJson<{tiles?: unknown}>(join(publicationCacheDir!, 'static/city-data/v1/overview-map.json')) : undefined;
   const previousGroups = validTileIndex(cachedOverview?.tiles) ? cachedOverview.tiles.groups : undefined;
   for (const file of tiles.files(rasterPrefix)) {
     const key = file.path.slice(rasterPrefix.length + 1, -4);
@@ -286,7 +338,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     await copy(file.path, file.content);
   }
 
-  const cachedTransit=restored?await readJson<TransitTileIndex>(join(output,'city-data/v1/transit.json')):undefined;
+  const cachedTransit=restored?await readJson<TransitTileIndex>(join(publicationCacheDir!,'static/city-data/v1/transit.json')):undefined;
   const allGroups=new Set<string>(); for(const contribution of contributions.values())for(const group of contribution.groups)allGroups.add(group);
   const affectedGroups=new Set<string>();
   for(const city of changed){for(const group of previousCities[city]?.groups||[])affectedGroups.add(group);for(const group of contributions.get(city)?.groups||[])affectedGroups.add(group);}

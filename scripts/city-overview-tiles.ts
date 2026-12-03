@@ -14,7 +14,8 @@ export function worldPixel(point:[number,number],zoom:number):[number,number]{
 export class CityOverviewTiles{
  private tiles=new Map<string,{pixels:Uint8Array;dirty:boolean}>();
  private tileKeys=new Set<string>();
- constructor(private options:{cacheDirectory?:string;maxResidentTiles?:number}={}){
+ constructor(private options:{cacheDirectory?:string;maxResidentTiles?:number;maxTiles?:number}={}){
+  if(options.maxTiles!==undefined&&(!Number.isSafeInteger(options.maxTiles)||options.maxTiles<1))throw Error('Invalid tile count limit');
   if(options.maxResidentTiles!==undefined&&(!Number.isInteger(options.maxResidentTiles)||options.maxResidentTiles<1))throw Error('Invalid resident tile limit');
  }
  get residentBytes(){return this.tiles.size*RASTER_SIZE*RASTER_SIZE;}
@@ -32,7 +33,7 @@ export class CityOverviewTiles{
    this.tiles.delete(oldest);
   }
   const existed=this.tileKeys.has(key);
-  if(!existed&&this.tileKeys.size>=100000)throw Error('City tile publication budget exceeded');
+  if(!existed&&this.tileKeys.size>=(this.options.maxTiles??100000))throw Error('City tile publication budget exceeded');
   const pixels=existed?this.readPixels(key):new Uint8Array(RASTER_SIZE*RASTER_SIZE);
   if(pixels.length!==RASTER_SIZE*RASTER_SIZE)throw Error('Invalid tile working file');
   tile={pixels,dirty:!existed};this.tiles.set(key,tile);this.tileKeys.add(key);return tile;

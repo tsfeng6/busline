@@ -120,8 +120,13 @@ export async function publishTokyoData(root: string) {
   const head = git(repo, 'rev-parse', 'HEAD');
   const active = JSON.parse((await optionalRead(join(root, 'current', dataPath, 'publication.json')))?.toString() ?? '{}');
   if (active.commit === head) return;
-  await publishRelease(root, output => mirrorCitySnapshots(head, output, repo, join(root, 'layers'), join(root, 'cache'),
-    { siteLimit: Infinity }).then(() => undefined));
+  const output = join(root, 'builds', head);
+  await mirrorCitySnapshots(head, output, repo, join(root, 'layers'), join(root, 'cache'), { siteLimit: Infinity, resume: true });
+  await publishRelease(root, async release => {
+    // Keep the flat checkpoint until the separate live layout passes validation.
+    await cp(join(output, 'city-data'), join(release, 'city-data'), { recursive: true });
+  });
+  await rm(output, { recursive: true, force: true });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

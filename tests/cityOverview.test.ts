@@ -18,6 +18,7 @@ import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {mirrorCitySnapshots} from '../scripts/publish-city-static';
 import {CityOverviewTiles, OVERVIEW_RASTER_SIZE, TILE_PIXEL_RATIO, TILE_SIZE} from '../scripts/city-overview-tiles';
+import {TransitTilePublisher} from '../scripts/transit-tiles';
 
 test('nearby parallel lines leave a transparent gap in the regional overview', () => {
   const z = 7, x = 105, y = 48;
@@ -110,7 +111,22 @@ test('incremental publish reuses unchanged city tile layers', async () => {
     writeFileSync(join(prefix, 'latest.json'), JSON.stringify({schemaVersion:1,city:'北京市',capturedAt:'2026-11-18T00:00:00Z',
       lines:[{id:'r1',name:'1路',path:[[116,39],[116.25,39.5]]}],stops:[]}));
     git('add', 'city-data'); git('commit', '-m', 'update one city');
-    await mirrorCitySnapshots('HEAD', join(root, 'out3'), root, layersDir, cacheDir);
+    const output = join(root, 'out3');
+    const options = {siteLimit: Infinity, resume: true};
+    const files = TransitTilePublisher.prototype.files;
+    TransitTilePublisher.prototype.files = () => { throw Error('Interrupted after preparing cities'); };
+    try {
+      await assert.rejects(mirrorCitySnapshots('HEAD', output, root, layersDir, cacheDir, options),
+        /Interrupted after preparing cities/);
+    } finally {
+      TransitTilePublisher.prototype.files = files;
+    }
+    const checkpoint = join(output, '.city-checkpoints/北京.json');
+    assert.ok(existsSync(checkpoint));
+    const beforeResume = readFileSync(checkpoint, 'utf8');
+    const resumed = await mirrorCitySnapshots('HEAD', output, root, layersDir, cacheDir, options);
+    assert.equal(resumed.cities, 2);
+    assert.equal(readFileSync(checkpoint, 'utf8'), beforeResume);
     const before = readIndex('out1').tiles, after = readIndex('out3').tiles;
     const readCompact = (folder: string) => JSON.parse(readFileSync(join(root,folder,'city-data/v1/overview-map.json'),'utf8')).tiles;
     const beforeVersion = overviewTileLookup(readCompact('out1')), afterVersion = overviewTileLookup(readCompact('out3'));
