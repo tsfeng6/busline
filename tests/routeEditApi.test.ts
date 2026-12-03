@@ -10,6 +10,7 @@ import { createRouteEditApi } from '../src/server/routeEditApi';
 import type { BusLine } from '../src/types';
 
 const ids = { owner: randomUUID(), author: randomUUID(), tagged: randomUUID(), reviewer: randomUUID() };
+const inactiveId = randomUUID();
 const origin = 'https://busline.cc';
 const baseLine: BusLine = {
   id: 'test-route-1', name: '1路(甲--乙)', city: '上海市', path: [[121.4, 31.2], [121.5, 31.3]], stops: [],
@@ -60,7 +61,10 @@ test('editing requires login, and review requires both role and matching city pe
     const id = req.headers.cookie?.match(/(?:^|; *)test-user=([^;]+)/)?.[1] ?? '';
     if (!Object.values(ids).includes(id)) throw Object.assign(Error('请先登录。'), { status: 401 });
     return { id, nickname: '测试用户' };
-  }));
+  }, async () => [
+    ...Object.values(ids).map(id => ({ id, nickname: '测试用户' })),
+    { id: inactiveId, nickname: '尚未访问的用户' },
+  ]));
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const ip = server.address();
@@ -81,6 +85,13 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(opened.status, 200);
     adminCookie = opened.headers.get('set-cookie')!.split(';')[0];
     assert.match(opened.headers.get('set-cookie')!, /HttpOnly/);
+    const inactive = await request('owner', '/admin/users?q=' + inactiveId).then(r => r.json());
+    assert.equal(inactive.summary.total, 5);
+    assert.equal(inactive.users[0].id, inactiveId);
+    assert.equal((await request('owner', '/admin/users/' + inactiveId, 'PUT', { admin: true, cities: ['上海市'], suspended: false })).status, 200);
+    const eligible = await request('owner', '/admin/users?filter=reviewers').then(r => r.json());
+    assert.equal(eligible.users[0].id, inactiveId);
+    assert.equal((await request('owner', '/admin/users/' + randomUUID(), 'PUT', { admin: true, cities: [], suspended: false })).status, 404);
     const roles = (who: keyof typeof ids, admin: boolean, cities: string[]) =>
       request('owner', '/admin/users/' + ids[who], 'PUT', { admin, cities, suspended: false });
     assert.equal((await roles('tagged', false, ['上海市'])).status, 200);

@@ -10,6 +10,7 @@ const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const fail = (status: number, message: string) => Object.assign(Error(message), { status });
 const allowedMethods = new Set(['GET', 'HEAD']);
 type User = { id: string; nickname: string };
+type DirectoryUser = User & { createdAt?: string };
 type Role = { admin: boolean; cities: string[]; suspended: boolean };
 type Order = { id: string; author: string; city: string; mode: string; revision: string; state: string };
 type Row = Record<string, any>;
@@ -62,8 +63,42 @@ async function authenticate(req: Request, env: NodeJS.ProcessEnv): Promise<User>
   return { id: user.id.toLowerCase(), nickname: String(user.user_metadata?.display_name || '').slice(0, 60) };
 }
 
+function supabaseDirectory(env: NodeJS.ProcessEnv) {
+  const origin = env.SUPABASE_URL;
+  const key = env.ROUTE_DIRECTORY_SECRET;
+  if (!origin || !/^https:\/\/[a-z0-9.-]+\.supabase\.co$/i.test(origin) || !key) return;
+  let pending: Promise<DirectoryUser[]> | undefined;
+  let expires = 0;
+  const read = async (): Promise<DirectoryUser[]> => {
+    const users = new Map<string, DirectoryUser>();
+    const headers = { apikey: key, ...(key.startsWith('eyJ') ? { Authorization: 'Bearer ' + key } : {}) };
+    const signal = AbortSignal.timeout(12000);
+    for (let page = 1; ; page++) {
+      const response = await fetch(`${origin}/auth/v1/admin/users?page=${page}&per_page=100`, { headers, signal, redirect: 'error' });
+      const result = await response.json();
+      if (!response.ok || !Array.isArray(result.users)) throw Error('Directory response invalid');
+      for (const entry of result.users) {
+        if (!idPattern.test(entry?.id || '')) continue;
+        const id = String(entry.id).toLowerCase();
+        if (users.has(id)) throw Error('Directory pagination repeated');
+        users.set(id, { id, nickname: String(entry.user_metadata?.display_name || entry.user_metadata?.account_name || '').slice(0, 60),
+          createdAt: typeof entry.created_at === 'string' ? entry.created_at : undefined });
+      }
+      if (result.users.length < 100) return [...users.values()];
+    }
+  };
+  return () => {
+    if (!pending || Date.now() >= expires) {
+      expires = Date.now() + 15_000;
+      pending = read().catch(() => { pending = undefined; throw fail(503, '注册账号列表暂不可用，请重试。'); });
+    }
+    return pending;
+  };
+}
+
 export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
-  identify: (req: Request) => Promise<User> = req => authenticate(req, env)) {
+  identify: (req: Request) => Promise<User> = req => authenticate(req, env),
+  readDirectory = supabaseDirectory(env)) {
   const router = express.Router();
   const baseline = new RouteEditBaseline(root);
   const evidenceRoot = join(root, 'route-edit-evidence');
@@ -136,7 +171,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       const user = await identify(req);
       if (!idPattern.test(user.id)) throw fail(401, '登录资料无效。');
       db.prepare(`INSERT INTO edit_users(id,nickname) VALUES(?,?)
-        ON CONFLICT(id) DO UPDATE SET nickname=excluded.nickname WHERE edit_users.nickname!=excluded.nickname`)
+        ON CONFLICT(id) DO UPDATE SET nickname=excluded.nickname
+        WHERE excluded.nickname!='' AND edit_users.nickname!=excluded.nickname`)
         .run(user.id, user.nickname);
       const role = readRole(user.id);
       if (role.suspended) throw fail(403, '该账号已暂停线路编辑和审核。');
@@ -361,25 +397,49 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ unlocked: true });
   }));
 
-  router.get('/admin/users', route((req, res, user) => {
+  router.get('/admin/users', route(async (req, res, user) => {
     if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
     const search = String(req.query.q ?? '').slice(0, 80).trim().toLowerCase();
-    const rows = db.prepare(`SELECT id,nickname,admin,cities,suspended FROM edit_users
-      WHERE instr(lower(nickname),?)>0 OR instr(id,?)>0 ORDER BY nickname,id LIMIT 100`).all(search, search);
-    res.json({ users: rows.map(row => ({ ...row, admin: row.admin === 1, suspended: row.suspended === 1,
-      cities: JSON.parse(String(row.cities)) })) });
+    const accountRows = await readDirectory?.();
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const local = db.prepare('SELECT id,nickname,admin,cities,suspended FROM edit_users').all() as Row[];
+    const localById = new Map(local.map(row => [row.id, row]));
+    const accounts: DirectoryUser[] = accountRows ?? local.map(row => ({ id: row.id, nickname: row.nickname }));
+    const users = accounts.map(account => {
+      const row = localById.get(account.id);
+      return { ...account, nickname: row?.nickname || account.nickname, admin: row?.admin === 1,
+        suspended: row?.suspended === 1, cities: JSON.parse(row?.cities ?? '[]') as string[], owner: owners.has(account.id) };
+    });
+    const reviewers = users.filter(row => row.admin && !row.suspended && row.cities.length > 0).length;
+    const suspended = users.filter(row => row.suspended).length;
+    const pending = Number(one("SELECT count(*) AS total FROM edit_orders WHERE state='pending'")?.total ?? 0);
+    const waitingPublication = Number(one("SELECT count(*) AS total FROM edit_orders WHERE state='approved'")?.total ?? 0);
+    const filter = req.query.filter;
+    const filtered = users.filter(row => (row.id.includes(search) || row.nickname.toLowerCase().includes(search) ||
+      row.cities.some(city => city.toLowerCase().includes(search))) &&
+      (filter === 'reviewers' ? row.admin && !row.suspended && row.cities.length > 0 : filter !== 'suspended' || row.suspended));
+    filtered.sort((a, b) => Number(b.owner) - Number(a.owner) || a.nickname.localeCompare(b.nickname, 'zh-CN') || a.id.localeCompare(b.id));
+    const lastPage = Math.max(1, Math.ceil(filtered.length / 20));
+    const page = Math.max(1, Math.min(lastPage, Number.parseInt(String(req.query.page ?? ''), 10) || 1));
+    res.json({ users: filtered.slice((page - 1) * 20, page * 20), page, lastPage, matches: filtered.length,
+      directory: Boolean(accountRows), summary: { total: users.length, reviewers, suspended, pending, waitingPublication } });
   }));
 
-  router.put('/admin/users/:id', route((req, res, user) => {
+  router.put('/admin/users/:id', route(async (req, res, user) => {
     if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
-    const id = String(req.params.id);
+    const id = String(req.params.id).toLowerCase();
     const { admin, cities, suspended } = req.body ?? {};
     if (!idPattern.test(id) || typeof admin !== 'boolean' || !Array.isArray(cities) || cities.length > 400
       || typeof suspended !== 'boolean') throw fail(400, '用户标签无效。');
     if (suspended && owners.has(id)) throw fail(400, '后台管理账号不能在此暂停。');
     const tags = [...new Set(cities.map(cityKey))];
-    if (!db.prepare('UPDATE edit_users SET admin=?,cities=?,suspended=? WHERE id=?')
-      .run(Number(admin), JSON.stringify(tags), Number(suspended), id).changes) throw fail(404, '该用户尚未访问编辑系统。');
+    const known = readDirectory ? (await readDirectory()).find(candidate => candidate.id === id)
+      : one('SELECT nickname FROM edit_users WHERE id=?', id);
+    if (!known) throw fail(404, '找不到此账号。');
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    db.prepare(`INSERT INTO edit_users(id,nickname,admin,cities,suspended) VALUES(?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET admin=excluded.admin,cities=excluded.cities,suspended=excluded.suspended`)
+      .run(id, known.nickname, Number(admin), JSON.stringify(tags), Number(suspended));
     res.json({ saved: true });
   }));
 
