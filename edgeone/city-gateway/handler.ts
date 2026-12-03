@@ -567,6 +567,9 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
       if (!endpoint || !input.params || typeof input.params !== 'object' || Array.isArray(input.params)) {
         return json({ info: 'COCOMAP_INVALID_REQUEST' }, 400);
       }
+      if (env.DISABLE_ONLINE_TRANSIT_SEARCH === 'true' && endpoint !== '/v3/geocode/regeo' && endpoint !== '/v3/direction/walking') {
+        return json({ info: 'COCOMAP_FORBIDDEN' }, 403);
+      }
       const allowedParams = new Set(['keywords', 'city', 'citylimit', 'offset', 'page', 'extensions',
         'location', 'types', 'radius', 'polygon', 'subdistrict', 'origin', 'destination']);
       const upstream = new URL(endpoint, 'https://map.culture09.xyz');

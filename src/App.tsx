@@ -5,11 +5,9 @@ import { loadNearbyTransitTiles } from './utils/nearbyTransitTiles';
 import {loadPublishedCities,loadGameCity,loadGameCityImage} from './utils/publishedTransit';
 import {COUNTY_GAME_RADIUS_METERS, type GameMode, type OfflineQuestion} from './utils/offlineGame';
 import {DAILY_LOCATION_KEY,claimDailyLocation,gpsToMap,nearbyLines,cityTouchesRadius,distanceMeters,radiusRing,type PublishedCity,type Point} from './utils/localTransit';
-import { getCitySearchServices } from './utils/citySearchRealm';
 import { AMAP_API_PRIVACY_NOTICE, citySearchApiStatus } from './utils/citySearchApi';
 import { resolveAmapCredentials } from './utils/amapCredentials';
 import { AMAP_PROVIDER_STORAGE, COCOMAP_KEY_STORAGE, createCocomapSearchServices, isCocomapKey, readCocomapKey } from './utils/cocomap';
-import {MapActivityIndicator} from './components/MapActivityIndicator';
 import { CityOverviewLayer } from './components/CityOverviewLayer';
 import { ViewportTransitLayer, type ViewportTransitSelection, type ViewportRoute, type ViewportStop } from './components/ViewportTransitLayer';
 import { GeometryDebugPanel } from './components/GeometryDebugPanel';
@@ -18,20 +16,13 @@ import { cityDataCache } from './utils/spatialLoader';
 import { lazyTimelineRoute } from './utils/lazyTimelineRoute';
 import { lazyStopMarker, viewportStopMarkers, syncLazyMarkers, clearStopMarkerGroup } from './utils/lazyStopMarker';
 import { RouteRenderIndex, offsetRoutePath, type RenderRoute } from './utils/routeRenderIndex';
-import { CityUploadDialog } from './components/CityUploadDialog';
-import { cancelStagedCityUpload, publishCityImportBatch, uploadCitySnapshot, type CityImportCapacityWait, type StagedCityUpload } from './utils/cityUploadClient';
-import { CityUpdateStatus } from './components/CityUpdateStatus';
-import type { CityUpdateJob } from './utils/cityUpdateJobs';
 import { RouteEditPanel, type EditorTab, type RouteComparison } from './components/RouteEditPanel';
 import { routeEditRequest, submitRouteEdit, type EditableLine } from './utils/routeEditClient';
-import { CityAddDialog } from './components/CityAddDialog';
-import type { CityImportDraft } from './utils/cityImportFormats';
 import { CityDataPanel } from './components/CityDataPanel';
-import { cityDataKey, normalizeCityDataset, type CityDataset } from './utils/cityDataset';
-import { actionsCityUpdatesEnabled, cityUpdateJobs, cityFileJobsClient, cityFileGatewayBase, serverCityImports, loadSharedCity, invalidateSharedCityRead, gatewayBase, citySnapshotFresh, citySnapshotPreviewable, sharedCityDataEnabled } from './utils/sharedCityClient';
-import { lineBaseIdentity, matchesLineQuery, matchesReturnedLine } from './utils/lineIdentity';
+import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
+import { lineBaseIdentity, matchesReturnedLine } from './utils/lineIdentity';
 import { resolveSearchCity } from './utils/searchCity';
-import { discoverStationLines, expandSavedStationCoverage, segmentGridKeys, type StationCoverageDepth } from './utils/stationCoverage';
+import { expandSavedStationCoverage, segmentGridKeys, type StationCoverageDepth } from './utils/stationCoverage';
 import { joinLineSegments } from './utils/mapPerformance';
 import { searchBuslineData, type BuslineSearchResult } from './utils/buslineSearch';
 import { BusPlanner } from './components/BusPlanner';
@@ -39,22 +30,17 @@ import { pickPlannerMapSelection } from './utils/plannerMapSelection';
 import { isLocalBusLine, plannerTransferMarkers, type BusPlan, type PlannerMapSelection, type PlannerPoint } from './utils/busPlanner';
 import { TimelineBar } from './components/TimelineBar';
 import { isLineOperating, updateTimelineVisibility, type TimelineOverlayEntry } from './utils/timeline';
-import { discoverCityStops, searchCityLine } from './utils/citySearch';
-import { getOperatingHours, SCHEDULE_DATA_VERSION } from './utils/operatingHours';
+import { getOperatingHours } from './utils/operatingHours';
 import { OperatingHours } from './components/OperatingHours';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import AMapLoader from '@amap/amap-jsapi-loader';
 import { BusStop, BusLine, LineSegment } from './types';
 import {
   APP_LINE_CACHE_ENABLED_KEY,
-  GeoBox,
   LineCacheStats,
   checkAndPurgeIfMonthChanged,
   clearAllLineCache,
-  getCityCacheData,
   getLineCacheStats,
-  isSearchScopeCached,
-  saveCitySearchToCache,
   saveLinesToCache,
 } from './utils/lineCache';
 import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings } from 'lucide-react';
@@ -190,41 +176,6 @@ if (typeof window !== 'undefined') {
   };
 }
 
-const checkIsLineQuery = (str: string): boolean => {
-  if (!str) return false;
-  const s = str.normalize('NFKC').trim();
-  // District names such as 下花园 are valid route prefixes despite containing 园.
-  if (/^[\u4e00-\u9fffA-Za-z]{0,12}\d{1,4}(?:路|线)?(?:快|慢|支|区间|内环|外环)?$/.test(s)) return true;
-  const excludeWords = ['站', '口', '校区', '公寓', '小区', '公园', '中心', '大厦', '大学', '中学', '小学', '医院', '市场', '公司', '广场', '胡同', '街', '路口', '桥', '枢纽', '住宅', '东门', '西门', '南门', '北门', '酒店', '餐', '超市', '商场', '银行', '居委会', '村', '寺', '庙', '庭', '园', '苑', '府', '湾'];
-  if (excludeWords.some(w => s.includes(w))) {
-    return false;
-  }
-
-  if (/\d+/.test(s)) {
-    if (s.includes('号') || s.includes('楼') || s.includes('室') || s.includes('层')) {
-      return false;
-    }
-    return true;
-  }
-
-  const linePrefixes = ['专', '特', '夜', '快', '临', '观', '游', '环', '双', '支', '通勤', '快速直达', '客运', '郊', '捷'];
-  if (linePrefixes.some(p => s.startsWith(p))) {
-    return true;
-  }
-
-  const lineSuffixes = ['路线', '环线', '班车', '大巴', '巴士', '专线', '快线', '公交'];
-  if (lineSuffixes.some(suff => s.endsWith(suff))) {
-    return true;
-  }
-
-  const regionalPrefixes = /^(兴|通|顺|房|门|昌|平|大|密|怀|延|社|航|高|微)/;
-  if (regionalPrefixes.test(s)) {
-    return true;
-  }
-
-  return false;
-};
-
 const isValidBusLineName = (s: string): boolean => {
   if (!s || s.length === 0 || s.length > 20) return false;
   const clean = s.trim();
@@ -292,7 +243,6 @@ const parseDataSourceImages = (val: string | null | undefined): string[] => {
 
 export default function App() {
   const routeEditorEnabled = import.meta.env.VITE_ROUTE_EDITOR_ENABLED === 'true';
-  const redirectUploadsToReview = routeEditorEnabled && import.meta.env.VITE_ROUTE_REVIEW_UPLOADS_REQUIRED === 'true';
   const editorPage = /^\/edit(?:\/index\.html|\/)?$/.test(window.location.pathname);
   const [editorTab, setEditorTab] = useState<EditorTab>(() =>
     new URLSearchParams(window.location.search).get('mode') === 'review' ? 'review' : 'draw');
@@ -921,38 +871,10 @@ export default function App() {
   };
 
   const [isSearching, setIsSearching] = useState(false);
-  const [searchActivity,setSearchActivity]=useState<'auto'|'manual'|null>(null);
-  const [searchProgress,setSearchProgress]=useState<{value:number;label:string}|null>(null);
-  const [showEmptySearchNotice, setShowEmptySearchNotice] = useState(false);
   const customApiSectionRef = useRef<HTMLDivElement>(null);
   const focusCustomApiRef = useRef(false);
-  const [pendingCityUpload, setPendingCityUploadState] = useState<CityDataset | null>(null);
-  const pendingCityUploadRef = useRef<CityDataset | null>(null);
-  const setPendingCityUpload = (data: CityDataset | null) => {
-    pendingCityUploadRef.current = data;
-    setPendingCityUploadState(data);
-  };
-  const [cityAddTarget, setCityAddTarget] = useState<string | null>(null);
-  const [cityUploadBusy, setCityUploadBusy] = useState(false);
-  const [cityUploadProgress, setCityUploadProgress] = useState(0);
-  const [cityUploadError, setCityUploadError] = useState('');
-  const [lastCityDataset, setLastCityDataset] = useState<CityDataset | null>(null);
-  const [sharedCityStatus, setSharedCityStatus] = useState('');
-  const [cityUpdateJob, setCityUpdateJob] = useState<CityUpdateJob | null>(null);
-  const cityJobWatchRef = useRef<AbortController | null>(null);
-  const [cityFileDrafts, setCityFileDrafts] = useState<CityImportDraft[]>([]);
-  const [cityFileJobs, setCityFileJobs] = useState<CityUpdateJob[]>([]);
-  const cityFileWatchersRef = useRef(new Set<AbortController>());
-  useEffect(() => {
-    const watchers = cityFileWatchersRef.current;
-    return () => {
-      cityJobWatchRef.current?.abort();
-      for (const watcher of watchers) watcher.abort();
-      watchers.clear();
-    };
-  }, []);
   const [publishedCitySummary, setPublishedCitySummary] = useState<PublishedCity | null>(null);
-  const [cityDataNotice, setCityDataNotice] = useState<{city: string; kind: 'missing' | 'expired' | 'busy' | 'unavailable'} | null>(null);
+  const [cityDataNotice, setCityDataNotice] = useState<string | null>(null);
   const pickViewportRef = useRef<(point: [number, number]) => boolean>(() => false);
   const selectedViewportRoutesRef = useRef<ViewportRoute[]>([]);
   const viewportSelectionRef = useRef<ViewportTransitSelection | null>(null);
@@ -968,8 +890,6 @@ export default function App() {
     setCoverageActive(false);
     setCoverageBusy(false);
   };
-  const manualResultCityRef = useRef('');
-  const sharedMapDataRef = useRef(false);
   const [stats, setStats] = useState({ stops: 0, lines: 0 });
   const [cacheUpdateTick, setCacheUpdateTick] = useState(0);
   type MapMode = 'normal' | 'satellite' | 'blank';
@@ -1253,7 +1173,6 @@ export default function App() {
     filterTerminalOnlyRef.current = filterTerminalOnly;
   }, [filterTerminalOnly]);
 
-  const enableCityWideSearch = true;
   const [enableLineCache, setEnableLineCache] = useState(() => {
     return localStorage.getItem(APP_LINE_CACHE_ENABLED_KEY) === 'true';
   });
@@ -1263,8 +1182,6 @@ export default function App() {
   }, [enableLineCache]);
   const [lineCacheStats, setLineCacheStats] = useState<LineCacheStats>({ linesCount: 0, stopsCount: 0, regionsCount: 0 });
   const [cacheClearedFeedback, setCacheClearedFeedback] = useState(false);
-  const queriedLineNamesRef = useRef<Set<string>>(new Set());
-  const lastSearchCityRef = useRef<string>('');
 
   const refreshLineCacheStats = useCallback(async () => {
     const statsData = await getLineCacheStats();
@@ -1648,8 +1565,6 @@ export default function App() {
   });
 
   const blockedKeywordsRef = useRef<string[]>(blockedKeywords);
-  const searchFilterVersionRef = useRef(0);
-  useEffect(() => { searchFilterVersionRef.current++; }, [filterIntervalBus, filterAirportBus, blockedKeywords]);
   useEffect(() => {
     blockedKeywordsRef.current = blockedKeywords;
     localStorage.setItem('app_blocked_keywords', JSON.stringify(blockedKeywords));
@@ -1681,8 +1596,6 @@ export default function App() {
       } else if (selectedSegmentLines?.length && roadOverlaysRef.current.length) {
         const AMap = (window as any).AMap;
         aggregateAndVisualize(selectedSegmentLines, mapInstance, AMap);
-      } else if (roadOverlaysRef.current.length) {
-        handleSearch();
       }
     }
   };
@@ -1699,8 +1612,6 @@ export default function App() {
       } else if (selectedSegmentLines?.length && roadOverlaysRef.current.length) {
         const AMap = (window as any).AMap;
         aggregateAndVisualize(selectedSegmentLines, mapInstance, AMap);
-      } else if (roadOverlaysRef.current.length) {
-        handleSearch();
       }
     }
   };
@@ -1783,55 +1694,6 @@ export default function App() {
       localStorage.removeItem('app_api_fallback_message');
       setApiErrorNotification(fallbackMsg);
     }
-  }, []);
-
-  // Automatic recovery handler when custom API is broken or invalid
-
-
-  const checkAmapQuotaError = useCallback((status: string, result: any) => {
-    if (status === 'error' || (result && result.info && result.info !== 'OK' && result.info !== 'NO_DATA')) {
-      const info = String(typeof result === 'string' ? result : result?.info || '').toUpperCase();
-      const infocode = String(result?.infocode || '');
-      if (info.startsWith('COCOMAP_')) {
-        setApiErrorNotification(info === 'COCOMAP_INVALID_KEY'
-          ? '可可地图 API Key 无效，请在设置中检查。'
-          : info === 'COCOMAP_OVER_LIMIT' || info === 'COCOMAP_QPS'
-            ? '可可地图请求超过限额，请检查配额或稍后重试。'
-            : '可可地图查询暂时不可用，请稍后重试。');
-        return true;
-      }
-
-      if (
-        info.includes('INVALID_USER_KEY') ||
-        info.includes('PLAT_NOMATCH') ||
-        info.includes('INVALID_USER_SCODE') ||
-        info.includes('KEY_NOT_EXIST') ||
-        infocode === '10001' ||
-        infocode === '10002'
-      ) {
-
-        setApiErrorNotification(
-          '高德 API Key 无效或平台类型不匹配。请确认在设置中配置的是高德「Web端 (JS API)」类型的 Key 与安全密钥。'
-        );
-        return true;
-      }
-      if (
-        info.includes('OVER_LIMIT') ||
-        info.includes('DAILY') ||
-        infocode === '10003' ||
-        infocode === '10044'
-      ) {
-        setApiErrorNotification(
-          '高德公共查询配额已达上限。可在设置中填写您自己的 Web端 (JS API) Key 与安全密钥，或稍后再试。'
-        );
-        return true;
-      }
-      if (info.includes('FREQUENT') || info.includes('QPS') || infocode === '10004') {
-        setApiErrorNotification('高德 API 请求过于频繁（并发 QPS 超限），请稍候重试。');
-        return true;
-      }
-    }
-    return false;
   }, []);
 
   useEffect(() => {
@@ -2390,8 +2252,6 @@ export default function App() {
   const [selectedSegmentName, setSelectedSegmentName] = useState<string | null>(null);
   const [selectedSegmentAddress, setSelectedSegmentAddress] = useState<string | null>(null);
   const [currentCity, setCurrentCity] = useState<string>('全国');
-  const currentCityRef = useRef(currentCity);
-  useEffect(() => { currentCityRef.current = currentCity; }, [currentCity]);
   const [searchQuery, setSearchQuery] = useState('');
   const [suggestions, setSuggestions] = useState<BuslineSearchResult[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -2488,12 +2348,11 @@ export default function App() {
         if (!allowLegacy || controller.signal.aborted) throw error;
         // Explicit retries still work on older publications without the tile index.
         const catalog = await loadPublishedCities();
-        const displayed = sharedMapDataRef.current ? lastCityDataset : null;
         const candidates = catalog.filter(city => cityTouchesRadius(city,position,500));
         for (const { city } of candidates) {
           if (request !== locationRequestRef.current) return;
           try {
-            const data = displayed?.city === city ? displayed : await loadGameCity(city);
+            const data = await loadGameCity(city);
             lines.push(...nearbyLines(data, position, 500));
           } catch { failed++; }
         }
@@ -2945,7 +2804,7 @@ export default function App() {
           });
 
           // Fetch full details to show all lines
-          const details = await fetchStopDetails(stop.name, stopLatLng, AMap, lineCity, line.buslineOnly ? line : undefined);
+          const details = await fetchStopDetails(stop.name, stopLatLng, lineCity, line.buslineOnly ? line : undefined);
           if (plannerMapModeRef.current) return;
           if (details) {
             setSelectedStop({ ...details, city: lineCity });
@@ -3061,7 +2920,7 @@ export default function App() {
     }
   };
 
-  const fetchStopDetails = async (name: string, location: [number, number], AMap: any, city: string, publishedOnly: boolean | BusLine = false): Promise<any> => {
+  const fetchStopDetails = async (name: string, location: [number, number], city: string, publishedOnly: boolean | BusLine = false): Promise<any> => {
     const getDistSq = (p1: [number, number], p2: [number, number]) => {
       return Math.pow(p1[0] - p2[0], 2) + Math.pow(p1[1] - p2[1], 2);
     };
@@ -3075,9 +2934,8 @@ export default function App() {
     // otherwise clicking a stop may show merely a subset of its routes.
     const savedCity = await cityDataCache.get(city || currentCity).catch(() => null);
     if (typeof publishedOnly === 'object') {
-      const cityLines = lastCityDataset?.city === city ? lastCityDataset.lines : [];
       const buslineSearchLines = new Map([[publishedOnly.name, publishedOnly]]);
-      for (const line of [...cityLines, ...(savedCity?.lines ?? [])]) {
+      for (const line of savedCity?.lines ?? []) {
         if (!buslineSearchLines.has(line.name) && !isLineNameBlockedRef(line.name) && line.via_stops?.some(matchesStop)) {
           buslineSearchLines.set(line.name, line);
         }
@@ -3114,181 +2972,7 @@ export default function App() {
         if (!isLineNameBlockedRef(line.name) && line.via_stops?.some(matchesStop)) localLines.add(line.name);
       }
     }
-    // A retrieval-complete city snapshot is the authoritative local source;
-    // it already includes every collected direction and returns immediately.
-    if (publishedOnly || (savedCity?.retrievalComplete && localLines.size)) {
-      return localLines.size ? { name, address: '', lines: [...localLines], isBusStop: true, publishedRoutes } : null;
-    }
-    const stationSupplement = discoverStationLines(amapSearch(AMap), city || currentCity,
-      [{ name, location: { lng: location[0], lat: location[1] } }], () => false);
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(null), 15000);
-      const safeResolve = async (val: any) => {
-        clearTimeout(timer);
-        const stationLines = await stationSupplement;
-        if (stationLines.length) {
-          val = { name, address: '', isBusStop: true, ...val,
-            lines: [...new Set([...(val?.lines || []), ...stationLines])] };
-        }
-        if (val || localLines.size) {
-          val = { name, address: '', isBusStop: true, ...val,
-            lines: [...new Set([...localLines, ...(val?.lines || [])])] };
-        }
-        if (val?.lines) {
-          const matchUserLines = showUserSubmittedData
-            ? approvedUserLines
-              .filter(ul => {
-                if (isLineNameBlockedRef(ul.name)) {
-                  return false;
-                }
-                return ul.via_stops.some((vs: any) => {
-                  const cleanVs = vs.name.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').trim();
-                  return cleanVs === cleanStopName;
-                });
-              })
-              .map(ul => ul.name)
-            : [];
-          val.lines = Array.from(new Set([...val.lines, ...matchUserLines])).filter((l: string) => !isLineNameBlockedRef(l));
-        }
-        resolve(val);
-      };
-
-      const doStationSearchFallback = () => {
-        const stationSearch = new (amapSearch(AMap).StationSearch)({
-          pageIndex: 1,
-          pageSize: 50,
-          city: city || '全国'
-        });
-        stationSearch.search(name.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').replace(/\s*-\s*\d+$/, ''), (status: string, result: any) => {
-          if (status === 'complete' && result.stationInfo && result.stationInfo.length > 0) {
-            let bestStation = result.stationInfo[0];
-            let minDist = getDistSq([bestStation.location.lng, bestStation.location.lat], location);
-            for(let i = 1; i < result.stationInfo.length; i++) {
-              const d = getDistSq([result.stationInfo[i].location.lng, result.stationInfo[i].location.lat], location);
-              if (d < minDist) {
-                minDist = d;
-                bestStation = result.stationInfo[i];
-              }
-            }
-            if (minDist < 0.005 && bestStation.buslines && bestStation.buslines.length > 0) {
-              safeResolve({
-                name: bestStation.name.replace(/\(.*?\)|（.*?）/g, ''),
-                address: bestStation.adcode ? `区域代码: ${bestStation.adcode}` : '',
-                lines: bestStation.buslines.map((l: any) => l.name),
-                isBusStop: true
-              });
-              return;
-            }
-          }
-          safeResolve(null);
-        });
-      };
-
-      // 1. PlaceSearch to find the precise platform and its short lines
-      const ps = new (amapSearch(AMap).PlaceSearch)({
-        pageSize: 50,
-        extensions: 'all',
-        type: '公交车站',
-        city: city || '全国'
-      });
-
-      ps.searchNearBy(name.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').replace(/\s*-\s*\d+$/, ''), location, 200, (pStatus: string, pResult: any) => {
-        let matchedPois: any[] = [];
-        const cleanSearchName = name.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').replace(/\s*-\s*\d+$/, '').trim();
-        if (pStatus === 'complete' && pResult.poiList && pResult.poiList.pois.length > 0) {
-          const stationPois = pResult.poiList.pois.filter((p: any) => p.type && (p.type.includes('公交') || p.type.includes('车站') || p.type.includes('设施') || p.type.includes('地铁')));
-          matchedPois = stationPois.filter((p: any) => p.name.includes(cleanSearchName));
-          if (matchedPois.length === 0 && stationPois.length > 0) {
-            // fallback: closest one if none match by name
-            let bestPoi = stationPois[0];
-            let minDist = getDistSq([bestPoi.location.lng, bestPoi.location.lat], location);
-            for(let i = 1; i < stationPois.length; i++) {
-              const d = getDistSq([stationPois[i].location.lng, stationPois[i].location.lat], location);
-              if (d < minDist) {
-                minDist = d;
-                bestPoi = stationPois[i];
-              }
-            }
-            matchedPois = [bestPoi];
-          }
-        }
-
-        if (matchedPois.length === 0) {
-          doStationSearchFallback();
-          return;
-        }
-
-        const aggregatedShortLines = new Set<string>();
-        const aggregatedAddresses = new Set<string>();
-
-        matchedPois.forEach(poi => {
-          const addressStr = poi.address || '';
-          if (addressStr) aggregatedAddresses.add(addressStr);
-          const shortLines = addressStr.split(/[;；]/).map((s: string) => s.trim()).filter((s: string) =>
-            s.length > 0 && !isLineNameBlockedRef(s)
-          );
-          shortLines.forEach((l: string) => aggregatedShortLines.add(l));
-        });
-
-        const shortLinesArray = Array.from(aggregatedShortLines);
-
-        if (shortLinesArray.length === 0) {
-           doStationSearchFallback();
-           return;
-        }
-
-        // Trace exact directions via LineSearch concurrently
-        const exactDirectedLines: string[] = [];
-        const lineSearch = new (amapSearch(AMap).LineSearch)({
-          pageIndex: 1,
-          city: city || '全国',
-          pageSize: 10,
-          extensions: 'all'
-        });
-
-        Promise.all(shortLinesArray.map((shortName: string) => {
-           return new Promise<void>((res) => {
-             lineSearch.search(shortName, (sStatus: string, sResult: any) => {
-               if (sStatus === 'complete' && sResult.lineInfo && sResult.lineInfo.length > 0) {
-                 // For each direction returned, check if it visits ANY of the matched platforms
-                 sResult.lineInfo.forEach((info: any) => {
-                   if (info.via_stops) {
-                     const hitsPlatform = info.via_stops.some((vStop: any) => {
-                       return matchedPois.some((poi: any) => {
-                         const d = getDistSq([vStop.location.lng, vStop.location.lat], [poi.location.lng, poi.location.lat]);
-                         const vStopClean = vStop.name.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').trim();
-                         const nameMatch = vStopClean.includes(cleanSearchName) || cleanSearchName.includes(vStopClean);
-                         return nameMatch || d < 0.0000005; // Strict match (~10m sq-dist)
-                       });
-                     });
-                     if (hitsPlatform) {
-                       exactDirectedLines.push(info.name);
-                     }
-                   }
-                 });
-               }
-               res();
-             });
-           });
-        })).then(() => {
-           if (exactDirectedLines.length > 0) {
-             safeResolve({
-               name: cleanSearchName || matchedPois[0].name.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').replace(/\s*-\s*\d+$/, '').trim(),
-               address: Array.from(aggregatedAddresses).join(' | ') || matchedPois[0].district,
-               lines: Array.from(new Set(exactDirectedLines)),
-               isBusStop: true
-             });
-           } else {
-             safeResolve({
-               name: cleanSearchName || matchedPois[0].name.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').replace(/\s*-\s*\d+$/, '').trim(),
-               address: Array.from(aggregatedAddresses).join(' | ') || matchedPois[0].district,
-               lines: shortLinesArray,
-               isBusStop: true
-             });
-           }
-        });
-      });
-    });
+    return localLines.size ? { name, address: '', lines: [...localLines], isBusStop: true, publishedRoutes } : null;
   };
 
   pickViewportRef.current = point => {
@@ -3314,7 +2998,7 @@ export default function App() {
       // Keep tile routes visible while merging the full published snapshot.
       // A map click on published data must not fan out into live SDK searches.
       const selectedKey = selected.key;
-      void fetchStopDetails(selected.name, getLatLng(selected.location), (window as any).AMap, selected.city || currentCity, true)
+      void fetchStopDetails(selected.name, getLatLng(selected.location), selected.city || currentCity, true)
         .then(details => {
           if (!details) return;
           setSelectedStop((previous: any) => {
@@ -3395,7 +3079,7 @@ export default function App() {
     });
 
     const pos = item.location ? getLatLng(item.location) : (selectionPos || [0, 0]);
-    const details = await fetchStopDetails(item.name, pos as [number, number], AMap, currentCity);
+    const details = await fetchStopDetails(item.name, pos as [number, number], currentCity);
     if (details) {
       setSelectedStop({ ...details, city: currentCity });
     } else {
@@ -3454,8 +3138,6 @@ export default function App() {
       } else if (selectedSegmentLines?.length && roadOverlaysRef.current.length) {
         const AMap = (window as any).AMap;
         aggregateAndVisualize(selectedSegmentLines, mapInstance, AMap);
-      } else if (roadOverlaysRef.current.length) {
-        handleSearch();
       }
     }
   };
@@ -3472,8 +3154,6 @@ export default function App() {
       } else if (selectedSegmentLines?.length && roadOverlaysRef.current.length) {
         const AMap = (window as any).AMap;
         aggregateAndVisualize(selectedSegmentLines, mapInstance, AMap);
-      } else if (roadOverlaysRef.current.length) {
-        handleSearch();
       }
     }
   };
@@ -3491,8 +3171,6 @@ export default function App() {
       } else if (selectedSegmentLines?.length && roadOverlaysRef.current.length) {
         const AMap = (window as any).AMap;
         aggregateAndVisualize(selectedSegmentLines, mapInstance, AMap);
-      } else if (roadOverlaysRef.current.length) {
-        handleSearch();
       }
     }
   };
@@ -4434,7 +4112,6 @@ export default function App() {
 
   const handleClearLineCache = async () => {
     await clearAllLineCache();
-    queriedLineNamesRef.current.clear();
     await refreshLineCacheStats();
     setCacheClearedFeedback(true);
     setTimeout(() => setCacheClearedFeedback(false), 2000);
@@ -4452,7 +4129,6 @@ export default function App() {
       enableLineCacheRef.current = false;
       localStorage.setItem(APP_LINE_CACHE_ENABLED_KEY, 'false');
       await clearAllLineCache();
-      queriedLineNamesRef.current.clear();
       await refreshLineCacheStats();
     }
   };
@@ -4495,134 +4171,27 @@ export default function App() {
       }
       return;
     }
-    if (item.type === 'busline' || checkIsLineQuery(item.name)) {
-      setTopCard('line');
-    }
-
-    // Intercept search for approved user custom lines
-    const isFilteredOut = localStorage.getItem('app_filter_user_submissions') === 'true';
-    const userLine = (showUserSubmittedData && !isFilteredOut && !item.sourceCity) ? approvedUserLines.find(ul => ul.name === item.name || ul.id === item.id) : null;
+    const userLine = showUserSubmittedData && !item.sourceCity && !filterUserSubmissions
+      ? approvedUserLines.find(line => line.name === item.name || line.id === item.id)
+      : undefined;
     if (userLine) {
       setTopCard('line');
-      const formattedLine = {
-         ...userLine,
-         isUserSubmitted: true
-      };
-      setActiveBusLine(formattedLine);
-      renderBusLine(formattedLine, AMap, map);
-      if (userLine.path && userLine.path[0]) {
-        map.setCenter([userLine.path[0].lng, userLine.path[0].lat]);
-        map.setZoom(14);
-      }
+      renderBusLine({ ...userLine, isUserSubmitted: true }, AMap, map);
       return;
     }
 
-    const isActuallyLine = item.type === 'busline' || checkIsLineQuery(item.name);
-
-    if (isActuallyLine) {
-      if (item.sourceCity) {
-        const dataset = await cityDataCache.get(item.sourceCity).catch(() => null);
-        if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current) return;
-        const saved = dataset?.lines.find(line => item.routeId && line.id === item.routeId)
-          || dataset?.lines.find(line => line.name === item.name)
-          || dataset?.lines.find(line => matchesReturnedLine(item.name, line));
-        if (saved) { renderBusLine(saved, AMap, map); return; }
-      }
-      const cached = !item.adcode ? fetchedLinesCache.current.get(item.name) : undefined;
-      const line = item.lineData || (cached?.city?.replace(/市$/, '') === currentCity.replace(/市$/, '') ? cached : undefined);
-      if (line) {
-        renderBusLine(line, AMap, map);
-        return;
-      }
-
-      const lineSearch = new (amapSearch(AMap).LineSearch)({
-        pageIndex: 1,
-        city: item.adcode || item.sourceCity || currentCity || '全国',
-        pageSize: 1,
-        extensions: 'all'
-      });
-
-      setLoading(true);
-      const { name: shortName } = parseLineInfo(item.name);
-
-      const timeout = setTimeout(() => setLoading(false), 10000);
-
-      lineSearch.search(shortName, (status: string, result: any) => {
-        clearTimeout(timeout);
-        setLoading(false);
-        if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current) return;
-        if (checkAmapQuotaError(status, result)) return;
-        if (result && result.lineInfo) {
-          result.lineInfo = result.lineInfo.filter((l: any) => !isLineNameBlockedRef(l.name));
-        }
-        if (status === 'complete' && result.lineInfo && result.lineInfo.length > 0) {
-          let targetLine = result.lineInfo[0];
-          const exactMatch = result.lineInfo.find((l: any) => l.name === item.name);
-          if (exactMatch) {
-            targetLine = exactMatch;
-          } else if (item.name.includes('(')) {
-            const match = item.name.match(/\((.+?)[-]+(.+?)\)/);
-            if (match) {
-              const start = match[1];
-              const end = match[2];
-              const found = result.lineInfo.find((l: any) => l.name.includes(start) && l.name.includes(end));
-              if (found) targetLine = found;
-            }
-          }
-          renderBusLine({ ...targetLine, city: item.sourceCity || currentCity }, AMap, map);
-        }
-      });
-    } else if (item.location) {
-      const itemLatLng = getLatLng(item.location);
-      map.setCenter(itemLatLng);
-      map.setZoom(17);
-      setSelectionPos(itemLatLng);
-
-      const cleanItemName = item.name.replace(/\(.*?\)|（.*?）/g, '').replace(/\s*-\s*\d+$/, '').trim();
-
-      setSelectedStop({
-        name: cleanItemName,
-        address: t('loadingDetails'),
-        lines: [],
-        city: currentCity
-      });
-
-      // Try to fetch more details (lines)
-      const details = await fetchStopDetails(cleanItemName, itemLatLng, AMap, currentCity);
-      if (details) {
-        setSelectedStop({ ...details, city: currentCity });
-      } else {
-        const isTransitPOI = item.type && (item.type.includes('公交') || item.type.includes('车站') || item.type.includes('交通设施') || item.type.includes('地铁'));
-        let lines: string[] = [];
-
-        if (isTransitPOI) {
-           lines = (item.address || '').split(/[;；]/).map((s: string) => s.trim()).filter((s: string) =>
-             s.length > 0 && !isLineNameBlockedRef(s)
-           ).filter(isValidBusLineName);
-        }
-
-        setSelectedStop({
-          name: cleanItemName,
-          address: item.address,
-          lines: lines,
-          city: currentCity,
-          isBusStop: !!isTransitPOI
-        });
-      }
-    } else {
-      // Fallback for tips without exact location: search by name
-      const ps = new (amapSearch(AMap).PlaceSearch)({
-        city: item.adcode || item.sourceCity || currentCity || '全国',
-        pageSize: 1
-      });
-      ps.search(item.name, (status: string, result: any) => {
-        if (status === 'complete' && result.poiList && result.poiList.pois.length > 0) {
-          handleManualSearch(result.poiList.pois[0]);
-        }
-      });
-    }
+    const city = item.sourceCity || currentCity;
+    const dataset = await cityDataCache.get(city).catch(() => null);
+    if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current) return;
+    const saved = dataset?.lines.find(line => item.routeId && line.id === item.routeId && line.name === item.name)
+      || dataset?.lines.find(line => line.name === item.name)
+      || dataset?.lines.find(line => item.routeId && line.id === item.routeId)
+      || dataset?.lines.find(line => matchesReturnedLine(item.name, line));
+    const cached = fetchedLinesCache.current.get(item.name);
+    const line = saved || item.lineData || (cached?.city?.replace(/市$/, '') === city.replace(/市$/, '') ? cached : undefined);
+    if (line) renderBusLine({ ...line, buslineOnly: true }, AMap, map);
+    else setApiErrorNotification('暂时无法读取所选线路。');
   };
-
 
   const lookupBuslineSearch = async (value: string) => {
     const center = mapRef.current ? getLatLng(mapRef.current.getCenter()) : [116.4, 39.9] as Point;
@@ -4641,19 +4210,12 @@ export default function App() {
           .sort((a, b) => distanceMeters(a.center, center) - distanceMeters(b.center, center))[0]?.city ?? '';
       }
     }
-    const local = lastCityDataset && lastCityDataset.city.replace(/市$/, '') === city.replace(/市$/, '') ? lastCityDataset : null;
-    const shared = city ? await cityDataCache.get(city).catch(error => {
-      if (local || enableLineCacheRef.current) return null;
-      throw error;
-    }) : null;
-    const cached = city && !local && !shared && enableLineCacheRef.current ? await getCityCacheData(city) : null;
-    const datasets = [local, local === shared ? null : shared, cached]
-      .filter((data): data is Pick<CityDataset, 'lines' | 'stops'> => !!data);
+    const shared = city ? await cityDataCache.get(city) : null;
     const userLines = showUserSubmittedData && localStorage.getItem('app_filter_user_submissions') !== 'true'
       ? approvedUserLines.filter(line => !line.city || !city || line.city.replace(/市$/, '') === city.replace(/市$/, ''))
         .map(line => ({ ...line, isUserSubmitted: true }))
       : [];
-    return searchBuslineData(query, city, datasets, userLines, isLineNameBlockedRef, center);
+    return searchBuslineData(query, city, shared ? [shared] : [], userLines, isLineNameBlockedRef, center);
   };
 
   const selectBuslineSearchResult = (result: BuslineSearchResult) => {
@@ -4767,7 +4329,7 @@ export default function App() {
     AMapLoader.load({
       key: AMAP_KEY,
       version: '2.0',
-      plugins: gamePage ? [] : ['AMap.PlaceSearch', 'AMap.LineSearch', 'AMap.StationSearch', 'AMap.DistrictSearch', 'AMap.Scale', 'AMap.ToolBar', 'AMap.Geocoder', 'AMap.AutoComplete', 'AMap.Geolocation', 'AMap.Driving', 'AMap.Walking', 'AMap.Transfer'],
+      plugins: gamePage ? [] : ['AMap.Scale', 'AMap.ToolBar', 'AMap.Geocoder', 'AMap.Geolocation', 'AMap.Driving', 'AMap.Walking'],
     }).then((AMap) => {
       if (watchdogTimer) clearTimeout(watchdogTimer);
       const savedCenter = localStorage.getItem('map_center');
@@ -4869,60 +4431,22 @@ export default function App() {
               comp.township
             ].filter(Boolean).join('');
 
-            const busStop = pois.find((p: any) => p.type.includes('公交车站'));
+            setSelectionPos([lng, lat]);
+            setSelectedSegmentName(null);
+            setSelectedSegmentLines(null);
 
-            if (busStop) {
-              const stopPos = getLatLng(busStop.location);
-              setSelectionPos(stopPos);
-              setSelectedSegmentName(null);
-              setSelectedSegmentLines(null);
+            const nearestRoad = regeocode.roads && regeocode.roads.length > 0 ? regeocode.roads[0].name : '';
+            const genericPoi = pois.length > 0 ? pois[0].name : '当前位置';
+            const displayName = nearestRoad || genericPoi;
 
-              const initialLines = (busStop.address || '').split(/[;；]/).map((s: string) => s.trim()).filter((s: string) =>
-                s.length > 0 && !isLineNameBlockedRef(s)
-              ).filter(isValidBusLineName);
-
-              setSelectedStop({
-                name: busStop.name,
-                location: busStop.location,
-                address: preciseLocation || busStop.address,
-                lines: initialLines,
-                city: currentCity,
-                isBusStop: true
-              });
-
-              // Fetch details async to get full correctness
-              fetchStopDetails(busStop.name, stopPos as [number, number], AMap, currentCity).then((details: any) => {
-                if (details && version === mapPointVersionRef.current && map === mapRef.current) {
-                  setSelectedStop((prev: any) => {
-                    if (prev && prev.name === busStop.name) {
-                      // Apply interval filters to loaded lines as well
-                      const filteredLoaded = (details.lines || []).filter((l: string) => !isLineNameBlockedRef(l));
-                      const mergedLines = Array.from(new Set([...(prev.lines || []), ...filteredLoaded]));
-                      return { ...prev, ...details, lines: mergedLines, city: currentCity };
-                    }
-                    return prev;
-                  });
-                }
-              });
-            } else {
-              // Clicked elsewhere, set selection but check if it's a road
-              setSelectionPos([lng, lat]);
-              setSelectedSegmentName(null);
-              setSelectedSegmentLines(null);
-
-              const nearestRoad = regeocode.roads && regeocode.roads.length > 0 ? regeocode.roads[0].name : '';
-              const genericPoi = pois.length > 0 ? pois[0].name : '当前位置';
-              const displayName = nearestRoad || genericPoi;
-
-              setSelectedStop({
-                name: displayName,
-                location: { lng, lat },
-                address: preciseLocation || regeocode.formattedAddress,
-                lines: [],
-                city: currentCity,
-                isBusStop: false
-              });
-            }
+            setSelectedStop({
+              name: displayName,
+              location: { lng, lat },
+              address: preciseLocation || regeocode.formattedAddress,
+              lines: [],
+              city: currentCity,
+              isBusStop: false
+            });
           }
         });
       };
@@ -5043,788 +4567,10 @@ export default function App() {
     }
   }, [showBaseMap, useSatelliteMap, mapInstance, gamePage, gameState, gameMode]);
 
-  const handleSearch = async (forceRefresh = false, sharedOverride?: CityDataset) => {
-    // Shared loads are lower priority than a local result or its submission dialog.
-    if (sharedOverride) {
-      if (pendingCityUploadRef.current || cityUploadBusy || manualResultCityRef.current === sharedOverride.city.replace(/市$/, '')) return;
-      manualResultCityRef.current = '';
-    }
-    setCityDataNotice(null);
-    const filtersAtStart = filterIntervalBusRef.current || filterAirportBusRef.current || blockedKeywordsRef.current.length > 0;
-    const filterVersionAtStart = searchFilterVersionRef.current;
-    sharedMapDataRef.current = false;
-    clearPriorityCoverage();
-    roadLookupVersionRef.current++;
-    setShowTimeline(false);
-    setTimelineAvailable(false);
-    const map = mapRef.current;
-    if (!map) return;
-
-    isClearedRef.current = false;
-    const thisSearchVer = ++searchVersionRef.current;
-
-
-    setFilterTerminalOnly(false);
-    filterTerminalOnlyRef.current = false;
-
-    const currentZoom = map.getZoom();
-    if (!enableCityWideSearch && currentZoom < 12) {
-      return;
-    }
-
-    setPendingCityUpload(null);
-    setCityUploadError('');
-    setShowEmptySearchNotice(false);
-    const searchStartedAt = performance.now();
-
-    setSearchActivity(sharedOverride?'auto':'manual');
-    setSearchProgress({value:5,label:'正在确认检索范围…'});
-    setIsSearching(true);
-    setSharedCityStatus(sharedCityDataEnabled ? '正在检查共享城市线路…' : '');
-    try {
-      const AMap = (window as any).AMap;
-      let searchServices:any = AMap;
-
-      const center = map.getCenter();
-      let currentCity = sharedOverride?.city || '';
-      let currentDistrict = '';
-
-      try {
-        if (!currentCity) {
-        const geocoder = new (amapSearch(AMap).Geocoder)();
-        const addressResult: any = await new Promise((resolve) => {
-          const timer = setTimeout(() => resolve(null), 8000);
-          geocoder.getAddress(center, (status: string, result: any) => {
-            clearTimeout(timer);
-            resolve(status === 'complete' ? result : null);
-          });
-        });
-        if (searchVersionRef.current !== thisSearchVer || isClearedRef.current || isMinigameActiveRef.current) return;
-        const address = addressResult?.regeocode?.addressComponent;
-        currentCity = resolveSearchCity(address);
-        currentDistrict = typeof address?.adcode === 'string' ? address.adcode : '';
-        }
-      } catch (e) {
-        console.warn('City detection failed', e);
-      }
-
-      if (!currentCity) {
-        setIsSearching(false);
-        alert('无法确认地图中心所属城市，请稍后重试。');
-        return;
-      }
-
-      setCurrentCity(currentCity);
-      setSearchProgress({value:12,label:`正在准备${currentCity}检索…`});
-      const bounds = map.getBounds();
-      const sw = bounds.getSouthWest();
-      const ne = bounds.getNorthEast();
-      const boundCenter = bounds.getCenter();
-
-      const lngDiff = ne.lng - sw.lng;
-      const latDiff = ne.lat - sw.lat;
-
-      const expandedBounds = new AMap.Bounds(
-        [boundCenter.lng - lngDiff * 5.0, boundCenter.lat - latDiff * 5.0],
-        [boundCenter.lng + lngDiff * 5.0, boundCenter.lat + latDiff * 5.0]
-      );
-
-      const targetSearchBox: GeoBox = {
-        minLng: boundCenter.lng - lngDiff * 5.0,
-        maxLng: boundCenter.lng + lngDiff * 5.0,
-        minLat: boundCenter.lat - latDiff * 5.0,
-        maxLat: boundCenter.lat + latDiff * 5.0,
-      };
-
-      if (lastSearchCityRef.current && lastSearchCityRef.current !== currentCity) {
-        for (const [k, v] of fetchedLinesCache.current.entries()) {
-          if (!v?.isUserSubmitted) {
-            fetchedLinesCache.current.delete(k);
-          }
-        }
-        queriedLineNamesRef.current.clear();
-      }
-      lastSearchCityRef.current = currentCity;
-
-      let allPois: any[] = [];
-      let usedRegionCache = false;
-      let wasTruncated = false;
-      let usedSharedCity = false;
-      let refreshLineData = forceRefresh;
-
-      if (enableLineCacheRef.current) {
-        const cityCache = await getCityCacheData(currentCity);
-        if (cityCache.purged) {
-          for (const [k, v] of fetchedLinesCache.current.entries()) {
-            if (!v?.isUserSubmitted) {
-              fetchedLinesCache.current.delete(k);
-            }
-          }
-          queriedLineNamesRef.current.clear();
-          refreshLineCacheStats();
-        }
-        if (cityCache.lines.length > 0) {
-          cityCache.lines.forEach((cachedLine) => {
-            const existing = fetchedLinesCache.current.get(cachedLine.name);
-            if (!existing || !existing.isUserSubmitted) {
-              fetchedLinesCache.current.set(cachedLine.name, cachedLine);
-            }
-          });
-          cachedLinesVersionRef.current++;
-          updateTerminalNamesCache();
-        }
-        cityCache.queriedNames.forEach((qn) => {
-          queriedLineNamesRef.current.add(`${currentCity}::${qn}`);
-        });
-
-        if (!forceRefresh && cityCache.regions.length > 0 && isSearchScopeCached(cityCache.regions, targetSearchBox, enableCityWideSearch)) {
-          const matchedStops = enableCityWideSearch
-            ? cityCache.stops
-            : cityCache.stops.filter((s) =>
-                s.location &&
-                s.location.lng >= targetSearchBox.minLng &&
-                s.location.lng <= targetSearchBox.maxLng &&
-                s.location.lat >= targetSearchBox.minLat &&
-                s.location.lat <= targetSearchBox.maxLat
-              );
-          if (matchedStops.length > 0) {
-            allPois = matchedStops;
-            usedRegionCache = true;
-          }
-        }
-      }
-
-      let sharedDataset = sharedOverride;
-      if (!sharedDataset && (forceRefresh || manualResultCityRef.current !== currentCity.replace(/市$/, ''))) {
-        // The overview is the authoritative index of published snapshots.  A missing
-        // city is expected to fall through to local collection, not request a
-        // non-existent latest.json first.
-        const known = await loadPublishedCities().then(
-          cities => cities.some(entry => entry.city.replace(/市$/, '') === currentCity.replace(/市$/, '')),
-          // If the index is temporarily unavailable, retain the direct read so an
-          // existing city remains usable and the read path can report its own error.
-          () => true,
-        );
-        if (known) sharedDataset = await loadSharedCity(currentCity);
-      }
-      if (searchVersionRef.current !== thisSearchVer || isClearedRef.current || isMinigameActiveRef.current) return;
-      if (sharedDataset) {
-        if (!forceRefresh && (citySnapshotFresh(sharedDataset) || (actionsCityUpdatesEnabled && citySnapshotPreviewable(sharedDataset)))) {
-          for (const [name, line] of fetchedLinesCache.current) if (!line.isUserSubmitted) fetchedLinesCache.current.delete(name);
-        }
-        sharedDataset.lines.forEach(line => {
-          if (!isLineNameBlockedRef(line.name) && (!filterIntervalBusRef.current || !line.name.includes('区间'))) fetchedLinesCache.current.set(line.name, line);
-        });
-        cachedLinesVersionRef.current++;
-        updateTerminalNamesCache();
-        if (!forceRefresh && (citySnapshotFresh(sharedDataset) || (actionsCityUpdatesEnabled && citySnapshotPreviewable(sharedDataset)))) {
-          allPois = sharedDataset.stops;
-          usedRegionCache = true;
-          usedSharedCity = true;
-          sharedMapDataRef.current = true;
-          cityDataCache.remember(sharedDataset);
-          setLastCityDataset(sharedDataset);
-          const message = sharedDataset.retrievalComplete
-            ? `已读取共享线路 · ${new Date(sharedDataset.capturedAt).toLocaleDateString('zh-CN')}`
-            : `已读取部分共享线路 · ${sharedDataset.lines.length} 个线路方向`;
-          setSharedCityStatus(message);
-          setCityUpdateJob(sharedDataset.retrievalComplete ? null : {city:sharedDataset.city,state:'retained',message});
-        } else {
-          // Stale snapshots can seed line data, but must not suppress live POI discovery.
-          usedRegionCache = false;
-          refreshLineData = true;
-          setSharedCityStatus('共享线路需要更新，正在重新检索。');
-        }
-      } else if (sharedCityDataEnabled) {
-        setSharedCityStatus('暂无可用共享线路，正在检索。');
-      }
-
-      // Shared data stays readable without visitor credentials. Live discovery uses the chosen provider.
-      if (!usedSharedCity) {
-        const apiStatus = citySearchApiStatus(useCustomApiKey, customApiKey, customApiSecurityCode);
-        if (!cocomapServices && apiStatus !== 'ready') {
-          const message = '此城市需要重新检索，请先配置自有高德 Web端 API 或可可地图 Key。';
-          setSharedCityStatus(message);
-          setApiErrorNotification(message);
-          focusCustomApiRef.current = true;
-          setUseCustomApiKey(true);
-          setSettingsTab('general');
-          setShowSettings(true);
-          return;
-        }
-      }
-
-      if (!usedSharedCity) {
-        searchServices = cocomapServices ?? await getCitySearchServices(customApiKey, customApiSecurityCode);
-        if (searchVersionRef.current !== thisSearchVer || isClearedRef.current || isMinigameActiveRef.current) return;
-      }
-
-      // Remote availability never gates a local search. No upload starts before explicit confirmation.
-      if (!usedSharedCity) {
-        manualResultCityRef.current = currentCity.replace(/市$/, '');
-        cityJobWatchRef.current?.abort();
-        setCityUpdateJob(null);
-        setCityDataNotice(null);
-      }
-
-      if (!usedRegionCache && enableCityWideSearch) {
-        setSearchProgress({value:18,label:'正在分区发现公交站点…'});
-        const discovered = await discoverCityStops(searchServices, currentCity,
-          () => searchVersionRef.current !== thisSearchVer || isClearedRef.current || isMinigameActiveRef.current,
-          checkAmapQuotaError, {
-            preferredScope: currentDistrict,
-            focusBounds: currentZoom >= CITY_DETAIL_ZOOM ? [sw.lng, sw.lat, ne.lng, ne.lat] : undefined,
-          });
-        allPois = discovered.pois;
-        wasTruncated = !discovered.complete;
-        setSearchProgress({value:35,label:`已发现 ${allPois.length} 个站点，正在整理候选线路…`});
-      } else if (!usedRegionCache) {
-        const placeSearch = new searchServices.PlaceSearch({
-          type: '公交车站',
-          pageSize: 50,
-          city: currentCity,
-          pageIndex: 1,
-          extensions: 'all',
-        });
-
-        let pageIndex = 1;
-        const MAX_PAGES = cocomapServices ? 60 : 30;
-        let actualFetchedCount = 0;
-        const fetchPage = async (page: number): Promise<boolean> => {
-          return new Promise((resolve) => {
-            let finished = false;
-            const timeout = setTimeout(() => { finished = true; wasTruncated = true; resolve(false); }, 10000);
-            placeSearch.setPageIndex(page);
-
-            const callback = (status: string, result: any) => {
-              if (finished) return;
-              finished = true;
-              clearTimeout(timeout);
-              if (searchVersionRef.current !== thisSearchVer || isClearedRef.current || isMinigameActiveRef.current) { resolve(false); return; }
-              checkAmapQuotaError(status, result);
-              if (status === 'complete' && result.poiList && result.poiList.pois.length > 0) {
-                allPois.push(...result.poiList.pois);
-                const totalCount = result.poiList.count || 0;
-                actualFetchedCount += result.poiList.pois.length;
-                const fetchedCount = actualFetchedCount;
-                if (fetchedCount < totalCount && page < MAX_PAGES) {
-                  resolve(true); 
-                } else {
-                  if (fetchedCount < totalCount && page >= MAX_PAGES) {
-                    wasTruncated = true;
-                  }
-                  resolve(false);
-                }
-              } else {
-                if (status !== 'no_data') wasTruncated = true;
-                resolve(false);
-              }
-            };
-
-            placeSearch.searchInBounds('', expandedBounds, callback);
-          });
-        };
-
-        let hasMore = true;
-        while (hasMore && searchVersionRef.current === thisSearchVer && !isClearedRef.current && !isMinigameActiveRef.current) {
-          hasMore = await fetchPage(pageIndex);
-          if (hasMore) pageIndex++;
-        }
-      }
-
-      if (searchVersionRef.current !== thisSearchVer || isClearedRef.current || isMinigameActiveRef.current) {
-        setIsSearching(false);
-        return;
-      }
-
-      // Fast empty responses can indicate exhausted shared quota. Cached successes
-      // and cancelled searches must never produce this notice.
-      if (!usedRegionCache && allPois.length === 0 && performance.now() - searchStartedAt < 3000) {
-        setShowEmptySearchNotice(true);
-      }
-
-      if (allPois.length > 0) {
-        const pois = allPois;
-        setStats(prev => ({ ...prev, stops: pois.length }));
-
-        // High performance clear
-        clearStopMarkerGroup(markerGroupRef.current);
-        allMapStopsRef.current.clear();
-
-        const markers: any[] = [];
-        pois.forEach((poi: any) => {
-          const linesAr = (poi.address || '').split(/[;；]/).map((s: string) => s.trim()).filter((s: string) => s.length > 0 && (!filterIntervalBusRef.current || !s.includes('区间')));
-          const key = `${poi.location.lng},${poi.location.lat}`;
-          allMapStopsRef.current.set(key, {
-            name: poi.name,
-            location: poi.location,
-            lines: linesAr,
-            city: currentCity
-          });
-          stopCountCacheRef.current.set(key, linesAr.length);
-
-          const origColor = getStopColor(linesAr.length, '#3b82f6');
-          const marker = lazyStopMarker(AMap, {
-            center: [poi.location.lng, poi.location.lat],
-            radius: 8,
-            fillColor: origColor,
-            strokeColor: '#fff',
-            strokeWeight: 2,
-            bubble: false,
-            zIndex: 30,
-            cursor: 'pointer',
-            extData: { key, originalColor: origColor, originalRadius: 8 }
-          });
-
-          marker.on('click', () => {
-            const stopPos: [number, number] = [poi.location.lng, poi.location.lat];
-            if (selectPlannerStop({ city: currentCity, name: poi.name, location: stopPos }, linesAr) || handlePlannerMapClick(stopPos, map)) return;
-
-            setSelectionPos(stopPos);
-            setTopCard('stop');
-            setSelectedSegmentLines(null);
-            setSelectedSegmentName(null);
-            const initialLines = (poi.address || '').split(/[;；]/).map((s: string) => s.trim()).filter((s: string) => s.length > 0 && (!filterIntervalBusRef.current || !s.includes('区间')));
-            setSelectedStop({
-              name: poi.name,
-              address: poi.address,
-              lines: initialLines,
-              city: currentCity
-            });
-
-            // Fetch details async to get the full lines list
-            fetchStopDetails(poi.name, stopPos as [number, number], AMap, currentCity).then((details: any) => {
-              if (details) {
-                setSelectedStop((prev: any) => {
-                  if (prev && prev.name === poi.name) {
-                    const filteredLoaded = (details.lines || []).filter((l: string) => !isLineNameBlockedRef(l));
-                    const mergedLines = Array.from(new Set([...(prev.lines || []), ...filteredLoaded]));
-                    return { ...prev, ...details, lines: mergedLines, city: currentCity };
-                  }
-                  return prev;
-                });
-              }
-            });
-          });
-          markers.push(marker);
-        });
-
-        activeRawMarkersRef.current = markers;
-        roadStopMarkersRef.current = markers;
-        syncStopMarkersToMap(map, AMap);
-        roadStopsDataRef.current = new Map(allMapStopsRef.current);
-
-        const lineNamesSet = new Set<string>();
-        const lineScopes = new Map<string, Set<string>>();
-        pois.forEach((poi: any) => {
-          const linesString = poi.address || '';
-          const lines = linesString.split(/[;；]/).map((s: string) => s.trim()).filter((s: string) => s.length > 0 && (!filterIntervalBusRef.current || !s.includes('区间')));
-          for (const name of lines) {
-            lineNamesSet.add(name);
-            if (!poi.searchScope || poi.searchScope === currentCity) continue;
-            const key = lineBaseIdentity(name);
-            if (!lineScopes.has(key)) lineScopes.set(key, new Set());
-            lineScopes.get(key)!.add(poi.searchScope);
-          }
-        });
-
-        if (!usedSharedCity && enableCityWideSearch && map.getZoom() >= 13) {
-          // Cross-check the visible area against transit stations, even when
-          // the city POIs came from cache. Keep requests bounded near the user.
-          const visibleStops = pois.filter((poi: any) => poi.location && bounds.contains(poi.location))
-            .sort((a: any, b: any) =>
-              (a.location.lng - center.lng) ** 2 + (a.location.lat - center.lat) ** 2
-              - (b.location.lng - center.lng) ** 2 - (b.location.lat - center.lat) ** 2).slice(0, 60);
-          const extraNames = await discoverStationLines(searchServices, currentCity, visibleStops,
-            () => searchVersionRef.current !== thisSearchVer || isClearedRef.current || isMinigameActiveRef.current);
-          extraNames.filter(name => !isLineNameBlockedRef(name)).forEach(name => lineNamesSet.add(name));
-        }
-        if (enableCityWideSearch) {
-          for (const line of fetchedLinesCache.current.values()) {
-            if (typeof line.city === 'string' && line.city.replace(/市$/, '') === currentCity.replace(/市$/, '') && !line.isUserSubmitted && !isLineNameBlockedRef(line.name)) {
-              lineNamesSet.add(line.name);
-            }
-          }
-        }
-        if (usedSharedCity) {
-          setSearchProgress({value:88,label:'正在加载共享线路…'});
-          await aggregateAndVisualize(sharedDataset!.lines.filter(line => !isLineNameBlockedRef(line.name)
-            && (!filterIntervalBusRef.current || !line.name.includes('区间'))).map(line => line.name), map, AMap);
-        } else {
-          const prepareUpload = (complete: boolean) => {
-            if (searchVersionRef.current !== thisSearchVer || isClearedRef.current || isMinigameActiveRef.current) return;
-            if (!complete) wasTruncated = true;
-            try {
-              const dataset = normalizeCityDataset({ schemaVersion: 1, city: currentCity, scope: 'city',
-                coverage: 'observed', capturedAt: new Date().toISOString(), retrievalComplete: !wasTruncated,
-                filtered: filtersAtStart || filterVersionAtStart !== searchFilterVersionRef.current
-                  || filterIntervalBusRef.current || filterAirportBusRef.current || blockedKeywordsRef.current.length > 0,
-                stops: pois,
-                lines: [...fetchedLinesCache.current.values()].filter(line => !line.isUserSubmitted
-                  && (!line.city || line.city.replace(/市$/, '') === currentCity.replace(/市$/, ''))),
-              });
-              setLastCityDataset(dataset);
-              if (dataset.filtered) setSharedCityStatus('本次开启了线路过滤，仅在本地展示，不发布为全市共享数据。');
-              else {
-                setSharedCityStatus(dataset.retrievalComplete ? '本地检索完成；尚未提交到远端。' : '本次检索取得部分线路；尚未提交到远端。');
-                setCityUploadError('');
-                setCityUploadProgress(0);
-                setPendingCityUpload(dataset);
-              }
-            } catch {
-              setSharedCityStatus('本次检索结果未通过快照校验，无法提交；已获得的线路仍可在本地查看。');
-            }
-          };
-          const linesComplete = await fetchAndDrawLines(Array.from(lineNamesSet), map, AMap, currentCity, () => false, refreshLineData, prepareUpload, searchServices, lineScopes,
-            (done, total) => setSearchProgress({value:35 + Math.round(55 * done / Math.max(1,total)),label:`正在补全线路 ${done}/${total}…`}));
-          if (!linesComplete) wasTruncated = true;
-        }
-        if (searchVersionRef.current !== thisSearchVer || isClearedRef.current || isMinigameActiveRef.current) {
-          setIsSearching(false);
-          return;
-        }
-
-        if (!usedRegionCache && performance.now() - searchStartedAt < 3000) {
-          const hasMatchingLines = Array.from(fetchedLinesCache.current.values()).some((line: BusLine) =>
-            !line.isUserSubmitted && (!line.city || line.city === currentCity) &&
-            Array.from(lineNamesSet).some(name => matchesReturnedLine(name, line))
-          );
-          if (!hasMatchingLines) setShowEmptySearchNotice(true);
-        }
-
-        // Fetch all exact physical platforms from the fetched bus lines
-        const trueStopsMap = new Map<string, any>();
-        const platformsByName = new Map<string, Set<string>>();
-        const platformName = (name: string = '') => name.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '');
-        const rememberPlatform = (key: string, value: any) => {
-          const previous = trueStopsMap.get(key);
-          if (previous) platformsByName.get(platformName(previous.name))?.delete(key);
-          trueStopsMap.set(key, value);
-          const name = platformName(value.name);
-          if (!platformsByName.has(name)) platformsByName.set(name, new Set());
-          platformsByName.get(name)!.add(key);
-        };
-        const findPlatform = (stop: any): string | undefined => {
-          for (const key of platformsByName.get(platformName(stop.name)) || []) {
-            const existing = trueStopsMap.get(key);
-            const dx = existing.location.lng - stop.location.lng;
-            const dy = existing.location.lat - stop.location.lat;
-            if (dx * dx + dy * dy < 0.000000002) return key;
-          }
-        };
-
-        const activeIdentities = new Set([...lineNamesSet].map(lineBaseIdentity));
-        for (const [name, line] of fetchedLinesCache.current) {
-          if (line.isUserSubmitted || isLineNameBlockedRef(name) || (filterIntervalBusRef.current && name.includes('区间'))) continue;
-          if (!usedSharedCity && ![name, ...(line.sourceQueries || [])].some(query => activeIdentities.has(lineBaseIdentity(query)))) continue;
-          for (const stop of line.via_stops || []) {
-            if (!enableCityWideSearch && !expandedBounds.contains([stop.location.lng, stop.location.lat])) continue;
-            const foundKey = findPlatform(stop);
-            if (foundKey) trueStopsMap.get(foundKey).lines.add(name);
-            else rememberPlatform(`${stop.location.lng},${stop.location.lat}`, { ...stop, lines: new Set([name]) });
-          }
-        }
-
-        // Add any original POIs that might not have been covered by fetched lines
-        pois.forEach((poi: any) => {
-          const key = `${poi.location.lng},${poi.location.lat}`;
-          if (!trueStopsMap.has(key)) {
-            const addIt = !findPlatform(poi);
-            if (addIt) {
-              const lines = (poi.address || '').split(/[;；]/).map((s: string) => s.trim()).filter((s: string) => s.length > 0 && (!filterIntervalBusRef.current || !s.includes('区间')));
-              rememberPlatform(key, { ...poi, lines: new Set(lines) });
-            }
-          }
-        });
-
-        // Redraw with precise platforms
-        if (searchVersionRef.current !== thisSearchVer || isClearedRef.current || isMinigameActiveRef.current) {
-          setIsSearching(false);
-          return;
-        }
-        if (trueStopsMap.size > 0) {
-          clearStopMarkerGroup(markerGroupRef.current);
-          allMapStopsRef.current.clear();
-          const trueMarkers: any[] = [];
-          trueStopsMap.forEach((poi: any, key: string) => {
-            const linesArray = Array.from(poi.lines as Set<string>);
-            allMapStopsRef.current.set(key, {
-              name: poi.name,
-              location: poi.location,
-              lines: linesArray,
-              city: currentCity
-            });
-            stopCountCacheRef.current.set(key, linesArray.length);
-            const origColor = getStopColor(linesArray.length, '#3b82f6');
-            const marker = lazyStopMarker(AMap, {
-              center: [poi.location.lng, poi.location.lat],
-              radius: 8,
-              fillColor: origColor,
-              strokeColor: '#fff',
-              strokeWeight: 2,
-              bubble: false,
-              zIndex: 30,
-              cursor: 'pointer',
-              extData: { key, originalColor: origColor, originalRadius: 8 }
-            });
-
-            marker.on('click', () => {
-              const stopPos = getLatLng(poi.location);
-              if (selectPlannerStop({ city: currentCity, name: poi.name, location: stopPos }, linesArray) || handlePlannerMapClick(stopPos, map)) return;
-
-              setSelectionPos(stopPos);
-              setSelectedSegmentLines(null);
-              setSelectedSegmentName(null);
-              const filteredInitial = linesArray.filter((l: string) => 
-                (!filterIntervalBusRef.current || !l.includes('区间'))
-              ).filter(name => fetchedLinesCache.current.has(name) || isValidBusLineName(name));
-              setSelectedStop({
-                name: poi.name,
-                address: Array.from(new Set(filteredInitial.map((l: string) => l.split('(')[0].split('#')[0]))).join('; '),
-                lines: filteredInitial,
-                city: currentCity
-              });
-
-              // Fetch details async to get the full correct lines list
-              fetchStopDetails(poi.name, stopPos, AMap, currentCity).then((details: any) => {
-                if (details) {
-                  setSelectedStop((prev: any) => {
-                    if (prev && prev.name === poi.name) {
-                      const filteredLoaded = (details.lines || []).filter((l: string) => !isLineNameBlockedRef(l));
-                      const mergedLines = Array.from(new Set([...(prev.lines || []), ...filteredLoaded]));
-                      return { ...prev, ...details, lines: mergedLines, city: currentCity };
-                    }
-                    return prev;
-                  });
-                }
-              });
-            });
-            trueMarkers.push(marker);
-          });
-          activeRawMarkersRef.current = trueMarkers;
-          roadStopMarkersRef.current = trueMarkers;
-          syncStopMarkersToMap(map, AMap);
-          roadStopsDataRef.current = new Map(allMapStopsRef.current);
-        }
-
-        if (enableLineCacheRef.current && !usedRegionCache) {
-          const linesToSave: BusLine[] = [];
-          for (const lineVal of fetchedLinesCache.current.values()) {
-            if (!lineVal.isUserSubmitted && (!lineVal.city || lineVal.city === currentCity)) {
-              linesToSave.push(lineVal);
-            }
-          }
-          const queriedPrefix = `${currentCity}::`;
-          const queriedToSave: string[] = [];
-          queriedLineNamesRef.current.forEach((qk) => {
-            if (qk.startsWith(queriedPrefix)) {
-              queriedToSave.push(qk.slice(queriedPrefix.length));
-            }
-          });
-          await saveCitySearchToCache({
-            city: currentCity,
-            isCityWide: enableCityWideSearch,
-            isComplete: !wasTruncated,
-            searchBounds: targetSearchBox,
-            pois,
-            lines: linesToSave,
-            queriedNames: queriedToSave,
-          });
-          refreshLineCacheStats();
-        }
-      }
-      setSearchProgress({value:100,label:'检索完成，正在显示线路…'});
-      setIsSearching(false);
-    } catch (error) {
-      console.error('Search error:', error);
-      setIsSearching(false);
-    } finally {
-      if(searchVersionRef.current===thisSearchVer){setSearchActivity(null);setSearchProgress(null);setIsSearching(false);}
-    }
-  };
-
-  const watchCityActionJob = async (initial: CityUpdateJob) => {
-    cityJobWatchRef.current?.abort();
-    const controller = new AbortController();
-    cityJobWatchRef.current = controller;
-    try {
-      const result = await cityUpdateJobs.watch(initial, job => {
-        if (!controller.signal.aborted) { setCityUpdateJob(job); setSharedCityStatus(job.message); }
-      }, controller.signal);
-      if (controller.signal.aborted) return;
-      if (result.state === 'ready' || result.state === 'completed') {
-        cityDataCache.invalidate(result.city);
-        invalidateSharedCityRead(result.city);
-      }
-    } catch (error: any) {
-      if (!controller.signal.aborted) {
-        setSharedCityStatus(error.message || '无法读取更新状态，可稍后回来查看。');
-        setCityUpdateJob(previous => previous ? { ...previous, message: error.message, state: 'failed' } : null);
-      }
-    }
-  };
-
-  const watchCityFileJob = async (initial: CityUpdateJob, draft?: CityImportDraft) => {
-    const controller = new AbortController();
-    cityFileWatchersRef.current.add(controller);
-    const update = (job: CityUpdateJob) => {
-      setCityFileJobs(list => list.map(item => item.id === initial.id ? job : item));
-    };
-    try {
-      const result = await cityFileJobsClient.watch(initial, update, controller.signal, 5000, 2 * 60 * 60_000);
-      if (!controller.signal.aborted && result.state === 'failed' && draft) {
-        setCityFileDrafts(list => list.some(item => item.cityKey === draft.cityKey) ? list :
-          [...list, { ...draft, staged: undefined, error: result.message }]);
-      }
-      if (controller.signal.aborted || result.state !== 'completed') return;
-      cityDataCache.invalidate(result.city);
-      invalidateSharedCityRead(result.city);
-      const city = result.city.replace(/市$/, '');
-      const isCurrentCity = () => currentCityRef.current.replace(/市$/, '') === city && !isMinigameActiveRef.current;
-      if (!isCurrentCity()) return;
-      const version = searchVersionRef.current;
-      const snapshotId = result.result?.snapshotId || undefined;
-      const data = await loadSharedCity(result.city, snapshotId || result.id, snapshotId);
-      if (data && !controller.signal.aborted && version === searchVersionRef.current && isCurrentCity()) {
-        void handleSearch(false, data);
-      }
-    } catch {
-      if (!controller.signal.aborted) {
-        setCityFileJobs(list => list.map(job => job.id === initial.id
-          ? { ...job, message: '暂时无法确认发布状态。' } : job));
-      }
-    } finally {
-      cityFileWatchersRef.current.delete(controller);
-    }
-  };
-
-  const submitCityFile = async (dataset: CityDataset, importInfo: { key: string; source?: string }, progress: (percent: number) => void, capacityWait: CityImportCapacityWait) => {
-    const job = await uploadCitySnapshot(cityFileGatewayBase, dataset, progress, undefined, importInfo, capacityWait);
-    if (capacityWait.onStaged) return;
-    setCityFileJobs(list => [...list, job]);
-    void watchCityFileJob(job, { cityKey: cityDataKey(dataset.city), dataset, source: importInfo.source });
-  };
-
-  const submitCityFileBatch = async (entries: { draft: CityImportDraft; upload: StagedCityUpload }[]) => {
-    const jobs = await publishCityImportBatch(cityFileGatewayBase, entries.map(item => item.upload));
-    setCityFileJobs(list => [...list, ...jobs.filter(job => !list.some(item => item.id === job.id))]);
-    for (const job of jobs) void watchCityFileJob(job, entries.find(item => item.upload.id === job.id)?.draft);
-  };
-
-  const submitCityUpload = async (key: string) => {
-    if (!pendingCityUpload || cityUploadBusy) return;
-    const dataset = pendingCityUpload;
-    setCityUploadBusy(true); setCityUploadError(''); setCityUploadProgress(0);
-    try {
-      const job = await uploadCitySnapshot(cityFileGatewayBase, dataset, setCityUploadProgress, undefined,
-        serverCityImports ? { key } : undefined);
-      setPendingCityUpload(null);
-      if (serverCityImports) {
-        setCityFileJobs(list => [...list, job]);
-        void watchCityFileJob(job);
-      } else {
-        setCityUpdateJob(job); setSharedCityStatus(job.message);
-        void watchCityActionJob(job);
-      }
-    } catch (error: any) {
-      setCityUploadError(error.message || '远端提交失败；本地地图不受影响。');
-    } finally { setCityUploadBusy(false); }
-  };
-
-  const fetchAndDrawLines = async (lineNames: string[], map: any, AMap: any, city: string, shouldCancel: () => boolean = () => false, forceRefresh = false, onCollected?: (complete: boolean) => void, searchServices: any = AMap, lineScopes = new Map<string, Set<string>>(), onProgress?: (done: number, total: number) => void) => {
-    const startSearchVer = searchVersionRef.current;
-    let complete = true;
-    const cachedQueries = new Set<string>();
-    if (!forceRefresh && lineNames.length && enableLineCacheRef.current) {
-      for (const line of fetchedLinesCache.current.values()) {
-        if (line.isUserSubmitted || line.scheduleDataVersion !== SCHEDULE_DATA_VERSION || (line.city && line.city !== city)) continue;
-        for (const query of line.sourceQueries || []) cachedQueries.add(lineBaseIdentity(query));
-      }
-    }
-    const seenQueries = new Set<string>();
-    const linesToFetch = lineNames.filter(name => {
-      const key = lineBaseIdentity(name);
-      if (!key || seenQueries.has(key) || cachedQueries.has(key)) return false;
-      seenQueries.add(key);
-      return true;
-    });
-
-    if (linesToFetch.length > 0) {
-      const newlyFetchedLines: BusLine[] = [];
-      const newlyQueriedNames: string[] = [];
-      const batchSize = 5;
-      for (let i = 0; i < linesToFetch.length; i += batchSize) {
-        if (searchVersionRef.current !== startSearchVer || isClearedRef.current || isMinigameActiveRef.current || shouldCancel()) {
-          return false;
-        }
-        const batch = linesToFetch.slice(i, i + batchSize);
-        await Promise.all(batch.map(async name => {
-          const cancelled = () => searchVersionRef.current !== startSearchVer || isClearedRef.current
-            || isMinigameActiveRef.current || shouldCancel();
-          const keyword = name.replace(/[（(].*$/, '').replace(/#\d+$/, '').normalize('NFKC').trim();
-          const result = await searchCityLine(searchServices, city || '全国', keyword, cancelled, checkAmapQuotaError);
-          const exact = (line: any) => matchesLineQuery(keyword, line.name);
-          const lines = new Map(result.lines.map(info => [info.id || info.name, info]));
-          let queryComplete = result.complete;
-          if (!result.lines.some(exact)) {
-            for (const scope of lineScopes.get(lineBaseIdentity(name)) || []) {
-              if (cancelled()) return;
-              const regional = await searchCityLine(searchServices, scope, keyword, cancelled, checkAmapQuotaError);
-              queryComplete = queryComplete && regional.complete;
-              for (const info of regional.lines.filter(exact)) lines.set(info.id || info.name, info);
-            }
-          }
-          if (cancelled()) return;
-          const verified = queryComplete && [...lines.values()].some(exact);
-          if (!verified) complete = false;
-          if (verified) {
-            queriedLineNamesRef.current.add(`${city}::${name}`);
-            newlyQueriedNames.push(name);
-          }
-          for (const info of lines.values()) {
-            if (isLineNameBlockedRef(info.name)) continue;
-            const previous = fetchedLinesCache.current.get(info.name);
-            const lineObj: BusLine = {
-              id: info.id, name: info.name, city,
-              sourceQueries: [...new Set([...(previous?.sourceQueries || []), ...(verified ? [name] : [])])],
-              path: info.path.map((point: any) => getLatLng(point)),
-              ...getOperatingHours(info),
-              start_stop: info.start_stop, end_stop: info.end_stop, stops: [], via_stops: info.via_stops || [],
-            };
-            fetchedLinesCache.current.set(info.name, lineObj);
-            newlyFetchedLines.push(lineObj);
-          }
-        }));
-        onProgress?.(Math.min(i + batch.length, linesToFetch.length), linesToFetch.length);
-      }
-      cachedLinesVersionRef.current++;
-      updateTerminalNamesCache();
-      if (enableLineCacheRef.current && (newlyFetchedLines.length > 0 || newlyQueriedNames.length > 0)) {
-        saveLinesToCache(city, newlyFetchedLines, newlyQueriedNames).then(() => refreshLineCacheStats());
-      }
-    }
-
-    if (searchVersionRef.current !== startSearchVer || isClearedRef.current || isMinigameActiveRef.current || shouldCancel()) {
-      return;
-    }
-    onCollected?.(complete);
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
-    await aggregateAndVisualize(lineNames, map, AMap);
-    return complete;
-  };
-
   const handleClear = () => {
-    setSearchActivity(null);
     mapPointVersionRef.current++;
-    manualResultCityRef.current = '';
-    setPendingCityUpload(null);
     clearPriorityCoverage();
-    cityJobWatchRef.current?.abort();
-    setCityUpdateJob(null);
     setCityDataNotice(null);
-    sharedMapDataRef.current = false;
-    setLastCityDataset(null);
-    setSharedCityStatus('');
     roadLookupVersionRef.current++;
     dismissSearchSuggestions();
     clearBusPlan();
@@ -5832,7 +4578,6 @@ export default function App() {
     setTimelineAvailable(false);
     displayedLineNamesRef.current = [];
 
-    setShowEmptySearchNotice(false);
     isClearedRef.current = true;
     searchVersionRef.current++;
 
@@ -5873,7 +4618,6 @@ export default function App() {
 
     // Clear local runtime map overlays/refs (persistent IndexedDB line cache is managed separately)
     fetchedLinesCache.current.clear();
-    queriedLineNamesRef.current.clear();
     allMapStopsRef.current.clear();
     stopCountCacheRef.current.clear();
     setBoxSelectedStops([]);
@@ -6102,46 +4846,6 @@ export default function App() {
           const lookupSearchVersion = searchVersionRef.current;
           const lookupCancelled = () => lookupVersion !== roadLookupVersionRef.current
             || lookupSearchVersion !== searchVersionRef.current || isClearedRef.current || isMinigameActiveRef.current;
-          // Nearby station labels may contain routes absent from city POI
-          // address strings. Verify each candidate's geometry before selection.
-          if (!sharedMapDataRef.current) void (async () => {
-            const nearby: any[] = await new Promise(resolve => {
-              const timer = setTimeout(() => resolve([]), 6000);
-              try {
-                new (amapSearch(AMap).PlaceSearch)({ city: currentCity, type: '公交车站', pageSize: 20, extensions: 'all' })
-                  .searchNearBy('', closestSegmentProjectedTrue, 400, (status: string, result: any) => {
-                    clearTimeout(timer);
-                    resolve(status === 'complete' ? result?.poiList?.pois || [] : []);
-                  });
-              } catch { clearTimeout(timer); resolve([]); }
-            });
-            if (lookupCancelled()) return;
-            const candidates = new Set<string>();
-            nearby.forEach(poi => String(poi.address || '').split(/[;；]/).map(name => name.trim()).filter(Boolean).forEach(name => candidates.add(name)));
-            const stationLines = await discoverStationLines(amapSearch(AMap), currentCity, nearby.slice(0, 8), lookupCancelled);
-            stationLines.forEach(name => candidates.add(name));
-            const names = [...candidates].filter(name => !isLineNameBlockedRef(name));
-            if (lookupCancelled() || !names.length) return;
-            const activeNames = [...new Set([...displayedLineNamesRef.current, ...names])];
-            await fetchAndDrawLines(activeNames, map, AMap, currentCity, lookupCancelled);
-            if (lookupCancelled()) return;
-            const verifiedLines = new Set(linesSet);
-            const directionLength = Math.hypot(v1x, v1y);
-            for (const name of displayedLineNamesRef.current) {
-              const path = fetchedLinesCache.current.get(name)?.path || [];
-              for (let i = 0; i < path.length - 1; i++) {
-                const dx = path[i + 1][0] - path[i][0], dy = path[i + 1][1] - path[i][1];
-                const length = Math.hypot(dx, dy);
-                if (!length || !directionLength || (dx * v1x + dy * v1y) / (length * directionLength) < 0.85) continue;
-                if (distToSegment(closestSegmentProjectedTrue, path[i], path[i + 1]) <= 0.00012) {
-                  verifiedLines.add(name);
-                  break;
-                }
-              }
-            }
-            if (!lookupCancelled()) setSelectedSegmentLines([...verifiedLines]);
-          })().catch(error => console.warn('Road coverage cross-check failed', error));
-
           if (geocoderRef.current) {
             // Shift the query point 30 meters along the line segment to avoid crossroad intersections
             // which often return the intersecting minor road name instead of the main road.
@@ -6202,7 +4906,7 @@ export default function App() {
         if (cancelled) return;
         const city = cities.find(entry => entry.city.replace(/市$/, '') === currentCity.replace(/市$/, ''));
         setPublishedCitySummary(city ?? null);
-        setCityDataNotice(city ? null : { city: currentCity, kind: 'missing' });
+        setCityDataNotice(city ? null : currentCity);
       }).catch(() => {});
     }, 700);
     return () => { cancelled = true; clearTimeout(timer); };
@@ -6490,20 +5194,6 @@ export default function App() {
     return dx * dx + dy * dy;
   };
 
-  const distToSegmentSq = (p: [number, number], v: [number, number], w: [number, number]) => {
-    const l2 = getDistSq(v, w);
-    if (l2 === 0) return getDistSq(p, v);
-    let t = ((p[0] - v[0]) * (w[0] - v[0]) + (p[1] - v[1]) * (w[1] - v[1])) / l2;
-    t = Math.max(0, Math.min(1, t));
-    const dx = p[0] - (v[0] + t * (w[0] - v[0]));
-    const dy = p[1] - (v[1] + t * (w[1] - v[1]));
-    return dx * dx + dy * dy;
-  };
-
-  const distToSegment = (p: [number, number], v: [number, number], w: [number, number]) => {
-    return Math.sqrt(distToSegmentSq(p, v, w));
-  };
-
   const getProjection = (p: [number, number], v: [number, number], w: [number, number]): [number, number] => {
     const l2 = getDistSq(v, w);
     if (l2 === 0) return v;
@@ -6567,163 +5257,6 @@ export default function App() {
     return { name: lineStr.trim(), start: '-', end: '-' };
   };
 
-  // Background fetch for missing line directions
-  useEffect(() => {
-    if (selectedStop?.key?.startsWith('tile:') || (!selectedStop && selectedViewportRoutesRef.current.length)) return;
-    const visibleLines = selectedStop?.lines || selectedSegmentLines || [];
-    if (visibleLines.length > 0) {
-      const missingLines = visibleLines.filter((l: string) => {
-        const parsed = parseLineInfo(l);
-        const cached = fetchedLinesCache.current.get(l);
-        return parsed.start === '-' || parsed.end === '-' || (cached?.scheduleDataVersion !== SCHEDULE_DATA_VERSION && !cached?.isUserSubmitted);
-      });
-
-      if (missingLines.length > 0 && (window as any).AMap) {
-        const queries = [...new Set(missingLines.map((name: string) => parseLineInfo(name).name))];
-        let cancelled = false;
-        let updated = false;
-        let checked = 0;
-        for (const shortName of queries) {
-          const lineSearch = new (amapSearch((window as any).AMap).LineSearch)({
-            pageIndex: 1, city: currentCity || '全国', pageSize: 10, extensions: 'all',
-          });
-          lineSearch.search(shortName, (status: string, result: any) => {
-            if (cancelled) return;
-            checked++;
-            if (status === 'complete' && result?.lineInfo?.length) {
-              result.lineInfo.forEach((info: any, index: number) => {
-                const name = info.name || `${shortName}#${index}`;
-                const current = fetchedLinesCache.current.get(name);
-                if (current?.isUserSubmitted || current?.scheduleDataVersion === SCHEDULE_DATA_VERSION) return;
-                if (current?.id && info.id && current.id !== info.id) return;
-                if (!current && (sharedMapDataRef.current || !Array.isArray(info.path))) return;
-                fetchedLinesCache.current.set(name, {
-                  ...(current || {
-                    id: info.id, name, city: currentCity, path: info.path.map(getLatLng),
-                    start_stop: info.start_stop, end_stop: info.end_stop, via_stops: info.via_stops || [], stops: [],
-                  }),
-                  ...getOperatingHours(info),
-                });
-                updated = true;
-              });
-            }
-            if (checked === queries.length && updated) {
-              cachedLinesVersionRef.current++;
-              setCacheUpdateTick(v => v + 1);
-            }
-          });
-        }
-        return () => { cancelled = true; };
-      }
-    }
-  }, [selectedStop, selectedSegmentLines, currentCity]);
-
-  // Background fetch for stop line counts when a bus line is active
-  useEffect(() => {
-    if (!stationLineStatsRef.current || !activeBusLine || activeBusLine.buslineOnly || !activeBusLine.via_stops || !(window as any).AMap) return;
-
-    // Check if we need to load any stats
-    let needsFetch = false;
-    for (const stop of activeBusLine.via_stops) {
-      if (!stopCountCacheRef.current.has(`${stop.location.lng},${stop.location.lat}`)) {
-        needsFetch = true;
-        break;
-      }
-    }
-
-    if (!needsFetch) return; // All cached
-
-    const stationSearch = new (amapSearch((window as any).AMap).StationSearch)({
-      pageIndex: 1,
-      pageSize: 50,
-      city: currentCity || '全国'
-    });
-
-    let currentUpdateTick = 0;
-    let cancelled = false;
-
-    const runBatch = async () => {
-      for (let i = 0; i < activeBusLine.via_stops.length; i++) {
-        // Stop if map changes or we deactivate the line early
-        if (cancelled || !stationLineStatsRef.current || !mapRef.current) break;
-
-        const stop = activeBusLine.via_stops[i];
-        const key = `${stop.location.lng},${stop.location.lat}`;
-        if (stopCountCacheRef.current.has(key)) continue;
-
-        const originalName = stop.name.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '');
-
-        await new Promise<void>(resolve => {
-           let finished = false;
-           const timeout = setTimeout(() => {
-              if (!finished) {
-                 finished = true;
-                 stopCountCacheRef.current.set(key, 1);
-                 resolve();
-              }
-           }, 2000);
-
-           try {
-             stationSearch.search(originalName, (status: string, result: any) => {
-                if (finished) return;
-                finished = true;
-                clearTimeout(timeout);
-                let lineCount = 0;
-                if (status === 'complete' && result.stationInfo && result.stationInfo.length > 0) {
-                   let bestStation = result.stationInfo[0];
-                   let minDist = Infinity;
-                   result.stationInfo.forEach((si: any) => {
-                     const dx = si.location.lng - stop.location.lng;
-                     const dy = si.location.lat - stop.location.lat;
-                     const d = dx*dx + dy*dy;
-                     if (d < minDist) { minDist = d; bestStation = si; }
-                   });
-                   if (bestStation && minDist < 0.0005) {
-                      const linesStr = bestStation.buslines ? bestStation.buslines.map((l: any)=>l.name).filter(Boolean) : [];
-                      lineCount = linesStr.filter((s: string) => s.length > 0 && !isLineNameBlockedRef(s)).length;
-                   }
-                }
-                stopCountCacheRef.current.set(key, lineCount || 1);
-                currentUpdateTick++;
-                resolve();
-             });
-           } catch(e) {
-             if (!finished) {
-               finished = true;
-               clearTimeout(timeout);
-               stopCountCacheRef.current.set(key, 1);
-               resolve();
-             }
-           }
-        });
-
-        if (cancelled) return;
-        // Directly update map marker colors for performance without triggering heavy React re-renders
-        if (currentUpdateTick > 0 && (i % 4 === 0 || i === activeBusLine.via_stops.length - 1)) {
-           currentUpdateTick = 0;
-           if (markerGroupRef.current) {
-             const overlays = markerGroupRef.current.getOverlays();
-             overlays.forEach((o: any) => {
-               const ext = o.getExtData ? o.getExtData() : null;
-               if (ext && ext.key && ext.type === 'busLineStop') {
-                 const newCount = stopCountCacheRef.current.get(ext.key) || 0;
-                 const newColor = getStopColor(newCount, '#3b82f6');
-                 ext.originalColor = newColor;
-                 if (o._opts && o._opts.fillColor !== newColor && !filterTerminalOnlyRef.current) {
-                    o.setOptions({ fillColor: newColor });
-                 }
-               }
-             });
-           }
-        }
-      }
-      if (!cancelled) setCacheUpdateTick(v => v + 1);
-    };
-
-    runBatch();
-    return () => { cancelled = true; };
-  }, [activeBusLine, currentCity]);
-
   const geometryDebug = import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugGeometry');
   const isAnswering = showMinigameModal && gameState === 'playing';
   const editorControl = 'rounded-xl bg-m3-surface-container px-3 py-2 text-sm font-bold text-m3-on-surface hover:bg-m3-primary-container disabled:opacity-40';
@@ -6765,7 +5298,7 @@ export default function App() {
       {geometryDebug && mapInstance && <GeometryDebugPanel map={mapInstance} />}
       {/* Global API Quota / Error Banner */}
       <AnimatePresence>
-        {(apiErrorNotification || showEmptySearchNotice) && (
+        {apiErrorNotification && (
           <motion.div
             role="status"
             aria-live="polite"
@@ -6776,7 +5309,7 @@ export default function App() {
           >
             <div className="flex items-center gap-2.5 flex-1 min-w-0">
               <AlertTriangle className="w-5 h-5 shrink-0 text-amber-200" />
-              <span className="text-xs font-bold leading-tight">{showEmptySearchNotice ? (useCustomApiKey ? '当前区域无公交线路，或 您提供的API 已达到当月上限' : '当前区域无公交线路，或 公共API 已达到当月上限') : apiErrorNotification}</span>
+              <span className="text-xs font-bold leading-tight">{apiErrorNotification}</span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -6786,7 +5319,6 @@ export default function App() {
                   setUseCustomApiKey(true);
                   setShowSettings(true);
                   setSettingsTab('general');
-                  setShowEmptySearchNotice(false);
                   setApiErrorNotification(null);
                 }}
                 className="px-2.5 py-1 bg-white/20 hover:bg-white/30 rounded-lg text-xs font-black transition-all cursor-pointer"
@@ -6796,7 +5328,7 @@ export default function App() {
               <button
                 type="button"
                 aria-label="关闭提示"
-                onClick={() => { setApiErrorNotification(null); setShowEmptySearchNotice(false); }}
+                onClick={() => { setApiErrorNotification(null); }}
                 className="p-1 hover:bg-white/20 rounded-lg transition-all cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -6933,7 +5465,7 @@ export default function App() {
               {/* Custom Draw Mode Paintbrush FAB - hidden when showUserSubmittedData is disabled */}
               {routeEditorEnabled && !editorPage && <a aria-label="绘制" title="绘制"
                 className="pointer-events-auto grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-m3-surface text-m3-primary" href="/edit/"><Edit3 size={21} /></a>}
-              {!redirectUploadsToReview && showUserSubmittedData && (
+              {!routeEditorEnabled && showUserSubmittedData && (
                 <div className="pointer-events-auto shrink-0">
                   <button 
                     onClick={() => {
@@ -7021,21 +5553,8 @@ export default function App() {
         onOpenLine={editQuery.has('name') ? () => void openEditorLine() : undefined} version={editorVersion}
         tab={editorTab} onTab={setEditorTab} onComparison={pair => { setReviewComparison(pair); setReviewView('both'); }}
         tools={editorTools} editing={isDrawingMode} editorName={editorTarget?.line.name} />}
-      {cityAddTarget !== null && <CityAddDialog uploadRedirect={redirectUploadsToReview ? '/edit' : undefined} initialCity={cityAddTarget} jobs={cityFileJobs} drafts={cityFileDrafts} setDrafts={setCityFileDrafts} canSearch={!isSearching && !loading}
-        onClose={() => setCityAddTarget(null)}
-        onSearch={() => { setCityAddTarget(null); void handleSearch(true); }}
-        onUpload={submitCityFile} onPublish={submitCityFileBatch} serverImports={serverCityImports}
-        onDiscard={upload => void cancelStagedCityUpload(cityFileGatewayBase, upload)} />}
-      <CityUploadDialog data={pendingCityUpload} busy={cityUploadBusy} progress={cityUploadProgress} error={cityUploadError}
-        requireKey={serverCityImports} onSubmit={key => void submitCityUpload(key)} onClose={() => { if (!cityUploadBusy) setPendingCityUpload(null); }} />
-      {!loading && !showMinigameModal && onboardingStep===0 && <MapActivityIndicator raised={showMoreInfo} progress={searchProgress} mode={searchActivity==='manual'||(isSearching&&searchActivity!=='auto')?'search':searchActivity==='auto'?'city':null} />}
-      <CityUpdateStatus job={cityUpdateJob} onClose={() => { cityJobWatchRef.current?.abort(); setCityUpdateJob(null); }} />
-      {cityDataNotice && !cityUpdateJob && !isSearching && <div role="status" className="absolute top-24 left-4 sm:left-6 z-30 max-w-sm rounded-2xl bg-m3-surface/95 border border-m3-outline-variant/40 p-4 shadow-lg flex items-center gap-3">
-        <div className="text-xs text-slate-600"><p className="font-bold text-slate-800 mb-1">{cityDataNotice.city}</p>
-          {cityDataNotice.kind === 'expired' ? '共享线路已过期或尚不完整，可添加数据更新。'
-            : cityDataNotice.kind === 'busy' ? '已有城市更新任务，请稍后再试。'
-            : cityDataNotice.kind === 'unavailable' ? '暂时无法读取共享线路，可添加数据。' : '暂无可用的全市线路，可添加数据。'}</div>
-        <button type="button" onClick={() => setCityAddTarget(cityDataNotice.city)} className="px-3 py-2 shrink-0 rounded-xl bg-m3-primary text-xs font-bold text-m3-on-primary">数据添加</button>
+      {cityDataNotice && !isSearching && <div role="status" className="absolute top-24 left-4 sm:left-6 z-30 max-w-sm rounded-2xl bg-m3-surface/95 border border-m3-outline-variant/40 p-4 shadow-lg flex items-center gap-3">
+        <div className="text-xs text-slate-600"><p className="font-bold text-slate-800 mb-1">{cityDataNotice}</p>本站暂未收录该城市的公交线路。</div>
         <button type="button" aria-label="关闭城市数据提示" onClick={() => setCityDataNotice(null)} className="text-slate-400"><X className="w-4 h-4" /></button>
       </div>}
 
@@ -8254,9 +6773,7 @@ export default function App() {
             setGameAuthLoading(false);
           }}
         >
-                    {settingsTab === 'general' && <div className="mb-6"><CityDataPanel data={lastCityDataset}
-                      summary={publishedCitySummary?.city.replace(/市$/, '') === currentCity.replace(/市$/, '') ? publishedCitySummary : null}
-                      status={sharedCityStatus} onUpload={!redirectUploadsToReview && lastCityDataset && !lastCityDataset.filtered ? () => { setShowSettings(false); setCityUploadError(''); setPendingCityUpload(lastCityDataset); } : undefined} onAdd={() => { setShowSettings(false); setCityAddTarget(currentCity); }} /></div>}
+                    {settingsTab === 'general' && <div className="mb-6"><CityDataPanel summary={publishedCitySummary} /></div>}
 
                     {settingsTab === 'general' ? (
                       <div className="space-y-5">
@@ -8406,7 +6923,7 @@ export default function App() {
                         </div>
                         <p className="text-[11px] leading-relaxed text-slate-500">
                           {useCustomApiKey && amapApiProvider === 'cocomap'
-                            ? 'Key 保存在此浏览器。查询时由巴士线路图转发给可可地图，地图显示使用公共高德 JS 服务。'
+                            ? '地点与步行路径请求由本站转发给可可地图。地图显示使用公共高德 JS 服务。'
                             : AMAP_API_PRIVACY_NOTICE}
                         </p>
                         {useCustomApiKey && (
@@ -9055,7 +7572,7 @@ export default function App() {
                               lines: [],
                               city: currentCity
                             });
-                            const details = await fetchStopDetails(stop.name, [stop.location.lng, stop.location.lat], (window as any).AMap, activeBusLine.city || currentCity, activeBusLine.buslineOnly ? activeBusLine : undefined);
+                            const details = await fetchStopDetails(stop.name, [stop.location.lng, stop.location.lat], activeBusLine.city || currentCity, activeBusLine.buslineOnly ? activeBusLine : undefined);
                             if (details) {
                               setSelectedStop({ ...details, city: currentCity });
                             } else {

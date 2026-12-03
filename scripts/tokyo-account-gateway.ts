@@ -43,7 +43,8 @@ export function createTokyoAccountGateway(env: NodeJS.ProcessEnv, storage: strin
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
-  const config: NodeJS.ProcessEnv = { ...env, PUBLIC_APP_URL: 'https://busline.cc', PUBLIC_GATEWAY_URL: gatewayOrigin };
+  const config: NodeJS.ProcessEnv = { ...env, PUBLIC_APP_URL: 'https://busline.cc', PUBLIC_GATEWAY_URL: gatewayOrigin,
+    DISABLE_ONLINE_TRANSIT_SEARCH: 'true' };
   const store = createAttemptStore(join(storage, 'admin-attempts'));
   app.get('/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');

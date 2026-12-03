@@ -243,18 +243,6 @@ test('browser JSON uploads in authenticated chunks and Actions reads the same da
   assert.equal(x.database.db.prepare('SELECT COUNT(*) AS count FROM city_upload_parts').get()!.count,0);
 });
 
-test('local search contains no automatic update or upload calls before the user confirms', () => {
-  const source=readFileSync('src/App.tsx','utf8');
-  const search=source.slice(source.indexOf('  const handleSearch ='),source.indexOf('  const watchCityActionJob ='));
-  assert.ok(!search.includes('cityUpdateJobs.start('));
-  assert.ok(!search.includes('saveSharedCity('));
-  assert.ok(!search.includes('acquireCityRefresh('));
-  assert.ok(search.includes('setPendingCityUpload(dataset)'));
-  assert.ok(search.includes('new searchServices.PlaceSearch('));
-  assert.ok(search.includes('await getCitySearchServices(customApiKey, customApiSecurityCode)'));
-});
-
-
 test('upload manifest accepts exactly 1GiB and rejects larger files without allocating the payload', async () => {
   const x=setup();
   const request=(bytes:number)=>new Request('https://gateway.example/uploads',{method:'POST',headers:{Origin:'https://busline.cc'},body:JSON.stringify({city:'北京市',bytes,parts:Math.ceil(bytes/(256*1024)),sha256:'a'.repeat(64),format:'city-records-gzip-v1'})});

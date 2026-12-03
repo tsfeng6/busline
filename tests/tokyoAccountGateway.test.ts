@@ -17,6 +17,9 @@ test('Tokyo proxies existing account sessions and preserves the public callback 
     SUPABASE_SECRET_KEY: 'test-service-key',
     WECHAT_CALLBACK_TOKEN: callbackToken,
   }, state, async (input, init) => {
+    if (new URL(String(input)).pathname === '/v3/geocode/regeo') {
+      return Response.json({ ok: true, data: { status: '1' } });
+    }
     assert.equal(String(input), 'https://project.supabase.co/rest/v1/rpc/current_game_profile');
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-session');
     return Response.json({ id: user, display_name: '巴士用户' });
@@ -45,6 +48,13 @@ test('Tokyo proxies existing account sessions and preserves the public callback 
     assert.equal(await callback.text(), 'verified');
     assert.equal((await fetch(base + '/wechat/callback')).status, 401);
     assert.equal((await fetch(base + '/uploads', { method: 'POST' })).status, 404);
+    const search = (path: string, params: Record<string, string>) => fetch(base + '/amap/cocomap', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', Authorization: 'Bearer sk_coco_test' },
+      body: JSON.stringify({ path, params }),
+    });
+    assert.equal((await search('/v3/bus/linename', { keywords: '6路' })).status, 403);
+    assert.equal((await search('/v3/place/around', { types: '150700' })).status, 403);
+    assert.equal((await search('/v3/geocode/regeo', { location: '116.4,39.9' })).status, 200);
     assert.deepEqual(await fetch(base + '/health').then(response => response.json()), { platform: 'tokyo', configured: true });
   } finally {
     server.close();
