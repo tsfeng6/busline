@@ -1,3 +1,7 @@
+location ^~ /admin/ {
+    try_files $uri $uri/ /admin/index.html;
+}
+
 location ^~ /city-data/ {
     alias /srv/busline-data/current/city-data/;
     add_header X-Busline-Origin tokyo always;

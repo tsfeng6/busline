@@ -22,7 +22,7 @@ import { CityUploadDialog } from './components/CityUploadDialog';
 import { cancelStagedCityUpload, publishCityImportBatch, uploadCitySnapshot, type CityImportCapacityWait, type StagedCityUpload } from './utils/cityUploadClient';
 import { CityUpdateStatus } from './components/CityUpdateStatus';
 import type { CityUpdateJob } from './utils/cityUpdateJobs';
-import { RouteEditPanel } from './components/RouteEditPanel';
+import { RouteEditPanel, type EditorTab, type RouteComparison } from './components/RouteEditPanel';
 import { routeEditRequest, submitRouteEdit, type EditableLine } from './utils/routeEditClient';
 import { CityAddDialog } from './components/CityAddDialog';
 import type { CityImportDraft } from './utils/cityImportFormats';
@@ -294,6 +294,11 @@ export default function App() {
   const routeEditorEnabled = import.meta.env.VITE_ROUTE_EDITOR_ENABLED === 'true';
   const redirectUploadsToReview = routeEditorEnabled && import.meta.env.VITE_ROUTE_REVIEW_UPLOADS_REQUIRED === 'true';
   const editorPage = /^\/edit(?:\/index\.html|\/)?$/.test(window.location.pathname);
+  const [editorTab, setEditorTab] = useState<EditorTab>(() =>
+    new URLSearchParams(window.location.search).get('mode') === 'review' ? 'review' : 'draw');
+  const [reviewComparison, setReviewComparison] = useState<RouteComparison | null>(null);
+  const [reviewView, setReviewView] = useState<'both' | 'before' | 'after'>('both');
+  const reviewing = editorPage && editorTab === 'review';
   const gamePage = /^\/game(?:\/index\.html|\/)?$/.test(window.location.pathname);
   const [gameDivision, setGameDivision] = useState<'contest' | 'simulation'>('contest');
   const [contestRegion, setContestRegion] = useState<ContestRegionId | null>(null);
@@ -382,6 +387,7 @@ export default function App() {
   // the unauthenticated state before their profile arrives.
   const [gameAuthLoading, setGameAuthLoading] = useState(gameAccountEnabled);
   const gameSessionRestoreRef = useRef<ReturnType<typeof getGameAccount> | null>(null);
+  const editorLoginReturn = useRef('');
   const [gameAuthMessage, setGameAuthMessage] = useState('');
   const [gameLaunchAnimation, setGameLaunchAnimation] = useState(false);
 
@@ -398,7 +404,13 @@ export default function App() {
     let cancelled = false;
     setGameAuthLoading(true);
     if (!gameSessionRestoreRef.current) {
-      if (accessToken) window.history.replaceState({}, '', window.location.pathname + window.location.search);
+      if (accessToken) {
+        window.history.replaceState({}, '', window.location.pathname + window.location.search);
+        try {
+          editorLoginReturn.current = sessionStorage.getItem('busline_after_wechat_edit') || '';
+          sessionStorage.removeItem('busline_after_wechat_edit');
+        } catch { /* Session storage is optional. */ }
+      }
       gameSessionRestoreRef.current = accessToken
         ? establishGameSession(accessToken)
         : getGameAccount();
@@ -408,6 +420,10 @@ export default function App() {
       try {
         const { account } = await pendingProfile;
         if (cancelled) return;
+        if (/^\/edit\/(?:\?|$)/.test(editorLoginReturn.current)) {
+          window.location.replace(editorLoginReturn.current);
+          return;
+        }
         setGameAccount(account);
         setGameAccessToken('cookie');
       } catch (error: any) {
@@ -1522,8 +1538,8 @@ export default function App() {
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const isDrawingModeRef = useRef(isDrawingMode);
   useEffect(() => {
-    isDrawingModeRef.current = isDrawingMode;
-  }, [isDrawingMode]);
+    isDrawingModeRef.current = isDrawingMode && !reviewing;
+  }, [isDrawingMode, reviewing]);
 
   const [drawnPoints, setDrawnPoints] = useState<any[]>([]);
   const [editorTarget, setEditorTarget] = useState<(EditableLine & { originalPoints: any[] }) | null>(null);
@@ -3819,8 +3835,15 @@ export default function App() {
       const target = await routeEditRequest<EditableLine>('/line?' + new URLSearchParams({
         city: editQuery.get('city') || '', id: editQuery.get('id') || '', name: editQuery.get('name') || '',
       }));
+      setEditorTab('draw');
       startEditorDrawing(target);
-      if (target.line.path[0]) mapInstance?.setZoomAndCenter(14, target.line.path[0]);
+      const AMap = (window as any).AMap;
+      if (mapInstance && AMap && target.line.path.length > 1) {
+        const [west, south, east, north] = target.line.path.reduce(
+          ([w, s, e, n], [lng, lat]) => [Math.min(w, lng), Math.min(s, lat), Math.max(e, lng), Math.max(n, lat)],
+          [Infinity, Infinity, -Infinity, -Infinity]);
+        mapInstance.setBounds(new AMap.Bounds([west, south], [east, north]), false, [48, 48, 48, 48]);
+      }
     } catch (error) { alert(error instanceof Error ? error.message : '无法读取线路。'); }
   };
 
@@ -3830,6 +3853,54 @@ export default function App() {
     openedEditorLine.current = search;
     void openEditorLine();
   }, [editorPage, gameAccount, mapInstance]);
+
+  useEffect(() => {
+    const AMap = (window as any).AMap;
+    if (!reviewing || !reviewComparison || !mapInstance || !AMap) return;
+    const info = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -8) });
+    const showPreviewInfo = (title: string, details: string, lnglat: unknown) => {
+      const content = document.createElement('div');
+      const heading = document.createElement('strong');
+      const text = document.createElement('p');
+      heading.textContent = title; text.textContent = details;
+      content.append(heading, text);
+      info.setContent(content);
+      info.open(mapInstance, lnglat);
+    };
+    const versions = [
+      { line: reviewComparison.old, color: '#AE6363', visible: reviewView !== 'after', previous: true },
+      { line: reviewComparison.proposed, color: '#346DB3', visible: reviewView !== 'before', previous: false },
+    ];
+    const overlays = versions.flatMap(({ line, color, visible, previous }) => {
+      if (!line || !visible) return [];
+      const caption = previous ? '修改前' : '修改后';
+      const path = new AMap.Polyline({ path: line.path, strokeColor: color, strokeWeight: previous ? 8 : 5,
+        strokeStyle: previous ? 'dashed' : 'solid', zIndex: previous ? 130 : 131, bubble: true });
+      path.on('click', (event: { lnglat: unknown }) =>
+        showPreviewInfo(line.name, `${caption} · 首末班 ${line.stime || '—'} / ${line.etime || '—'}`, event.lnglat));
+      const stops = (line.via_stops ?? []).map(stop => {
+        const center = [stop.location.lng, stop.location.lat];
+        const marker = new AMap.CircleMarker({ center, radius: previous ? 5 : 4,
+          fillColor: color, strokeColor: '#fff', strokeWeight: 1, fillOpacity: 1, zIndex: 132, bubble: true });
+        marker.on('click', () => showPreviewInfo(stop.name, `${caption} · ${line.name}`, center));
+        return marker;
+      });
+      return [path, ...stops];
+    });
+    if (!overlays.length) return;
+    mapInstance.add(overlays);
+    return () => { info.close(); mapInstance.remove(overlays); };
+  }, [reviewing, reviewComparison, reviewView, mapInstance]);
+  useEffect(() => {
+    const AMap = (window as any).AMap;
+    if (!reviewing || !reviewComparison || !mapInstance || !AMap) return;
+    const points = (reviewComparison.old?.path ?? []).concat(reviewComparison.proposed.path);
+    if (!points.length) return;
+    const [west, south, east, north] = points.reduce(
+      ([w, s, e, n], [lng, lat]) => [Math.min(w, lng), Math.min(s, lat), Math.max(e, lng), Math.max(n, lat)],
+      [Infinity, Infinity, -Infinity, -Infinity]);
+    mapInstance.setBounds(new AMap.Bounds([west, south], [east, north]), false, [58, 42, 38, 42]);
+  }, [reviewing, reviewComparison, mapInstance]);
 
   const handleOpenSubmitDialog = () => {
     if (drawnPoints.length < 2) return;
@@ -4283,7 +4354,7 @@ export default function App() {
 
     drawingGroupRef.current.clearOverlays();
 
-    if (!isDrawingMode) {
+    if (!isDrawingMode || reviewing) {
       return;
     }
 
@@ -4359,7 +4430,7 @@ export default function App() {
 
     drawingGroupRef.current.addOverlays([...polylines, ...markers]);
 
-  }, [drawnPoints, isDrawingMode, selectedPointIdx, mapInstance]);
+  }, [drawnPoints, isDrawingMode, selectedPointIdx, mapInstance, reviewing]);
 
   const handleClearLineCache = async () => {
     await clearAllLineCache();
@@ -4774,6 +4845,7 @@ export default function App() {
           handleDrawingMapClick(e);
           return;
         }
+        if (editorPage) return;
         const version = ++mapPointVersionRef.current;
         if (!e?.lnglat) return;
         const [lng, lat] = getLatLng(e.lnglat);
@@ -6654,6 +6726,40 @@ export default function App() {
 
   const geometryDebug = import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugGeometry');
   const isAnswering = showMinigameModal && gameState === 'playing';
+  const editorControl = 'rounded-xl bg-m3-surface-container px-3 py-2 text-sm font-bold text-m3-on-surface hover:bg-m3-primary-container disabled:opacity-40';
+  const endEditorDrawing = () => {
+    setIsDrawingMode(false); setDrawnPoints([]); setUndoStack([]); setRedoStack([]);
+    setSelectedPointIdx(null); setEditorTarget(null); setShowExitConfirm(false);
+  };
+  const editorTools = isDrawingMode && <>
+    <div className="flex flex-wrap items-center gap-1.5">
+      <button className={editorControl} onClick={openNoticeManually} aria-label="绘制帮助"><Info size={17}/></button>
+      <button className={editorControl} onClick={() => setDrawingSubMode('snap')} aria-pressed={drawingSubMode === 'snap'}>智能吸附</button>
+      <button className={editorControl} onClick={() => setDrawingSubMode('straight')} aria-pressed={drawingSubMode === 'straight'}>直线</button>
+      <button className={editorControl} onClick={handleUndo} disabled={!undoStack.length}>撤销</button>
+      <button className={editorControl} onClick={handleRedo} disabled={!redoStack.length}>重做</button>
+      <button className={editorControl} onClick={handleAddStopAtSelected} disabled={selectedPointIdx === null}>设置站点</button>
+      <button className={editorControl} onClick={handleCloseLoop} disabled={drawnPoints.length < 2}>闭合环线</button>
+      <button className="rounded-xl bg-m3-primary px-3 py-2 text-sm font-bold text-m3-on-primary disabled:opacity-40"
+        onClick={handleOpenSubmitDialog} disabled={drawnPoints.length < 2}>提交审核</button>
+      {showExitConfirm ? <>
+        <button className={editorControl} onClick={endEditorDrawing}>放弃绘制</button>
+        <button className={editorControl} onClick={() => setShowExitConfirm(false)}>继续绘制</button>
+      </> : <button className={editorControl} onClick={() => drawnPoints.length ? setShowExitConfirm(true) : endEditorDrawing()}>退出编辑</button>}
+    </div>
+    {drawnPoints.some(point => point.isStop) ? <details className="text-sm"><summary className="cursor-pointer font-bold">
+      站点 · {drawnPoints.filter(point => point.isStop).length}</summary>
+      <div className="mt-2 flex flex-wrap gap-1.5">{drawnPoints.map((point, index) => point.isStop && <div key={point.id || index}
+        className={'flex items-center rounded-xl ' + (selectedPointIdx === index ? 'bg-m3-primary-container' : 'bg-m3-surface-container')}>
+        <button className="px-2 py-1.5 text-xs font-bold" onClick={() => {
+          setSelectedPointIdx(index); mapInstance?.setCenter([point.lng, point.lat]);
+        }}>{point.name || '未命名站点'}</button>
+        <button className="p-2 text-m3-primary" aria-label={'重命名 ' + (point.name || '站点')} onClick={() => {
+          setNamingStopIdx(index); setNamingValue(point.name || '');
+        }}><Edit3 size={13}/></button>
+      </div>)}</div>
+    </details> : <p className="text-xs text-m3-on-surface-variant">点击地图添加绘制点，选中点后可设为站点。</p>}
+  </>;
   if (!gamePage) return (
     <div className="busline-map flex h-dvh w-full flex-col overflow-hidden bg-m3-surface-container-low font-sans text-slate-900 relative selection:bg-m3-primary/20">
       {geometryDebug && mapInstance && <GeometryDebugPanel map={mapInstance} />}
@@ -6714,7 +6820,7 @@ export default function App() {
           }} onDraw={drawBusPlan} />}
       </AnimatePresence>
 
-      <header ref={mapDockRef} className={`busline-map-dock fixed inset-x-0 px-3 pointer-events-none md:top-0 md:px-4 md:pt-5 ${showSuggestions ? 'z-[80]' : 'z-[60] md:z-20'}`}>
+      <header ref={mapDockRef} className={`busline-map-dock fixed inset-x-0 px-3 pointer-events-none md:top-0 md:px-4 md:pt-5 ${editorPage ? 'hidden' : showSuggestions ? 'z-[80]' : 'z-[60] md:z-20'}`}>
         {!isAnswering && !isDrawingMode && (
           <div className="flex w-full flex-col gap-1.5 md:h-[46px] md:flex-row md:items-start md:justify-between md:gap-2">
             {/* Pure Material 3 Search Bar (without logo, slightly narrower) */}
@@ -6825,7 +6931,8 @@ export default function App() {
             <div className="flex min-h-11 w-full flex-wrap items-center justify-evenly gap-1 rounded-[1.25rem] border border-m3-outline-variant/40 bg-m3-surface/96 px-2 py-0.5 shadow-md backdrop-blur-xl pointer-events-auto md:mr-12 md:min-h-0 md:w-auto md:shrink-0 md:justify-start md:gap-2 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none md:pointer-events-none">
 
               {/* Custom Draw Mode Paintbrush FAB - hidden when showUserSubmittedData is disabled */}
-              {routeEditorEnabled && !editorPage && <a className="pointer-events-auto shrink-0 rounded-xl bg-m3-surface px-3 py-2 text-sm font-bold" href="/edit">绘制线路图</a>}
+              {routeEditorEnabled && !editorPage && <a aria-label="绘制" title="绘制"
+                className="pointer-events-auto grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-m3-surface text-m3-primary" href="/edit/"><Edit3 size={21} /></a>}
               {!redirectUploadsToReview && showUserSubmittedData && (
                 <div className="pointer-events-auto shrink-0">
                   <button 
@@ -6909,9 +7016,11 @@ export default function App() {
       {nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
-      {editorPage && !isDrawingMode && <RouteEditPanel signedIn={Boolean(gameAccount)} loading={gameAuthLoading}
+      {editorPage && <RouteEditPanel signedIn={Boolean(gameAccount)} loading={gameAuthLoading}
         onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onDraw={() => startEditorDrawing()}
-        onOpenLine={editQuery.has('name') ? () => void openEditorLine() : undefined} version={editorVersion} />}
+        onOpenLine={editQuery.has('name') ? () => void openEditorLine() : undefined} version={editorVersion}
+        tab={editorTab} onTab={setEditorTab} onComparison={pair => { setReviewComparison(pair); setReviewView('both'); }}
+        tools={editorTools} editing={isDrawingMode} editorName={editorTarget?.line.name} />}
       {cityAddTarget !== null && <CityAddDialog uploadRedirect={redirectUploadsToReview ? '/edit' : undefined} initialCity={cityAddTarget} jobs={cityFileJobs} drafts={cityFileDrafts} setDrafts={setCityFileDrafts} canSearch={!isSearching && !loading}
         onClose={() => setCityAddTarget(null)}
         onSearch={() => { setCityAddTarget(null); void handleSearch(true); }}
@@ -6930,17 +7039,31 @@ export default function App() {
         <button type="button" aria-label="关闭城市数据提示" onClick={() => setCityDataNotice(null)} className="text-slate-400"><X className="w-4 h-4" /></button>
       </div>}
 
-      <main className="relative flex-1">
+      <main className={editorPage
+        ? 'absolute inset-x-3 top-[4.5rem] rounded-2xl border border-m3-outline-variant sm:inset-x-5 ' +
+          (reviewing ? 'bottom-[calc(44dvh+1.5rem)] md:bottom-4 md:left-[21.75rem]' : 'bottom-40 md:bottom-44')
+        : 'relative flex-1'}>
         <div className="relative w-full h-full">
-          <CityOverviewLayer map={mapInstance} enabled={!showTimeline && !showMinigameModal} detailReady={viewportDetailReady} subdued={plannerRouteVisible} />
+          <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showTimeline && !showMinigameModal} detailReady={viewportDetailReady} subdued={plannerRouteVisible} />
           <ViewportTransitLayer map={mapInstance}
-            enabled={sharedCityDataEnabled && (!showTimeline || tiledTimeline) && !showMinigameModal}
+            enabled={!reviewing && sharedCityDataEnabled && (!showTimeline || tiledTimeline) && !showMinigameModal}
             timelineMinute={tiledTimeline ? timelineMinute : undefined} onTimelineStats={setTimelineTileStats}
             suspendNeighborPrefetch={plannerPreloading || tiledTimeline}
             stationMode={stationMode} thick={lineThickness === 'thick'} stationLineStats={stationLineStats}
             subdued={!tiledTimeline && (plannerRouteVisible || !!activeBusLine || coverageActive || timelineAvailable)}
             blocked={viewportLineBlocked} selection={viewportSelectionRef} onStats={setViewportStats} onDetailReady={setViewportDetailReady} />
-          <div ref={containerRef} className="w-full h-full bg-white shadow-inner" id="amap-container" />
+          <div ref={containerRef} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
+          {reviewing && <div className="absolute inset-x-2 top-2 z-20 flex flex-wrap items-center gap-1 rounded-xl bg-m3-surface/95 p-2 text-xs">
+            {reviewComparison ? <>
+              <strong className="mr-2">{reviewComparison.proposed.name}</strong>
+              {([['both', '叠加'], ['before', '修改前'], ['after', '修改后']] as const).map(([value, label]) =>
+                <button key={value} disabled={value === 'before' && !reviewComparison.old} aria-pressed={reviewView === value}
+                  className={'rounded-lg px-2 py-1.5 font-bold disabled:opacity-40 ' + (reviewView === value ? 'bg-m3-primary-container' : 'bg-m3-surface-container')}
+                  onClick={() => setReviewView(value)}>{label}</button>)}
+              {reviewComparison.old && <span className="ml-1 text-m3-error">红色虚线 · 修改前</span>}
+              <span className="ml-1 text-m3-primary">蓝色 · 修改后</span>
+            </> : <span>选择待审核线路以预览变更。</span>}
+          </div>}
           {isBoxSelectMode && (
             <div 
               onMouseDown={handleBoxSelectMouseDown}
@@ -6964,7 +7087,7 @@ export default function App() {
         </div>
 
         {/* Custom Drawing Mode Left Sidebar for Stations (Requirement 2) */}
-        {isDrawingMode && drawnPoints.length > 0 && (
+        {!editorPage && isDrawingMode && drawnPoints.length > 0 && (
           <div className="absolute top-24 left-4 z-20 w-[240px] md:w-[260px] max-h-[calc(100vh-240px)] bg-slate-900/95 backdrop-blur-2xl border border-slate-700/80 text-white shadow-[0_20px_50px_rgba(0,0,0,0.4)] rounded-[24px] overflow-hidden flex flex-col pointer-events-auto border-t border-t-slate-800 animate-in fade-in slide-in-from-left-4 duration-300">
             {/* Header */}
             <div className="p-3.5 border-b border-slate-800 flex items-center justify-between bg-slate-950/40">
@@ -7232,7 +7355,7 @@ export default function App() {
           viewport={tiledTimeline} overview={tiledTimeline && timelineTileStats.overview} active={tiledTimeline ? timelineTileStats.active : timelineActiveCount} total={tiledTimeline ? timelineTileStats.total : timelineLines.length} />}
 
         {/* Custom Drawing Mode HUD Floating Toolbar Panel */}
-        {isDrawingMode && (
+        {!editorPage && isDrawingMode && (
           <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-30 w-[95%] max-w-3xl backdrop-blur-2xl bg-slate-900/95 text-white border border-slate-700/80 rounded-3xl p-4 shadow-[0_20px_50px_rgba(0,0,0,0.5)] flex flex-col md:flex-row items-center justify-between gap-4 pointer-events-auto">
             {/* Left instructions or stats */}
             <div className="flex items-center gap-3">
@@ -8842,7 +8965,7 @@ export default function App() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {activeBusLine && !plannerMapMode && !isAnswering && (
+          {!editorPage && activeBusLine && !plannerMapMode && !isAnswering && (
             <motion.div
               layout
               transition={{ type: "spring", stiffness: 260, damping: 26 }}
@@ -8903,7 +9026,7 @@ export default function App() {
                   )}
                   {routeEditorEnabled && !editorPage && <a aria-label="修改此线路" title="修改此线路"
                     className="absolute bottom-2 right-3 rounded-xl bg-m3-primary-container p-2 text-m3-on-primary-container"
-                    href={'/edit?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name })}>
+                    href={'/edit/?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name })}>
                     <Edit3 size={16} /></a>}
                   <span className="text-[10px] md:text-xs text-slate-500 font-medium truncate">
                     {parseLineInfo(activeBusLine.name).start !== '-' ? `${parseLineInfo(activeBusLine.name).start} - ${parseLineInfo(activeBusLine.name).end}` : '环线 / 方向未知'}
@@ -8993,7 +9116,7 @@ export default function App() {
 
       </main>
 
-      {!isAnswering && <footer className="fixed bottom-[var(--busline-dock-clearance)] right-4 md:bottom-3 md:right-6 z-10 pointer-events-none flex flex-col items-end gap-1.5">
+      {!editorPage && !isAnswering && <footer className="fixed bottom-[var(--busline-dock-clearance)] right-4 md:bottom-3 md:right-6 z-10 pointer-events-none flex flex-col items-end gap-1.5">
         <p className="max-w-[70vw] text-right text-[10px] leading-snug text-slate-600 bg-m3-surface/85 rounded px-1.5 py-0.5">
           公交线路数据来源：高德地图开放平台 · 仅供参考
         </p>

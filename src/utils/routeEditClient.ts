@@ -1,7 +1,7 @@
 import type { BusLine } from '../types';
 
 export type RouteEditUser = { id: string; nickname: string; reviewerCities: string[]; canManage: boolean; adminUnlocked: boolean };
-export type EditOrder = { id: string; city: string; mode: string; state: string; count?: number; updated: number; decision?: string };
+export type EditOrder = { id: string; city: string; mode: string; state: string; count?: number; updated: number; decision?: string; reviewerName?: string };
 export type EditDelta = { name: string; kind: 'new' | 'modified' | 'unchanged' | 'ambiguous'; fields: string[] };
 export type EditItem = EditDelta & { item_id: string; reason: string };
 export type EditableLine = { line: BusLine; target: string; revision: string };

@@ -6,6 +6,6 @@ import './index.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {/^\/admin(?:\/index\.html|\/)?$/.test(window.location.pathname) ? <RouteAdminPage /> : <App />}
+    {/^\/admin(?:\/|$)/.test(window.location.pathname) ? <RouteAdminPage /> : <App />}
   </React.StrictMode>
 );

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, ClipboardCheck, LayoutDashboard, LockKeyhole, RefreshCw, Route, Search, ShieldCheck, UserRound, Users, X } from 'lucide-react';
-import { routeEditRequest, type RouteEditUser } from '../utils/routeEditClient';
+import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, ClipboardCheck, History, LayoutDashboard, LockKeyhole, RefreshCw, Route, Search, ShieldCheck, UserRound, Users, X } from 'lucide-react';
+import { routeEditFields, routeEditRequest, routeEditStates, type EditItem, type EditOrder, type RouteEditUser } from '../utils/routeEditClient';
 
 type ManagedUser = { id: string; nickname: string; admin: boolean; cities: string[]; suspended: boolean; owner: boolean; createdAt?: string };
 type Listing = {
@@ -15,8 +15,92 @@ const button = 'inline-flex items-center justify-center gap-2 rounded-lg border 
 const primary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-teal-800 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-900 disabled:opacity-45';
 const input = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus-visible:border-teal-700 focus-visible:ring-2 focus-visible:ring-teal-700/20';
 const panel = 'rounded-xl border border-slate-200 bg-white';
-const sectionFromHash = () => window.location.hash === '#users' ? 'users' : 'overview';
+function currentSection() {
+  const match = /^\/admin\/(users|orders|history)(?:\/|$)/.exec(window.location.pathname);
+  return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
+}
+const sectionTitles: Record<string, string> = { overview: '概览', users: '用户管理', orders: '工单管理', history: '变更记录' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
+
+function AdminOrders({ history, revision }: { history: boolean; revision: number }) {
+  const [city, setCity] = useState('');
+  const [state, setState] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [rows, setRows] = useState<EditOrder[]>([]);
+  const [cities, setCities] = useState<string[]>([]);
+  const [more, setMore] = useState(false);
+  const [selected, setSelected] = useState<EditOrder>();
+  const [detail, setDetail] = useState<{ items: EditItem[]; total: number }>();
+  const [detailOffset, setDetailOffset] = useState(0);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true); setError('');
+    const params = new URLSearchParams({ offset: String(offset) });
+    if (city) params.set('city', city);
+    if (state && !history) params.set('state', state);
+    routeEditRequest<{ records?: EditOrder[]; orders?: EditOrder[]; cities?: string[]; hasMore?: boolean }>(
+      (history ? '/history?' : '/admin/orders?') + params, undefined, controller.signal)
+      .then(response => { setRows(response.records ?? response.orders ?? []); setCities(response.cities ?? []); setMore(Boolean(response.hasMore)); })
+      .catch(failure => { if (!controller.signal.aborted) setError(failure.message); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [history, city, state, offset, revision]);
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    setDetail(undefined);
+    routeEditRequest<{ items: EditItem[]; total: number }>(`/orders/${selected.id}?offset=${detailOffset}`, undefined, controller.signal)
+      .then(setDetail).catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
+    return () => controller.abort();
+  }, [selected, detailOffset]);
+  return <section className={panel}>
+    <div className="flex flex-wrap gap-2 p-4">
+      {history ? <select aria-label="筛选城市" className={input} value={city} onChange={event => { setSelected(undefined); setOffset(0); setCity(event.target.value); }}>
+        <option value="">全部城市</option>{cities.map(value => <option key={value}>{value}</option>)}</select> :
+        <select aria-label="筛选工单状态" className={input} value={state} onChange={event => {
+          setSelected(undefined); setState(event.target.value); setOffset(0);
+        }}><option value="">全部状态</option>{Object.entries(routeEditStates).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>}
+      {!history && <a href="/edit/?mode=review" className={button + ' ml-auto'}>打开审核地图 <ArrowUpRight size={15}/></a>}
+    </div>
+    {error && <p role="alert" className="p-4 text-sm text-red-800">{error}</p>}
+    <div className="overflow-x-auto"><table className="w-full min-w-[34rem] text-left text-sm">
+      <thead className="border-y border-slate-200 bg-slate-50 text-slate-600"><tr>
+        {['城市', history ? '审核时间' : '更新时间', '方向', '状态', ''].map(title => <th key={title} className="px-4 py-3 font-semibold">{title}</th>)}
+      </tr></thead>
+      <tbody className="divide-y divide-slate-100">
+        {rows.map(row => <tr key={row.id}>
+          <td className="px-4 py-3 font-semibold">{row.city}</td><td className="px-4 py-3">{new Date(row.updated).toLocaleString('zh-CN')}</td>
+          <td className="px-4 py-3">{row.count ?? '—'}</td><td className="px-4 py-3">{routeEditStates[row.state]}</td>
+          <td className="px-4 py-3"><button className="font-semibold text-teal-800 hover:underline" onClick={() => {
+            setDetailOffset(0); setSelected(row);
+          }}>查看详情</button></td>
+        </tr>)}
+        {!rows.length && <tr><td colSpan={5} className="px-4 py-10 text-center text-slate-500">
+          {loading ? '正在读取…' : history ? '暂无变更记录。' : '没有匹配的工单。'}</td></tr>}
+      </tbody>
+    </table></div>
+    {(offset > 0 || more) && <div className="flex justify-end gap-2 border-t border-slate-200 p-4">
+      <button className={button} disabled={loading || !offset} onClick={() => setOffset(offset - 50)}>上一页</button>
+      <button className={button} disabled={loading || !more} onClick={() => setOffset(offset + 50)}>下一页</button>
+    </div>}
+    {selected && <div className="space-y-3 border-t border-slate-200 p-4">
+      <div className="flex items-center justify-between"><h2 className="font-bold">{selected.city} · {routeEditStates[selected.state]}</h2>
+        <button className={button} onClick={() => setSelected(undefined)}>关闭详情</button></div>
+      {selected.reviewerName && <p className="text-sm">审核员：{selected.reviewerName}</p>}
+      {selected.decision && <p className="whitespace-pre-wrap text-sm">审核意见：{selected.decision}</p>}
+      {detail ? <><ul className="divide-y divide-slate-100">{detail.items.map(item => <li key={item.item_id} className="space-y-1 py-2 text-sm">
+        <strong>{item.kind === 'new' ? '新增' : '修改'} · {item.name}</strong>
+        {!!item.fields.length && <p className="text-slate-600">{item.fields.map(field => routeEditFields[field]).join('、')}</p>}
+        {item.reason && <p className="whitespace-pre-wrap text-slate-600">{item.reason}</p>}
+      </li>)}</ul>{detail.total > 100 && <div className="flex gap-2">
+        <button className={button} disabled={!detailOffset} onClick={() => setDetailOffset(detailOffset - 100)}>上一组</button>
+        <button className={button} disabled={detailOffset + 100 >= detail.total} onClick={() => setDetailOffset(detailOffset + 100)}>下一组</button>
+      </div>}</> : !error && <p className="text-sm">正在读取工单详情…</p>}
+    </div>}
+  </section>;
+}
 
 function EditPermissions({ user, busy, error, onClose, onSave }: {
   user: ManagedUser; busy: boolean; error: string; onClose: () => void; onSave: (user: ManagedUser) => void;
@@ -60,7 +144,7 @@ function EditPermissions({ user, busy, error, onClose, onSave }: {
 }
 
 export function RouteAdminPage() {
-  const [section, setSection] = useState(sectionFromHash);
+  const [section, setSection] = useState(currentSection);
   const [account, setAccount] = useState<RouteEditUser>();
   const [accountLoading, setAccountLoading] = useState(true);
   const [key, setKey] = useState('');
@@ -77,7 +161,7 @@ export function RouteAdminPage() {
   const report = (failure: unknown) => setError(failure instanceof Error ? failure.message : '操作失败，请重试。');
 
   useEffect(() => {
-    const update = () => setSection(sectionFromHash());
+    const update = () => setSection(currentSection());
     window.addEventListener('hashchange', update);
     return () => window.removeEventListener('hashchange', update);
   }, []);
@@ -134,21 +218,22 @@ export function RouteAdminPage() {
     (active ? 'bg-teal-50 text-teal-900 ring-1 ring-inset ring-teal-100' : 'text-slate-600 hover:bg-slate-100');
   return <div className="min-h-dvh bg-slate-100 text-slate-900 [font-family:system-ui,sans-serif]">
     <header className="flex h-14 items-center justify-between gap-3 bg-slate-950 px-4 text-white sm:px-6">
-      <a href="/admin#overview" className="flex items-center gap-2.5 font-bold"><Route size={22} className="text-teal-300" />Busline <span className="ml-1 hidden border-l border-slate-700 pl-3 text-sm font-medium text-slate-300 sm:inline">管理台</span></a>
+      <a href="/admin/" className="flex items-center gap-2.5 font-bold"><Route size={22} className="text-teal-300" />Busline <span className="ml-1 hidden border-l border-slate-700 pl-3 text-sm font-medium text-slate-300 sm:inline">管理台</span></a>
       <div className="flex items-center gap-4 text-sm"><a href="/" className="hidden items-center gap-1.5 text-slate-300 hover:text-white sm:flex">查看地图 <ArrowUpRight size={14}/></a>
         {account && <span className="flex items-center gap-1.5"><UserRound size={16} className="text-slate-400" />{account.nickname || '管理员'}</span>}</div>
     </header>
     <div className="mx-auto min-h-[calc(100dvh-3.5rem)] max-w-[1500px] md:grid md:grid-cols-[13rem_1fr]">
       <aside className="border-b border-slate-200 bg-white px-3 py-3 md:border-r md:border-b-0 md:py-5">
         <nav aria-label="管理菜单" className="flex flex-wrap gap-1 md:block md:space-y-1">
-          <a className={navClass(section === 'overview')} aria-current={section === 'overview' ? 'page' : undefined} href="#overview"><LayoutDashboard size={18}/>概览</a>
-          <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="#users"><Users size={18}/>用户管理</a>
-          <a className={navClass(false)} href="/edit"><ClipboardCheck size={18}/>工单审核 <ArrowUpRight size={13}/></a>
+          <a className={navClass(section === 'overview')} aria-current={section === 'overview' ? 'page' : undefined} href="/admin/"><LayoutDashboard size={18}/>概览</a>
+          <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="/admin/users/"><Users size={18}/>用户管理</a>
+          <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={18}/>工单管理</a>
+          <a className={navClass(section === 'history')} aria-current={section === 'history' ? 'page' : undefined} href="/admin/history/"><History size={18}/>变更记录</a>
         </nav>
       </aside>
       <main className="min-w-0 space-y-5 px-4 py-5 sm:px-7 sm:py-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-2xl font-bold tracking-tight">{section === 'overview' ? '概览' : '用户管理'}</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{sectionTitles[section]}</h1>
           {account?.adminUnlocked && <button className={button} onClick={() => setRevision(value => value + 1)} disabled={loading}><RefreshCw size={15} className={loading ? 'animate-spin' : ''}/>刷新</button>}
         </div>
         {error && !editing && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
@@ -179,9 +264,10 @@ export function RouteAdminPage() {
             </section>)}</div>
             <section className={panel + ' flex flex-wrap items-center justify-between gap-3 p-5'}>
               <div><h2 className="font-bold">用户与城市权限</h2><p className="mt-1 text-sm text-slate-600">为账号分配审核城市，或暂停线路编辑和审核。</p></div>
-              <a href="#users" className={button}>管理用户 <ArrowUpRight size={15}/></a>
+              <a href="/admin/users/" className={button}>管理用户 <ArrowUpRight size={15}/></a>
             </section>
           </>}
+          {(section === 'orders' || section === 'history') && <AdminOrders history={section === 'history'} revision={revision} />}
           {section === 'users' && <section className={panel}>
             <form className="flex flex-wrap gap-2 p-4" onSubmit={event => {
               event.preventDefault(); setMessage(''); setCriteria({ query: query.trim(), filter, page: 1 });

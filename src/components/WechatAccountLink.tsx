@@ -14,6 +14,11 @@ export function getWechatRegistrationToken() {
   return (query.get('wechat') === 'register' ? query.get('token') : fragment.get('wechat') === 'register' ? fragment.get('token') : '') || '';
 }
 
+function rememberEditorLocation() {
+  if (!/^\/edit(?:\/index\.html|\/)?$/.test(window.location.pathname)) return;
+  try { sessionStorage.setItem('busline_after_wechat_edit', '/edit/' + window.location.search); } catch { /* Session storage is optional. */ }
+}
+
 type AccountCardProps = {
   account: GameAccount | null;
   accessToken: string;
@@ -63,7 +68,7 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
       setBusy(null);
     }
   };
-  const confirmWechatCode = async () => { try { setBusy('login'); setMessage('正在核验登录码…'); if (!gateway) throw Error('账号服务尚未配置。'); const response = await fetch(`${gateway}/wechat/web-login?code=${encodeURIComponent(loginCode.trim().toUpperCase())}`, { credentials: 'include' }), body = await response.json(); if (!response.ok) throw Error(body.error || '登录码无效。'); if (!body.actionUrl) throw Error('登录码无效或已过期。'); window.location.assign(body.actionUrl); } catch (error: any) { setMessage(error.message || '登录失败。'); setBusy(null); } };
+  const confirmWechatCode = async () => { try { setBusy('login'); setMessage('正在核验登录码…'); if (!gateway) throw Error('账号服务尚未配置。'); const response = await fetch(`${gateway}/wechat/web-login?code=${encodeURIComponent(loginCode.trim().toUpperCase())}`, { credentials: 'include' }), body = await response.json(); if (!response.ok) throw Error(body.error || '登录码无效。'); if (!body.actionUrl) throw Error('登录码无效或已过期。'); rememberEditorLocation(); window.location.assign(body.actionUrl); } catch (error: any) { setMessage(error.message || '登录失败。'); setBusy(null); } };
   const register = async () => { try { if (password !== confirmPassword) throw Error('两次密码输入不一致。'); setBusy('register'); setMessage(avatar ? '正在上传头像并创建账号…' : '正在创建账号…'); const avatarData = avatar ? await compressAvatar(avatar) : undefined; const response = await fetch(`${gateway}/wechat/registration?token=${encodeURIComponent(registrationToken)}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountName, displayName: name, password, avatarData }) }), body = await response.json(); if (!response.ok) throw Error(body.error || '注册失败。'); window.location.assign(body.actionUrl); } catch (error: any) { setMessage(error.message || '注册失败。'); setBusy(null); } };
   const logout = async () => {
     setBusy('logout');

@@ -128,6 +128,22 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       PRIMARY KEY(order_id,item_id), UNIQUE(order_id,target)
     );
     CREATE TABLE IF NOT EXISTS edit_admin_attempts (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS edit_change_history (
+      order_id TEXT PRIMARY KEY REFERENCES edit_orders(id) ON DELETE CASCADE,
+      city TEXT NOT NULL, approved_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS edit_change_history_city ON edit_change_history(city,approved_at DESC);
+    INSERT OR IGNORE INTO edit_change_history(order_id,city,approved_at)
+      SELECT id,city,updated FROM (
+        SELECT id,city,updated,row_number() OVER (PARTITION BY city ORDER BY updated DESC,id DESC) AS position
+        FROM edit_orders WHERE state IN ('approved','published')
+      ) WHERE position<=5;
+    DELETE FROM edit_change_history WHERE order_id IN (
+      SELECT order_id FROM (
+        SELECT order_id,row_number() OVER (PARTITION BY city ORDER BY approved_at DESC,order_id DESC) AS position
+        FROM edit_change_history
+      ) WHERE position>5
+    );
   `);
   const one = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as Row | undefined;
   const readRole = (id: string): Role => {
@@ -150,7 +166,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   };
   const shownOrder = (row: Row) => ({
     id: row.id, city: row.city, mode: row.mode, state: row.state, updated: row.updated, decision: row.decision,
-    count: row.count,
+    count: row.count, reviewerName: row.reviewerName,
   });
   const sign = (id: string, until: number) => createHmac('sha256', env.ROUTE_ADMIN_SESSION_SECRET!)
     .update(`${id}:${until}`).digest('hex');
@@ -283,13 +299,13 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.status(201).json({ name });
   }));
 
-  const mayReadOrder = (order: Order, user: User, role: Role) => {
-    if (order.author !== user.id && (order.state === 'draft' || !canReviewCity(role, order.city)))
+  const mayReadOrder = (req: Request, order: Order, user: User, role: Role) => {
+    if (order.author !== user.id && (order.state === 'draft' || (!isManager(req, user) && !canReviewCity(role, order.city))))
       throw fail(404, '工单不存在。');
   };
   router.get('/orders/:id/evidence/:file', route((req, res, user, role) => {
     const order = orderFor(req.params.id);
-    mayReadOrder(order, user, role);
+    if (order.author !== user.id && (order.state === 'draft' || !canReviewCity(role, order.city))) throw fail(404, '工单不存在。');
     const file = String(req.params.file);
     if (!['draft', 'pending'].includes(order.state) || !/^[a-f0-9-]{36}\.(?:jpeg|png|webp)$/.test(file))
       throw fail(404, '图片已过期。');
@@ -321,10 +337,14 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   router.get('/orders', route((req, res, user, role) => {
     if (req.query.review === '1') {
       if (!role.admin || !role.cities.length) throw fail(403, '审核需要管理员标签和对应城市标签。');
-      const cities = role.cities.map(() => '?').join(',');
+      const selected = req.query.city === undefined ? '' : cityKey(req.query.city);
+      if (selected && !canReviewCity(role, selected)) throw fail(403, '你无权审核这个城市。');
+      const cityList = selected ? [selected] : role.cities;
+      const cities = cityList.map(() => '?').join(',');
+      const offset = Math.max(0, Number.parseInt(String(req.query.offset), 10) || 0);
       const rows = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o
-        WHERE o.state='pending' AND o.city IN (${cities}) ORDER BY updated DESC LIMIT 100`).all(...role.cities);
-      return res.json({ orders: rows.map(shownOrder) });
+        WHERE o.state='pending' AND o.city IN (${cities}) ORDER BY updated DESC,id DESC LIMIT 51 OFFSET ?`).all(...cityList, offset);
+      return res.json({ orders: rows.slice(0, 50).map(shownOrder), hasMore: rows.length > 50 });
     }
     const rows = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o
       WHERE author=? AND state!='draft' ORDER BY updated DESC LIMIT 100`).all(user.id);
@@ -333,7 +353,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.get('/orders/:id', route((req, res, user, role) => {
     const order = orderFor(req.params.id);
-    mayReadOrder(order, user, role);
+    mayReadOrder(req, order, user, role);
     const offset = Math.max(0, Math.min(10000, Number.parseInt(String(req.query.offset), 10) || 0));
     const kind = ['new','modified'].includes(String(req.query.kind)) ? String(req.query.kind) : '';
     const field = ['name','geometry','stops','schedule'].includes(String(req.query.field)) ? String(req.query.field) : '';
@@ -342,7 +362,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const items = db.prepare(`SELECT item_id,name,kind,fields,reason FROM edit_items WHERE ${where} ORDER BY rowid LIMIT 100 OFFSET ?`)
       .all(...filters, offset).map(row => ({ ...row, fields: JSON.parse(String(row.fields)) }));
     let evidence: string[] = [];
-    if (order.state === 'pending') {
+    if (order.state === 'pending' && (order.author === user.id || canReviewCity(role, order.city))) {
       try { evidence = readdirSync(join(evidenceRoot, order.id)); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     }
@@ -352,13 +372,13 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.get('/orders/:id/items/:item', route(async (req, res, user, role) => {
     const order = orderFor(req.params.id);
-    mayReadOrder(order, user, role);
+    mayReadOrder(req, order, user, role);
     const item = one('SELECT line,target FROM edit_items WHERE order_id=? AND item_id=?', order.id, String(req.params.item));
     if (!item) throw fail(404, '工单条目不存在。');
     const catalog = await baseline.get(order.city);
     const entry = catalog.revision === order.revision && item.target ? catalog.byTarget.get(item.target) : undefined;
     const old = entry ? (await catalog.readPart(entry.part)).lines[entry.index] : null;
-    mayReadOrder(orderFor(order.id), user, readRole(user.id));
+    mayReadOrder(req, orderFor(order.id), user, readRole(user.id));
     res.json({ old, proposed: JSON.parse(item.line), baselineChanged: catalog.revision !== order.revision });
   }));
 
@@ -372,11 +392,46 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (decision === 'approved' && (await baseline.get(order.city)).revision !== order.revision)
       throw fail(409, '城市基准已更新。请让提交者重新比对后提交。');
     if (!canReviewCity(readRole(user.id), order.city)) throw fail(403, '审核权限已变更。');
-    const result = db.prepare("UPDATE edit_orders SET state=?,reviewer=?,decision=?,updated=? WHERE id=? AND state='pending'")
-      .run(decision, user.id, note, Date.now(), order.id);
-    if (!result.changes) throw fail(409, '该工单已被处理。');
+    const reviewedAt = Date.now();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = db.prepare("UPDATE edit_orders SET state=?,reviewer=?,decision=?,updated=? WHERE id=? AND state='pending'")
+        .run(decision, user.id, note, reviewedAt, order.id);
+      if (!result.changes) throw fail(409, '该工单已被处理。');
+      if (decision === 'approved') {
+        db.prepare('INSERT INTO edit_change_history(order_id,city,approved_at) VALUES(?,?,?)').run(order.id, order.city, reviewedAt);
+        db.prepare(`DELETE FROM edit_change_history WHERE city=? AND order_id NOT IN (
+          SELECT order_id FROM edit_change_history WHERE city=? ORDER BY approved_at DESC,order_id DESC LIMIT 5
+        )`).run(order.city, order.city);
+      }
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
     rmSync(join(evidenceRoot, order.id), { recursive: true, force: true });
     res.json({ state: decision });
+  }));
+
+  router.get('/history', route((req, res, user, role) => {
+    const selected = req.query.city === undefined ? '' : cityKey(req.query.city);
+    const manager = isManager(req, user);
+    if (selected ? !manager && !canReviewCity(role, selected) : !manager) throw fail(403, '无权查看此变更记录。');
+    const offset = Math.max(0, Number.parseInt(String(req.query.offset), 10) || 0);
+    const records = db.prepare(`SELECT h.order_id AS id,h.city,h.approved_at AS updated,o.state,o.decision,o.mode,u.nickname AS reviewerName,
+      (SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count
+      FROM edit_change_history h JOIN edit_orders o ON o.id=h.order_id LEFT JOIN edit_users u ON u.id=o.reviewer
+      WHERE (?='' OR h.city=?) ORDER BY h.approved_at DESC,h.order_id DESC LIMIT 51 OFFSET ?`).all(selected, selected, offset);
+    const cities = manager ? db.prepare('SELECT DISTINCT city FROM edit_change_history ORDER BY city').all().map(row => row.city) : [];
+    res.json({ records: records.slice(0, 50).map(shownOrder), cities, hasMore: records.length > 50 });
+  }));
+
+  router.get('/admin/orders', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const state = ['pending', 'approved', 'rejected', 'published'].includes(String(req.query.state)) ? String(req.query.state) : '';
+    const city = req.query.city ? cityKey(req.query.city) : '';
+    const offset = Math.max(0, Number.parseInt(String(req.query.offset), 10) || 0);
+    const orders = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o
+      WHERE state!='draft' AND (?='' OR state=?) AND (?='' OR city=?)
+      ORDER BY updated DESC,id DESC LIMIT 51 OFFSET ?`).all(state, state, city, city, offset);
+    res.json({ orders: orders.slice(0, 50).map(shownOrder), hasMore: orders.length > 50 });
   }));
 
   router.post('/admin/session', route((req, res, user) => {

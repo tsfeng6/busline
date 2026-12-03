@@ -4,6 +4,11 @@
 @source "./App.tsx";
 @source "./components";
 
+.busline-map button[aria-pressed="true"].bg-m3-surface-container {
+  background-color: var(--color-m3-primary-container);
+  color: var(--color-m3-on-primary-container);
+}
+
 @theme {
   --color-m3-primary: #346DB3;
   --color-m3-on-primary: #FFFFFF;

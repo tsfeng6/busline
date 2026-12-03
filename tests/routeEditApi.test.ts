@@ -127,6 +127,9 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('tagged', '/orders?review=1')).status, 403);
     assert.equal((await request('tagged', review, 'POST', { decision: 'approved' })).status, 403);
     assert.equal((await request('reviewer', `/orders/${id}`)).status, 404);
+    assert.equal((await request('reviewer', '/orders?review=1&city=上海')).status, 403);
+    assert.equal((await request('owner', `/orders/${id}`)).status, 200);
+    assert.equal((await request('owner', photo)).status, 404);
     assert.equal((await request('reviewer', photo)).status, 404);
     assert.equal((await request('reviewer', review, 'POST', { decision: 'approved' })).status, 403);
     assert.equal((await roles('reviewer', true, ['上海市'])).status, 200);
@@ -140,6 +143,23 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('reviewer', review, 'POST', { decision: 'approved' })).status, 200);
     assert.equal((await request('author', photo)).status, 404);
     assert.equal((await request('reviewer', review, 'POST', { decision: 'approved' })).status, 409);
+    const initialHistory = await request('reviewer', '/history?city=上海').then(response => response.json());
+    assert.equal(initialHistory.records.length, 1);
+    assert.equal(initialHistory.records[0].id, id);
+    assert.equal((await request('author', '/history?city=上海')).status, 403);
+    for (let i = 0; i < 6; i++) {
+      const draft = await request('author', '/orders', 'POST', { city: '上海市', mode: 'edit', revision }).then(response => response.json());
+      assert.equal((await request('author', `/orders/${draft.id}/items/${randomUUID()}`, 'PUT', {
+        line: { ...baseLine, stime: `06:2${i}` }, reason: '运营调整', target: changes[1].target,
+      })).status, 200);
+      assert.equal((await request('author', `/orders/${draft.id}/submit`, 'POST')).status, 200);
+      assert.equal((await request('reviewer', `/orders/${draft.id}/review`, 'POST', { decision: 'approved' })).status, 200);
+    }
+    const retained = await request('owner', '/history?city=上海').then(response => response.json());
+    assert.equal(retained.records.length, 5);
+    assert.ok(retained.records.every((record: { id: string }) => record.id !== id));
+    const approved = await request('owner', '/admin/orders?state=approved').then(response => response.json());
+    assert.equal(approved.orders.length, 7);
   } finally {
     server.close();
     await once(server, 'close');
