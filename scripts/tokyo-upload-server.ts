@@ -155,12 +155,13 @@ await mkdir(storage, { recursive: true, mode: 0o700 });
 const app = express();
 app.set('trust proxy', 'loopback');
 const editorEnabled = env.ROUTE_EDITOR_ENABLED === 'true';
+const redirectUploadsToReview = editorEnabled && env.ROUTE_REVIEW_UPLOADS_REQUIRED === 'true';
 if (editorEnabled) app.use('/route-editor', createRouteEditApi(root, env));
 app.use(express.raw({ type: () => true, limit: CITY_CHUNK_BYTES }));
 app.use(async (req, res, next) => {
   try {
     const path = req.path;
-    if (editorEnabled && (['/imports', '/imports/batch'].includes(path) || /\/(?:complete|stage)$/.test(path))) {
+    if (redirectUploadsToReview && (['/imports', '/imports/batch'].includes(path) || /\/(?:complete|stage)$/.test(path))) {
       res.status(409).json({ error: '请登录绘制线路图页面提交审核。' });
       return;
     }

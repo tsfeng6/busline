@@ -18,6 +18,34 @@ const baseLine: BusLine = {
   stime: '06:00', etime: '21:00',
 };
 
+test('the editor accepts a session verified by the existing Busline gateway', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'route-edit-auth-'));
+  const realFetch = globalThis.fetch;
+  const session = 'test-session';
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url !== 'https://upload.busline.cc/game-auth/me') return realFetch(url, init);
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('cookie'), 'busline_game_session=' + session);
+    assert.equal(init?.redirect, 'error');
+    return Response.json({ account: { id: ids.author, displayName: '测试用户' } });
+  });
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, { ROUTE_AUTH_GATEWAY: 'https://upload.busline.cc' }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  try {
+    const endpoint = `http://127.0.0.1:${address.port}/route-editor/me`;
+    assert.equal((await realFetch(endpoint)).status, 401);
+    assert.equal((await realFetch(endpoint, { headers: { Cookie: 'busline_game_session=' + session } })).status, 200);
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('editing requires login, and review requires both role and matching city permissions', async () => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-api-'));
   const city = join(root, 'release', 'city-data', 'v1', '上海');

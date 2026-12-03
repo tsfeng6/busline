@@ -37,6 +37,18 @@ async function authenticate(req: Request, env: NodeJS.ProcessEnv): Promise<User>
   const token = cookie(req, 'busline_game_session');
   if (!token || token.length > 4096) throw fail(401, '请先登录。');
   const url = env.SUPABASE_URL ?? '';
+  if (!env.SUPABASE_ANON_KEY && env.ROUTE_AUTH_GATEWAY === 'https://upload.busline.cc') {
+    const response = await fetch(env.ROUTE_AUTH_GATEWAY + '/game-auth/me', {
+      headers: { Cookie: 'busline_game_session=' + encodeURIComponent(token), Origin: 'https://busline.cc' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => { throw fail(503, '暂时无法验证登录。'); });
+    if ([401, 403].includes(response.status)) throw fail(401, '登录已过期，请重新登录。');
+    if (!response.ok) throw fail(503, '暂时无法验证登录。');
+    const { account } = await response.json();
+    if (!idPattern.test(account?.id ?? '')) throw fail(401, '登录资料无效。');
+    return { id: account.id.toLowerCase(), nickname: String(account.displayName || '').slice(0, 60) };
+  }
   if (!/^https:\/\/[a-z0-9.-]+\.supabase\.co$/i.test(url) || !env.SUPABASE_ANON_KEY)
     throw fail(503, '账号验证服务尚未配置。');
   const response = await fetch(url + '/auth/v1/user', {

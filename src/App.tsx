@@ -292,6 +292,7 @@ const parseDataSourceImages = (val: string | null | undefined): string[] => {
 
 export default function App() {
   const routeEditorEnabled = import.meta.env.VITE_ROUTE_EDITOR_ENABLED === 'true';
+  const redirectUploadsToReview = routeEditorEnabled && import.meta.env.VITE_ROUTE_REVIEW_UPLOADS_REQUIRED === 'true';
   const editorPage = /^\/edit(?:\/index\.html|\/)?$/.test(window.location.pathname);
   const gamePage = /^\/game(?:\/index\.html|\/)?$/.test(window.location.pathname);
   const [gameDivision, setGameDivision] = useState<'contest' | 'simulation'>('contest');
@@ -6819,7 +6820,7 @@ export default function App() {
 
               {/* Custom Draw Mode Paintbrush FAB - hidden when showUserSubmittedData is disabled */}
               {routeEditorEnabled && !editorPage && <a className="pointer-events-auto shrink-0 rounded-xl bg-m3-surface px-3 py-2 text-sm font-bold" href="/edit">绘制线路图</a>}
-              {!routeEditorEnabled && showUserSubmittedData && (
+              {!redirectUploadsToReview && showUserSubmittedData && (
                 <div className="pointer-events-auto shrink-0">
                   <button 
                     onClick={() => {
@@ -6905,7 +6906,7 @@ export default function App() {
       {editorPage && !isDrawingMode && <RouteEditPanel signedIn={Boolean(gameAccount)} loading={gameAuthLoading}
         onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onDraw={() => startEditorDrawing()}
         onOpenLine={editQuery.has('name') ? () => void openEditorLine() : undefined} version={editorVersion} />}
-      {cityAddTarget !== null && <CityAddDialog uploadRedirect={routeEditorEnabled ? '/edit' : undefined} initialCity={cityAddTarget} jobs={cityFileJobs} drafts={cityFileDrafts} setDrafts={setCityFileDrafts} canSearch={!isSearching && !loading}
+      {cityAddTarget !== null && <CityAddDialog uploadRedirect={redirectUploadsToReview ? '/edit' : undefined} initialCity={cityAddTarget} jobs={cityFileJobs} drafts={cityFileDrafts} setDrafts={setCityFileDrafts} canSearch={!isSearching && !loading}
         onClose={() => setCityAddTarget(null)}
         onSearch={() => { setCityAddTarget(null); void handleSearch(true); }}
         onUpload={submitCityFile} onPublish={submitCityFileBatch} serverImports={serverCityImports}
@@ -8126,7 +8127,7 @@ export default function App() {
         >
                     {settingsTab === 'general' && <div className="mb-6"><CityDataPanel data={lastCityDataset}
                       summary={publishedCitySummary?.city.replace(/市$/, '') === currentCity.replace(/市$/, '') ? publishedCitySummary : null}
-                      status={sharedCityStatus} onUpload={!routeEditorEnabled && lastCityDataset && !lastCityDataset.filtered ? () => { setShowSettings(false); setCityUploadError(''); setPendingCityUpload(lastCityDataset); } : undefined} onAdd={() => { setShowSettings(false); setCityAddTarget(currentCity); }} /></div>}
+                      status={sharedCityStatus} onUpload={!redirectUploadsToReview && lastCityDataset && !lastCityDataset.filtered ? () => { setShowSettings(false); setCityUploadError(''); setPendingCityUpload(lastCityDataset); } : undefined} onAdd={() => { setShowSettings(false); setCityAddTarget(currentCity); }} /></div>}
 
                     {settingsTab === 'general' ? (
                       <div className="space-y-5">
