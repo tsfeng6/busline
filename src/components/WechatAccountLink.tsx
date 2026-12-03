@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { X } from 'lucide-react';
-import { compressAvatar, deleteGameAccount, endGameSession, passwordLogin, updateGameProfile, type GameAccount } from '../utils/gameAccount';
-
-const gateway = (import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || '').replace(/\/$/, '');
+import { compressAvatar, deleteGameAccount, endGameSession, gameAccountGateway as gateway, passwordLogin, updateGameProfile, type GameAccount } from '../utils/gameAccount';
 type AccountTab = 'profile' | 'general' | 'about';
 const avatarInitials = (name: string) => { const value = name.trim() || '人'; return /^[A-Za-z]/.test(value) ? (value.match(/[A-Za-z]/g)?.join('').slice(0, 2).toUpperCase() || '人') : value.slice(0, 1); };
 

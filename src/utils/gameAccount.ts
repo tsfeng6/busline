@@ -2,12 +2,14 @@ import type { GameMode } from './offlineGame';
 export type GameAccount = { id: string; phone?: string; displayName: string; avatarUrl?: string };
 export type LeaderboardEntry = { rank: number; displayName: string; avatarUrl?: string; score: number; achievedAt: string; isCurrentUser?: boolean };
 
-const configuredUrl = (import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || '').replace(/\/$/, '');
-export const gameAccountEnabled = Boolean(configuredUrl);
-const endpoint = (path: string) => `${configuredUrl}${path}`;
+export const gameAccountGateway = import.meta.env.VITE_TOKYO_SAME_ORIGIN_ACCOUNT === 'true'
+  ? '/account-gateway'
+  : (import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || '').replace(/\/$/, '');
+export const gameAccountEnabled = Boolean(gameAccountGateway);
+const endpoint = (path: string) => `${gameAccountGateway}${path}`;
 
 async function request<T>(path: string, init: RequestInit = {}, accessToken?: string): Promise<T> {
-  if (!configuredUrl) throw Error('排行榜服务尚未配置。');
+  if (!gameAccountGateway) throw Error('排行榜服务尚未配置。');
   const response = await fetch(endpoint(path), {
     ...init,
     credentials: 'include',
