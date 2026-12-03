@@ -129,7 +129,7 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('reviewer', `/orders/${id}`)).status, 404);
     assert.equal((await request('reviewer', '/orders?review=1&city=上海')).status, 403);
     assert.equal((await request('owner', `/orders/${id}`)).status, 200);
-    assert.equal((await request('owner', photo)).status, 404);
+    assert.equal((await request('owner', photo)).status, 200);
     assert.equal((await request('reviewer', photo)).status, 404);
     assert.equal((await request('reviewer', review, 'POST', { decision: 'approved' })).status, 403);
     assert.equal((await roles('reviewer', true, ['上海市'])).status, 200);
@@ -160,6 +160,44 @@ test('editing requires login, and review requires both role and matching city pe
     assert.ok(retained.records.every((record: { id: string }) => record.id !== id));
     const approved = await request('owner', '/admin/orders?state=approved').then(response => response.json());
     assert.equal(approved.orders.length, 7);
+
+    const application = await request('author', '/applications', 'POST', { city: '上海', email: 'author@example.invalid', reason: '长期记录公交动态' });
+    assert.equal(application.status, 201);
+    const applicationId = (await application.json()).id;
+    assert.equal((await request('reviewer', '/admin/applications')).status, 403);
+    assert.equal((await request('owner', '/admin/applications').then(r => r.json())).applications[0].id, applicationId);
+
+    const rejected = (await request('author', '/orders', 'POST', { city: '上海', mode: 'mixed' }).then(r => r.json())).id;
+    const second = { ...baseLine, id: 'test-route-3', name: '3路(甲--乙)' };
+    const itemId = randomUUID();
+    const uploads = await request('author', `/orders/${rejected}/items`, 'PUT', { items: [
+      { id: itemId, line: second, reason: '公告' },
+      { id: randomUUID(), line, target: changes[1].target, reason: '发车时间' },
+    ] });
+    assert.equal(uploads.status, 200);
+    assert.equal((await request('author', `/orders/${rejected}/items/${randomUUID()}`, 'PUT', { line: { ...baseLine, id: 'new-id', name: '1路(甲--丙)' } })).status, 409);
+    const itemPhoto = await request('author', `/orders/${rejected}/evidence`, 'POST', {
+      item: itemId, image: 'data:image/png;base64,iVBORw0KGgo=',
+    });
+    assert.equal(itemPhoto.status, 201);
+    assert.match((await itemPhoto.json()).name, new RegExp('^' + itemId + '_'));
+    await roles('author', true, ['上海']);
+    assert.equal((await request('author', `/orders/${rejected}/submit`, 'POST')).status, 200);
+    assert.equal((await request('author', `/orders/${rejected}/review`, 'POST', { decision: 'approved' })).status, 403);
+    await roles('author', false, []);
+    assert.ok(!(await request('reviewer', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
+    assert.ok((await request('owner', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
+    assert.equal((await request('reviewer', `/orders/${rejected}/review`, 'POST', { decision: 'approved' })).status, 403);
+    assert.equal((await request('owner', `/orders/${rejected}/review`, 'POST', { decision: 'rejected' })).status, 400);
+    assert.equal((await request('owner', `/orders/${rejected}/review`, 'POST', { decision: 'rejected', reason: '请补发车公告' })).status, 200);
+    const personal = await request('author', `/orders/${rejected}`).then(r => r.json());
+    assert.equal(personal.order.decision, '请补发车公告');
+    assert.equal(personal.order.reviewerName, '测试用户');
+    assert.equal(personal.order.authorName, '测试用户');
+    assert.deepEqual(personal.evidence, []);
+    assert.equal((await request('owner', '/admin/applications/' + applicationId, 'POST', { decision: 'approved' })).status, 200);
+    assert.deepEqual((await request('author', '/me').then(r => r.json())).reviewerCities, ['上海']);
+
   } finally {
     server.close();
     await once(server, 'close');

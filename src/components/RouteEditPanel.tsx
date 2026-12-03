@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowUpRight, ClipboardList, FileUp, Loader2, LockKeyhole, P
 import { importFormats, makeCityImportDataset, type CityImportFormat, type CityImportGeometry, type ImportCrs } from '../utils/cityImportFormats';
 import { detectImportCity } from '../utils/cityImportDetection';
 import { loadPublishedCities } from '../utils/publishedTransit';
-import { routeEditChunks, routeEditFields, routeEditRequest, routeEditStates, submitRouteEdit, type EditDelta, type EditItem, type EditOrder, type RouteEditUser } from '../utils/routeEditClient';
+import { routeEditChunks, routeEditFields, routeEditRequest, routeEditStates, submitRouteEdit, type EditDelta, type EditItem, type EditOrder, type RouteEditUser, type RouteSubmissionItem } from '../utils/routeEditClient';
 import type { BusLine } from '../types';
 
 const button = 'workspace-control rounded-xl px-3 py-2 text-sm font-bold bg-m3-primary-container text-m3-on-primary-container disabled:opacity-40';
@@ -11,8 +11,8 @@ const input = 'w-full rounded-xl border border-m3-outline-variant bg-m3-surface 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : '操作失败，请稍后重试。';
 
 type Candidate = { file: File; city: string; format: CityImportFormat; geometry?: CityImportGeometry; error?: string };
-type ReviewData = { order: EditOrder; items: EditItem[]; evidence: string[]; total: number };
-type Draft = { city: string; revision: string; rows: { line: BusLine; delta: EditDelta; reason: string }[]; ambiguous: number };
+type ReviewData = { canReview?: boolean; order: EditOrder; items: EditItem[]; evidence: string[]; total: number };
+type Draft = { city: string; revision: string; rows: (RouteSubmissionItem & { delta: EditDelta })[]; ambiguous: number };
 
 function parseFile(file: File, format: CityImportFormat, crs: ImportCrs) {
   return new Promise<CityImportGeometry>((resolve, reject) => {
@@ -29,13 +29,85 @@ function parseFile(file: File, format: CityImportFormat, crs: ImportCrs) {
   });
 }
 
+function LinePhotos({ photos, onChange, disabled }: { photos: string[]; onChange: (photos: string[]) => void; disabled: boolean }) {
+  const [error, setError] = useState('');
+  const [reading, setReading] = useState(false);
+  return <div className="mt-2 space-y-1">
+    <label className="block text-xs">该线路的公告或现场照片 · {photos.length}/5
+      <input type="file" multiple accept="image/jpeg,image/png,image/webp" className={input} disabled={disabled || reading}
+        onChange={async event => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = '';
+          if (!files.length) return;
+          if (files.length > 5 || files.some(file => file.size > 1024 ** 2)) { setError('最多五张，每张不超过 1 MB。'); return; }
+          setReading(true);
+          setError('');
+          try {
+            onChange(await Promise.all(files.map(file => new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result));
+              reader.onerror = () => reject(Error('无法读取图片。'));
+              reader.readAsDataURL(file);
+            }))));
+          } catch (error) { setError(errorMessage(error)); }
+          finally { setReading(false); }
+        }} />
+    </label>
+    {photos.length > 0 && <button type="button" className={button} disabled={disabled || reading} onClick={() => onChange([])}>清除图片</button>}
+    {error && <p role="alert" className="text-xs text-m3-error">{error}</p>}
+  </div>;
+}
+
+type Application = { id: string; city: string; status: 'pending' | 'approved' | 'rejected' };
+const applicationStatus = { pending: '待处理', approved: '已通过', rejected: '未通过' };
+
+function ReviewerApplication({ cities }: { cities: string[] }) {
+  const [email, setEmail] = useState('');
+  const [city, setCity] = useState('');
+  const [reason, setReason] = useState('');
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    routeEditRequest<{ applications: Application[] }>('/applications', undefined, controller.signal)
+      .then(result => setApplications(result.applications)).catch(error => {
+        if (!controller.signal.aborted) setMessage(errorMessage(error));
+      });
+    return () => controller.abort();
+  }, []);
+  return <form className="space-y-3" onSubmit={async event => {
+    event.preventDefault();
+    setBusy(true); setMessage('');
+    try {
+      const { id } = await routeEditRequest<{ id: string }>('/applications', { method: 'POST', body: { city, email, reason } });
+      setApplications(rows => [{ id, city, status: 'pending' }, ...rows]);
+      setReason(''); setMessage('已提交审核员申请。');
+    } catch (error) { setMessage(errorMessage(error)); }
+    finally { setBusy(false); }
+  }}>
+    <label className="block text-sm font-semibold">联系邮箱<input className={input} type="email" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)}/></label>
+    <label className="block text-sm font-semibold">申请城市<select className={input} required value={city} onChange={e => setCity(e.target.value)}>
+      <option value="">请选择城市</option>{cities.map(name => <option key={name}>{name}</option>)}
+    </select></label>
+    <label className="block text-sm font-semibold">理由与证据
+      <textarea className={input} rows={4} required maxLength={2000} value={reason} onChange={e => setReason(e.target.value)}
+        placeholder="请填写相关的理由与证据，以证明您属于该城市且高度关注该城市的公交动态"/>
+    </label>
+    <p className="text-sm text-m3-secondary">巴士线路图管理员将会侦测审核员的审核行为，若出现审核滥用行为，将被撤销审核权限。</p>
+    <button className={primary} disabled={busy || !cities.length}>提交申请</button>
+    {message && <p role="status" className="editor-feedback">{message}</p>}
+    {!!applications.length && <ul className="space-y-1 text-sm">{applications.map(row =>
+      <li key={row.id}>{row.city} · {applicationStatus[row.status]}</li>)}</ul>}
+  </form>;
+}
+
 function BatchImport({ onSent }: { onSent: () => void }) {
   const [files, setFiles] = useState<Candidate[]>([]);
   const [crs, setCrs] = useState<ImportCrs>('wgs84');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [selected, setSelected] = useState(0);
   const [commonReason, setCommonReason] = useState('');
-  const [evidence, setEvidence] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [page, setPage] = useState(0);
@@ -62,7 +134,7 @@ function BatchImport({ onSent }: { onSent: () => void }) {
 
   async function preview() {
     if (!file?.geometry || !file.city.trim()) return;
-    setBusy(true); setMessage('正在和当前线路比对。'); setDraft(null); setEvidence([]); setPage(0);
+    setBusy(true); setMessage('正在和当前线路比对。'); setDraft(null); setPage(0);
     try {
       const city = file.city.trim(), { lines } = makeCityImportDataset(file.geometry, city);
       let revision = '', ambiguous = 0;
@@ -89,8 +161,8 @@ function BatchImport({ onSent }: { onSent: () => void }) {
     if (!draft || !draft.rows.length || draft.rows.some(row => !row.reason.trim())) return;
     setBusy(true); setMessage('正在提交审核…');
     try {
-      await submitRouteEdit(draft.city, 'batch', draft.rows, draft.revision, evidence);
-      setDraft(null); setEvidence([]); setFiles(previous => previous.filter((_, index) => index !== selected)); setSelected(0);
+      await submitRouteEdit(draft.city, 'batch', draft.rows, draft.revision);
+      setDraft(null); setFiles(previous => previous.filter((_, index) => index !== selected)); setSelected(0);
       setMessage('已提交，等待对应城市的审核员处理。'); onSent();
     } catch (error) { setMessage(errorMessage(error)); }
     finally { setBusy(false); }
@@ -130,31 +202,15 @@ function BatchImport({ onSent }: { onSent: () => void }) {
             ...draft, rows: draft.rows.map(row => row.reason ? row : { ...row, reason: commonReason }),
           })}>填入空白项</button>
         </div>
-        {draft.rows.slice(page * 15, page * 15 + 15).map(({ delta, reason }, i) => <label className="block rounded-xl bg-m3-surface-container p-2 text-sm" key={page * 15 + i}>
-          {delta.kind === 'new' ? '新增' : '修改'} · {delta.name} {delta.fields.map(f => routeEditFields[f]).join('、')}
-          <input className={input} value={reason} placeholder="该线路的变更理由" maxLength={2000} disabled={busy} onChange={event =>
-            setDraft({ ...draft, rows: draft.rows.map((row, index) => index === page * 15 + i ? { ...row, reason: event.target.value } : row) })} />
-        </label>)}
-        <label className="block text-xs">补充公告或现场照片（可选，最多 5 张，每张 1 MB）
-          <input type="file" multiple accept="image/jpeg,image/png,image/webp" className={input} disabled={busy}
-            onChange={async event => {
-              const chosen = Array.from(event.target.files ?? []);
-              if (chosen.length > 5 || chosen.some(photo => photo.size > 1024 ** 2)) {
-                setEvidence([]); event.target.value = ''; setMessage('最多 5 张图片，每张不超过 1 MB。'); return;
-              }
-              setBusy(true);
-              try {
-                setEvidence(await Promise.all(chosen.map(photo => new Promise<string>((resolve, reject) => {
-                  const reader = new FileReader();
-                  reader.onload = () => resolve(String(reader.result));
-                  reader.onerror = () => reject(Error('图片读取失败。'));
-                  reader.readAsDataURL(photo);
-                }))));
-                setMessage('');
-              } catch (error) { setEvidence([]); setMessage(errorMessage(error)); }
-              finally { setBusy(false); }
-            }} />
-        </label>
+        {draft.rows.slice(page * 15, page * 15 + 15).map(({ delta, reason, photos, line }, i) => <div className="rounded-xl bg-m3-surface-container p-2 text-sm" key={page * 15 + i}>
+          <label className="block">{delta.kind === 'new' ? '新增' : '修改'} · {delta.name} {delta.fields.map(f => routeEditFields[f]).join('、')}
+            <input className={input} value={reason} placeholder="该线路的变更理由" maxLength={2000} disabled={busy} onChange={event =>
+              setDraft(current => current && { ...current, rows: current.rows.map((row, index) => index === page * 15 + i ? { ...row, reason: event.target.value } : row) })} />
+          </label>
+          <LinePhotos photos={photos ?? []} disabled={busy} onChange={images => setDraft(current => current && {
+            ...current, rows: current.rows.map(row => row.line === line ? { ...row, photos: images } : row),
+          })}/>
+        </div>)}
         <div className="flex gap-2">
           <button className={button} disabled={!page || busy} onClick={() => setPage(page - 1)}>上一页</button>
           <button className={button} disabled={(page + 1) * 15 >= draft.rows.length || busy} onClick={() => setPage(page + 1)}>下一页</button>
@@ -172,13 +228,15 @@ const primary = 'workspace-control editor-primary inline-flex min-h-10 items-cen
 const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
 
 export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine, version, tab, onTab, onComparison,
-  tools, editing, editorName, accountName, mapReady, linkedRouteName }: {
+  tools, editing, editorName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft }: {
   signedIn: boolean; loading: boolean; onSignIn: () => void; onDraw: () => void; onOpenLine?: () => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
+  drafts: (RouteSubmissionItem & { localId: string; city: string })[];
+  submitting: boolean; submitNotice: string; onSubmitDrafts: () => Promise<void>; onRemoveDraft: (id: string) => void;
   tools: ReactNode; editing: boolean; editorName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [drawer, setDrawer] = useState<'import' | 'orders'>();
+  const [drawer, setDrawer] = useState<'import' | 'orders' | 'drafts' | 'application'>();
   const [importOpened, setImportOpened] = useState(false);
   const [ordersLoading, setOrdersLoading] = useState(false);
   useEffect(() => {
@@ -202,22 +260,33 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const cities = user?.reviewerCities ?? [];
-  const currentCity = cities.includes(city) ? city : cities[0];
+  const [catalog, setCatalog] = useState<string[]>([]);
+  const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
+  const cities = user?.adminUnlocked ? [...new Set([...catalog, ...user.reviewerCities])] : user?.reviewerCities ?? [];
+  const currentCity = user?.adminUnlocked && !city ? '' : cities.includes(city) ? city : cities[0];
+  useEffect(() => {
+    if (!signedIn || tab !== 'review') return;
+    let active = true;
+    loadPublishedCities().then(rows => {
+      if (active) setCatalog([...new Set(rows.map(entry => entry.city.trim().replace(/市$/, '')))]);
+    }).catch(error => { if (active) setMessage(errorMessage(error)); });
+    return () => { active = false; };
+  }, [signedIn, tab]);
   useEffect(() => {
     if (!signedIn) { setUser(undefined); return; }
     const controller = new AbortController();
     routeEditRequest<RouteEditUser>('/me', undefined, controller.signal).then(account => {
       setUser(account);
-      if (!account.reviewerCities.length) onTab('draw');
     })
       .catch(error => { if (!controller.signal.aborted) setMessage(errorMessage(error)); });
     return () => controller.abort();
-  }, [signedIn, refresh, onTab]);
+  }, [signedIn, refresh]);
   useEffect(() => {
-    if (!signedIn || (tab === 'review' && !currentCity)) return;
+    if (!signedIn || (tab === 'review' && !currentCity && !user?.adminUnlocked)) return;
     const controller = new AbortController();
-    const query = tab === 'review' ? '?' + new URLSearchParams({ review: '1', city: currentCity!, offset: String(listOffset) }) : '';
+    const params = new URLSearchParams({ review: '1', offset: String(listOffset) });
+    if (currentCity) params.set('city', currentCity);
+    const query = tab === 'review' ? '?' + params : '';
     setOrdersLoading(true);
     routeEditRequest<{ orders: EditOrder[]; hasMore?: boolean }>('/orders' + query, undefined, controller.signal)
       .then(result => { if (!controller.signal.aborted) { setOrders(result.orders); setHasMore(Boolean(result.hasMore)); } })
@@ -228,13 +297,18 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
         .then(result => setHistory(result.records)).catch(error => { if (!controller.signal.aborted) setMessage(errorMessage(error)); });
     }
     return () => controller.abort();
-  }, [signedIn, currentCity, listOffset, tab, version, refresh]);
+  }, [signedIn, currentCity, listOffset, tab, version, refresh, drawer, user?.adminUnlocked]);
+  useEffect(() => {
+    if (!signedIn || (drawer !== 'orders' && tab !== 'review')) return;
+    const timer = window.setInterval(() => setRefresh(value => value + 1), 12000);
+    return () => window.clearInterval(timer);
+  }, [signedIn, drawer, tab]);
   function clearItem() {
     setItem(undefined); setComparison(undefined); onComparison(null);
   }
   function resetSelection() {
     setOpen(undefined); setOrders([]); setHistory([]); setListOffset(0); setHasMore(false);
-    setMessage(''); setNote(''); setKind(''); setField(''); clearItem();
+    setMessage(''); setNote(''); setKind(''); setField(''); setSelectedOrders([]); clearItem();
   }
   async function preview(order: EditOrder, selected: EditItem) {
     const value = await routeEditRequest<RouteComparison>(`/orders/${order.id}/items/${selected.item_id}`);
@@ -255,20 +329,39 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
     setBusy(true); setMessage('');
     try {
       await routeEditRequest(`/orders/${open.order.id}/review`, { method: 'POST', body: { decision, reason: note } });
+      setSelectedOrders(ids => ids.filter(id => id !== open.order.id));
       setOpen(undefined); setNote(''); clearItem(); setRefresh(value => value + 1);
       setMessage(decision === 'approved' ? '已记录审核结果，等待发布。' : '已驳回。');
     } catch (error) { setMessage(errorMessage(error)); }
     finally { setBusy(false); }
   }
-  const orderButtons = orders.map(order => <button key={order.id} className="workspace-control editor-order"
+  async function approveSelection() {
+    setBusy(true); setMessage('');
+    try {
+      await routeEditRequest('/orders/review', { method: 'POST', body: { ids: selectedOrders } });
+      setSelectedOrders([]); setOpen(undefined); clearItem(); setRefresh(value => value + 1);
+      setMessage('已批准所选提交，等待发布。');
+    } catch (error) { setMessage(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  const orderButtons = orders.map(order => <div key={order.id} className="flex items-center gap-2">
+    {tab === 'review' && order.state === 'pending' && <input type="checkbox" aria-label={`选择审核项 ${order.id.slice(0, 8)}`}
+      checked={selectedOrders.includes(order.id)} disabled={busy} onChange={event =>
+        setSelectedOrders(ids => event.target.checked ? [...ids, order.id] : ids.filter(id => id !== order.id))}/>}
+    <button key={order.id} className="workspace-control editor-order"
     aria-pressed={open?.order.id === order.id} disabled={busy} onClick={() => { setKind(''); setField(''); setNote(''); void detail(order.id); }}>
     <span><strong className="block">{order.city}</strong><span className="text-xs text-m3-secondary">{order.count} 个方向</span></span>
     <span className="text-xs font-semibold text-m3-secondary">{routeEditStates[order.state]}</span>
-  </button>);
+  </button></div>);
   const details = open && <div className="workspace-enter space-y-2 border-t border-m3-outline-variant pt-3">
     <div className="flex items-center justify-between gap-2"><strong>{open.order.city} · {routeEditStates[open.order.state]}</strong>
       <button className={button} disabled={busy} onClick={() => { setOpen(undefined); clearItem(); }}>关闭</button></div>
-    {!!open.evidence.length && <div className="flex flex-wrap gap-2">{open.evidence.map((name, index) =>
+    {open.order.authorName && <p className="text-sm">提交者 · {open.order.authorName}</p>}
+    {open.order.reviewerName && <p className="text-sm">审核员 · {open.order.reviewerName}</p>}
+    {open.order.decision && <p className="break-words whitespace-pre-wrap text-sm">{open.order.state === 'rejected' ? '驳回理由' : '审核意见'} · {open.order.decision}</p>}
+    {open.order.publicationError && <p className="editor-feedback" role="status">{open.order.publicationError}</p>}
+    {!!open.evidence.filter(name => !name.includes('_')).length && <div className="flex flex-wrap gap-2">{open.evidence.filter(name => !name.includes('_')).map((name, index) =>
       <a key={name} target="_blank" rel="noreferrer" href={`/route-editor/orders/${open.order.id}/evidence/${encodeURIComponent(name)}`}>
         <img loading="lazy" className="h-12 max-w-20 rounded-lg object-contain" alt={`审核图片 ${index + 1}`}
           src={`/route-editor/orders/${open.order.id}/evidence/${encodeURIComponent(name)}`} /></a>)}</div>}
@@ -291,6 +384,12 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
         }}>{row.kind === 'new' ? '新增' : '修改'} · {row.name}
         {!!row.fields.length && <span className="block text-xs font-normal">{row.fields.map(f => routeEditFields[f]).join('、')}</span>}
       </button>
+      {(item?.item_id === row.item_id || tab === 'draw') && <div className="flex flex-wrap gap-2">
+        {open.evidence.filter(name => name.startsWith(row.item_id + '_')).map((name, index) => <a key={name} target="_blank"
+          rel="noreferrer" href={`/route-editor/orders/${open.order.id}/evidence/${encodeURIComponent(name)}`}>
+          <img loading="lazy" className="h-12 max-w-20 rounded-lg object-contain" alt={`${row.name} · 图片 ${index + 1}`}
+            src={`/route-editor/orders/${open.order.id}/evidence/${encodeURIComponent(name)}`}/></a>)}
+      </div>}
       {(item?.item_id === row.item_id || tab === 'draw') && row.reason &&
         <p className="break-words whitespace-pre-wrap px-2 text-xs">理由：{row.reason}</p>}
       {item?.item_id === row.item_id && comparison && <details className="rounded-xl bg-m3-surface-container p-2 text-xs">
@@ -310,10 +409,10 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
       <button className={button} disabled={busy || offset === 0} onClick={() => void detail(open.order.id, offset - 100, kind, field)}>上一页</button>
       <button className={button} disabled={busy || offset + 100 >= open.total} onClick={() => void detail(open.order.id, offset + 100, kind, field)}>下一页</button>
     </div>}
-    {tab === 'review' && open.order.state === 'pending' && <>
-      <textarea className={input} value={note} placeholder="审核意见（可选）" aria-label="审核意见" maxLength={2000} onChange={event => setNote(event.target.value)} />
+    {tab === 'review' && open.canReview !== false && open.order.state === 'pending' && <>
+      <textarea className={input} value={note} placeholder="驳回必填理由" aria-label="审核意见" maxLength={2000} onChange={event => setNote(event.target.value)} />
       <div className="flex flex-wrap gap-2"><button className={primary} disabled={busy} onClick={() => void review('approved')}>批准</button>
-        <button className={secondary} disabled={busy} onClick={() => void review('rejected')}>驳回</button></div>
+        <button className={secondary} disabled={busy || !note.trim()} onClick={() => void review('rejected')}>驳回</button></div>
     </>}
   </div>;
   return <>
@@ -324,8 +423,8 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
       <nav aria-label="编辑版块" className="editor-tabs">
         <button className="workspace-control" aria-pressed={tab === 'draw'} disabled={busy}
           onClick={() => { if (tab !== 'draw') resetSelection(); onTab('draw'); }}><PencilLine size={16}/>绘制</button>
-        {!!cities.length && <button className="workspace-control" aria-pressed={tab === 'review'} disabled={busy}
-          onClick={() => { if (tab !== 'review') resetSelection(); onTab('review'); }}><ShieldCheck size={16}/>审核</button>}
+        <button className="workspace-control" aria-pressed={tab === 'review'} disabled={busy}
+          onClick={() => { if (tab !== 'review') resetSelection(); onTab('review'); }}><ShieldCheck size={16}/>审核</button>
       </nav>
       <div className="flex min-w-0 items-center justify-end gap-1">
         {user?.canManage && <a className="workspace-control editor-navlink" href="/admin/" aria-label="后台管理"><ArrowUpRight size={16}/><span className="hidden md:inline">后台</span></a>}
@@ -334,25 +433,36 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
         </button>
       </div>
     </header>
-    {tab === 'review' && currentCity ? <aside className="editor-review workspace-enter" aria-label="审核队列">
+    {tab === 'review' && (currentCity || user?.adminUnlocked) ? <aside className="editor-review workspace-enter" aria-label="审核队列">
       <div className="editor-review-heading">
         <label className="text-xs font-bold text-m3-secondary" htmlFor="route-review-city">审核城市</label>
         <select id="route-review-city" className={input} value={currentCity} disabled={busy} onChange={event => { resetSelection(); setCity(event.target.value); }}>
+          {user?.adminUnlocked && <option value="">全部城市</option>}
           {cities.map(value => <option key={value}>{value}</option>)}</select>
       </div>
       <div className="space-y-2 p-3 sm:p-4">
         {message && <p className="editor-feedback" role="status">{message}</p>}
-        <h2 className="flex items-center gap-2 text-sm font-bold"><ClipboardList size={16}/>审核队列</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-bold"><ClipboardList size={16}/>审核队列</h2>
+          {!!selectedOrders.length && <button type="button" className={primary} disabled={busy} onClick={() => void approveSelection()}>批准所选 · {selectedOrders.length}</button>}
+        </div>
         {orderButtons.length ? orderButtons : <p className="editor-empty">{ordersLoading ? '正在读取…' : '暂无待审核线路。'}</p>}
         {(listOffset > 0 || hasMore) && <div className="flex gap-2">
-          <button className={button} disabled={busy || !listOffset} onClick={() => { setOpen(undefined); clearItem(); setListOffset(listOffset - 50); }}>上一批</button>
-          <button className={button} disabled={busy || !hasMore} onClick={() => { setOpen(undefined); clearItem(); setListOffset(listOffset + 50); }}>下一批</button>
+          <button className={button} disabled={busy || !listOffset} onClick={() => { setOpen(undefined); clearItem(); setSelectedOrders([]); setListOffset(listOffset - 50); }}>上一批</button>
+          <button className={button} disabled={busy || !hasMore} onClick={() => { setOpen(undefined); clearItem(); setSelectedOrders([]); setListOffset(listOffset + 50); }}>下一批</button>
         </div>}
         {details}
         {!!history.length && <details className="border-t border-m3-outline-variant pt-3"><summary className="cursor-pointer text-sm font-bold">最近变更</summary>
           {history.map(record => <button key={record.id} className={button + ' mt-1 w-full text-left'} disabled={busy} onClick={() => { setKind(''); setField(''); void detail(record.id); }}>
             {new Date(record.updated).toLocaleString('zh-CN')} · {record.count} 个方向{record.reviewerName ? ' · ' + record.reviewerName : ''}</button>)}</details>}
       </div>
+    </aside> : tab === 'review' ? <aside className="editor-review workspace-enter space-y-3 p-4" aria-label="审核队列">
+      <h2 className="text-sm font-bold">审核队列</h2>
+      {!signedIn ? <button className={primary} onClick={onSignIn}>登录</button> : user && !user.adminUnlocked
+        ? <><p className="text-sm">您暂无任何审核权限，可申请成为审核员。</p>
+          <button className={primary} onClick={() => setDrawer('application')}>申请成为审核员</button>
+          {user.canManage && <a className={secondary} href="/admin/">验证管理员密钥</a>}</>
+        : <p className="text-sm">{message || '正在读取审核权限和城市…'}</p>}
     </aside> : <section className="editor-dock" aria-label="绘制工具">
       <div className="editor-dock-heading">
         <div className="flex min-w-0 items-center gap-3">
@@ -367,6 +477,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
           <button className={primary} onClick={onOpenLine || onDraw} disabled={!mapReady}><PencilLine size={16}/>{onOpenLine ? '打开线路' : '绘制新线路'}</button>
           {onOpenLine && <button className={secondary} onClick={onDraw} disabled={!mapReady}>新建</button>}
           <button className={secondary} onClick={() => { setImportOpened(true); setDrawer('import'); }}><FileUp size={16}/>批量导入</button>
+          {!!drafts.length && <button className={secondary} onClick={() => setDrawer('drafts')}>待提交 · {drafts.length}</button>}
           <button className={secondary} onClick={() => { setOpen(undefined); clearItem(); setDrawer('orders'); }}><ClipboardList size={16}/>我的提交</button>
         </div>}
       </div>
@@ -378,10 +489,22 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
       onClick={event => { if (event.currentTarget === event.target && !busy) setDrawer(undefined); }}>
       <div className="editor-dialog-inner">
         <header className="editor-dialog-heading">
-          <h2 id="editor-dialog-title" className="text-lg font-bold">{drawer === 'orders' ? '我的提交' : '批量导入'}</h2>
+          <h2 id="editor-dialog-title" className="text-lg font-bold">{drawer === 'orders' ? '我的提交' : drawer === 'drafts' ? '待提交线路' : drawer === 'application' ? '申请成为审核员' : '批量导入'}</h2>
           <button type="button" aria-label="关闭" title="关闭" className={secondary + ' workspace-icon'} disabled={busy} onClick={() => setDrawer(undefined)}><X size={17}/></button>
         </header>
         <div className="p-4 sm:p-5">
+          {drawer === 'application' && signedIn && <ReviewerApplication cities={catalog}/>}
+          {drawer === 'drafts' && <div className="space-y-3">
+            <ul className="divide-y divide-m3-outline-variant">{drafts.map(draft => <li key={draft.localId} className="flex items-start justify-between gap-2 py-2">
+              <div className="min-w-0"><strong className="break-words">{draft.line.name}</strong>
+                <p className="text-xs">{draft.city} · {draft.target ? '修改' : '新增'} · {draft.photos?.length ?? 0} 张图片</p>
+                {!!draft.reason && <p className="break-words whitespace-pre-wrap text-sm">{draft.reason}</p>}
+              </div>
+              <button className={secondary} aria-label={`移除 ${draft.line.name}`} title="移除" disabled={submitting} onClick={() => onRemoveDraft(draft.localId)}><X size={16}/></button>
+            </li>)}</ul>
+            {submitNotice && <p role="status" className="editor-feedback">{submitNotice}</p>}
+            {!!drafts.length && <button className={primary} disabled={submitting} onClick={() => void onSubmitDrafts()}>{submitting ? '正在提交…' : '提交审核'}</button>}
+          </div>}
           {signedIn && importOpened && <div hidden={drawer !== 'import'}><BatchImport onSent={() => setRefresh(value => value + 1)} /></div>}
           {drawer === 'orders' && <div className="space-y-2">
             {message && <p role="status" className="editor-feedback">{message}</p>}

@@ -5,6 +5,7 @@ import { readNodeCityBvpkPart } from '../../scripts/city-bvpk-files';
 import { cityBvpkManifest } from '../utils/cityBvpk';
 import { cityDataKey, normalizeCityDataset } from '../utils/cityDataset';
 import { decodeCityPart, isCityParts, validateCityPart } from '../utils/cityStorage';
+import { lineBaseIdentity } from '../utils/lineIdentity';
 import { formatOperatingTime } from '../utils/operatingHours';
 import type { BusLine } from '../types';
 
@@ -32,7 +33,7 @@ export function normalizeProposedRoute(city: string, value: unknown) {
     || line.via_stops.length > 5000 || line.via_stops.some(stop => !stop?.name?.trim?.())) throw Error('请填写线路名称并至少添加两个有名称的站点。');
   return normalizeCityDataset({
     schemaVersion: 1, scope: 'city', coverage: 'observed', filtered: false, retrievalComplete: false,
-    capturedAt: new Date().toISOString(), city, lines: [{ ...line, isUserSubmitted: false }], stops: line.via_stops,
+    capturedAt: new Date().toISOString(), city, lines: [{ ...line, isUserSubmitted: false, communityAdded: false }], stops: line.via_stops,
   }).lines[0];
 }
 
@@ -42,6 +43,7 @@ type Catalog = {
   byId: Map<string, IndexedLine[]>;
   byName: Map<string, IndexedLine[]>;
   byTarget: Map<string, IndexedLine>;
+  baseNames: Set<string>;
   readPart: (part: number) => Promise<{ lines: BusLine[] }>;
 };
 export type RouteDelta = {
@@ -89,6 +91,7 @@ export class RouteEditBaseline {
       if (legacy) return decodeCityPart(await read(validateCityPart(legacy.parts[part])));
       return active as { lines: BusLine[] };
     };
+    const baseNames = new Set<string>();
     const byId = new Map<string, IndexedLine[]>(), byName = new Map<string, IndexedLine[]>(), byTarget = new Map<string, IndexedLine>();
     const add = (map: Map<string, IndexedLine[]>, name: string, entry: IndexedLine) => {
       const list = map.get(name) ?? [];
@@ -102,10 +105,11 @@ export class RouteEditBaseline {
           target: hash([line.id, line.name, part, index]) };
         if (line.id) add(byId, line.id, entry);
         add(byName, key(line.name), entry);
+        baseNames.add(lineBaseIdentity(line.name));
         byTarget.set(entry.target, entry);
       });
     }
-    return { city, revision: manifest?.snapshotId ?? hash(active), byId, byName, byTarget, readPart };
+    return { city, revision: manifest?.snapshotId ?? hash(active), byId, byName, byTarget, baseNames, readPart };
   }
 
   compare(catalog: Catalog, line: BusLine, target?: string): RouteDelta {

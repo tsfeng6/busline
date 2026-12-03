@@ -17,7 +17,7 @@ import { lazyTimelineRoute } from './utils/lazyTimelineRoute';
 import { lazyStopMarker, viewportStopMarkers, syncLazyMarkers, clearStopMarkerGroup } from './utils/lazyStopMarker';
 import { RouteRenderIndex, offsetRoutePath, type RenderRoute } from './utils/routeRenderIndex';
 import { RouteEditPanel, type EditorTab, type RouteComparison } from './components/RouteEditPanel';
-import { routeEditRequest, submitRouteEdit, type EditableLine } from './utils/routeEditClient';
+import { routeEditRequest, submitRouteEdit, type EditableLine, type RouteSubmissionItem } from './utils/routeEditClient';
 import { CityDataPanel } from './components/CityDataPanel';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
 import { lineBaseIdentity, matchesReturnedLine } from './utils/lineIdentity';
@@ -1461,6 +1461,9 @@ export default function App() {
   const [drawnPoints, setDrawnPoints] = useState<any[]>([]);
   const [editorTarget, setEditorTarget] = useState<(EditableLine & { originalPoints: any[] }) | null>(null);
   const [editorVersion, setEditorVersion] = useState(0);
+  const [editorDrafts, setEditorDrafts] = useState<(RouteSubmissionItem & { localId: string; city: string; revision?: string })[]>([]);
+  const [editorSubmitting, setEditorSubmitting] = useState(false);
+  const [editorSubmitNotice, setEditorSubmitNotice] = useState('');
   const openedEditorLine = useRef('');
   const [editorFirst, setEditorFirst] = useState('');
   const [editorLast, setEditorLast] = useState('');
@@ -3672,14 +3675,19 @@ export default function App() {
         via_stops: preserveGeometry && original ? original.via_stops : stops,
         stime: editorFirst.trim(), etime: editorLast.trim(),
       };
-      setLoading(true);
-      try {
-        await submitRouteEdit(city, editorTarget ? 'edit' : 'draw',
-          [{ line, target: editorTarget?.target, reason: submitDataSourceText }], editorTarget?.revision, submitDataSourceImages);
-        setShowSubmitModal(false); setIsDrawingMode(false); setEditorTarget(null); setDrawnPoints([]);
-        setEditorVersion(value => value + 1);
-      } catch (error) { alert(error instanceof Error ? error.message : '提交失败。'); }
-      finally { setLoading(false); }
+      if (!city.trim() || line.via_stops.length < 2 || line.via_stops.some(stop => !stop.name?.trim())) {
+        alert('请填写城市，并为线路设置至少两个有名称的站点。');
+        return;
+      }
+      const target = editorTarget?.target;
+      if (editorDrafts.some(draft => draft.city === city && (target ? draft.target === target : draft.line.name === line.name))) {
+        alert('该方向已在待提交列表中。');
+        return;
+      }
+      setEditorDrafts(drafts => [...drafts, { localId: crypto.randomUUID(), city, revision: editorTarget?.revision, line,
+        target, reason: submitDataSourceText, photos: submitDataSourceImages }]);
+      setEditorSubmitNotice('');
+      setShowSubmitModal(false); setIsDrawingMode(false); setEditorTarget(null); setDrawnPoints([]);
       return;
     }
 
@@ -5270,6 +5278,34 @@ export default function App() {
     setIsDrawingMode(false); setDrawnPoints([]); setUndoStack([]); setRedoStack([]);
     setSelectedPointIdx(null); setEditorTarget(null); setShowExitConfirm(false);
   };
+  const sendEditorDrafts = async () => {
+    if (editorSubmitting || !editorDrafts.length || !gameAccount) return;
+    setEditorSubmitting(true);
+    setEditorSubmitNotice('');
+    const groups = new Map<string, typeof editorDrafts>();
+    for (const draft of editorDrafts) {
+      const city = draft.city.trim().replace(/市$/, '');
+      const group = groups.get(city) ?? [];
+      group.push(draft);
+      groups.set(city, group);
+    }
+    const failures: string[] = [];
+    try {
+      for (const [city, drafts] of groups) {
+        try {
+          const revisions = new Set(drafts.flatMap(draft => draft.revision ? [draft.revision] : []));
+          if (revisions.size > 1) throw Error('存在不同版本的线路，请重新打开有变更的方向。');
+          await submitRouteEdit(city, 'mixed', drafts, revisions.values().next().value);
+          const sent = new Set(drafts.map(draft => draft.localId));
+          setEditorDrafts(current => current.filter(draft => !sent.has(draft.localId)));
+          setEditorVersion(value => value + 1);
+        } catch (error) {
+          failures.push(`${city} · ${error instanceof Error ? error.message : '提交失败。'}`);
+        }
+      }
+      setEditorSubmitNotice(failures.length ? failures.join('；') : '已加入审核队列。');
+    } finally { setEditorSubmitting(false); }
+  };
   const editorTools = isDrawingMode && <>
     <div className="editor-tool-row">
       <button className={editorIcon} onClick={openNoticeManually} aria-label="绘制帮助" title="绘制帮助"><Info size={17}/></button>
@@ -5280,7 +5316,7 @@ export default function App() {
       <button className={editorIcon} onClick={handleAddStopAtSelected} disabled={selectedPointIdx === null} aria-label="设置站点" title="设置站点"><MapPin size={17}/></button>
       <button className={editorIcon} onClick={handleCloseLoop} disabled={drawnPoints.length < 2} aria-label="闭合环线" title="闭合环线"><RotateCcw size={17}/></button>
       <button className="workspace-control rounded-xl bg-m3-primary px-3 py-2 text-sm font-bold text-m3-on-primary disabled:opacity-40"
-        onClick={handleOpenSubmitDialog} disabled={drawnPoints.length < 2}>提交审核</button>
+        onClick={handleOpenSubmitDialog} disabled={drawnPoints.length < 2}>加入待提交</button>
       {showExitConfirm ? <>
         <button className={editorControl} onClick={endEditorDrawing}>放弃绘制</button>
         <button className={editorControl} onClick={() => setShowExitConfirm(false)}>继续绘制</button>
@@ -5560,7 +5596,9 @@ export default function App() {
         onOpenLine={editQuery.has('name') ? () => void openEditorLine() : undefined} version={editorVersion}
         tab={editorTab} onTab={setEditorTab} onComparison={pair => { setReviewComparison(pair); setReviewView('both'); }}
         tools={editorTools} editing={isDrawingMode} editorName={editorTarget?.line.name}
-        accountName={gameAccount?.displayName} mapReady={Boolean(mapInstance)} linkedRouteName={editQuery.get('name')} />}
+        accountName={gameAccount?.displayName} mapReady={Boolean(mapInstance)} linkedRouteName={editQuery.get('name')}
+        drafts={editorDrafts} submitting={editorSubmitting} submitNotice={editorSubmitNotice} onSubmitDrafts={sendEditorDrafts}
+        onRemoveDraft={id => setEditorDrafts(drafts => drafts.filter(draft => draft.localId !== id))} />}
       {!editorPage && cityDataNotice && !isSearching && <div role="status" className="absolute top-24 left-4 sm:left-6 z-30 max-w-sm rounded-2xl bg-m3-surface/95 border border-m3-outline-variant/40 p-4 shadow-lg flex items-center gap-3">
         <div className="text-xs text-slate-600"><p className="font-bold text-slate-800 mb-1">{cityDataNotice}</p>本站暂未收录该城市的公交线路。</div>
         <button type="button" aria-label="关闭城市数据提示" onClick={() => setCityDataNotice(null)} className="text-slate-400"><X className="w-4 h-4" /></button>
@@ -6077,7 +6115,7 @@ export default function App() {
                 <h3 className="text-base font-black tracking-tight">提交线路</h3>
               </div>
               <p className="text-xs text-slate-400">
-                核对线路信息后提交审核。
+                {editorPage ? '保存到待提交列表后，可以继续绘制其他线路。' : '核对线路信息后提交审核。'}
               </p>
 
               <div className="flex flex-col gap-3">
@@ -6234,7 +6272,7 @@ export default function App() {
                   onClick={handleSubmitSubmission}
                   className="px-5 py-2 rounded-xl bg-emerald-600 border border-emerald-500 hover:bg-emerald-500 text-xs text-white font-black shadow-lg shadow-emerald-500/15"
                 >
-                  提交
+                  {editorPage ? '加入待提交' : '提交'}
                 </button>
               </div>
             </div>
@@ -6780,6 +6818,8 @@ export default function App() {
             setGameAuthLoading(false);
           }}
           onLogout={() => {
+            setEditorDrafts([]);
+            setEditorSubmitNotice('');
             setGameAccessToken('');
             setGameAccount(null);
             setGameAuthLoading(false);

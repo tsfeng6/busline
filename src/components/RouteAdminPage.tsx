@@ -16,11 +16,51 @@ const primary = 'workspace-control inline-flex items-center justify-center gap-2
 const input = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus-visible:border-teal-700 focus-visible:ring-2 focus-visible:ring-teal-700/20';
 const panel = 'console-panel rounded-2xl border border-slate-200 bg-white';
 function currentSection() {
-  const match = /^\/admin\/(users|orders|history)(?:\/|$)/.exec(window.location.pathname);
+  const match = /^\/admin\/(users|orders|history|applications)(?:\/|$)/.exec(window.location.pathname);
   return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
 }
-const sectionTitles: Record<string, string> = { overview: '概览', users: '用户管理', orders: '审核队列', history: '变更记录' };
+const sectionTitles: Record<string, string> = { overview: '概览', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
+
+type ReviewerApplication = { id: string; nickname: string; city: string; email: string; reason: string };
+function AdminApplications({ revision, onChange }: { revision: number; onChange: () => void }) {
+  const [applications, setApplications] = useState<ReviewerApplication[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    routeEditRequest<{ applications: ReviewerApplication[] }>('/admin/applications', undefined, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setApplications(result.applications); })
+      .catch(error => { if (!controller.signal.aborted) setMessage(error.message); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [revision]);
+  async function decide(id: string, decision: 'approved' | 'rejected') {
+    setBusy(true); setMessage('');
+    try {
+      await routeEditRequest('/admin/applications/' + id, { method: 'POST', body: { decision } });
+      setApplications(rows => rows.filter(row => row.id !== id));
+      setMessage(decision === 'approved' ? '已授予该城市的审核权限。' : '已拒绝申请。');
+      onChange();
+    } catch (error) { setMessage(error instanceof Error ? error.message : '无法处理申请。'); }
+    finally { setBusy(false); }
+  }
+  return <section className={panel + ' divide-y divide-slate-200'}>
+    {message && <p role="status" className="p-4 text-sm text-slate-700">{message}</p>}
+    {!applications.length && <p className="p-5 text-sm text-slate-600">{loading ? '正在读取申请…' : '暂无待处理的申请。'}</p>}
+    {applications.map(row => <article className="space-y-3 p-4 sm:p-5" key={row.id}>
+      <div><h2 className="font-bold">{row.nickname || '未设置昵称'} · {row.city}</h2>
+        <a className="break-all text-sm text-teal-800" href={`mailto:${row.email}`}>{row.email}</a></div>
+      <p className="whitespace-pre-wrap break-words text-sm">{row.reason}</p>
+      <div className="flex gap-2">
+        <button type="button" className={primary} disabled={busy} onClick={() => void decide(row.id, 'approved')}>授予审核权限</button>
+        <button type="button" className={button} disabled={busy} onClick={() => void decide(row.id, 'rejected')}>拒绝申请</button>
+      </div>
+    </article>)}
+  </section>;
+}
 
 function AdminOrders({ history, revision }: { history: boolean; revision: number }) {
   const [city, setCity] = useState('');
@@ -97,7 +137,9 @@ function AdminOrders({ history, revision }: { history: boolean; revision: number
       <div className="space-y-3 p-4 sm:p-5">
         <div className="flex items-center justify-between"><h2 id="console-detail-title" className="font-bold">{selected.city} · {routeEditStates[selected.state]}</h2>
           <button className={button + " workspace-icon"} aria-label="关闭详情" title="关闭详情" onClick={() => setSelected(undefined)}><X size={17}/></button></div>
-        {selected.reviewerName && <p className="text-sm">审核员：{selected.reviewerName}</p>}
+        {selected.authorName && <p className="text-sm">提交者：{selected.authorName}</p>}
+          {selected.publicationError && <p role="status" className="text-sm text-red-800">{selected.publicationError}</p>}
+          {selected.reviewerName && <p className="text-sm">审核员：{selected.reviewerName}</p>}
         {selected.decision && <p className="whitespace-pre-wrap text-sm">审核意见：{selected.decision}</p>}
         {detail ? <><ul className="divide-y divide-slate-100">{detail.items.map(item => <li key={item.item_id} className="space-y-1 py-2 text-sm">
           <strong>{item.kind === 'new' ? '新增' : '修改'} · {item.name}</strong>
@@ -240,10 +282,11 @@ export function RouteAdminPage() {
     </header>
     <div className="min-h-[calc(100dvh-3.5rem)] md:grid md:grid-cols-[12rem_minmax(0,1fr)]">
       <aside className="console-sidebar sticky top-14 z-10 self-start border-b border-slate-200 bg-white px-3 py-2 md:h-[calc(100dvh-3.5rem)] md:border-r md:border-b-0 md:p-4">
-        <nav aria-label="管理菜单" className="grid grid-cols-4 gap-1 md:space-y-1 md:block">
+        <nav aria-label="管理菜单" className="grid grid-cols-5 gap-1 md:space-y-1 md:block">
           <a className={navClass(section === 'overview')} aria-current={section === 'overview' ? 'page' : undefined} href="/admin/"><LayoutDashboard size={18}/>概览</a>
           <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="/admin/users/"><Users size={18}/>用户管理</a>
           <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={18}/>审核队列</a>
+          <a className={navClass(section === 'applications')} aria-current={section === 'applications' ? 'page' : undefined} href="/admin/applications/"><ShieldCheck size={18}/>审核员申请</a>
           <a className={navClass(section === 'history')} aria-current={section === 'history' ? 'page' : undefined} href="/admin/history/"><History size={18}/>变更记录</a>
         </nav>
       </aside>
@@ -287,6 +330,7 @@ export function RouteAdminPage() {
               <a href="/admin/history/" className={button}>查看变更记录 <ArrowRight size={15}/></a>
             </section>
           </>}
+          {section === 'applications' && <AdminApplications revision={revision} onChange={() => setRevision(value => value + 1)}/> }
           {(section === 'orders' || section === 'history') && <AdminOrders history={section === 'history'} revision={revision} />}
           {section === 'users' && <section className={panel}>
             <form className="console-user-filter flex flex-wrap gap-2 p-4" onSubmit={event => {

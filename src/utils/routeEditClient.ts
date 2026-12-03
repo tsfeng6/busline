@@ -1,7 +1,7 @@
 import type { BusLine } from '../types';
 
 export type RouteEditUser = { id: string; nickname: string; reviewerCities: string[]; canManage: boolean; adminUnlocked: boolean };
-export type EditOrder = { id: string; city: string; mode: string; state: string; count?: number; updated: number; decision?: string; reviewerName?: string };
+export type EditOrder = { id: string; city: string; mode: string; state: string; count?: number; updated: number; decision?: string; reviewerName?: string; authorName?: string; publicationError?: string };
 export type EditDelta = { name: string; kind: 'new' | 'modified' | 'unchanged' | 'ambiguous'; fields: string[] };
 export type EditItem = EditDelta & { item_id: string; reason: string };
 export type EditableLine = { line: BusLine; target: string; revision: string };
@@ -36,14 +36,20 @@ export function* routeEditChunks<T>(items: T[]) {
   if (batch.length) yield batch;
 }
 
-export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'batch',
-  items: { line: BusLine; target?: string; reason: string }[], revision?: string, evidence: string[] = [], signal?: AbortSignal) {
+export type RouteSubmissionItem = { line: BusLine; target?: string; reason: string; photos?: string[] };
+
+export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'batch' | 'mixed',
+  items: RouteSubmissionItem[], revision?: string, evidence: string[] = [], signal?: AbortSignal) {
   const { id } = await routeEditRequest<{ id: string }>('/orders', { method: 'POST', body: { city, mode, revision } }, signal);
   try {
-    for (const batch of routeEditChunks(items)) {
-      await routeEditRequest(`/orders/${id}/items`, {
-        method: 'PUT', body: { items: batch.map(item => ({ ...item, id: crypto.randomUUID() })) },
-      }, signal);
+    const entries = items.map(({ photos, ...item }) => ({ item: { ...item, id: crypto.randomUUID() }, photos }));
+    for (const batch of routeEditChunks(entries.map(entry => entry.item))) {
+      await routeEditRequest(`/orders/${id}/items`, { method: 'PUT', body: { items: batch } }, signal);
+    }
+    for (const { item, photos } of entries) {
+      for (const image of photos ?? []) {
+        await routeEditRequest(`/orders/${id}/evidence`, { method: 'POST', body: { item: item.id, image } }, signal);
+      }
     }
     for (const image of evidence) await routeEditRequest(`/orders/${id}/evidence`, { method: 'POST', body: { image } }, signal);
     return await routeEditRequest<{ id: string; state: string }>(`/orders/${id}/submit`, { method: 'POST' }, signal);
@@ -57,5 +63,5 @@ export const routeEditFields: Record<string, string> = {
   name: '名称', geometry: '走向', stops: '站点', schedule: '运营时间',
 };
 export const routeEditStates: Record<string, string> = {
-  pending: '待审核', approved: '已审核通过，待发布', rejected: '已驳回', published: '已发布',
+  pending: '待审核', approved: '已通过，待发布', rejected: '已驳回', published: '已发布', conflict: '发布冲突',
 };

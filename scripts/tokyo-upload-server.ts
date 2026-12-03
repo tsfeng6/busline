@@ -1,4 +1,5 @@
 import express from 'express';
+import { drainRoutePublications } from './publish-route-edits';
 import { createRouteEditApi } from '../src/server/routeEditApi';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -122,6 +123,7 @@ async function drainQueue() {
   working = true;
   try {
     if (await optionalRead(paused)) return;
+    if (editorEnabled) await drainRoutePublications(root, repo);
     for (const item of (await readdir(queue)).filter(file => file.endsWith('.json')).sort()) {
       const path = join(queue, item);
       const entries = JSON.parse((await optionalRead(path))!.toString()) as Upload[];

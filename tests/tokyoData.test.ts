@@ -96,3 +96,87 @@ test('migrates published data and batch uploads update the independent source an
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('approved directions publish once through the Tokyo BVPK pipeline and retry safely', { timeout: 40000 }, async () => {
+  const { createRouteEditApi } = await import('../src/server/routeEditApi');
+  const { drainRoutePublications } = await import('../scripts/publish-route-edits');
+  const { readNodeCityBvpkPart } = await import('../scripts/city-bvpk-files');
+  const { resolveCityStorage } = await import('../src/utils/cityBvpk');
+  const { randomUUID } = await import('node:crypto');
+  const { default: express } = await import('express');
+  const dir = await mkdtemp(join(tmpdir(), 'busline-review-publish-'));
+  const root = join(dir, 'data');
+  const source = join(dir, 'frontend');
+  const origin = 'https://busline.cc';
+  const ids = { author: randomUUID(), owner: randomUUID() };
+  const app = express();
+  const key = 'fixture-admin-key';
+  let cookie = '';
+  let server: ReturnType<typeof app.listen> | undefined;
+  try {
+    const original = dataset('广州市', 113);
+    const last = { id: 'z', name: '乙站', location: { lng: 113.01, lat: 23.01 }, address: '1路' };
+    original.lines[0].via_stops = [original.stops[0], last];
+    original.stops.push(last);
+    const initial = join(source, 'city-data', 'v1');
+    await mkdir(join(initial, '广州'), { recursive: true });
+    await writeFile(join(initial, '广州', 'latest.json'), JSON.stringify(original));
+    await writeFile(join(initial, 'publication.json'), JSON.stringify({ cities: 1, commit: 'initial' }));
+    await writeFile(join(initial, 'overview-map.json'), JSON.stringify({ cities: [{ city: '广州市' }] }));
+    await seedTokyoData(root, source);
+    app.use('/route-editor', createRouteEditApi(root, {
+      ROUTE_ADMIN_OWNERS: ids.owner, ROUTE_ADMIN_KEY: key, ROUTE_ADMIN_SESSION_SECRET: 'c'.repeat(64),
+    }, async req => {
+      const role = req.get('x-test-role') === 'owner' ? 'owner' : 'author';
+      return { id: ids[role], nickname: role };
+    }));
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    async function api(path: string, body?: unknown, subject = 'author', method = body === undefined ? 'GET' : 'POST') {
+      const response = await fetch(`http://127.0.0.1:${address.port}/route-editor${path}`, {
+        method, headers: { Origin: origin, 'Content-Type': 'application/json', 'x-test-role': subject, Cookie: subject === 'owner' ? cookie : '' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const result = await response.json();
+      assert.ok(response.ok, JSON.stringify(result));
+      return { result, response };
+    }
+    const session = await api('/admin/session', { key }, 'owner');
+    cookie = session.response.headers.get('set-cookie')!.split(';')[0];
+    const create = async (line: typeof original.lines[number], target?: string) => {
+      const { result } = await api('/orders', { city: '广州', mode: 'mixed' });
+      const path = '/orders/' + result.id;
+      await api(path + '/items', { items: [{ id: randomUUID(), line, target, reason: '公告' }] }, 'author', 'PUT');
+      await api(path + '/submit', {});
+      return result.id as string;
+    };
+    const { result: { target } } = await api('/line?city=广州&id=line&name=1路');
+    const modified = await create({ ...original.lines[0], stime: '06:30' }, target);
+    const conflict = await create({ ...original.lines[0], stime: '06:45' }, target);
+    const added = await create({ ...original.lines[0], id: 'new-route', name: '11路' });
+    // Both approvals are checked together. Each line is revalidated against the latest published baseline.
+    await api('/orders/review', { ids: [modified, conflict, added] }, 'owner');
+    await assert.rejects(drainRoutePublications(root, undefined, async () => { throw Error('Publishing interrupted'); }), /Publishing interrupted/);
+    const live = join(root, 'current', 'city-data', 'v1', '广州');
+    assert.deepEqual(JSON.parse(await readFile(join(live, 'latest.json'), 'utf8')), JSON.parse(JSON.stringify(original)));
+    await drainRoutePublications(root);
+    await drainRoutePublications(root);
+    const manifest = JSON.parse(await readFile(join(live, 'latest.json'), 'utf8'));
+    const city = await resolveCityStorage(manifest, async name => JSON.parse(await readFile(join(live, name), 'utf8')),
+      part => readNodeCityBvpkPart(part, name => readFile(join(live, name))));
+    assert.equal(city.lines.length, 2);
+    assert.deepEqual(city.lines.map(line => line.id), ['line', 'new-route']);
+    assert.ok(['06:30','06:45'].includes(city.lines[0].stime ?? ''));
+    assert.equal(city.lines[1].communityAdded, true);
+    assert.ok(city.lines.every(line => !line.creatorNickname));
+    const { result: { orders } } = await api('/orders');
+    assert.equal(orders.filter((order: { state: string }) => order.state === 'published').length, 2);
+    assert.equal(orders.filter((order: { state: string }) => order.state === 'conflict').length, 1);
+    assert.ok(orders.find((order: { state: string }) => order.state === 'conflict').publicationError);
+  } finally {
+    if (server) { server.close(); await once(server, 'close'); }
+    await rm(dir, { recursive: true, force: true });
+  }
+});

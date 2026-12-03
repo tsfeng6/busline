@@ -3,6 +3,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { lineBaseIdentity } from '../utils/lineIdentity';
 import { cityDataKey } from '../utils/cityDataset';
 import { RouteEditBaseline, normalizeProposedRoute } from './routeEditBaseline';
 
@@ -14,6 +15,7 @@ type DirectoryUser = User & { createdAt?: string };
 type Role = { admin: boolean; cities: string[]; suspended: boolean };
 type Order = { id: string; author: string; city: string; mode: string; revision: string; state: string };
 type Row = Record<string, any>;
+const nameKey = (name: string) => name.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 const digest = (value: string) => createHash('sha256').update(value).digest();
 const secureEqual = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 const cityKey = (value: unknown) => {
@@ -119,6 +121,18 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       mode TEXT NOT NULL, revision TEXT NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL,
       updated INTEGER NOT NULL, reviewer TEXT, decision TEXT
     );
+    CREATE TABLE IF NOT EXISTS edit_submission_details (
+      order_id TEXT PRIMARY KEY REFERENCES edit_orders(id) ON DELETE CASCADE,
+      author_name TEXT NOT NULL, manager_only INTEGER NOT NULL,
+      reviewer_name TEXT, publish_requested INTEGER, publication_error TEXT
+    );
+    CREATE INDEX IF NOT EXISTS edit_publication_queue ON edit_submission_details(publish_requested);
+    CREATE TABLE IF NOT EXISTS reviewer_applications (
+      id TEXT PRIMARY KEY, author TEXT NOT NULL REFERENCES edit_users(id), city TEXT NOT NULL,
+      email TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS reviewer_pending_city ON reviewer_applications(author,city) WHERE status='pending';
+    CREATE INDEX IF NOT EXISTS reviewer_pending ON reviewer_applications(status,created);
     CREATE INDEX IF NOT EXISTS edit_orders_scope ON edit_orders(city,state,updated);
     CREATE INDEX IF NOT EXISTS edit_orders_author ON edit_orders(author,updated);
     CREATE TABLE IF NOT EXISTS edit_items (
@@ -166,7 +180,13 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   };
   const shownOrder = (row: Row) => ({
     id: row.id, city: row.city, mode: row.mode, state: row.state, updated: row.updated, decision: row.decision,
-    count: row.count, reviewerName: row.reviewerName,
+    count: row.count,
+    authorName: one('SELECT author_name FROM edit_submission_details WHERE order_id=?', row.id)?.author_name
+      ?? one('SELECT nickname FROM edit_users WHERE id=?', row.author ?? '')?.nickname,
+    reviewerName: one('SELECT reviewer_name FROM edit_submission_details WHERE order_id=?', row.id)?.reviewer_name
+      ?? row.reviewerName ?? one('SELECT nickname FROM edit_users WHERE id=?', row.reviewer ?? '')?.nickname,
+    publicationError: one('SELECT publication_error FROM edit_submission_details WHERE order_id=?', row.id)?.publication_error,
+
   });
   const sign = (id: string, until: number) => createHmac('sha256', env.ROUTE_ADMIN_SESSION_SECRET!)
     .update(`${id}:${until}`).digest('hex');
@@ -178,6 +198,13 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     return !rest.length && Number.isSafeInteger(expires) && expires > Date.now()
       && !!signature && secureEqual(signature, sign(user.id, expires));
   };
+
+  const restricted = (order: Order) => owners.has(order.author) || readRole(order.author).admin
+    || one('SELECT manager_only FROM edit_submission_details WHERE order_id=?', order.id)?.manager_only === 1;
+  const mayReview = (req: Request, order: Order, user: User, role: Role) =>
+    order.author !== user.id && (isManager(req, user) || (!restricted(order) && canReviewCity(role, order.city)));
+  const newNameExists = (catalog: Awaited<ReturnType<typeof baseline.get>>, name: string) =>
+    catalog.baseNames.has(lineBaseIdentity(name));
 
   router.use(express.json({ limit: '10mb' }));
   const route = (fn: (req: Request, res: Response, user: User, role: Role) => unknown) => (req: Request, res: Response, next: express.NextFunction) => {
@@ -222,7 +249,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.post('/orders', route(async (req, res, user) => {
     const city = cityKey(req.body?.city), mode = req.body?.mode;
-    if (!['batch', 'draw', 'edit'].includes(mode)) throw fail(400, '提交类型无效。');
+    if (!['batch', 'draw', 'edit', 'mixed'].includes(mode)) throw fail(400, '提交类型无效。');
     const catalog = await baseline.get(city);
     if (req.body.revision && req.body.revision !== catalog.revision) throw fail(409, '城市数据已更新，请重新比对。');
     const id = randomUUID(), now = Date.now();
@@ -233,7 +260,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown }[]) {
     const order = draftOf(req, user);
-    if (!Array.isArray(items) || !items.length || items.length > 32 || (order.mode !== 'batch' && items.length > 1))
+    if (!Array.isArray(items) || !items.length || items.length > 32 || (['draw', 'edit'].includes(order.mode) && items.length > 1))
       throw fail(400, '提交条目数量无效。');
     const catalog = await baseline.get(order.city);
     if (catalog.revision !== order.revision) throw fail(409, '城市数据已更新，请重新比对。');
@@ -244,6 +271,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       fields=excluded.fields,before=excluded.before,reason=excluded.reason,line=excluded.line`);
     db.exec('BEGIN IMMEDIATE');
     try {
+      const newNames = new Map(db.prepare("SELECT name,item_id FROM edit_items WHERE order_id=? AND kind='new'").all(order.id)
+        .map(row => [nameKey(String(row.name)), row.item_id]));
       const updated = items.map(input => {
         const item = input?.id;
         if (typeof item !== 'string' || !idPattern.test(item)) throw fail(400, '提交条目无效。');
@@ -252,13 +281,22 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         const line = proposed(order.city, input.line);
         const target = typeof input.target === 'string' ? input.target : undefined;
         if (order.mode === 'edit' && !target) throw fail(400, '请选择要修改的线路方向。');
-        if (order.mode !== 'edit' && target) throw fail(400, '该提交方式不支持指定替换目标。');
+        if (!['edit','mixed'].includes(order.mode) && target) throw fail(400, '该提交方式不支持指定替换目标。');
         const delta = baseline.compare(catalog, line, target);
+        if ((order.mode === 'draw' || (order.mode === 'mixed' && !target)) && newNameExists(catalog, line.name))
+          throw fail(409, '该城市已有同名线路，请从线路详情进入修改。');
+        if (delta.kind === 'new' && newNameExists(catalog, line.name))
+          throw fail(409, '该城市已有同名线路，请核对线路方向后再提交。');
+        if (delta.kind === 'new') {
+          const key = nameKey(line.name);
+          if (newNames.has(key) && newNames.get(key) !== item) throw fail(409, '同一方向不能重复提交。');
+          newNames.set(key, item);
+        }
         if (delta.kind === 'ambiguous') throw fail(409, '线路匹配不明确，请单独选择线路方向后修改。');
         if (delta.kind === 'unchanged') throw fail(400, '线路没有变化。');
         if (order.mode === 'draw' && delta.kind !== 'new') throw fail(409, '该方向已存在，请通过线路详情修改。');
         if (order.mode === 'edit' && delta.kind !== 'modified') throw fail(409, '原线路已改变，请重新打开线路详情。');
-        if (order.mode !== 'batch' && one('SELECT item_id FROM edit_items WHERE order_id=? AND item_id!=?', order.id, item))
+        if (['draw','edit'].includes(order.mode) && one('SELECT item_id FROM edit_items WHERE order_id=? AND item_id!=?', order.id, item))
           throw fail(409, '单线路提交只能包含一个方向。');
         if (delta.target && one('SELECT item_id FROM edit_items WHERE order_id=? AND target=? AND item_id!=?', order.id, delta.target, item))
           throw fail(409, '一次提交只能修改同一方向一次。');
@@ -293,21 +331,28 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (!correctType || bytes.length > 1024 ** 2) throw fail(400, '请使用有效且不超过 1 MB 的图片。');
     const folder = join(evidenceRoot, order.id);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    if (readdirSync(folder).length >= 5) throw fail(400, '每次提交最多上传五张审核图片。');
-    const name = randomUUID() + '.' + match[1];
+    const item = req.body?.item;
+    if (item !== undefined && (typeof item !== 'string' || !idPattern.test(item)
+      || !one('SELECT 1 FROM edit_items WHERE order_id=? AND item_id=?', order.id, item)))
+      throw fail(400, '请选择图片所属线路。');
+    const prefix = item ? item + '_' : '';
+    const files = readdirSync(folder);
+    if (files.filter(file => item ? file.startsWith(prefix) : !file.includes('_')).length >= 5 || files.length >= 500)
+      throw fail(400, '每条线路最多上传五张审核图片，一次提交最多五百张。');
+    const name = prefix + randomUUID() + '.' + match[1];
     writeFileSync(join(folder, name), bytes, { mode: 0o600, flag: 'wx' });
     res.status(201).json({ name });
   }));
 
   const mayReadOrder = (req: Request, order: Order, user: User, role: Role) => {
-    if (order.author !== user.id && (order.state === 'draft' || (!isManager(req, user) && !canReviewCity(role, order.city))))
+    if (order.author !== user.id && (order.state === 'draft' || (!isManager(req, user) && (restricted(order) || !canReviewCity(role, order.city)))))
       throw fail(404, '提交记录不存在。');
   };
   router.get('/orders/:id/evidence/:file', route((req, res, user, role) => {
     const order = orderFor(req.params.id);
-    if (order.author !== user.id && (order.state === 'draft' || !canReviewCity(role, order.city))) throw fail(404, '提交记录不存在。');
+    mayReadOrder(req, order, user, role);
     const file = String(req.params.file);
-    if (!['draft', 'pending'].includes(order.state) || !/^[a-f0-9-]{36}\.(?:jpeg|png|webp)$/.test(file))
+    if (!['draft', 'pending'].includes(order.state) || !/^(?:[a-f0-9-]{36}_)?[a-f0-9-]{36}\.(?:jpeg|png|webp)$/i.test(file))
       throw fail(404, '图片已过期。');
     try {
       const data = readFileSync(join(evidenceRoot, order.id, file));
@@ -322,8 +367,14 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const order = draftOf(req, user);
     if ((await baseline.get(order.city)).revision !== order.revision) throw fail(409, '城市数据已更新，请重新比对。');
     if (!one('SELECT 1 FROM edit_items WHERE order_id=? LIMIT 1', order.id)) throw fail(400, '请先添加要提交的线路。');
-    const result = db.prepare("UPDATE edit_orders SET state='pending',updated=? WHERE id=? AND state='draft'").run(Date.now(), order.id);
-    if (!result.changes) throw fail(409, '已送审。');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = db.prepare("UPDATE edit_orders SET state='pending',updated=? WHERE id=? AND state='draft'").run(Date.now(), order.id);
+      if (!result.changes) throw fail(409, '已送审。');
+      db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only) VALUES(?,?,?)')
+        .run(order.id, user.nickname || '未设置昵称', Number(restricted(order)));
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
     res.json({ id: order.id, state: 'pending' });
   }));
 
@@ -336,14 +387,20 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.get('/orders', route((req, res, user, role) => {
     if (req.query.review === '1') {
-      if (!role.admin || !role.cities.length) throw fail(403, '审核需要管理员标签和对应城市标签。');
+      const manager = isManager(req, user);
+      if (!manager && (!role.admin || !role.cities.length)) throw fail(403, '暂无审核权限。');
       const selected = req.query.city === undefined ? '' : cityKey(req.query.city);
-      if (selected && !canReviewCity(role, selected)) throw fail(403, '你无权审核这个城市。');
-      const cityList = selected ? [selected] : role.cities;
-      const cities = cityList.map(() => '?').join(',');
+      if (selected && !manager && !canReviewCity(role, selected)) throw fail(403, '你无权审核这个城市。');
+      const cities = selected ? [selected] : role.cities;
+      const scope = manager && !selected ? '' : ' AND o.city IN (' + cities.map(() => '?').join(',') + ')';
+      const restriction = manager ? '' : `AND NOT EXISTS (
+        SELECT 1 FROM edit_users u LEFT JOIN edit_submission_details d ON d.order_id=o.id
+        WHERE u.id=o.author AND (u.admin=1 OR d.manager_only=1 ${owners.size ? "OR u.id IN (" + [...owners].map(() => '?').join(',') + ")" : ""})
+      )`;
       const offset = Math.max(0, Number.parseInt(String(req.query.offset), 10) || 0);
       const rows = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o
-        WHERE o.state='pending' AND o.city IN (${cities}) ORDER BY updated DESC,id DESC LIMIT 51 OFFSET ?`).all(...cityList, offset);
+        WHERE o.state='pending' AND o.author!=? ${scope} ${restriction} ORDER BY updated DESC,id DESC LIMIT 51 OFFSET ?`)
+        .all(user.id, ...(scope ? cities : []), ...(manager ? [] : [...owners]), offset);
       return res.json({ orders: rows.slice(0, 50).map(shownOrder), hasMore: rows.length > 50 });
     }
     const rows = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o
@@ -362,11 +419,11 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const items = db.prepare(`SELECT item_id,name,kind,fields,reason FROM edit_items WHERE ${where} ORDER BY rowid LIMIT 100 OFFSET ?`)
       .all(...filters, offset).map(row => ({ ...row, fields: JSON.parse(String(row.fields)) }));
     let evidence: string[] = [];
-    if (order.state === 'pending' && (order.author === user.id || canReviewCity(role, order.city))) {
+    if (order.state === 'pending') {
       try { evidence = readdirSync(join(evidenceRoot, order.id)); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     }
-    res.json({ order: shownOrder(order), items, evidence,
+    res.json({ order: shownOrder(order), canReview: mayReview(req, order, user, role), items, evidence,
       total: one(`SELECT count(*) AS count FROM edit_items WHERE ${where}`, ...filters)?.count });
   }));
 
@@ -382,32 +439,93 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ old, proposed: JSON.parse(item.line), baselineChanged: catalog.revision !== order.revision });
   }));
 
-  router.post('/orders/:id/review', route(async (req, res, user, role) => {
-    const order = orderFor(req.params.id);
-    if (!canReviewCity(role, order.city)) throw fail(403, '你无权审核这个城市。');
-    if (order.author === user.id) throw fail(403, '请由其他审核员处理本次提交。');
-    const decision = req.body?.decision;
-    if (!['approved', 'rejected'].includes(decision)) throw fail(400, '审核结论无效。');
-    const note = cleanReason(req.body?.reason ?? '');
-    if (decision === 'approved' && (await baseline.get(order.city)).revision !== order.revision)
-      throw fail(409, '城市基准已更新。请让提交者重新比对后提交。');
-    if (!canReviewCity(readRole(user.id), order.city)) throw fail(403, '审核权限已变更。');
+  async function reviewOrders(req: Request, user: User, role: Role, ids: unknown, decision: unknown, reason: unknown) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > 50) throw fail(400, '请选择 1 到 50 条审核记录。');
+    if (decision !== 'approved' && decision !== 'rejected') throw fail(400, '审核结论无效。');
+    const note = cleanReason(reason ?? '');
+    if (decision === 'rejected' && !note) throw fail(400, '请填写拒绝理由。');
+    const orders = [...new Set(ids)].map(orderFor);
+    for (const order of orders) {
+      if (!mayReview(req, order, user, role)) throw fail(403, '你无权审核其中一项提交。');
+      if (order.state !== 'pending') throw fail(409, '其中一项提交已审核。');
+    }
     const reviewedAt = Date.now();
     db.exec('BEGIN IMMEDIATE');
     try {
-      const result = db.prepare("UPDATE edit_orders SET state=?,reviewer=?,decision=?,updated=? WHERE id=? AND state='pending'")
-        .run(decision, user.id, note, reviewedAt, order.id);
-      if (!result.changes) throw fail(409, '本次提交已审核。');
-      if (decision === 'approved') {
-        db.prepare('INSERT INTO edit_change_history(order_id,city,approved_at) VALUES(?,?,?)').run(order.id, order.city, reviewedAt);
-        db.prepare(`DELETE FROM edit_change_history WHERE city=? AND order_id NOT IN (
-          SELECT order_id FROM edit_change_history WHERE city=? ORDER BY approved_at DESC,order_id DESC LIMIT 5
-        )`).run(order.city, order.city);
+      for (const order of orders) {
+        if (!mayReview(req, order, user, readRole(user.id))) throw fail(403, '审核权限已变更。');
+        const result = db.prepare("UPDATE edit_orders SET state=?,reviewer=?,decision=?,updated=? WHERE id=? AND state='pending'")
+          .run(decision, user.id, note, reviewedAt, order.id);
+        if (!result.changes) throw fail(409, '其中一项提交已审核。');
+        db.prepare(`INSERT INTO edit_submission_details(order_id,author_name,manager_only,reviewer_name,publish_requested) VALUES(?,?,?,?,?)
+          ON CONFLICT(order_id) DO UPDATE SET reviewer_name=excluded.reviewer_name,publish_requested=excluded.publish_requested`)
+          .run(order.id, one('SELECT nickname FROM edit_users WHERE id=?', order.author)?.nickname || '未设置昵称',
+            Number(restricted(order)), user.nickname || '未设置昵称', decision === 'approved' ? reviewedAt : null);
+        if (decision === 'approved') {
+          db.prepare('INSERT INTO edit_change_history(order_id,city,approved_at) VALUES(?,?,?)').run(order.id, order.city, reviewedAt);
+          db.prepare(`DELETE FROM edit_change_history WHERE city=? AND order_id NOT IN (
+            SELECT order_id FROM edit_change_history WHERE city=? ORDER BY approved_at DESC,order_id DESC LIMIT 5
+          )`).run(order.city, order.city);
+        }
       }
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
-    rmSync(join(evidenceRoot, order.id), { recursive: true, force: true });
-    res.json({ state: decision });
+    for (const order of orders) {
+      try { rmSync(join(evidenceRoot, order.id), { recursive: true, force: true }); }
+      catch (error) { console.error('Could not remove review evidence', order.id, error); }
+    }
+    return { state: decision, count: orders.length };
+  }
+
+  router.post('/orders/review', route(async (req, res, user, role) =>
+    res.json(await reviewOrders(req, user, role, req.body?.ids, 'approved', ''))));
+  router.post('/orders/:id/review', route(async (req, res, user, role) =>
+    res.json(await reviewOrders(req, user, role, [req.params.id], req.body?.decision, req.body?.reason))));
+
+  router.get('/applications', route((_req, res, user) =>
+    res.json({ applications: db.prepare('SELECT id,city,status,created FROM reviewer_applications WHERE author=? ORDER BY created DESC LIMIT 100').all(user.id) })));
+
+  router.post('/applications', route(async (req, res, user, role) => {
+    const city = cityKey(req.body?.city);
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const reason = cleanReason(req.body?.reason);
+    if (!reason || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, '请填写有效的联系邮箱和申请理由。');
+    if (owners.has(user.id) || canReviewCity(role, city)) throw fail(409, '此账号已拥有该城市的审核权限。');
+    if (!(await baseline.get(city)).byTarget.size) throw fail(400, '请选择已收录线路的城市。');
+    if (one("SELECT 1 FROM reviewer_applications WHERE author=? AND city=? AND status='pending'", user.id, city))
+      throw fail(409, '该城市已有待处理的申请。');
+    if (one("SELECT count(*) AS count FROM reviewer_applications WHERE author=? AND status='pending'", user.id)!.count >= 10)
+      throw fail(409, '请等待已有申请处理完成。');
+    const id = randomUUID();
+    db.prepare("INSERT INTO reviewer_applications(id,author,city,email,reason,status,created) VALUES(?,?,?,?,?,'pending',?)")
+      .run(id,user.id,city,email,reason,Date.now());
+    res.status(201).json({ id });
+  }));
+
+  router.get('/admin/applications', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    res.json({ applications: db.prepare(`SELECT a.*,u.nickname FROM reviewer_applications a JOIN edit_users u ON a.author=u.id
+      WHERE a.status='pending' ORDER BY a.created LIMIT 100`).all() });
+  }));
+
+  router.post('/admin/applications/:id', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const status = req.body?.decision;
+    if (status !== 'approved' && status !== 'rejected') throw fail(400, '请输入有效的审核结果。');
+    const application = one("SELECT author,city FROM reviewer_applications WHERE id=? AND status='pending'", String(req.params.id));
+    if (!application) throw fail(409, '该申请已经处理。');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (status === 'approved') {
+        const role = readRole(application.author);
+        if (role.suspended) throw fail(409, '该账号已暂停线路编辑与审核。');
+        db.prepare('UPDATE edit_users SET admin=1,cities=? WHERE id=?')
+          .run(JSON.stringify([...new Set([...role.cities, application.city])]),application.author);
+      }
+      db.prepare('UPDATE reviewer_applications SET status=? WHERE id=?').run(status,String(req.params.id));
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    res.json({ status });
   }));
 
   router.get('/history', route((req, res, user, role) => {
@@ -425,7 +543,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.get('/admin/orders', route((req, res, user) => {
     if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
-    const state = ['pending', 'approved', 'rejected', 'published'].includes(String(req.query.state)) ? String(req.query.state) : '';
+    const state = ['pending', 'approved', 'rejected', 'published', 'conflict'].includes(String(req.query.state)) ? String(req.query.state) : '';
     const city = req.query.city ? cityKey(req.query.city) : '';
     const offset = Math.max(0, Number.parseInt(String(req.query.offset), 10) || 0);
     const orders = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o
