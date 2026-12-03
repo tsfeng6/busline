@@ -34,7 +34,9 @@ test('Tokyo proxies existing account sessions and preserves the public callback 
     assert.equal(profile.headers.get('access-control-allow-origin'), origin);
     assert.equal((await profile.json()).account.id, user);
     const logout = await fetch(base + '/game-auth/logout', { method: 'POST', headers: { Origin: origin } });
-    assert.match(logout.headers.get('set-cookie') ?? '', /Domain=busline\.cc; Max-Age=0; Secure; HttpOnly/);
+    const cookie = logout.headers.get('set-cookie') ?? '';
+    assert.match(cookie, /Path=\/; Max-Age=0; Secure; HttpOnly/);
+    assert.doesNotMatch(cookie, /Domain=/i);
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = createHash('sha1').update([callbackToken, timestamp, '20'].sort().join('')).digest('hex');
     const query = new URLSearchParams({ timestamp, nonce: '20', echostr: 'verified', signature });
