@@ -7503,8 +7503,8 @@ export default function App() {
 
         {/* Naming Station Overlay Pop-up Modal */}
         {namingStopIdx !== null && (
-          <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/20 backdrop-blur-sm pointer-events-auto">
-            <div className="bg-slate-900 border border-slate-700 p-6 rounded-3xl shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white">
+          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/20 backdrop-blur-sm pointer-events-auto">
+            <div className={`bg-slate-900 border border-slate-700 p-6 rounded-3xl shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
               <h3 className="text-base font-black tracking-tight text-center">修改站点名称</h3>
               <input
                 type="text"
@@ -7539,14 +7539,14 @@ export default function App() {
 
         {/* User Submission Info Form Modal */}
         {showSubmitModal && (
-          <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/40 backdrop-blur-sm pointer-events-auto">
-            <div className="bg-slate-900 border border-slate-700 px-6 py-6 rounded-[2.5rem] shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white">
+          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-sm pointer-events-auto">
+            <div className={`bg-slate-900 border border-slate-700 px-6 py-6 rounded-[2.5rem] shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                 <h3 className="text-base font-black tracking-tight">提交线路</h3>
               </div>
               <p className="text-xs text-slate-400">
-                请填写以下发布信息以提交审核：
+                核对线路信息后提交审核。
               </p>
 
               <div className="flex flex-col gap-3">
@@ -7589,7 +7589,7 @@ export default function App() {
                   />
                 </div>
 
-                <div className="flex flex-col gap-1">
+                {!editorPage && <div className="flex flex-col gap-1">
                   <label className="text-[10px] font-bold text-slate-400">署名 (必填)</label>
                   <input
                     type="text"
@@ -7598,10 +7598,10 @@ export default function App() {
                     onChange={e => setSubmitUserNickname(e.target.value)}
                     className="px-3 py-2.5 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-emerald-500 text-xs font-bold placeholder:text-slate-500 w-full"
                   />
-                </div>
+                </div>}
 
                 <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400">数据来源 (可选)</label>
+                  <label className="text-[10px] font-bold text-slate-400">{editorPage ? '变更理由（可选）' : '数据来源（可选）'}</label>
                   <textarea
                     placeholder="例如：运营公告链接、生效日期或线路变更说明"
                     value={submitDataSourceText}
@@ -7612,7 +7612,7 @@ export default function App() {
 
                 <div className="flex flex-col gap-1.5">
                   <label className="text-[10px] font-bold text-slate-400 flex items-center justify-between">
-                    <span>上传数据来源文件 (可选)</span>
+                    <span>上传公告或站牌照片（可选）</span>
                     {submitDataSourceImages.length > 0 && (
                       <button 
                         type="button" 
@@ -7687,7 +7687,7 @@ export default function App() {
                     </label>
                   </div>
                   <span className="text-[9px] text-slate-500 leading-tight">
-                    说明：上传数据来源（例如多张线路公告、站台公示照片等）可让线路上传审核更易通过
+                    可附运营公告或站牌照片，方便审核员核实。
                   </span>
                 </div>
               </div>
@@ -7712,8 +7712,8 @@ export default function App() {
 
         {/* Use Drawing Guidelines Tips Notice Modal */}
         {showDrawNotice && (
-          <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/60 backdrop-blur-md pointer-events-auto">
-            <div className="bg-slate-900 border border-slate-700 p-6 md:p-8 rounded-[2.5rem] shadow-2xl w-full max-w-sm md:max-w-md flex flex-col gap-5 text-white animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md pointer-events-auto">
+            <div className={`bg-slate-900 border border-slate-700 p-6 md:p-8 rounded-[2.5rem] shadow-2xl w-full max-w-sm md:max-w-md flex flex-col gap-5 text-white animate-in fade-in duration-200 max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
               <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
                 <Info className="w-5 h-5 text-emerald-400 shrink-0" />
                 <h3 className="text-base font-black tracking-tight text-slate-100">使用绘制功能提示</h3>

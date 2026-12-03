@@ -9,6 +9,57 @@
   color: var(--color-m3-on-primary-container);
 }
 
+.route-editor-dialog {
+  background-color: var(--color-m3-surface);
+  border-color: var(--color-m3-outline-variant);
+  color: var(--color-m3-on-surface);
+}
+
+.route-editor-dialog :is(.border-slate-700, .border-slate-800) {
+  border-color: var(--color-m3-outline-variant);
+}
+
+.route-editor-dialog :is(.text-slate-300, .text-slate-400, .text-slate-500) {
+  color: var(--color-m3-secondary);
+}
+
+.route-editor-dialog .text-slate-100 {
+  color: var(--color-m3-on-surface);
+}
+
+.route-editor-dialog :is(.bg-slate-800, .bg-slate-900) {
+  background-color: var(--color-m3-surface-container);
+}
+
+.route-editor-dialog :is(input:not([type="file"]), textarea) {
+  background-color: var(--color-m3-surface-container-low);
+  border-color: var(--color-m3-outline-variant);
+  color: var(--color-m3-on-surface);
+}
+
+.route-editor-dialog :is(input:not([type="file"]), textarea):focus-visible {
+  outline: 2px solid var(--color-m3-primary);
+  outline-offset: 1px;
+}
+
+.route-editor-dialog .text-emerald-400 {
+  color: var(--color-m3-primary);
+}
+
+.route-editor-dialog :is(.bg-emerald-500, .bg-emerald-600) {
+  background-color: var(--color-m3-primary);
+  border-color: var(--color-m3-primary);
+  box-shadow: none;
+}
+
+.route-editor-dialog button.bg-emerald-600:hover {
+  background-color: var(--color-m3-on-primary-container);
+}
+
+.route-editor-dialog button.hover\:bg-slate-800:hover {
+  background-color: var(--color-m3-surface-container);
+}
+
 @theme {
   --color-m3-primary: #346DB3;
   --color-m3-on-primary: #FFFFFF;
