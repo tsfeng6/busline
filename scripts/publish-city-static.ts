@@ -217,7 +217,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       const cityTiles=new CityOverviewTiles({cacheDirectory:join(tileCache,city),maxResidentTiles:128});
       const reusedLayer=!publicationCacheDir&&Boolean(cached&&currentId&&cached.id===currentId);
       if(reusedLayer){
-        reused++; cityTiles.mergeSerializedLayer(cached!.coverage); overviews.push(cached!.overview);
+        reused++; await cityTiles.mergeSerializedLayer(cached!.coverage); overviews.push(cached!.overview);
       }else cityTiles.add(latest);
       const overviewKeys=cityTiles.keys;
       const schedules = new Map<string, NonNullable<CityContribution['hours']>[number]>();
@@ -246,8 +246,9 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
         await copy(`city-data/v1/thumbnails/${city}-geo-v4.png`,thumbPng);
         const overview:CityOverview={...thumb.meta,province:provinceForCity(latest.city),countySeats:savedCountySeats(latest),thumbnail:`thumbnails/${encodeURIComponent(city)}-geo-v4.png`};
         overviews.push(overview);
-        newLayers.set(city,{id:publicationCacheDir?fingerprint:(currentId||''),overview,thumbnail:thumbPng,coverage:cityTiles.serializeLayer()});
+        newLayers.set(city,{id:publicationCacheDir?fingerprint:(currentId||''),overview,thumbnail:thumbPng,coverage:await cityTiles.serializeLayer()});
       }
+      await rm(join(tileCache,city),{recursive:true,force:true});
     }
     await rm(join(output, 'city-data/v1/thumbnails', `${city}-geo-v3.png`), { force: true });
     console.log(`Prepared ${city}${unchanged ? ' (reused)' : ''}`);
@@ -273,7 +274,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const affectedOverview=new Set<string>();
   for(const city of changed){for(const key of previousCities[city]?.overviewKeys||[])affectedOverview.add(key);for(const key of contributions.get(city)?.overviewKeys||[])affectedOverview.add(key);}
   if(!restored)for(const contribution of contributions.values())for(const key of contribution.overviewKeys)affectedOverview.add(key);
-  for(const layer of effectiveLayers.values())tiles.mergeSerializedLayer(layer.coverage,affectedOverview);
+  for(const layer of effectiveLayers.values())await tiles.mergeSerializedLayer(layer.coverage,affectedOverview);
   const rasterPrefix = `city-data/v1/${tileBase}`;
   const fingerprintTile = (content: Uint8Array) => createHash('sha256').update(content).digest('hex');
   const rasterDigests = new Map<string, string>();

@@ -18,6 +18,7 @@ const env: NodeJS.ProcessEnv = { ...process.env, ALLOWED_ORIGINS: origin };
 const storage = join(root, 'uploads');
 const queue = join(root, 'queue');
 const repo = join(root, 'snapshots');
+const paused = join(root, 'publication-paused');
 
 async function atomicWrite(path: string, data: string | Buffer) {
   await mkdir(dirname(path), { recursive: true });
@@ -97,6 +98,7 @@ async function saveBatch(entries: Upload[]) {
     }
   }
   if (!results.length) return;
+  for (const { entry } of results) await report(entry, 'running', '线路数据已校验，正在生成瓦片并发布。');
   // Rebuild once for the entire batch. Leave the durable queue in place on publication failure.
   await new Promise<void>((resolve, reject) => {
     const script = fileURLToPath(new URL('./tokyo-city-data.ts', import.meta.url));
@@ -112,10 +114,13 @@ async function saveBatch(entries: Upload[]) {
 }
 
 let working = false;
+let retryAt = 0;
+let retryDelay = 60000;
 async function drainQueue() {
-  if (working) return;
+  if (working || Date.now() < retryAt) return;
   working = true;
   try {
+    if (await optionalRead(paused)) return;
     for (const item of (await readdir(queue)).filter(file => file.endsWith('.json')).sort()) {
       const path = join(queue, item);
       const entries = JSON.parse((await optionalRead(path))!.toString()) as Upload[];
@@ -128,8 +133,12 @@ async function drainQueue() {
       }
       await rm(path);
     }
-  } catch (error) { console.error('Pending Busline publication will retry', error); }
-  finally { working = false; }
+    retryDelay = 60000;
+  } catch (error) {
+    retryAt = Date.now() + retryDelay;
+    console.error(`Pending Busline publication will retry in ${retryDelay / 1000}s`, error);
+    retryDelay = Math.min(15 * 60000, retryDelay * 2);
+  } finally { working = false; }
 }
 
 if ((env.CALLBACK_SECRET?.length ?? 0) < 32 || (env.RATE_LIMIT_SALT?.length ?? 0) < 16 || !env.CITY_FILE_UPLOAD_KEY)

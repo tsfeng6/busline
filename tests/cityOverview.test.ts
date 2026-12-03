@@ -32,19 +32,19 @@ test('nearby parallel lines leave a transparent gap in the regional overview', (
   assert.ok(alpha(102) > 0);
 });
 
-test('per-city tile layers serialize and merge back losslessly', () => {
+test('per-city tile layers serialize and merge back losslessly', async () => {
   const a = new CityOverviewTiles({ cacheDirectory: join(mkdtempSync(join(tmpdir(), 'busline-layer-')), 'a') });
   const b = new CityOverviewTiles({ cacheDirectory: join(mkdtempSync(join(tmpdir(), 'busline-layer-')), 'b') });
   a.add({ lines: [{ path: [[116, 39], [116.5, 39.5]] as [number, number][] }] });
   b.add({ lines: [{ path: [[116.2, 39.2], [116.4, 39.4]] as [number, number][] }] });
   const merged = new CityOverviewTiles({ cacheDirectory: join(mkdtempSync(join(tmpdir(), 'busline-layer-')), 'm') });
   merged.mergeLayer(a);
-  merged.mergeSerializedLayer(a.serializeLayer()); // max merge is idempotent
+  await merged.mergeSerializedLayer(await a.serializeLayer()); // max merge is idempotent
   merged.mergeLayer(b);
   const aKeys = new Set(a.keys), bKeys = new Set(b.keys);
   for (const key of merged.keys) assert.ok(aKeys.has(key) || bKeys.has(key));
   const restored = new CityOverviewTiles({ cacheDirectory: join(mkdtempSync(join(tmpdir(), 'busline-layer-')), 'r') });
-  restored.mergeSerializedLayer(a.serializeLayer());
+  await restored.mergeSerializedLayer(await a.serializeLayer());
   assert.deepEqual(restored.keys, a.keys);
   for (const key of a.keys) assert.deepEqual(restored.rawPixels(key), a.rawPixels(key));
 });

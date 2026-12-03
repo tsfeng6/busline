@@ -1,7 +1,8 @@
 import {mercatorY, overviewStrokeWidth} from '../src/utils/cityOverview';
 import {cityOverviewPNG} from './city-overview-png';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
-import {gzipSync,gunzipSync} from 'node:zlib';
+import {createGzip,createGunzip,gzipSync,gunzipSync} from 'node:zlib';
+import {Readable} from 'node:stream';
 import {dirname,join} from 'node:path';
 export const TILE_MIN_ZOOM=2,TILE_MAX_ZOOM=13,TILE_SIZE=256,TILE_PIXEL_RATIO=3;
 export const OVERVIEW_RASTER_SIZE=TILE_SIZE*TILE_PIXEL_RATIO;
@@ -17,19 +18,22 @@ export class CityOverviewTiles{
   if(options.maxResidentTiles!==undefined&&(!Number.isInteger(options.maxResidentTiles)||options.maxResidentTiles<1))throw Error('Invalid resident tile limit');
  }
  get residentBytes(){return this.tiles.size*RASTER_SIZE*RASTER_SIZE;}
- private cachePath(key:string){return join(this.options.cacheDirectory!,`${key}.raw`);}
+ private cachePath(key:string){return join(this.options.cacheDirectory!,`${key}.raw.gz`);}
+ private readPixels(key:string){
+  return gunzipSync(readFileSync(this.cachePath(key)),{maxOutputLength:RASTER_SIZE*RASTER_SIZE});
+ }
  private pixels(key:string){
   let tile=this.tiles.get(key);
   if(tile)return tile;
   if(this.options.cacheDirectory&&this.tiles.size>=(this.options.maxResidentTiles??128)){
    const oldest=this.tiles.keys().next().value!;
    const entry=this.tiles.get(oldest)!;
-   if(entry.dirty){const path=this.cachePath(oldest);mkdirSync(dirname(path),{recursive:true});writeFileSync(path,entry.pixels);}
+   if(entry.dirty){const path=this.cachePath(oldest);mkdirSync(dirname(path),{recursive:true});writeFileSync(path,gzipSync(entry.pixels,{level:1}));}
    this.tiles.delete(oldest);
   }
   const existed=this.tileKeys.has(key);
   if(!existed&&this.tileKeys.size>=100000)throw Error('City tile publication budget exceeded');
-  const pixels=existed?readFileSync(this.cachePath(key)):new Uint8Array(RASTER_SIZE*RASTER_SIZE);
+  const pixels=existed?this.readPixels(key):new Uint8Array(RASTER_SIZE*RASTER_SIZE);
   if(pixels.length!==RASTER_SIZE*RASTER_SIZE)throw Error('Invalid tile working file');
   tile={pixels,dirty:!existed};this.tiles.set(key,tile);this.tileKeys.add(key);return tile;
  }
@@ -73,12 +77,12 @@ export class CityOverviewTiles{
  }
  get keys(){return [...this.tileKeys].sort();}
  *files(prefix:string){
-  for(const key of this.tileKeys){const pixels=this.tiles.get(key)?.pixels??readFileSync(this.cachePath(key));
+  for(const key of this.tileKeys){const pixels=this.tiles.get(key)?.pixels??this.readPixels(key);
    yield {path:`${prefix}/${key}.png`,content:cityOverviewPNG({width:RASTER_SIZE,height:RASTER_SIZE,pixels,alpha:true})};
   }
  }
  /** Raw coverage for a single tile (resident or disk-backed). */
- rawPixels(key:string){return this.tiles.get(key)?.pixels??readFileSync(this.cachePath(key));}
+ rawPixels(key:string){return this.tiles.get(key)?.pixels??this.readPixels(key);}
  private mergeTile(key:string,source:Uint8Array){
   const entry=this.pixels(key),target=entry.pixels;let changed=false;
   for(let i=0;i<source.length;i++)if(source[i]>target[i]){target[i]=source[i];changed=true;}
@@ -86,18 +90,63 @@ export class CityOverviewTiles{
  }
  /** Max-merge another (disk-backed) layer into this instance, tile by tile. */
  mergeLayer(other:CityOverviewTiles){for(const key of other.keys)this.mergeTile(key,other.rawPixels(key));}
- /** Serialize this layer's coverage to gzip: 4-byte tile count, then per tile [keyLen][key][raw pixels]. */
- serializeLayer():Buffer{
-  const keys=this.keys,parts:Buffer[]=[Buffer.alloc(4)];parts[0].writeUInt32BE(keys.length,0);
-  for(const key of keys){const keyBuf=Buffer.from(key,'utf8'),len=Buffer.alloc(4);len.writeUInt32BE(keyBuf.length,0);parts.push(len,keyBuf,Buffer.from(this.rawPixels(key)));}
-  return gzipSync(Buffer.concat(parts));
+ /** Keep the existing gzip format while encoding one tile at a time. */
+ async serializeLayer():Promise<Buffer>{
+  const keys=this.keys;
+  const coverage=this;
+  function* records() {
+   const count=Buffer.alloc(4);count.writeUInt32BE(keys.length);
+   yield count;
+   for(const key of keys){
+    const name=Buffer.from(key,'utf8'),length=Buffer.alloc(4);
+    length.writeUInt32BE(name.length);
+    yield length;
+    yield name;
+    yield coverage.rawPixels(key);
+   }
+  }
+  const source=Readable.from(records());
+  const gzip=createGzip();
+  source.on('error',error=>gzip.destroy(error));
+  const compressed:Buffer[]=[];
+  try {
+   for await(const chunk of source.pipe(gzip)) compressed.push(chunk);
+   return Buffer.concat(compressed);
+  } finally {source.destroy();gzip.destroy();}
  }
- /** Merge a serialized layer (cached gzip) into this instance. */
- mergeSerializedLayer(buffer:Buffer, onlyKeys?:ReadonlySet<string>){
-  const raw=gunzipSync(buffer);let offset=0;const count=raw.readUInt32BE(offset);offset+=4;
-  for(let i=0;i<count;i++){const keyLen=raw.readUInt32BE(offset);offset+=4;
-   const key=raw.subarray(offset,offset+keyLen).toString('utf8');offset+=keyLen;
-   const source=raw.subarray(offset,offset+RASTER_SIZE*RASTER_SIZE);offset+=RASTER_SIZE*RASTER_SIZE;
-   if(!onlyKeys||onlyKeys.has(key))this.mergeTile(key,source);}
+ /** Read cached coverage in bounded records, including gzip produced before streaming. */
+ async mergeSerializedLayer(buffer:Buffer, onlyKeys?:ReadonlySet<string>){
+  const stream=Readable.from([buffer]).pipe(createGunzip());
+  const chunks=stream[Symbol.asyncIterator]();
+  let remaining=Buffer.alloc(0);
+  const read=async(size:number)=>{
+   const part=Buffer.allocUnsafe(size);
+   let written=0;
+   while(written<size){
+    if(!remaining.length){
+     const next=await chunks.next();
+     if(next.done)throw Error('Truncated overview coverage');
+     remaining=next.value;
+    }
+    const count=Math.min(size-written,remaining.length);
+    part.set(remaining.subarray(0,count),written);
+    written+=count;
+    remaining=remaining.subarray(count);
+   }
+   return part;
+  };
+  try {
+   const count=(await read(4)).readUInt32BE();
+   if(count>100000)throw Error('Invalid overview tile count');
+   for(let i=0;i<count;i++){
+    const length=(await read(4)).readUInt32BE();
+    if(length<1||length>40)throw Error('Invalid overview tile key length');
+    const key=(await read(length)).toString('utf8');
+    if(!/^\d+\/\d+\/\d+$/.test(key))throw Error('Invalid overview tile key');
+    const pixels=await read(RASTER_SIZE*RASTER_SIZE);
+    if(!onlyKeys||onlyKeys.has(key))this.mergeTile(key,pixels);
+   }
+   if(remaining.length||!(await chunks.next()).done)throw Error('Unexpected trailing overview coverage');
+  } finally {stream.destroy();}
  }
 }
