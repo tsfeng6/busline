@@ -4,7 +4,7 @@ import { join, dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { mirrorCitySnapshots } from './publish-city-static';
-import { writeCityProvinceIndex } from './city-province-index';
+import { validateProvinceOverrides, writeCityProvinceIndex } from './city-province-index';
 
 const dataPath = 'city-data/v1';
 export const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
@@ -125,6 +125,27 @@ export async function publishTokyoData(root: string) {
   const output = join(root, 'builds', head);
   if (active.commit === head) {
     await rm(output, { recursive: true, force: true });
+    return;
+  }
+  const currentTarget = await currentRelease(root);
+  const activeDir = currentTarget ? join(root, currentTarget) : '';
+  const hasLiveStatic = Boolean(activeDir
+    && await optionalRead(join(activeDir, dataPath, 'transit.json'))
+    && await optionalRead(join(activeDir, dataPath, 'overview.json')));
+  if (hasLiveStatic) {
+    const overrides = JSON.parse((await optionalRead(join(root, 'province-overrides.json')))?.toString() ?? '{}');
+    validateProvinceOverrides(overrides);
+    // True in-place dirty-tile incremental update: atomically replace only
+    // modified tiles/packs and indexes directly in the live release directory
+    // without copying or deleting 300k unchanged static files.
+    await mirrorCitySnapshots(head, activeDir, repo, join(root, 'layers'), join(root, 'cache'),
+      { siteLimit: Infinity, resume: false, inPlace: true });
+    const data = join(activeDir, dataPath);
+    const manifest = JSON.parse(await readFile(join(data, 'publication.json'), 'utf8'));
+    const provinces = await writeCityProvinceIndex(data, overrides);
+    if (!provinces.length || provinces.reduce((sum, province) => sum + province.count, 0) !== manifest.cities) {
+      throw Error('Province index count does not match the publication manifest');
+    }
     return;
   }
   await mirrorCitySnapshots(head, output, repo, join(root, 'layers'), join(root, 'cache'), { siteLimit: Infinity, resume: true });
