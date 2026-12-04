@@ -1,7 +1,6 @@
 import express from 'express';
-import { drainRoutePublications } from './publish-route-edits';
 import { createRouteEditApi, type PublicationActivity, type PublicationStatus } from '../src/server/routeEditApi';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -66,10 +65,30 @@ async function report(entry: Upload, state: string, message: string, result?: un
 function publishInChild() {
   return new Promise<void>((resolve, reject) => {
     const script = fileURLToPath(new URL('./tokyo-city-data.ts', import.meta.url));
-    const publisher = execFile(process.execPath, ['--import', 'tsx', script, 'publish'],
+    const publisher = execFile(process.execPath, ['--max-old-space-size=960', '--import', 'tsx', script, 'publish'],
       error => { if (error) reject(error); else resolve(); });
     publisher.stdout?.pipe(process.stdout);
     publisher.stderr?.pipe(process.stderr);
+  });
+}
+
+function drainRoutePublicationsInChild() {
+  return new Promise<void>((resolvePromise, reject) => {
+    const script = fileURLToPath(new URL('./publish-route-edits.ts', import.meta.url));
+    const worker = spawn(process.execPath, ['--max-old-space-size=960', '--import', 'tsx', script, root, repo], {
+      env,
+      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    });
+    worker.on('message', (message: any) => {
+      if (message?.type === 'progress' && typeof message.phase === 'string' && Array.isArray(message.cities)) {
+        setActivity(message.phase, message.cities);
+      }
+    });
+    worker.on('error', reject);
+    worker.on('exit', (code, signal) => {
+      if (code === 0) resolvePromise();
+      else reject(Error(`Route publication worker exited (${signal ?? code})`));
+    });
   });
 }
 
@@ -143,7 +162,7 @@ async function drainQueue() {
   try {
     if ((await optionalRead(paused)) !== null) return;
     activity = undefined;
-    if (editorEnabled) await drainRoutePublications(root, repo, publishInChild, setActivity);
+    if (editorEnabled) await drainRoutePublicationsInChild();
     activity = undefined;
     for (const item of (await readdir(queue)).filter(file => file.endsWith('.json')).sort()) {
       const path = join(queue, item);

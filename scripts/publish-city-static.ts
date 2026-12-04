@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isCityParts, validateCityPart, CITY_FILE_BYTES } from '../src/utils/cityStorage';
 import { cityDataKey } from '../src/utils/cityDataset';
-import {CityOverviewTiles,TILE_MIN_ZOOM,TILE_MAX_ZOOM,TILE_PIXEL_RATIO} from './city-overview-tiles';
+import {CityOverviewTiles,LOW_ZOOM_MAX,TILE_MIN_ZOOM,TILE_MAX_ZOOM,TILE_PIXEL_RATIO,serializeTileRecords,tileZoom} from './city-overview-tiles';
 import {cityOverviewPNG} from './city-overview-png';
 import { cityThumbnail, overviewTileLocation, validTileIndex, type CityOverview } from '../src/utils/cityOverview';
 import { cityBvpkManifest, cityBvpkPartPath, resolveCityStorage } from '../src/utils/cityBvpk';
@@ -26,7 +26,7 @@ const CITY_OVERVIEW_RASTER_VERSION = 6;
 // snapshots or latest/history copies exhaust that limit before deployment.
 const STATIC_CITY_PART_BYTES = 512 * 1024;
 const STATIC_SITE_LIMIT = 900 * 1024 * 1024;
-interface CityLayer { id: string; overview: CityOverview; thumbnail: Buffer | string; coverage: Buffer | string; }
+interface CityLayer { id: string; overview: CityOverview; thumbnail: Buffer | string; coverage: Buffer | string; lowZoomCoverage?: Buffer | string; }
 interface CityContribution {
   fingerprint: string; groups: string[]; overviewKeys: string[];
   geometryDigest?: string;
@@ -82,12 +82,12 @@ function loadLayers(layersDir: string): Map<string, CityLayer> {
   for (const entry of readdirSync(layersDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const dir = join(layersDir, entry.name);
-    const metaPath = join(dir, 'meta.json'), covPath = join(dir, 'coverage.gz'), thumbPath = join(dir, 'thumb.png');
+    const metaPath = join(dir, 'meta.json'), covPath = join(dir, 'coverage.gz'), thumbPath = join(dir, 'thumb.png'), lowZoomPath = join(dir, 'lowzoom.gz');
     if (!existsSync(metaPath) || !existsSync(covPath) || !existsSync(thumbPath)) continue;
     try {
       const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
       if (meta.rasterVersion !== CITY_OVERVIEW_RASTER_VERSION || typeof meta.id !== 'string' || !meta.overview || typeof meta.overview.city !== 'string') continue;
-      layers.set(entry.name, { id: meta.id, overview: meta.overview, thumbnail: thumbPath, coverage: covPath });
+      layers.set(entry.name, { id: meta.id, overview: meta.overview, thumbnail: thumbPath, coverage: covPath, lowZoomCoverage: existsSync(lowZoomPath) ? lowZoomPath : undefined });
     } catch { /* skip corrupt layer */ }
   }
   return layers;
@@ -100,9 +100,10 @@ async function saveLayers(layersDir: string, layers: Map<string, CityLayer>): Pr
   for (const [key, layer] of layers) {
     const dir = join(layersDir, key);
     await mkdir(dir, { recursive: true });
-    const coverage = join(dir, 'coverage.gz'), thumbnail = join(dir, 'thumb.png');
+    const coverage = join(dir, 'coverage.gz'), thumbnail = join(dir, 'thumb.png'), lowZoom = join(dir, 'lowzoom.gz');
     if (coverage !== layer.coverage) await writeFile(coverage, await layerBytes(layer.coverage));
     if (thumbnail !== layer.thumbnail) await writeFile(thumbnail, await layerBytes(layer.thumbnail));
+    if (layer.lowZoomCoverage && lowZoom !== layer.lowZoomCoverage) await writeFile(lowZoom, await layerBytes(layer.lowZoomCoverage));
     await writeFile(join(dir, 'meta.json'), JSON.stringify({ rasterVersion: CITY_OVERVIEW_RASTER_VERSION, id: layer.id, overview: layer.overview }));
   }
 }
@@ -326,8 +327,9 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
         const coverage = await cityTiles.serializeLayer(publicationCacheDir ? (key, pixels) => {
           overviewDigests[key] = createHash('sha256').update(pixels).digest('hex');
         } : undefined);
+        const lowZoomCoverage = await cityTiles.serializeLayer(undefined, key => tileZoom(key) <= LOW_ZOOM_MAX);
         if (publicationCacheDir) contribution.overviewDigests = overviewDigests;
-        newLayers.set(city, { id: publicationCacheDir ? fingerprint : (currentId || ''), overview, thumbnail: thumbPng, coverage });
+        newLayers.set(city, { id: publicationCacheDir ? fingerprint : (currentId || ''), overview, thumbnail: thumbPng, coverage, lowZoomCoverage });
       }
       await rm(join(tileCache,city),{recursive:true,force:true});
     }
@@ -372,13 +374,34 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const tiles=new CityOverviewTiles({cacheDirectory:tileCache,maxResidentTiles:128,maxTiles:Math.max(1,affectedOverview.size)});
   console.log(`Merging ${affectedOverview.size} overview tiles`);
   let mergedOverviewLayers = 0;
+  let mergedLowZoomOnly = 0;
   for (const [city, contribution] of contributions) {
-    if (!contribution.overviewKeys.some(key => affectedOverview.has(key))) continue;
+    const wantedKeys = contribution.overviewKeys.filter(key => affectedOverview.has(key));
+    if (!wantedKeys.length) continue;
     const layer = effectiveLayers.get(city);
     if (!layer) throw Error(`Missing overview coverage: ${city}`);
-    await tiles.mergeSerializedLayer(await layerBytes(layer.coverage), affectedOverview);
+    const needsHighZoom = wantedKeys.some(key => tileZoom(key) > LOW_ZOOM_MAX);
+    if (!needsHighZoom && layer.lowZoomCoverage) {
+      await tiles.mergeSerializedLayer(await layerBytes(layer.lowZoomCoverage), affectedOverview, wantedKeys.length);
+      mergedLowZoomOnly++;
+    } else if (!needsHighZoom && layersDir && typeof layer.coverage === 'string') {
+      const extracted = new Map<string, Uint8Array>();
+      await tiles.mergeSerializedLayer(await layerBytes(layer.coverage), affectedOverview, undefined, {
+        match: key => tileZoom(key) <= LOW_ZOOM_MAX,
+        onTile: (key, pixels) => { extracted.set(key, pixels); },
+      });
+      const lowZoomPath = join(dirname(layer.coverage), 'lowzoom.gz');
+      const tmpPath = `${lowZoomPath}.next`;
+      await writeFile(tmpPath, await serializeTileRecords(extracted.entries(), extracted.size));
+      await rename(tmpPath, lowZoomPath);
+      layer.lowZoomCoverage = lowZoomPath;
+      mergedLowZoomOnly++;
+    } else {
+      await tiles.mergeSerializedLayer(await layerBytes(layer.coverage), affectedOverview, wantedKeys.length);
+    }
     mergedOverviewLayers++;
   }
+  if (mergedLowZoomOnly) console.log(`Merged ${mergedOverviewLayers} city layers (${mergedLowZoomOnly} low-zoom fast path)`);
   const rasterPrefix = `city-data/v1/${tileBase}`;
   const fingerprintTile = (content: Uint8Array) => createHash('sha256').update(content).digest('hex');
   const rasterDigests = new Map<string, string>();

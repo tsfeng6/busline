@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { PublicationActivity } from '../src/server/routeEditApi';
 import { fingerprints } from '../src/server/routeEditBaseline';
 import type { BusLine } from '../src/types';
@@ -99,25 +101,28 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
       try {
         const metadata = await read(`${prefix}/meta.json`);
         if (metadata?.routeReviewId !== approval.id) {
-          const latest = await read(`${prefix}/latest.json`);
-          const base = latest && await resolveCityStorage(latest, name => read(`${prefix}/${name}`),
-            part => readNodeCityBvpkPart(part, async name => {
-              const bytes = await optionalRead(join(repo, prefix, name));
-              if (!bytes) throw Error('City BVPK part is missing');
-              return bytes;
-            }));
           let dataset: CityDataset;
           if (approval.mode === 'replace') {
             const source = db.prepare('SELECT crs,bundle FROM edit_city_replacements WHERE order_id=?').get(approval.id) as
               { crs: ImportCrs; bundle: Uint8Array } | undefined;
             if (!source) throw new MergeConflict('覆盖文件已丢失，请重新上传。');
+            const baseCity = typeof metadata?.city === 'string' && metadata.city.trim() ? metadata.city : approval.city;
+            const baseCapturedAt = typeof metadata?.capturedAt === 'string' ? Date.parse(metadata.capturedAt) || 0 : 0;
             try {
-              dataset = await readCityImport(new Blob([Uint8Array.from(source.bundle)]), 'bundle', base?.city ?? approval.city, source.crs);
-              dataset.capturedAt = new Date(Math.max(approval.capturedAt, Date.parse(base?.capturedAt ?? '') || 0)).toISOString();
+              const bundleBytes = source.bundle as Uint8Array<ArrayBuffer>;
+              dataset = await readCityImport(new Blob([bundleBytes]), 'bundle', baseCity, source.crs);
+              dataset.capturedAt = new Date(Math.max(approval.capturedAt, baseCapturedAt)).toISOString();
             } catch {
               throw new MergeConflict('无法读取 Bundle 中的线路，请检查文件和坐标系后重新上传。');
             }
           } else {
+            const latest = await read(`${prefix}/latest.json`);
+            const base = latest && await resolveCityStorage(latest, name => read(`${prefix}/${name}`),
+              part => readNodeCityBvpkPart(part, async name => {
+                const bytes = await optionalRead(join(repo, prefix, name));
+                if (!bytes) throw Error('City BVPK part is missing');
+                return bytes;
+              }));
             const items = db.prepare(`SELECT CASE WHEN r.target IS NOT NULL THEN 'modified' ELSE i.kind END AS kind,
               coalesce(r.before,i.before) AS before,i.line FROM edit_items i
               LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
@@ -176,4 +181,23 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
       }
     }
   } finally { db.close(); }
+}
+
+function publishTokyoInChild(root: string) {
+  return new Promise<void>((resolvePromise, reject) => {
+    const script = fileURLToPath(new URL('./tokyo-city-data.ts', import.meta.url));
+    const publisher = execFile(process.execPath, ['--max-old-space-size=960', '--import', 'tsx', script, 'publish'],
+      { env: { ...process.env, BUSLINE_DATA_ROOT: root } },
+      error => { if (error) reject(error); else resolvePromise(); });
+    publisher.stdout?.pipe(process.stdout);
+    publisher.stderr?.pipe(process.stderr);
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const root = resolve(process.argv[2] || process.env.BUSLINE_DATA_ROOT || '/srv/busline-data');
+  const repo = resolve(process.argv[3] || join(root, 'snapshots'));
+  await drainRoutePublications(root, repo, publishTokyoInChild, (phase, cities) => {
+    process.send?.({ type: 'progress', phase, cities });
+  });
 }

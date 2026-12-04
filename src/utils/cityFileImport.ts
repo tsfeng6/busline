@@ -9,7 +9,7 @@ import { makeCityImportDataset, type CityImportGeometry, type CityImportFormat, 
 type Row = Record<string, string>;
 type Route = { id: string; name: string; path: Point[]; stops: { id?: string; name: string; point: Point }[]; first?: string; last?: string };
 const maxBytes = 64 * 1024 * 1024;
-const maxBundleBytes = 256 * 1024 * 1024;
+const maxBundleBytes = 512 * 1024 * 1024;
 const value = (data: unknown) => String(data ?? '').trim();
 const point = (x: unknown, y: unknown): Point => {
   if ((typeof x !== 'number' && typeof x !== 'string') || (typeof y !== 'number' && typeof y !== 'string')
