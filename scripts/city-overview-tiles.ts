@@ -92,7 +92,7 @@ export class CityOverviewTiles{
  /** Max-merge another (disk-backed) layer into this instance, tile by tile. */
  mergeLayer(other:CityOverviewTiles){for(const key of other.keys)this.mergeTile(key,other.rawPixels(key));}
  /** Keep the existing gzip format while encoding one tile at a time. */
- async serializeLayer():Promise<Buffer>{
+ async serializeLayer(onTile?:(key:string,pixels:Uint8Array)=>void):Promise<Buffer>{
   const keys=this.keys;
   const coverage=this;
   function* records() {
@@ -103,7 +103,9 @@ export class CityOverviewTiles{
     length.writeUInt32BE(name.length);
     yield length;
     yield name;
-    yield coverage.rawPixels(key);
+    const pixels=coverage.rawPixels(key);
+    onTile?.(key,pixels);
+    yield pixels;
    }
   }
   const source=Readable.from(records());

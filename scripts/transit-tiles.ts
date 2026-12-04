@@ -90,7 +90,7 @@ export class TransitTilePublisher {
 
   constructor(private directory: string) {}
 
-  add(data: CityDataset) {
+  add(data: CityDataset, onTile?: (key: string, bytes: string) => void) {
     const stops = new Map<string, { id: string; name: string; lng: number; lat: number; address: string; lines: Set<string>; terminal: boolean }>();
     const stopKey = (name: string, lng: number, lat: number) => `${name}\0${lng},${lat}`;
     for (const stop of data.stops ?? []) {
@@ -139,7 +139,9 @@ export class TransitTilePublisher {
       for (const [key, lines] of records) {
         const path = join(this.directory, key + '.ndjson');
         mkdirSync(dirname(path), { recursive: true });
-        appendFileSync(path, lines.join('\n') + '\n');
+        const content = lines.join('\n') + '\n';
+        appendFileSync(path, content);
+        onTile?.(key, content);
         this.keys.add(key);
       }
     }

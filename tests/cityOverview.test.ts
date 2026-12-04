@@ -12,7 +12,7 @@ test('default line width matches the raster at handoff and only increases in the
  assert.equal(transitStrokeWidth(21,20,true),5);
  assert.equal(transitStrokeWidth(18,18,true),5);
 });
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
+import {cpSync,mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -87,13 +87,13 @@ test('publication creates a tiny national index and a thumbnail for every valid 
 });
 
 
-test('incremental publish reuses unchanged city tile layers', async () => {
+test('incremental publish reuses unchanged tiles and matches the legacy cache fallback after an interrupted edit', async t => {
   const root = mkdtempSync(join(tmpdir(), 'busline-incremental-'));
   try {
     const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
     git('init'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
     const prefix = join(root, 'city-data/v1', '北京'); mkdirSync(prefix, { recursive: true });
-    writeFileSync(join(prefix, 'latest.json'), JSON.stringify({ schemaVersion: 1, city: '北京市', capturedAt: '2026-11-17T00:00:00Z', lines: [{ id:'r1', name:'1路', path: [[116, 39], [116.2, 39.5]] }], stops: [] }));
+    writeFileSync(join(prefix, 'latest.json'), JSON.stringify({ schemaVersion: 1, city: '北京市', capturedAt: '2026-11-17T00:00:00Z', lines: [{ id:'r1', name:'1路', path: [[116, 39], [116.2, 39.5]] }, { id:'r2', name:'2路', path:[[116.55,39.7],[116.8,40.05]] }], stops: [] }));
     writeFileSync(join(prefix, 'meta.json'), JSON.stringify({ schemaVersion: 1, city: '北京市', capturedAt: '2026-11-17T00:00:00Z', retrievalComplete: true, filtered: false, lineDirections: 1, stops: 0, snapshotId: '2026-11-17T00-00-00-000Z-abcdef123456' }));
     const far = join(root, 'city-data/v1', '上海');
     mkdirSync(far, {recursive:true});
@@ -108,8 +108,20 @@ test('incremental publish reuses unchanged city tile layers', async () => {
     assert.equal(second.reused, 2);
     assert.deepEqual(readIndex('out1'),readIndex('out2'));
     assert.ok(existsSync(join(layersDir, '北京', 'coverage.gz')));
+    const legacyCache = join(root, 'legacy-cache'), legacyLayers = join(root, 'legacy-layers');
+    const freshCache = join(root, 'fresh-cache'), freshLayers = join(root, 'fresh-layers');
+    for (const destination of [legacyCache, freshCache]) cpSync(cacheDir, destination, { recursive: true });
+    for (const destination of [legacyLayers, freshLayers]) cpSync(layersDir, destination, { recursive: true });
+    const legacyManifestPath = join(legacyCache, 'manifest.json');
+    const legacyManifest = JSON.parse(readFileSync(legacyManifestPath, 'utf8'));
+    for (const city of Object.values(legacyManifest.cities) as Record<string, unknown>[]) {
+      delete city.geometryDigest;
+      delete city.overviewDigests;
+      delete city.groupDigests;
+    }
+    writeFileSync(legacyManifestPath, JSON.stringify(legacyManifest));
     writeFileSync(join(prefix, 'latest.json'), JSON.stringify({schemaVersion:1,city:'北京市',capturedAt:'2026-11-18T00:00:00Z',
-      lines:[{id:'r1',name:'1路',path:[[116,39],[116.25,39.5]]}],stops:[]}));
+      lines:[{id:'r1',name:'1路',path:[[116,39],[116.25,39.5]]},{id:'r2',name:'2路',path:[[116.55,39.7],[116.8,40.05]]}],stops:[]}));
     git('add', 'city-data'); git('commit', '-m', 'update one city');
     const output = join(root, 'out3');
     const options = {siteLimit: Infinity, resume: true};
@@ -125,10 +137,29 @@ test('incremental publish reuses unchanged city tile layers', async () => {
     assert.ok(existsSync(checkpoint));
     const beforeResume = readFileSync(checkpoint, 'utf8');
     const resumed = await mirrorCitySnapshots('HEAD', output, root, layersDir, cacheDir, options);
+    const legacyStarted = performance.now();
+    const legacy = await mirrorCitySnapshots('HEAD', join(root, 'out-legacy'), root, legacyLayers, legacyCache, options);
+    const legacyMs = Math.round(performance.now() - legacyStarted);
+    const freshStarted = performance.now();
+    const fresh = await mirrorCitySnapshots('HEAD', join(root, 'out-fresh'), root, freshLayers, freshCache, options);
+    const freshMs = Math.round(performance.now() - freshStarted);
+    assert.deepEqual(fresh.recomputed, resumed.recomputed);
+    assert.ok(fresh.recomputed.overviewTiles < legacy.recomputed.overviewTiles);
+    assert.ok(fresh.recomputed.transitGroups < legacy.recomputed.transitGroups);
+    t.diagnostic(`Legacy fallback ${legacy.recomputed.overviewTiles} overview tiles / ${legacy.recomputed.transitGroups} transit packs / ${legacyMs} ms;
+      incremental ${fresh.recomputed.overviewTiles} overview tiles / ${fresh.recomputed.transitGroups} transit packs / ${freshMs} ms`);
     assert.equal(resumed.cities, 2);
     assert.equal(readFileSync(checkpoint, 'utf8'), beforeResume);
     const before = readIndex('out1').tiles, after = readIndex('out3').tiles;
     const readCompact = (folder: string) => JSON.parse(readFileSync(join(root,folder,'city-data/v1/overview-map.json'),'utf8')).tiles;
+    assert.deepEqual(readCompact('out3'), readCompact('out-legacy'));
+    assert.deepEqual(readCompact('out3'), readCompact('out-fresh'));
+    const readTransit = (folder: string) => JSON.parse(readFileSync(join(root,folder,'city-data/v1/transit.json'),'utf8'));
+    assert.deepEqual(readTransit('out3'), readTransit('out-legacy'));
+    assert.deepEqual(readTransit('out3'), readTransit('out-fresh'));
+    const removed = before.keys.find((key: string) => !after.keys.includes(key));
+    assert.ok(removed, 'old geometry leaves at least one tile');
+    assert.ok(!existsSync(join(output, 'city-data/v1/tiles/xyz-v1', removed + '.png')));
     const beforeVersion = overviewTileLookup(readCompact('out1')), afterVersion = overviewTileLookup(readCompact('out3'));
     assert.notEqual(before.revision, after.revision);
     const key = before.keys.find((tile: string) => tile.startsWith('13/') && +tile.split('/')[1] >= 6800);

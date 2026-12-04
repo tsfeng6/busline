@@ -1,7 +1,7 @@
 import { formatOperatingTime } from '../src/utils/operatingHours';
 import {provinceForCity,savedCountySeats} from '../src/utils/localTransit';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, type Hash } from 'node:crypto';
 import { cp, mkdir, writeFile, mkdtemp, rename, rm, readFile } from 'node:fs/promises';
 import { readdirSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,7 @@ import { cityThumbnail, overviewTileLocation, validTileIndex, type CityOverview 
 import { cityBvpkManifest, cityBvpkPartPath, resolveCityStorage } from '../src/utils/cityBvpk';
 import { readNodeCityBvpkPart, verifyNodeCityBvpkPart } from './city-bvpk-files';
 import { TransitTilePublisher } from './transit-tiles';
-import { TRANSIT_TILE_BASE, type TransitTileIndex } from '../src/utils/transitTiles';
+import { TRANSIT_TILE_BASE, transitPackLocation, type TransitTileIndex } from '../src/utils/transitTiles';
 import { cityStorageFiles } from './city-storage-files';
 import { publishPlannerCity, type PlannerCityContribution } from './planner-tiles';
 import { PLANNER_TILES_BASE, type PlannerIndex } from '../src/utils/plannerTileData';
@@ -29,6 +29,9 @@ const STATIC_SITE_LIMIT = 900 * 1024 * 1024;
 interface CityLayer { id: string; overview: CityOverview; thumbnail: Buffer | string; coverage: Buffer | string; }
 interface CityContribution {
   fingerprint: string; groups: string[]; overviewKeys: string[];
+  geometryDigest?: string;
+  overviewDigests?: Record<string, string>;
+  groupDigests?: Record<string, string>;
   hours?: NonNullable<TransitTileIndex['timelineCities']>[number]['hours'];
   planner?: PlannerCityContribution;
 }
@@ -36,6 +39,14 @@ interface PublicationCache { version: 1; cities: Record<string, CityContribution
 const PUBLICATION_CACHE_VERSION = 1;
 type CityCheckpoint = { contribution: CityContribution; changed: boolean; hasLayer: boolean;
   bytes: number; plannerBytes: number; historySnapshots: number };
+
+function markChanged(affected: Set<string>, oldKeys: readonly string[] = [], newKeys: readonly string[] = [],
+  oldDigests?: Record<string, string>, newDigests?: Record<string, string>) {
+  for (const key of [...oldKeys, ...newKeys]) {
+    const oldDigest = oldDigests?.[key];
+    if (!oldDigest || oldDigest !== newDigests?.[key]) affected.add(key);
+  }
+}
 
 async function writeCheckpoint(path: string, value: unknown) {
   const temporary = path + '.next';
@@ -89,8 +100,9 @@ async function saveLayers(layersDir: string, layers: Map<string, CityLayer>): Pr
   for (const [key, layer] of layers) {
     const dir = join(layersDir, key);
     await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, 'coverage.gz'), await layerBytes(layer.coverage));
-    await writeFile(join(dir, 'thumb.png'), await layerBytes(layer.thumbnail));
+    const coverage = join(dir, 'coverage.gz'), thumbnail = join(dir, 'thumb.png');
+    if (coverage !== layer.coverage) await writeFile(coverage, await layerBytes(layer.coverage));
+    if (thumbnail !== layer.thumbnail) await writeFile(thumbnail, await layerBytes(layer.thumbnail));
     await writeFile(join(dir, 'meta.json'), JSON.stringify({ rasterVersion: CITY_OVERVIEW_RASTER_VERSION, id: layer.id, overview: layer.overview }));
   }
 }
@@ -255,13 +267,26 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       await rm(join(output, PLANNER_TILES_BASE, city), { recursive: true, force: true });
       const planner = await publishPlannerCity(city, fingerprint, latest, cityBvpkManifest(active), writePlanner);
       const cityTransit = new TransitTilePublisher(join(tileCache, 'contributions', city));
-      cityTransit.add(latest);
+      const groupHashes = new Map<string, Hash>();
+      cityTransit.add(latest, publicationCacheDir ? (key, content) => {
+        const [z, x, y] = key.split('/').map(Number);
+        const { key: group } = transitPackLocation({ z, x, y });
+        const hash = groupHashes.get(group) ?? createHash('sha256');
+        hash.update(key).update('\0').update(content).update('\0');
+        groupHashes.set(group, hash);
+      } : undefined);
+      const geometryHash = publicationCacheDir ? createHash('sha256') : undefined;
+      if (geometryHash) for (const line of latest.lines) geometryHash.update(JSON.stringify(line.path ?? [])).update('\n');
+      const geometryDigest = geometryHash?.digest('hex');
+      const thumbnailPath = `city-data/v1/thumbnails/${city}-geo-v4.png`;
+      const reuseGeometry = Boolean(restored && geometryDigest && previous?.geometryDigest === geometryDigest &&
+        cached?.id === previous.fingerprint && existsSync(join(output, thumbnailPath)));
       const cityTiles=new CityOverviewTiles({cacheDirectory:join(tileCache,city),maxResidentTiles:128});
       const reusedLayer=!publicationCacheDir&&Boolean(cached&&currentId&&cached.id===currentId);
       if(reusedLayer){
         reused++; await cityTiles.mergeSerializedLayer(await layerBytes(cached!.coverage)); overviews.push(cached!.overview);
-      }else cityTiles.add(latest);
-      const overviewKeys=cityTiles.keys;
+      } else if (!reuseGeometry) cityTiles.add(latest);
+      const overviewKeys = reuseGeometry ? previous.overviewKeys : cityTiles.keys;
       const schedules = new Map<string, NonNullable<CityContribution['hours']>[number]>();
       for (const line of latest.lines ?? []) {
         if (!line.path?.length || !line.name) continue;
@@ -273,8 +298,10 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
         else schedules.set(key, [first, last, 1]);
       }
       const contribution: CityContribution = {
-        fingerprint, groups: [...cityTransit.groups()].sort(), overviewKeys, hours: [...schedules.values()], planner,
+        fingerprint, groups: [...cityTransit.groups()].sort(), overviewKeys, geometryDigest, hours: [...schedules.values()], planner,
       };
+      if (publicationCacheDir) contribution.groupDigests = Object.fromEntries(
+        [...groupHashes].map(([group, hash]) => [group, hash.digest('hex')]));
       contributions.set(city,contribution);
       if(publicationCacheDir){
         const destination=contributionDir, staging=`${destination}.next`;
@@ -282,13 +309,25 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
         await rename(join(tileCache, 'contributions', city),staging);
         await rm(destination,{recursive:true,force:true}); await rename(staging,destination);
       }
-      const thumb=reusedLayer?null:cityThumbnail(latest);
-      if(thumb){
+      if (reuseGeometry) {
+        contribution.overviewDigests = previous.overviewDigests;
+        const overview = { ...cached!.overview, city: latest.city, capturedAt: latest.capturedAt,
+          province: provinceForCity(latest.city), countySeats: savedCountySeats(latest) };
+        overviews.push(overview);
+        newLayers.set(city, { ...cached!, id: fingerprint, overview });
+      }
+      const thumb = reusedLayer || reuseGeometry ? null : cityThumbnail(latest);
+      if (thumb) {
         const thumbPng=cityOverviewPNG(thumb.raster);
-        await copy(`city-data/v1/thumbnails/${city}-geo-v4.png`,thumbPng);
+        await copy(thumbnailPath, thumbPng);
         const overview:CityOverview={...thumb.meta,province:provinceForCity(latest.city),countySeats:savedCountySeats(latest),thumbnail:`thumbnails/${encodeURIComponent(city)}-geo-v4.png`};
         overviews.push(overview);
-        newLayers.set(city,{id:publicationCacheDir?fingerprint:(currentId||''),overview,thumbnail:thumbPng,coverage:await cityTiles.serializeLayer()});
+        const overviewDigests: Record<string, string> = {};
+        const coverage = await cityTiles.serializeLayer(publicationCacheDir ? (key, pixels) => {
+          overviewDigests[key] = createHash('sha256').update(pixels).digest('hex');
+        } : undefined);
+        if (publicationCacheDir) contribution.overviewDigests = overviewDigests;
+        newLayers.set(city, { id: publicationCacheDir ? fingerprint : (currentId || ''), overview, thumbnail: thumbPng, coverage });
       }
       await rm(join(tileCache,city),{recursive:true,force:true});
     }
@@ -323,13 +362,23 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const tileBase='tiles/xyz-v1';
   const effectiveLayers=new Map(cachedLayers); for(const [city,layer] of newLayers)effectiveLayers.set(city,layer);
   const affectedOverview=new Set<string>();
-  for(const city of changed){for(const key of previousCities[city]?.overviewKeys||[])affectedOverview.add(key);for(const key of contributions.get(city)?.overviewKeys||[])affectedOverview.add(key);}
+  for (const city of changed) {
+    const previous = previousCities[city], next = contributions.get(city);
+    markChanged(affectedOverview, previous?.overviewKeys, next?.overviewKeys, previous?.overviewDigests, next?.overviewDigests);
+  }
   if(!restored)for(const contribution of contributions.values())for(const key of contribution.overviewKeys)affectedOverview.add(key);
   // A single city has a fixed guard, but the nationwide merge admits the
   // deduplicated union of validated city contributions.
   const tiles=new CityOverviewTiles({cacheDirectory:tileCache,maxResidentTiles:128,maxTiles:Math.max(1,affectedOverview.size)});
   console.log(`Merging ${affectedOverview.size} overview tiles`);
-  for(const layer of effectiveLayers.values())await tiles.mergeSerializedLayer(await layerBytes(layer.coverage),affectedOverview);
+  let mergedOverviewLayers = 0;
+  for (const [city, contribution] of contributions) {
+    if (!contribution.overviewKeys.some(key => affectedOverview.has(key))) continue;
+    const layer = effectiveLayers.get(city);
+    if (!layer) throw Error(`Missing overview coverage: ${city}`);
+    await tiles.mergeSerializedLayer(await layerBytes(layer.coverage), affectedOverview);
+    mergedOverviewLayers++;
+  }
   const rasterPrefix = `city-data/v1/${tileBase}`;
   const fingerprintTile = (content: Uint8Array) => createHash('sha256').update(content).digest('hex');
   const rasterDigests = new Map<string, string>();
@@ -344,7 +393,10 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const cachedTransit=restored?await readJson<TransitTileIndex>(join(publicationCacheDir!,'static/city-data/v1/transit.json')):undefined;
   const allGroups=new Set<string>(); for(const contribution of contributions.values())for(const group of contribution.groups)allGroups.add(group);
   const affectedGroups=new Set<string>();
-  for(const city of changed){for(const group of previousCities[city]?.groups||[])affectedGroups.add(group);for(const group of contributions.get(city)?.groups||[])affectedGroups.add(group);}
+  for (const city of changed) {
+    const previous = previousCities[city], next = contributions.get(city);
+    markChanged(affectedGroups, previous?.groups, next?.groups, previous?.groupDigests, next?.groupDigests);
+  }
   if(!cachedTransit?.groups)for(const group of allGroups)affectedGroups.add(group);
   const groups: TransitTileIndex['groups'] = {...(cachedTransit?.groups||{})};
   for(const group of affectedGroups){
@@ -364,7 +416,11 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     groups[file.key] = file.descriptor;
   }
   for(const group of Object.keys(groups))if(!allGroups.has(group))delete groups[group];
-  const overviewKeys=[...new Set([...contributions.values()].flatMap(contribution=>contribution.overviewKeys))].sort();
+  const activeOverviewKeys = new Set([...contributions.values()].flatMap(contribution => contribution.overviewKeys));
+  for (const key of affectedOverview) {
+    if (!activeOverviewKeys.has(key)) await rm(join(output, rasterPrefix, `${key}.png`), { force: true });
+  }
+  const overviewKeys = [...activeOverviewKeys].sort();
   const plannerIndex: PlannerIndex = { version: 1, cities: Object.create(null), tiles: Object.create(null) };
   for (const [city, { planner }] of contributions) {
     if (!planner?.tiles.length) continue;
@@ -434,7 +490,9 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     await mkdir(publicationCacheDir,{recursive:true});
     await writeFile(cacheFile,JSON.stringify({version:PUBLICATION_CACHE_VERSION,cities:Object.fromEntries(contributions)} satisfies PublicationCache));
   }
-  return { cities, historySnapshots, bytes, commit, reused };
+  const recomputed = { overviewTiles: affectedOverview.size, overviewLayers: mergedOverviewLayers, transitGroups: affectedGroups.size };
+  console.log(`Rebuild: ${recomputed.overviewTiles} overview tiles from ${mergedOverviewLayers} city layers, ${recomputed.transitGroups} transit packs`);
+  return { cities, historySnapshots, bytes, commit, reused, recomputed };
   } finally {await rm(tileCache,{recursive:true,force:true});}
 }
 // ---- 发布步骤的仓库解析：Vercel 构建环境没有 `origin` 远程 ----

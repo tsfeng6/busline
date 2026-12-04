@@ -133,10 +133,14 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
     const baodingPath = join(root, 'city-data/v1/保定/latest.json');
     const baoding = JSON.parse(readFileSync(baodingPath, 'utf8'));
     baoding.lines[0].name = '2路';
+    baoding.lines[0].stime = '06:00';
     writeFileSync(baodingPath, JSON.stringify(baoding));
     git('add', '.'); git('commit', '-m', 'update baoding');
     const incremental = await mirrorCitySnapshots('HEAD', out, root, layers, publicationCache);
     assert.equal(incremental.reused, 2);
+    assert.equal(incremental.recomputed.overviewTiles, 0, 'schedules and names do not affect coverage');
+    assert.equal(incremental.recomputed.overviewLayers, 0);
+    assert.ok(incremental.recomputed.transitGroups > 0);
     const nextPlanning = readPlannerIndex();
     assert.equal(nextPlanning.cities['北京'], planning.cities['北京']);
     assert.equal(nextPlanning.cities['廊坊'], planning.cities['廊坊']);
@@ -149,7 +153,7 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
     const bytes = transitPackTile(pack, group.slot, group.slots);
     const decoded = await decodeTransitTile(new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new DecompressionStream('gzip')), new AbortController().signal);
     assert.deepEqual(decoded.routes.map(route => route.city).sort(), cities.map(name => name + '市').sort());
-    assert.ok(decoded.routes.some(route => route.city === '保定市' && route.name === '2路'));
+    assert.ok(decoded.routes.some(route => route.city === '保定市' && route.name === '2路' && route.stime === '06:00'));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
