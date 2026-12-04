@@ -26,7 +26,7 @@ const CITY_OVERVIEW_RASTER_VERSION = 6;
 // snapshots or latest/history copies exhaust that limit before deployment.
 const STATIC_CITY_PART_BYTES = 512 * 1024;
 const STATIC_SITE_LIMIT = 900 * 1024 * 1024;
-interface CityLayer { id: string; overview: CityOverview; thumbnail: Buffer; coverage: Buffer; }
+interface CityLayer { id: string; overview: CityOverview; thumbnail: Buffer | string; coverage: Buffer | string; }
 interface CityContribution {
   fingerprint: string; groups: string[]; overviewKeys: string[];
   hours?: NonNullable<TransitTileIndex['timelineCities']>[number]['hours'];
@@ -76,18 +76,21 @@ function loadLayers(layersDir: string): Map<string, CityLayer> {
     try {
       const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
       if (meta.rasterVersion !== CITY_OVERVIEW_RASTER_VERSION || typeof meta.id !== 'string' || !meta.overview || typeof meta.overview.city !== 'string') continue;
-      layers.set(entry.name, { id: meta.id, overview: meta.overview, thumbnail: readFileSync(thumbPath), coverage: readFileSync(covPath) });
+      layers.set(entry.name, { id: meta.id, overview: meta.overview, thumbnail: thumbPath, coverage: covPath });
     } catch { /* skip corrupt layer */ }
   }
   return layers;
 }
 
+// Load each cached layer only when it contributes to the publication.
+const layerBytes = (source: Buffer | string) => typeof source === 'string' ? readFile(source) : source;
+
 async function saveLayers(layersDir: string, layers: Map<string, CityLayer>): Promise<void> {
   for (const [key, layer] of layers) {
     const dir = join(layersDir, key);
     await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, 'coverage.gz'), layer.coverage);
-    await writeFile(join(dir, 'thumb.png'), layer.thumbnail);
+    await writeFile(join(dir, 'coverage.gz'), await layerBytes(layer.coverage));
+    await writeFile(join(dir, 'thumb.png'), await layerBytes(layer.thumbnail));
     await writeFile(join(dir, 'meta.json'), JSON.stringify({ rasterVersion: CITY_OVERVIEW_RASTER_VERSION, id: layer.id, overview: layer.overview }));
   }
 }
@@ -256,7 +259,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       const cityTiles=new CityOverviewTiles({cacheDirectory:join(tileCache,city),maxResidentTiles:128});
       const reusedLayer=!publicationCacheDir&&Boolean(cached&&currentId&&cached.id===currentId);
       if(reusedLayer){
-        reused++; await cityTiles.mergeSerializedLayer(cached!.coverage); overviews.push(cached!.overview);
+        reused++; await cityTiles.mergeSerializedLayer(await layerBytes(cached!.coverage)); overviews.push(cached!.overview);
       }else cityTiles.add(latest);
       const overviewKeys=cityTiles.keys;
       const schedules = new Map<string, NonNullable<CityContribution['hours']>[number]>();
@@ -326,7 +329,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   // deduplicated union of validated city contributions.
   const tiles=new CityOverviewTiles({cacheDirectory:tileCache,maxResidentTiles:128,maxTiles:Math.max(1,affectedOverview.size)});
   console.log(`Merging ${affectedOverview.size} overview tiles`);
-  for(const layer of effectiveLayers.values())await tiles.mergeSerializedLayer(layer.coverage,affectedOverview);
+  for(const layer of effectiveLayers.values())await tiles.mergeSerializedLayer(await layerBytes(layer.coverage),affectedOverview);
   const rasterPrefix = `city-data/v1/${tileBase}`;
   const fingerprintTile = (content: Uint8Array) => createHash('sha256').update(content).digest('hex');
   const rasterDigests = new Map<string, string>();

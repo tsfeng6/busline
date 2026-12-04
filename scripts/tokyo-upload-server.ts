@@ -63,6 +63,16 @@ async function report(entry: Upload, state: string, message: string, result?: un
   if (!response.ok) throw Error(`Upload status update failed (${response.status})`);
 }
 
+function publishInChild() {
+  return new Promise<void>((resolve, reject) => {
+    const script = fileURLToPath(new URL('./tokyo-city-data.ts', import.meta.url));
+    const publisher = execFile(process.execPath, ['--import', 'tsx', script, 'publish'],
+      error => { if (error) reject(error); else resolve(); });
+    publisher.stdout?.pipe(process.stdout);
+    publisher.stderr?.pipe(process.stderr);
+  });
+}
+
 async function saveBatch(entries: Upload[]) {
   const results: { entry: Upload; result: { promoted: boolean; lineDirections: number; stops: number; snapshotId?: string } }[] = [];
   for (const entry of entries) {
@@ -104,13 +114,7 @@ async function saveBatch(entries: Upload[]) {
   setActivity('publishing', results.map(({ entry }) => entry.city));
   for (const { entry } of results) await report(entry, 'running', '线路数据已校验，正在生成瓦片并发布。');
   // Rebuild once for the entire batch. Leave the durable queue in place on publication failure.
-  await new Promise<void>((resolve, reject) => {
-    const script = fileURLToPath(new URL('./tokyo-city-data.ts', import.meta.url));
-    const publisher = execFile(process.execPath, ['--import', 'tsx', script, 'publish'],
-      error => { if (error) reject(error); else resolve(); });
-    publisher.stdout?.pipe(process.stdout);
-    publisher.stderr?.pipe(process.stderr);
-  });
+  await publishInChild();
   for (const { entry, result } of results) {
     await report(entry, result.promoted ? 'completed' : 'retained',
       result.promoted ? '线路数据已在服务器发布。' : '已处理，本次数据未替换当前版本。', result);
@@ -139,7 +143,7 @@ async function drainQueue() {
   try {
     if ((await optionalRead(paused)) !== null) return;
     activity = undefined;
-    if (editorEnabled) await drainRoutePublications(root, repo, undefined, setActivity);
+    if (editorEnabled) await drainRoutePublications(root, repo, publishInChild, setActivity);
     activity = undefined;
     for (const item of (await readdir(queue)).filter(file => file.endsWith('.json')).sort()) {
       const path = join(queue, item);
