@@ -104,3 +104,79 @@ test('Tokyo serves self-hosted account verification and avatars without exposing
     await rm(state, { recursive: true, force: true });
   }
 });
+
+test('Tokyo account gateway stores 30-day refresh cookie and silently renews expired access sessions', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'busline-gateway-refresh-'));
+  const userId = '11111111-1111-4111-8111-111111111111';
+  const transport: typeof fetch = async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    const auth = new Headers(init?.headers).get('Authorization');
+    if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password') {
+      return new Response(JSON.stringify({
+        access_token: 'access-initial', refresh_token: 'refresh-initial', expires_in: 3600,
+        user: { id: userId },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'refresh_token') {
+      const body = JSON.parse(String(init?.body || '{}'));
+      assert.equal(body.refresh_token, 'refresh-initial');
+      return new Response(JSON.stringify({
+        access_token: 'access-renewed', refresh_token: 'refresh-renewed', expires_in: 3600,
+        user: { id: userId },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname === '/rest/v1/rpc/current_game_profile') {
+      if (auth === 'Bearer access-initial' || auth === 'Bearer access-renewed') {
+        return new Response(JSON.stringify([{ id: userId, display_name: '测试乘客' }]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ message: 'JWT expired' }), { status: 401 });
+    }
+    throw Error(`Unexpected upstream call: ${url.href}`);
+  };
+  const app = createTokyoAccountGateway({
+    BUSLINE_LOCAL_ACCOUNTS: 'true',
+    SUPABASE_URL: 'http://127.0.0.1:8790',
+    SUPABASE_ANON_KEY: 'local-anon-key',
+    SUPABASE_SECRET_KEY: 'local-secret-key',
+    WECHAT_CALLBACK_TOKEN: '0123456789abcdef',
+  }, state, transport);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const login = await fetch(`${base}/game-auth/password-login`, {
+      method: 'POST',
+      headers: { Origin: 'https://busline.cc', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountName: 'demo_user', password: 'password123' }),
+    });
+    assert.equal(login.status, 200);
+    const loginCookies = login.headers.getSetCookie();
+    assert.ok(loginCookies.some(c => c.startsWith('busline_game_session=access-initial;') && !/Domain=/i.test(c)));
+    assert.ok(loginCookies.some(c => c.startsWith('busline_game_refresh=refresh-initial;') && c.includes('Max-Age=2592000') && !/Domain=/i.test(c)));
+
+    const renewed = await fetch(`${base}/game-auth/me`, {
+      headers: { Origin: 'https://busline.cc', Cookie: 'busline_game_session=expired-token; busline_game_refresh=refresh-initial' },
+    });
+    assert.equal(renewed.status, 200);
+    const renewedBody = await renewed.json();
+    assert.equal(renewedBody.account.displayName, '测试乘客');
+    const renewedCookies = renewed.headers.getSetCookie();
+    assert.ok(renewedCookies.some(c => c.startsWith('busline_game_session=access-renewed;')));
+    assert.ok(renewedCookies.some(c => c.startsWith('busline_game_refresh=refresh-renewed;') && c.includes('Max-Age=2592000')));
+
+    const logout = await fetch(`${base}/game-auth/logout`, {
+      method: 'POST',
+      headers: { Origin: 'https://busline.cc' },
+    });
+    assert.equal(logout.status, 200);
+    const logoutCookies = logout.headers.getSetCookie();
+    assert.ok(logoutCookies.some(c => c.startsWith('busline_game_session=;') && c.includes('Max-Age=0')));
+    assert.ok(logoutCookies.some(c => c.startsWith('busline_game_refresh=;') && c.includes('Max-Age=0')));
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(state, { recursive: true, force: true });
+  }
+});

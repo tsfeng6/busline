@@ -30,8 +30,11 @@ export async function verifyPhoneOtp(phone: string, token: string, displayName?:
 export async function completeWechatLink(token: string, accessToken: string) {
   return request<{ bound: true }>('/wechat/complete', { method: 'POST', body: JSON.stringify({ token }) }, accessToken);
 }
-export async function establishGameSession(accessToken: string) {
-  return sessionProfile(await request<SignInResponse>('/game-auth/session', { method: 'POST' }, accessToken));
+export async function establishGameSession(accessToken: string, refreshToken?: string) {
+  return sessionProfile(await request<SignInResponse>('/game-auth/session', {
+    method: 'POST',
+    ...(refreshToken ? { body: JSON.stringify({ refreshToken }) } : {}),
+  }, accessToken));
 }
 export async function endGameSession() {
   const result = await request<{ signedOut: true }>('/game-auth/logout', { method: 'POST' });

@@ -37,13 +37,67 @@ export function canReviewCity(role: Role, city: string) {
   return !role.suspended && role.admin && role.cities.includes(cityKey(city));
 }
 
-async function authenticate(req: Request, env: NodeJS.ProcessEnv): Promise<User> {
+const REFRESH_COOKIE_MAX_AGE = 30 * 24 * 3600;
+type RefreshedAuth = { user: User; accessToken: string; refreshToken: string; expiresIn: number };
+const inFlightRouteRefresh = new Map<string, Promise<RefreshedAuth | null>>();
+
+function sessionSetCookies(accessToken: string, refreshToken: string, expiresIn: number) {
+  const accessMaxAge = Number.isFinite(expiresIn) && expiresIn >= 300 ? Math.min(Math.floor(expiresIn), 86400) : 3600;
+  return [
+    `busline_game_session=${encodeURIComponent(accessToken)}; Path=/; Max-Age=${accessMaxAge}; Secure; HttpOnly; SameSite=Lax`,
+    `busline_game_refresh=${encodeURIComponent(refreshToken)}; Path=/; Max-Age=${REFRESH_COOKIE_MAX_AGE}; Secure; HttpOnly; SameSite=Lax`,
+  ];
+}
+
+async function refreshRouteUser(url: string, anonKey: string, refreshToken: string): Promise<RefreshedAuth | null> {
+  const key = `${url}:${refreshToken}`;
+  let pending = inFlightRouteRefresh.get(key);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const response = await fetch(url + '/auth/v1/token?grant_type=refresh_token', {
+          method: 'POST',
+          headers: { apikey: anonKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!response.ok) return null;
+        const data = await response.json().catch(() => ({}));
+        const accessToken = typeof data?.access_token === 'string' ? data.access_token : '';
+        const nextRefresh = typeof data?.refresh_token === 'string' && data.refresh_token ? data.refresh_token : refreshToken;
+        const userId = String(data?.user?.id ?? '').toLowerCase();
+        if (!accessToken || !idPattern.test(userId)) return null;
+        return {
+          user: { id: userId, nickname: String(data.user.user_metadata?.display_name || '').slice(0, 60) },
+          accessToken,
+          refreshToken: nextRefresh,
+          expiresIn: Number(data.expires_in) || 3600,
+        };
+      } catch {
+        return null;
+      }
+    })().finally(() => {
+      if (inFlightRouteRefresh.get(key) === pending) inFlightRouteRefresh.delete(key);
+    });
+    inFlightRouteRefresh.set(key, pending);
+  }
+  return pending;
+}
+
+async function authenticate(req: Request, env: NodeJS.ProcessEnv, res?: Response): Promise<User> {
   const token = cookie(req, 'busline_game_session');
-  if (!token || token.length > 4096) throw fail(401, '请先登录。');
+  const refreshToken = cookie(req, 'busline_game_refresh');
+  const hasAccess = Boolean(token && token.length <= 4096);
+  const hasRefresh = Boolean(refreshToken && refreshToken.length <= 512);
+  if (!hasAccess && !hasRefresh) throw fail(401, '请先登录。');
   const url = accountBackendUrl(env.SUPABASE_URL, env.BUSLINE_LOCAL_ACCOUNTS === 'true');
   if (!env.SUPABASE_ANON_KEY && env.ROUTE_AUTH_GATEWAY === 'https://upload.busline.cc') {
+    const cookies = [
+      hasAccess ? 'busline_game_session=' + encodeURIComponent(token) : '',
+      hasRefresh ? 'busline_game_refresh=' + encodeURIComponent(refreshToken) : '',
+    ].filter(Boolean).join('; ');
     const response = await fetch(env.ROUTE_AUTH_GATEWAY + '/game-auth/me', {
-      headers: { Cookie: 'busline_game_session=' + encodeURIComponent(token), Origin: 'https://busline.cc' },
+      headers: { Cookie: cookies, Origin: 'https://busline.cc' },
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
     }).catch(() => { throw fail(503, '暂时无法验证登录。'); });
@@ -55,15 +109,28 @@ async function authenticate(req: Request, env: NodeJS.ProcessEnv): Promise<User>
   }
   if (!url || !env.SUPABASE_ANON_KEY)
     throw fail(503, '账号验证服务尚未配置。');
-  const response = await fetch(url + '/auth/v1/user', {
-    headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + token },
-    signal: AbortSignal.timeout(8000),
-  }).catch(() => { throw fail(503, '暂时无法验证登录。'); });
-  if ([401, 403].includes(response.status)) throw fail(401, '登录已过期，请重新登录。');
-  if (!response.ok) throw fail(503, '暂时无法验证登录。');
-  const user = await response.json();
-  if (!idPattern.test(user?.id ?? '')) throw fail(401, '登录资料无效。');
-  return { id: user.id.toLowerCase(), nickname: String(user.user_metadata?.display_name || '').slice(0, 60) };
+  if (hasAccess) {
+    const response = await fetch(url + '/auth/v1/user', {
+      headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + token },
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => { throw fail(503, '暂时无法验证登录。'); });
+    if (response.ok) {
+      const user = await response.json();
+      if (!idPattern.test(user?.id ?? '')) throw fail(401, '登录资料无效。');
+      return { id: user.id.toLowerCase(), nickname: String(user.user_metadata?.display_name || '').slice(0, 60) };
+    }
+    if (![401, 403].includes(response.status)) throw fail(503, '暂时无法验证登录。');
+  }
+  if (hasRefresh) {
+    const refreshed = await refreshRouteUser(url, env.SUPABASE_ANON_KEY, refreshToken);
+    if (refreshed) {
+      for (const value of sessionSetCookies(refreshed.accessToken, refreshed.refreshToken, refreshed.expiresIn)) {
+        res?.append('Set-Cookie', value);
+      }
+      return refreshed.user;
+    }
+  }
+  throw fail(401, '登录已过期，请重新登录。');
 }
 
 function supabaseDirectory(env: NodeJS.ProcessEnv) {
@@ -113,7 +180,7 @@ export type PublicationStatus = {
 };
 
 export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
-  identify: (req: Request) => Promise<User> = req => authenticate(req, env),
+  identify: (req: Request, res?: Response) => Promise<User> = (req, res) => authenticate(req, env, res),
   readDirectory = supabaseDirectory(env),
   readPublicationStatus?: () => Promise<PublicationStatus>) {
   const router = express.Router();
@@ -235,7 +302,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.set('Cache-Control', 'no-store');
     void Promise.resolve().then(async () => {
       if (!allowedMethods.has(req.method) && req.get('Origin') !== origin) throw fail(403, '此来源不允许提交。');
-      const user = await identify(req);
+      const user = await identify(req, res);
       if (!idPattern.test(user.id)) throw fail(401, '登录资料无效。');
       db.prepare(`INSERT INTO edit_users(id,nickname) VALUES(?,?)
         ON CONFLICT(id) DO UPDATE SET nickname=excluded.nickname

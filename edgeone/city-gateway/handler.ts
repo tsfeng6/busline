@@ -172,31 +172,105 @@ async function handleWechatGateway(request:Request,env:Env,json:(data:unknown,st
   return xml(wechatReply(from,to,message));
 }
 const preparingRankedPacks = new Map<string, Promise<string>>();
+const REFRESH_COOKIE_MAX_AGE = 30 * 24 * 3600;
+type RefreshedSession = { accessToken: string; refreshToken?: string; expiresIn: number };
+const inFlightGatewayRefresh = new Map<string, Promise<RefreshedSession | null>>();
 
-async function handleGameGateway(request:Request,env:Env,json:(data:unknown,status?:number)=>Response,transport:typeof fetch){
+async function handleGameGateway(request:Request,env:Env,rawJson:(data:unknown,status?:number)=>Response,transport:typeof fetch){
   const url=new URL(request.url),path=url.pathname;
   const configured=!!env.SUPABASE_URL&&!!env.SUPABASE_ANON_KEY;
   if(!path.startsWith('/game-auth/')&&!path.startsWith('/game-runs')&&!path.startsWith('/ranked-game-runs')&&path!=='/contest-leaderboards'&&path!=='/contest-results'&&path!=='/game-profile'&&path!=='/wechat/complete')return null;
   if(!configured)throw fail(503,'账号与排行榜服务尚未配置。');
   const base = accountBackendUrl(env.SUPABASE_URL, env.BUSLINE_LOCAL_ACCOUNTS === 'true');
   if (!base) throw fail(503, '账号服务配置无效。');
-  // A browser session is held in an HttpOnly, same-site cookie.  Keep the
-  // Authorization fallback solely for the one-time bootstrap request and
-  // older clients; normal game traffic never exposes a token to JavaScript.
+  // A browser session is held in HttpOnly, same-site cookies (short-lived access
+  // token + 30-day refresh token). Keep Authorization fallback solely for the
+  // one-time bootstrap request and older clients.
   const cookieValue=(name:string)=>{const part=(request.headers.get('cookie')||'').split(';').map(item=>item.trim()).find(item=>item.startsWith(name+'='));try{return part?decodeURIComponent(part.slice(name.length+1)):'';}catch{return '';}};
   const headerBearer=request.headers.get('authorization')||'';
   const cookieToken=cookieValue('busline_game_session');
-  const bearer=/^Bearer\s+\S+$/i.test(headerBearer)?headerBearer:cookieToken?`Bearer ${cookieToken}`:'';
-  const sessionCookie=(value:string,maxAge:number)=>{let domain='';try{const appHost=new URL(env.PUBLIC_APP_URL||'').hostname.replace(/^www\./i,'');const gatewayHost=new URL(request.url).hostname;if(appHost&&gatewayHost.endsWith(appHost))domain=`; Domain=${appHost}`;}catch{}return `busline_game_session=${encodeURIComponent(value)}; Path=/${domain}; Max-Age=${maxAge}; Secure; HttpOnly; SameSite=Lax`;};
+  const cookieRefresh=cookieValue('busline_game_refresh');
+  let bearer=/^Bearer\s+\S+$/i.test(headerBearer)?headerBearer:cookieToken?`Bearer ${cookieToken}`:'';
+  let refreshedSession: RefreshedSession | null = null;
+  let refreshAttempted = false;
+  const cookieDomain = () => {
+    try {
+      const appHost = new URL(env.PUBLIC_APP_URL || '').hostname.replace(/^www\./i, '');
+      const gatewayHost = new URL(request.url).hostname;
+      if (appHost && gatewayHost.endsWith(appHost)) return `; Domain=${appHost}`;
+    } catch {}
+    return '';
+  };
+  const namedCookie = (name: string, value: string, maxAge: number) =>
+    `${name}=${encodeURIComponent(value)}; Path=/${cookieDomain()}; Max-Age=${maxAge}; Secure; HttpOnly; SameSite=Lax`;
+  const setSessionCookies = (response: Response, token: string, refreshToken?: string, expiresIn?: number) => {
+    const accessMaxAge = Number.isFinite(expiresIn) && (expiresIn as number) >= 300 ? Math.min(Math.floor(expiresIn as number), 86400) : 3600;
+    response.headers.append('Set-Cookie', namedCookie('busline_game_session', token, accessMaxAge));
+    if (refreshToken) response.headers.append('Set-Cookie', namedCookie('busline_game_refresh', refreshToken, REFRESH_COOKIE_MAX_AGE));
+  };
+  const clearSessionCookies = (response: Response) => {
+    response.headers.append('Set-Cookie', namedCookie('busline_game_session', '', 0));
+    response.headers.append('Set-Cookie', namedCookie('busline_game_refresh', '', 0));
+  };
+  const json = (data: unknown, status?: number) => {
+    const response = rawJson(data, status);
+    if (refreshedSession) setSessionCookies(response, refreshedSession.accessToken, refreshedSession.refreshToken, refreshedSession.expiresIn);
+    return response;
+  };
+  const tryRefreshSession = async (): Promise<boolean> => {
+    if (refreshAttempted || !cookieRefresh || cookieRefresh.length > 512) return false;
+    refreshAttempted = true;
+    const key = `${base}:${cookieRefresh}`;
+    let pending = inFlightGatewayRefresh.get(key);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const response = await transport(base + '/auth/v1/token?grant_type=refresh_token', {
+            method: 'POST',
+            headers: { apikey: env.SUPABASE_ANON_KEY!, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refresh_token: cookieRefresh }),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!response.ok) return null;
+          const data = await response.json().catch(() => ({}));
+          if (typeof data.access_token !== 'string' || !data.access_token) return null;
+          return {
+            accessToken: data.access_token,
+            refreshToken: typeof data.refresh_token === 'string' && data.refresh_token ? data.refresh_token : cookieRefresh,
+            expiresIn: Number(data.expires_in) || 3600,
+          };
+        } catch {
+          return null;
+        }
+      })().finally(() => {
+        if (inFlightGatewayRefresh.get(key) === pending) inFlightGatewayRefresh.delete(key);
+      });
+      inFlightGatewayRefresh.set(key, pending);
+    }
+    const result = await pending;
+    if (!result) return false;
+    refreshedSession = result;
+    bearer = `Bearer ${result.accessToken}`;
+    return true;
+  };
+  const ensureBearer = async () => {
+    if (/^Bearer\s+\S+$/i.test(bearer)) return bearer;
+    if (await tryRefreshSession()) return bearer;
+    throw fail(401, '请先登录。');
+  };
   const supabase=async(pathname:string,init:RequestInit={},needsUser=false)=>{
-    if(needsUser&&!/^Bearer\s+\S+$/i.test(bearer))throw fail(401,'请先登录。');
-    const response=await transport(base+pathname,{...init,headers:{apikey:env.SUPABASE_ANON_KEY!,...(needsUser?{Authorization:bearer}:{}),'Content-Type':'application/json',...(init.headers||{})},signal:AbortSignal.timeout(15000)});
+    const auth = needsUser ? await ensureBearer() : '';
+    const send = (tokenHeader: string) => transport(base+pathname,{...init,headers:{apikey:env.SUPABASE_ANON_KEY!,...(needsUser?{Authorization:tokenHeader}:{}),'Content-Type':'application/json',...(init.headers||{})},signal:AbortSignal.timeout(15000)});
+    let response = await send(auth);
+    if (needsUser && response.status === 401 && await tryRefreshSession()) response = await send(bearer);
     const body=await response.json().catch(()=>({}));
     if(!response.ok){const message=String(body.msg||body.message||body.error_description||'账号服务暂时不可用。');if(/get_game_leaderboard|start_game_run/.test(message))throw fail(409,'排行榜数据库尚未升级，请在 Supabase SQL Editor 重新执行 docs/supabase-game-auth.sql。');throw fail(response.status===401?401:400,message.slice(0,160));}
     return body;
   };
-  const profileFor=async(auth:string)=>{
-    const response=await transport(base+'/rest/v1/rpc/current_game_profile',{method:'POST',headers:{apikey:env.SUPABASE_ANON_KEY!,Authorization:auth,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(15000)});
+  const profileFor=async(auth:string, allowRefresh = false)=>{
+    const send = (tokenHeader: string) => transport(base+'/rest/v1/rpc/current_game_profile',{method:'POST',headers:{apikey:env.SUPABASE_ANON_KEY!,Authorization:tokenHeader,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(15000)});
+    let response = await send(auth);
+    if (allowRefresh && response.status === 401 && await tryRefreshSession()) response = await send(bearer);
     if(response.status===401)throw fail(401,'登录已失效，请重新登录。');
     if(!response.ok)throw fail(503,'用户资料读取失败。');
     return response.json();
@@ -210,9 +284,13 @@ async function handleGameGateway(request:Request,env:Env,json:(data:unknown,stat
   };
   const withAvatarUrl = (account: ReturnType<typeof gameAccount>) =>
     ({ ...account, avatarUrl: avatarUrl(account.avatarUrl) });
-  const authenticatedProfile = async (auth: string, verifiedUser?: { id?: string }) => {
-    if (!auth) throw fail(401, '请先登录。');
-    const profile = await profileFor(auth);
+  const authenticatedProfile = async (auth: string, verifiedUser?: { id?: string }, allowRefresh = false) => {
+    let activeAuth = auth;
+    if (!activeAuth) {
+      if (allowRefresh && await tryRefreshSession()) activeAuth = bearer;
+      else throw fail(401, '请先登录。');
+    }
+    const profile = await profileFor(activeAuth, allowRefresh);
     const row = Array.isArray(profile) ? profile[0] : profile;
     if (typeof row?.display_name !== 'string') throw fail(401, '未找到登录资料，请重新登录。');
     // Older versions of the profile RPC omit the ID.
@@ -223,18 +301,25 @@ async function handleGameGateway(request:Request,env:Env,json:(data:unknown,stat
     if (!uuid.test(account.id)) throw fail(401, '登录已失效，请重新登录。');
     return account;
   };
-  const signedIn = (token: string, account: ReturnType<typeof gameAccount>) => {
-    const response = json({signedIn: true, account});
-    response.headers.set('Set-Cookie', sessionCookie(token, 3600));
+  const signedIn = (token: string, account: ReturnType<typeof gameAccount>, refreshToken?: string, expiresIn?: number) => {
+    const response = rawJson({signedIn: true, account});
+    setSessionCookies(response, token, refreshToken, expiresIn);
     return response;
   };
   if(path==='/game-auth/session'&&request.method==='POST'){
     if(!/^Bearer\s+\S+$/i.test(headerBearer))throw fail(401,'请先登录。');
+    let refreshToken: string | undefined;
+    try {
+      const body = await jsonBody(request, 2048);
+      if (typeof body?.refreshToken === 'string' && body.refreshToken.trim() && body.refreshToken.length <= 512) {
+        refreshToken = body.refreshToken.trim();
+      }
+    } catch { /* Empty or non-JSON body is optional for older clients. */ }
     const account = await authenticatedProfile(headerBearer);
-    return signedIn(headerBearer.replace(/^Bearer\s+/i, ''), account);
+    return signedIn(headerBearer.replace(/^Bearer\s+/i, ''), account, refreshToken);
   }
   if(path==='/game-auth/logout'&&request.method==='POST'){
-    const response=json({signedOut:true});response.headers.set('Set-Cookie',sessionCookie('',0));return response;
+    const response=rawJson({signedOut:true});clearSessionCookies(response);return response;
   }
   if(path==='/game-auth/delete'&&request.method==='POST'){
     const input=await jsonBody(request,256);
@@ -258,7 +343,7 @@ async function handleGameGateway(request:Request,env:Env,json:(data:unknown,stat
     const bindings=await bindingsResponse.json().catch(()=>[]);
     await Promise.all((Array.isArray(bindings)?bindings:[]).map((binding:any)=>admin('/rest/v1/wechat_link_tokens?openid=eq.'+encodeURIComponent(String(binding.openid)),{method:'DELETE'})));
     await admin('/auth/v1/admin/users/'+encodeURIComponent(userId),{method:'DELETE'});
-    const response=json({deleted:true});response.headers.set('Set-Cookie',sessionCookie('',0));return response;
+    const response=rawJson({deleted:true});clearSessionCookies(response);return response;
   }
   if(path==='/game-auth/password-login'&&request.method==='POST'){
     const input=await jsonBody(request,2048),accountName=String(input.accountName||'').trim().toLowerCase(),password=String(input.password||'');
@@ -269,7 +354,7 @@ async function handleGameGateway(request:Request,env:Env,json:(data:unknown,stat
     if (response.status >= 500) throw fail(503, '登录服务暂时不可用。');
     if(!response.ok||typeof data.access_token!=='string'||!data.access_token)throw fail(401,'账号或密码错误。');
     const account = await authenticatedProfile('Bearer ' + data.access_token, data.user);
-    return signedIn(data.access_token, account);
+    return signedIn(data.access_token, account, typeof data.refresh_token === 'string' ? data.refresh_token : undefined, Number(data.expires_in) || undefined);
   }
   if(path==='/game-auth/otp'&&request.method==='POST'){
     const input=await jsonBody(request,1024),phone=String(input.phone||'').trim();
@@ -289,7 +374,7 @@ async function handleGameGateway(request:Request,env:Env,json:(data:unknown,stat
   // also returns the profile id. This avoids a second, serial /auth/v1/user
   // round trip on every page-load session restore.
   if(path==='/game-auth/me'&&request.method==='GET'){
-    return json({account:await authenticatedProfile(bearer)});
+    return json({account:await authenticatedProfile(bearer, undefined, true)});
   }
   if(path==='/game-profile'&&request.method==='POST'){
     const input=await jsonBody(request,300000),displayName=String(input.displayName||'').trim(),avatarData=input.avatarData===undefined?undefined:String(input.avatarData);

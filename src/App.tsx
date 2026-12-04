@@ -359,6 +359,7 @@ export default function App() {
     // its query string. The fragment is never sent to the server, so accepting
     // its access token here is safe and makes either redirect form work.
     const accessToken = fragment.get('access_token');
+    const refreshToken = fragment.get('refresh_token') || undefined;
     if (!gameAccountEnabled) return;
     let cancelled = false;
     setGameAuthLoading(true);
@@ -371,7 +372,7 @@ export default function App() {
         } catch { /* Session storage is optional. */ }
       }
       gameSessionRestoreRef.current = accessToken
-        ? establishGameSession(accessToken)
+        ? establishGameSession(accessToken, refreshToken)
         : getGameAccount();
     }
     const pendingProfile = gameSessionRestoreRef.current;

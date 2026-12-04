@@ -109,7 +109,8 @@ export function createTokyoAccountGateway(env: NodeJS.ProcessEnv, storage: strin
       const cookies = response.headers.getSetCookie();
       // Keep the session scoped to whichever public host served the request.
       if (cookies.length) res.setHeader('Set-Cookie', cookies.map(cookie =>
-        cookie.startsWith('busline_game_session=') ? cookie.replace(/;\s*Domain=busline\.cc(?=;|$)/i, '') : cookie));
+        cookie.startsWith('busline_game_session=') || cookie.startsWith('busline_game_refresh=')
+          ? cookie.replace(/;\s*Domain=busline\.cc(?=;|$)/i, '') : cookie));
       if (response.body) Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
       else res.end();
     } catch (error) { next(error); }
