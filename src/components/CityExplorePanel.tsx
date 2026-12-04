@@ -233,7 +233,7 @@ export function CityExplorePanel({
       className="fixed inset-x-3 bottom-3 top-auto z-40 flex max-h-[54dvh] flex-col gap-2.5 overflow-hidden md:inset-y-3.5 md:left-3.5 md:right-auto md:max-h-none md:w-[356px]"
     >
       {/* A 处：城市名称 */}
-      <header className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 px-3 py-2.5 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.14)] backdrop-blur-xl">
+      <header className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-m3-outline-variant/80 bg-m3-surface px-3 py-2.5 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.14)]">
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
