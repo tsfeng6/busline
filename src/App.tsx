@@ -2403,8 +2403,10 @@ export default function App() {
     if (!AMap) return;
     let cancelled = false;
     setExploreDistrictLoading(true);
-    void loadCityDistrictBoundaries(AMap, exploreCity).then(data => {
-      if (!cancelled) setExploreBoundary(data);
+    void loadCityDistrictBoundaries(AMap, exploreCity, partial => {
+      if (!cancelled) setExploreBoundary(partial);
+    }).then(data => {
+      if (!cancelled && data) setExploreBoundary(data);
     }).finally(() => {
       if (!cancelled) setExploreDistrictLoading(false);
     });

@@ -548,7 +548,7 @@ export function CityExplorePanel({
 
               {/* 分类手风琴列表 */}
               <div className="custom-scrollbar min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
-                {classifyMode === 'district' && districtLoading ? (
+                {classifyMode === 'district' && districtLoading && filteredGroups.length === 0 ? (
                   <div className="flex items-center justify-center py-12 text-xs font-semibold text-m3-secondary">
                     <Loader2 className="mr-2 h-4 w-4 animate-spin text-m3-primary" />
                     加载行政区划…
@@ -678,7 +678,13 @@ export function CityExplorePanel({
                         </div>
                       );
                     })}
-                    {filteredGroups.length === 0 && (
+                    {classifyMode === 'district' && districtLoading && (
+                      <div className="flex items-center justify-center py-3 text-[11px] font-semibold text-m3-secondary">
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin text-m3-primary" />
+                        加载中…
+                      </div>
+                    )}
+                    {filteredGroups.length === 0 && !districtLoading && (
                       <p className="py-8 text-center text-xs text-m3-secondary">暂无匹配线路</p>
                     )}
                   </>
