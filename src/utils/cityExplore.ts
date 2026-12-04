@@ -311,7 +311,92 @@ function sampleLinePoints(line: BusLine): [number, number][] {
 }
 
 const boundaryCache = new Map<string, Promise<CityBoundaryData | null>>();
-const BOUNDARY_STORAGE_PREFIX = 'busline_district_bounds_v1:';
+const BOUNDARY_STORAGE_PREFIX = 'busline_district_bounds_v2:';
+
+const KNOWN_CITY_ADCODES: Record<string, string> = {
+  北京: '110000', 北京市: '110000',
+  天津: '120000', 天津市: '120000',
+  上海: '310000', 上海市: '310000',
+  重庆: '500000', 重庆市: '500000',
+  香港: '810000', 香港特别行政区: '810000',
+  澳门: '820000', 澳门特别行政区: '820000',
+};
+
+function parseGeoJsonRings(geometry: any): PolygonRing[] {
+  const rings: PolygonRing[] = [];
+  if (!geometry?.type || !Array.isArray(geometry.coordinates)) return rings;
+  if (geometry.type === 'Polygon') {
+    const outer = geometry.coordinates[0];
+    if (Array.isArray(outer)) {
+      const r = toRing(outer);
+      if (r) rings.push(simplifyRing(r));
+    }
+  } else if (geometry.type === 'MultiPolygon') {
+    for (const poly of geometry.coordinates) {
+      const outer = poly?.[0];
+      if (Array.isArray(outer)) {
+        const r = toRing(outer);
+        if (r) rings.push(simplifyRing(r));
+      }
+    }
+  }
+  return rings;
+}
+
+async function fetchDataVBoundary(city: string, adcode: string): Promise<CityBoundaryData | null> {
+  if (!/^\d{6}$/.test(adcode)) return null;
+  try {
+    const response = await fetch(`https://geo.datav.aliyun.com/areas_v3/bound/${adcode}_full.json`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) return null;
+    const geo = await response.json();
+    if (!Array.isArray(geo?.features) || !geo.features.length) return null;
+
+    const districts: DistrictPolygon[] = [];
+    const cityRings: PolygonRing[] = [];
+    let cMinLng = Infinity, cMinLat = Infinity, cMaxLng = -Infinity, cMaxLat = -Infinity;
+
+    for (const feature of geo.features) {
+      const name = String(feature?.properties?.name || '').trim();
+      if (!name) continue;
+      const rings = parseGeoJsonRings(feature.geometry);
+      if (!rings.length) continue;
+      let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
+      for (const r of rings) {
+        cityRings.push(r);
+        if (r.minLng < minLng) minLng = r.minLng;
+        if (r.minLat < minLat) minLat = r.minLat;
+        if (r.maxLng > maxLng) maxLng = r.maxLng;
+        if (r.maxLat > maxLat) maxLat = r.maxLat;
+      }
+      if (minLng < cMinLng) cMinLng = minLng;
+      if (minLat < cMinLat) cMinLat = minLat;
+      if (maxLng > cMaxLng) cMaxLng = maxLng;
+      if (maxLat > cMaxLat) cMaxLat = maxLat;
+      districts.push({ name, level: 'district', rings, minLng, minLat, maxLng, maxLat });
+    }
+    if (!districts.length) return null;
+    return { city, cityRings, cityBounds: [cMinLng, cMinLat, cMaxLng, cMaxLat], districts };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveCityAdcode(AMap: any, city: string): Promise<string | null> {
+  if (KNOWN_CITY_ADCODES[city]) return KNOWN_CITY_ADCODES[city];
+  const short = shortCityName(city);
+  if (KNOWN_CITY_ADCODES[short]) return KNOWN_CITY_ADCODES[short];
+  if (!AMap?.plugin) return null;
+  return new Promise(resolve => {
+    AMap.plugin('AMap.DistrictSearch', async () => {
+      const found = await searchDistrict(AMap, city, 'city', 0, 1)
+        ?? await searchDistrict(AMap, city, 'province', 0, 0);
+      const code = String(found?.adcode || '').trim();
+      resolve(/^\d{6}$/.test(code) ? code : null);
+    });
+  });
+}
 
 function simplifyRing(ring: PolygonRing): PolygonRing {
   const pts = ring.points;
@@ -388,92 +473,105 @@ export function loadCityDistrictBoundaries(
   const cached = boundaryCache.get(city);
   if (cached) return cached;
 
-  const task = new Promise<CityBoundaryData | null>(resolve => {
-    if (!AMap?.plugin) { resolve(null); return; }
-    AMap.plugin('AMap.DistrictSearch', async () => {
-      try {
-        const isMunicipality = /^(?:北京|上海|天津|重庆)市?$/.test(city);
-        let root = await searchDistrict(AMap, city, isMunicipality ? 'province' : 'city', 1);
-        if (!root && !isMunicipality) root = await searchDistrict(AMap, city, 'province', 1);
-        if (!root) { resolve(null); return; }
-
-        const cityRings: PolygonRing[] = [];
-        for (const poly of root.boundaries ?? []) {
-          const ring = toRing(poly);
-          if (ring) cityRings.push(simplifyRing(ring));
-        }
-        let cMinLng = Infinity, cMinLat = Infinity, cMaxLng = -Infinity, cMaxLat = -Infinity;
-        for (const r of cityRings) {
-          if (r.minLng < cMinLng) cMinLng = r.minLng;
-          if (r.minLat < cMinLat) cMinLat = r.minLat;
-          if (r.maxLng > cMaxLng) cMaxLng = r.maxLng;
-          if (r.maxLat > cMaxLat) cMaxLat = r.maxLat;
-        }
-        const cityBounds: [number, number, number, number] = [cMinLng, cMinLat, cMaxLng, cMaxLat];
-
-        const rawChildren: any[] = [];
-        for (const child of root.districtList ?? []) {
-          if (child.level === 'district') rawChildren.push(child);
-          else if (child.level === 'city') {
-            await delay(260);
-            const sub = await searchDistrict(AMap, child.adcode || child.name, 'city', 1);
-            for (const grand of sub?.districtList ?? []) {
-              if (grand.level === 'district') rawChildren.push(grand);
-            }
-          }
-        }
-
-        const districts: DistrictPolygon[] = [];
-        // Pace requests at ~2.5 req/s to stay safely under AMap DistrictSearch QPS limits
-        const chunkSize = 2;
-        for (let i = 0; i < rawChildren.length; i += chunkSize) {
-          if (i > 0) await delay(420);
-          const slice = rawChildren.slice(i, i + chunkSize);
-          const details = await Promise.all(
-            slice.map(child => searchDistrict(AMap, child.adcode || child.name, 'district', 0)),
-          );
-          for (let j = 0; j < details.length; j++) {
-            const detail = details[j];
-            if (!detail?.boundaries?.length) continue;
-            const rings: PolygonRing[] = [];
-            let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
-            for (const poly of detail.boundaries) {
-              const ring = toRing(poly);
-              if (!ring) continue;
-              const simplified = simplifyRing(ring);
-              rings.push(simplified);
-              if (simplified.minLng < minLng) minLng = simplified.minLng;
-              if (simplified.minLat < minLat) minLat = simplified.minLat;
-              if (simplified.maxLng > maxLng) maxLng = simplified.maxLng;
-              if (simplified.maxLat > maxLat) maxLat = simplified.maxLat;
-            }
-            if (rings.length) {
-              districts.push({
-                name: String(detail.name || slice[j].name),
-                level: 'district',
-                rings,
-                minLng,
-                minLat,
-                maxLng,
-                maxLat,
-              });
-            }
-          }
-          if (onProgress && districts.length) {
-            onProgress({ city, cityRings, cityBounds, districts: [...districts] });
-          }
-        }
-
-        const finalData: CityBoundaryData = { city, cityRings, cityBounds, districts };
-        if (districts.length === rawChildren.length && districts.length > 0) {
-          writeCachedBoundary(city, finalData);
-        }
-        resolve(finalData);
-      } catch {
-        resolve(null);
+  const task = (async (): Promise<CityBoundaryData | null> => {
+    // Primary: single fast HTTP GET from DataV GeoAtlas (returns all districts at once, zero AMap QPS throttling)
+    const adcode = await resolveCityAdcode(AMap, city);
+    if (adcode) {
+      const fast = await fetchDataVBoundary(city, adcode);
+      if (fast && fast.districts.length > 0) {
+        writeCachedBoundary(city, fast);
+        onProgress?.(fast);
+        return fast;
       }
+    }
+
+    // Fallback: paced AMap DistrictSearch if DataV lacks this region
+    return new Promise<CityBoundaryData | null>(resolve => {
+      if (!AMap?.plugin) { resolve(null); return; }
+      AMap.plugin('AMap.DistrictSearch', async () => {
+        try {
+          const isMunicipality = /^(?:北京|上海|天津|重庆)市?$/.test(city);
+          let root = await searchDistrict(AMap, city, isMunicipality ? 'province' : 'city', 1);
+          if (!root && !isMunicipality) root = await searchDistrict(AMap, city, 'province', 1);
+          if (!root) { resolve(null); return; }
+
+          const cityRings: PolygonRing[] = [];
+          for (const poly of root.boundaries ?? []) {
+            const ring = toRing(poly);
+            if (ring) cityRings.push(simplifyRing(ring));
+          }
+          let cMinLng = Infinity, cMinLat = Infinity, cMaxLng = -Infinity, cMaxLat = -Infinity;
+          for (const r of cityRings) {
+            if (r.minLng < cMinLng) cMinLng = r.minLng;
+            if (r.minLat < cMinLat) cMinLat = r.minLat;
+            if (r.maxLng > cMaxLng) cMaxLng = r.maxLng;
+            if (r.maxLat > cMaxLat) cMaxLat = r.maxLat;
+          }
+          const cityBounds: [number, number, number, number] = [cMinLng, cMinLat, cMaxLng, cMaxLat];
+
+          const rawChildren: any[] = [];
+          for (const child of root.districtList ?? []) {
+            if (child.level === 'district') rawChildren.push(child);
+            else if (child.level === 'city') {
+              await delay(260);
+              const sub = await searchDistrict(AMap, child.adcode || child.name, 'city', 1);
+              for (const grand of sub?.districtList ?? []) {
+                if (grand.level === 'district') rawChildren.push(grand);
+              }
+            }
+          }
+
+          const districts: DistrictPolygon[] = [];
+          const chunkSize = 2;
+          for (let i = 0; i < rawChildren.length; i += chunkSize) {
+            if (i > 0) await delay(420);
+            const slice = rawChildren.slice(i, i + chunkSize);
+            const details = await Promise.all(
+              slice.map(child => searchDistrict(AMap, child.adcode || child.name, 'district', 0)),
+            );
+            for (let j = 0; j < details.length; j++) {
+              const detail = details[j];
+              if (!detail?.boundaries?.length) continue;
+              const rings: PolygonRing[] = [];
+              let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
+              for (const poly of detail.boundaries) {
+                const ring = toRing(poly);
+                if (!ring) continue;
+                const simplified = simplifyRing(ring);
+                rings.push(simplified);
+                if (simplified.minLng < minLng) minLng = simplified.minLng;
+                if (simplified.minLat < minLat) minLat = simplified.minLat;
+                if (simplified.maxLng > maxLng) maxLng = simplified.maxLng;
+                if (simplified.maxLat > maxLat) maxLat = simplified.maxLat;
+              }
+              if (rings.length) {
+                districts.push({
+                  name: String(detail.name || slice[j].name),
+                  level: 'district',
+                  rings,
+                  minLng,
+                  minLat,
+                  maxLng,
+                  maxLat,
+                });
+              }
+            }
+            if (onProgress && districts.length) {
+              onProgress({ city, cityRings, cityBounds, districts: [...districts] });
+            }
+          }
+
+          const finalData: CityBoundaryData = { city, cityRings, cityBounds, districts };
+          if (districts.length === rawChildren.length && districts.length > 0) {
+            writeCachedBoundary(city, finalData);
+          }
+          resolve(finalData);
+        } catch {
+          resolve(null);
+        }
+      });
     });
-  });
+  })();
 
   boundaryCache.set(city, task);
   task.then(result => {
@@ -523,19 +621,16 @@ export function classifyCityLinesByDistrict(
     if (!samples.length) continue;
 
     let touchesUrban = false;
+    let insideCount = 0;
     let outsideCount = 0;
     const hitDistricts = new Set<string>();
 
     for (const [lng, lat] of samples) {
-      if (boundary.cityRings.length > 0 && !pointInRings(lng, lat, boundary.cityRings)) {
-        outsideCount++;
-      }
-      if (contestRings.length > 0 && pointInRings(lng, lat, contestRings)) {
-        touchesUrban = true;
-      }
+      let insideCity = false;
       for (const dist of boundary.districts) {
         if (lng < dist.minLng || lng > dist.maxLng || lat < dist.minLat || lat > dist.maxLat) continue;
         if (pointInRings(lng, lat, dist.rings)) {
+          insideCity = true;
           hitDistricts.add(dist.name);
           if (urbanSet ? urbanSet.has(dist.name) : (!contestRings.length && dist.name.endsWith('区'))) {
             touchesUrban = true;
@@ -543,10 +638,22 @@ export function classifyCityLinesByDistrict(
           break;
         }
       }
+      if (!insideCity && boundary.cityRings.length > 0 && pointInRings(lng, lat, boundary.cityRings)) {
+        insideCity = true;
+      }
+      if (insideCity) insideCount++;
+      else if (boundary.cityRings.length > 0 || boundary.districts.length > 0) outsideCount++;
+
+      if (contestRings.length > 0 && pointInRings(lng, lat, contestRings)) {
+        touchesUrban = true;
+      }
     }
 
+    // Ignore neighboring-city local routes that never enter this city's boundary
+    if (insideCount === 0 && outsideCount > 0) continue;
+
     if (touchesUrban) addRoute(urbanRoutes, base, line);
-    if (outsideCount > 0) addRoute(crossCityRoutes, base, line);
+    if (insideCount > 0 && outsideCount > 0) addRoute(crossCityRoutes, base, line);
     for (const distName of hitDistricts) {
       let bucket = districtRoutes.get(distName);
       if (!bucket) {

@@ -87,6 +87,7 @@ test('classifyCityLinesByDistrict classifies urban, cross-city, and district rou
     { id: '1', name: '1路(A--B)', path: [[1, 1], [2, 2]], via_stops: [{ name: 'A', location: { lng: 1, lat: 1 } }, { name: 'B', location: { lng: 2, lat: 2 } }] },
     { id: '2', name: '郊1路(C--D)', path: [[6, 1], [7, 2]], via_stops: [{ name: 'C', location: { lng: 6, lat: 1 } }, { name: 'D', location: { lng: 7, lat: 2 } }] },
     { id: '3', name: '801路(E--F)', path: [[8, 2], [12, 2]], via_stops: [{ name: 'E', location: { lng: 8, lat: 2 } }, { name: 'F', location: { lng: 12, lat: 2 } }] },
+    { id: '4', name: '外市1路(G--H)', path: [[14, 2], [16, 2]], via_stops: [{ name: 'G', location: { lng: 14, lat: 2 } }, { name: 'H', location: { lng: 16, lat: 2 } }] },
   ];
 
   const groups = classifyCityLinesByDistrict('测试市', lines, boundary);
@@ -95,4 +96,5 @@ test('classifyCityLinesByDistrict classifies urban, cross-city, and district rou
   assert.deepEqual(byLabel.get('跨市'), ['801路']);
   assert.deepEqual(byLabel.get('中心区'), ['1路']);
   assert.deepEqual(byLabel.get('远郊县'), ['801路', '郊1路']);
+  assert.ok(!groups.some(g => g.routes.some(r => r.baseName === '外市1路')));
 });

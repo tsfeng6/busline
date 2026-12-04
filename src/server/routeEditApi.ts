@@ -633,7 +633,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   router.post('/admin/city-replacement', route((req, _res, user, _role, next) => {
     if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
     next();
-  }), express.raw({ type: 'application/octet-stream', limit: '64mb', inflate: false }), route((req, res, user) => {
+  }), express.raw({ type: 'application/octet-stream', limit: '512mb', inflate: false }), route((req, res, user) => {
     if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
     const city = cityKey(req.query.city), crs = String(req.query.crs ?? '');
     if (!['wgs84', 'gcj02', 'bd09'].includes(crs) || !Buffer.isBuffer(req.body) || !req.body.length)

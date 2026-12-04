@@ -132,8 +132,8 @@ function AdminCityReplacement() {
   return <form className={panel + ' grid max-w-2xl gap-4 p-5 sm:p-6'} onSubmit={async event => {
     event.preventDefault();
     if (!file || !confirm || busy || (id && (!order || order.state === 'approved'))) return;
-    if (!file.name.toLowerCase().endsWith('.js') || file.size > 64 * 1024 ** 2) {
-      setError('请选择不超过 64 MB 的 Bundle.js 文件。'); return;
+    if (!file.name.toLowerCase().endsWith('.js') || !file.size) {
+      setError('请选择有效的 Bundle.js 文件。'); return;
     }
     setBusy(true); setError('');
     try {
