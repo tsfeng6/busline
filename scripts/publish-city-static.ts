@@ -212,6 +212,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const writtenPaths = new Set<string>();
   const removedPaths = new Set<string>();
   const deferredRemovals: { rel: string; recursive: boolean }[] = [];
+  const retainedBvpkParts = new Map<string, Set<string>>();
   const writeAtomic = async (destination: string, content: string | Uint8Array) => {
     await mkdir(dirname(destination), { recursive: true });
     const tmp = `${destination}.${process.pid}.tmp`;
@@ -250,8 +251,12 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     if (manifest) {
       if (id && manifest.snapshotId !== id) throw Error(`BVPK1 snapshot identity mismatch: ${path}`);
       if (cityDataKey(manifest.header.city) !== prefix.split('/').at(-1)) throw Error(`BVPK1 city mismatch: ${path}`);
+      const keep = retainedBvpkParts.get(prefix) ?? new Set<string>();
+      retainedBvpkParts.set(prefix, keep);
       for (const descriptor of manifest.parts) {
-        const partPath = `${prefix}/${cityBvpkPartPath(descriptor)}`;
+        const partRel = cityBvpkPartPath(descriptor);
+        keep.add(partRel.split('/').at(-1)!);
+        const partPath = `${prefix}/${partRel}`;
         const bytes = sourceBytes(partPath);
         verifyNodeCityBvpkPart(descriptor, bytes);
         await copy(partPath, bytes);
@@ -603,6 +608,15 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   for (const { rel, recursive } of deferredRemovals) {
     if (writtenPaths.has(rel)) continue;
     await rm(join(output, rel), { recursive, force: true });
+  }
+  if (inPlace) {
+    for (const [prefix, keep] of retainedBvpkParts) {
+      const bvpkDir = join(output, prefix, 'bvpk');
+      const entries = await readdir(bvpkDir).catch(() => [] as string[]);
+      for (const name of entries) {
+        if (name.endsWith('.bvpk') && !keep.has(name)) await rm(join(bvpkDir, name), { force: true });
+      }
+    }
   }
   if(layersDir)await saveLayers(layersDir,newLayers);
   if(publicationCacheDir){
