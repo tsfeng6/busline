@@ -16,6 +16,7 @@ export type TileRoute = {
   name: string;
   stime?: string;
   etime?: string;
+  suspended?: boolean;
   paths: Float32Array[];
 };
 export type TileStop = {

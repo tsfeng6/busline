@@ -14,6 +14,7 @@ export interface BusLine {
   etime?: string;
   isUserSubmitted?: boolean;
   communityAdded?: boolean;
+  suspended?: boolean;
   creatorNickname?: string;
   district?: string;
   city?: string;

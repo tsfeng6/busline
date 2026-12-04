@@ -1489,6 +1489,7 @@ export default function App() {
     communityRoutesRef.current?.setOptions({ strokeOpacity: paint.strokeOpacity });
   }, [foregroundTransit, lineThickness]);
   const [editorTarget, setEditorTarget] = useState<(EditableLine & { originalPoints: any[] }) | null>(null);
+  const [editorLineStatus, setEditorLineStatus] = useState<'normal' | 'suspended' | 'deleted'>('normal');
   const [editorVersion, setEditorVersion] = useState(0);
   const [editorDrafts, setEditorDrafts] = useState<(RouteSubmissionItem & { localId: string; city: string; revision?: string })[]>([]);
   const [editorSubmitting, setEditorSubmitting] = useState(false);
@@ -2868,7 +2869,7 @@ export default function App() {
       if (displayPaths.length > 0) {
         polyline = new AMap.Polyline({
           path: displayPaths,
-          strokeColor: color ?? (line.isUserSubmitted ? '#BA55D3' : (clear ? '#39FF14' : getRandomPastelColor())),
+          strokeColor: line.suspended ? '#94a3b8' : (color ?? (line.isUserSubmitted ? '#BA55D3' : (clear ? '#39FF14' : getRandomPastelColor()))),
           strokeWeight: lineThickness === 'thin' ? 2.5 : 5,
           strokeOpacity: 0.8,
           lineJoin: 'round',
@@ -3757,6 +3758,7 @@ export default function App() {
         pathFromPrev: path.slice(previous).map(([lng, lat]) => ({ lng, lat })) });
     }
     setEditorTarget(target ? { ...target, originalPoints: points } : null);
+    setEditorLineStatus(target?.line.suspended ? 'suspended' : 'normal');
     setSubmitLineName(target?.line.name || '');
     setSubmitDataSourceText('');
     setSubmitDataSourceImages([]);
@@ -3930,20 +3932,22 @@ export default function App() {
         path: preserveGeometry && original ? original.path : fullPolyline.map(p => [p.lng, p.lat]),
         via_stops: preserveGeometry && original ? original.via_stops : stops,
         stime: editorFirst.trim(), etime: editorLast.trim(),
+        suspended: editorLineStatus === 'suspended' ? true : undefined,
       };
       if (!city.trim() || line.via_stops.length < 2 || line.via_stops.some(stop => !stop.name?.trim())) {
         alert('请填写城市，并为线路设置至少两个有名称的站点。');
         return;
       }
       const target = editorTarget?.target;
+      const action = editorLineStatus === 'deleted' && target ? 'delete' as const : undefined;
       if (editorDrafts.some(draft => draft.city === city && (target ? draft.target === target : draft.line.name === line.name))) {
         alert('该方向已在待提交列表中。');
         return;
       }
       setEditorDrafts(drafts => [...drafts, { localId: crypto.randomUUID(), city, revision: editorTarget?.revision, line,
-        target, reason: submitDataSourceText, photos: submitDataSourceImages }]);
+        target, action, reason: submitDataSourceText, photos: submitDataSourceImages }]);
       setEditorSubmitNotice('');
-      setShowSubmitModal(false); setIsDrawingMode(false); setEditorTarget(null); setDrawnPoints([]);
+      setShowSubmitModal(false); setIsDrawingMode(false); setEditorTarget(null); setEditorLineStatus('normal'); setDrawnPoints([]);
       return;
     }
 
@@ -4990,7 +4994,7 @@ export default function App() {
       if (!line || line.path.length < 2) continue;
       const displayPath = offsetRoutePath(line.path);
       renderRoutes.push({ name, path: line.path, displayPath });
-      const color = line.isUserSubmitted ? '#9C7A97' : '#346DB3';
+      const color = line.suspended ? '#94a3b8' : line.isUserSubmitted ? '#9C7A97' : '#346DB3';
       if (!colorGroups.has(color)) colorGroups.set(color, []);
       colorGroups.get(color)!.push(displayPath);
     }
@@ -5009,7 +5013,8 @@ export default function App() {
       const visible = hitIndex.visiblePaths({minLng:sw.lng-padX,maxLng:ne.lng+padX,minLat:sw.lat-padY,maxLat:ne.lat+padY});
       const groups = new Map<string, [number,number][][]>();
       for (const [name, paths] of visible) {
-        const color = fetchedLinesCache.current.get(name)?.isUserSubmitted ? '#9C7A97' : '#346DB3';
+        const cachedLine = fetchedLinesCache.current.get(name);
+        const color = cachedLine?.suspended ? '#94a3b8' : cachedLine?.isUserSubmitted ? '#9C7A97' : '#346DB3';
         if (!groups.has(color)) groups.set(color, []);
         for (const path of paths) {
           const clipped = [path];
@@ -5314,7 +5319,7 @@ export default function App() {
           let entry = entries.get(name);
           if (!entry) {
             const overlay = lazyTimelineRoute(map, AMap, {
-              strokeColor: line.isUserSubmitted ? '#BA55D3' : '#346DB3',
+              strokeColor: line.suspended ? '#94a3b8' : line.isUserSubmitted ? '#BA55D3' : '#346DB3',
               strokeWeight: lineThickness === 'thin' ? 3 : 6,
               strokeOpacity: 0.9, lineJoin: 'round', lineCap: 'round',
               isOutline: true, outlineColor: '#ffffff',
@@ -5533,7 +5538,7 @@ export default function App() {
   const editorIcon = editorControl + ' workspace-icon';
   const endEditorDrawing = () => {
     setIsDrawingMode(false); setDrawnPoints([]); setUndoStack([]); setRedoStack([]);
-    setSelectedPointIdx(null); setEditorTarget(null); setShowExitConfirm(false);
+    setSelectedPointIdx(null); setEditorTarget(null); setEditorLineStatus('normal'); setShowExitConfirm(false);
   };
   const sendEditorDrafts = async () => {
     if (editorSubmitting || !editorDrafts.length || !gameAccount) return;
@@ -5572,6 +5577,28 @@ export default function App() {
       <button className={editorIcon} onClick={handleRedo} disabled={!redoStack.length} aria-label="重做" title="重做"><Redo size={17}/></button>
       <button className={editorIcon} onClick={handleAddStopAtSelected} disabled={selectedPointIdx === null} aria-label="设置站点" title="设置站点"><MapPin size={17}/></button>
       <button className={editorIcon} onClick={handleCloseLoop} disabled={drawnPoints.length < 2} aria-label="闭合环线" title="闭合环线"><RotateCcw size={17}/></button>
+      {editorTarget && <>
+        <button
+          type="button"
+          aria-pressed={editorLineStatus === 'suspended'}
+          onClick={() => setEditorLineStatus(s => s === 'suspended' ? 'normal' : 'suspended')}
+          className={`workspace-control rounded-xl px-3 py-2 text-sm font-bold transition ${
+            editorLineStatus === 'suspended'
+              ? 'bg-slate-600 text-white shadow-sm ring-2 ring-slate-400/50'
+              : 'bg-slate-200/85 text-slate-700 hover:bg-slate-300/80'
+          }`}
+        >停运线路</button>
+        <button
+          type="button"
+          aria-pressed={editorLineStatus === 'deleted'}
+          onClick={() => setEditorLineStatus(s => s === 'deleted' ? 'normal' : 'deleted')}
+          className={`workspace-control rounded-xl px-3 py-2 text-sm font-bold transition ${
+            editorLineStatus === 'deleted'
+              ? 'bg-red-600 text-white shadow-sm ring-2 ring-red-400/50'
+              : 'bg-red-100/90 text-red-700 hover:bg-red-200/80'
+          }`}
+        >不存在线路</button>
+      </>}
       <button className="workspace-control rounded-xl bg-m3-primary px-3 py-2 text-sm font-bold text-m3-on-primary disabled:opacity-40"
         onClick={handleOpenSubmitDialog} disabled={drawnPoints.length < 2}>加入待提交</button>
       {showExitConfirm ? <>
@@ -6430,8 +6457,14 @@ export default function App() {
           <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-sm pointer-events-auto">
             <div className={`bg-slate-900 border border-slate-700 px-6 py-6 rounded-[2.5rem] shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
               <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                <span className={`w-2 h-2 rounded-full ${editorLineStatus === 'deleted' ? 'bg-red-500' : editorLineStatus === 'suspended' ? 'bg-slate-400' : 'bg-emerald-500 animate-pulse'}`} />
                 <h3 className="text-base font-black tracking-tight">提交线路</h3>
+                {editorPage && editorLineStatus === 'suspended' && (
+                  <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-700">停运线路</span>
+                )}
+                {editorPage && editorLineStatus === 'deleted' && (
+                  <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">不存在线路 · 审核后删除</span>
+                )}
               </div>
               <p className="text-xs text-slate-400">
                 {editorPage ? '保存到待提交列表后，可以继续绘制其他线路。' : '核对线路信息后提交审核。'}
@@ -7894,6 +7927,11 @@ export default function App() {
                     <span className="font-black text-slate-800 text-sm md:text-lg whitespace-nowrap">
                       {parseLineInfo(activeBusLine.name).name.replace('路','')}
                     </span>
+                    {activeBusLine.suspended && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-200/90 text-[10px] font-bold text-slate-600 border border-slate-300 whitespace-nowrap">
+                        停运线路
+                      </span>
+                    )}
                     {activeBusLine.isUserSubmitted && (
                       <span className="px-1.5 py-0.5 rounded bg-[#F3ECF2] text-[8px] font-bold text-[#9C7A97] border border-[#E2D5E0] whitespace-nowrap">
                         用户添加

@@ -14,7 +14,7 @@ import { packCitySnapshot, readNodeCityBvpkPart } from './city-bvpk-files';
 import { commitTokyoSnapshot, git, optionalRead, publishTokyoData } from './tokyo-city-data';
 
 type Approval = { id: string; city: string; mode: string; revision: string; capturedAt: number };
-type Change = { kind: 'new' | 'modified'; before: string | null; line: string };
+type Change = { kind: 'new' | 'modified' | 'deleted'; before: string | null; line: string };
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const key = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 const stopKey = (stop: CityDataset['stops'][number]) => `${key(stop.name)}:${stop.location.lng.toFixed(6)},${stop.location.lat.toFixed(6)}`;
@@ -30,23 +30,33 @@ function merge(base: CityDataset | null, approval: Approval, items: Change[]): C
   const ids = new Set(lines.map(line => line.id));
   const names = new Set(lines.map(line => key(line.name)));
   const changed = new Set<number>();
+  const deleted = new Set<number>();
   const affectedStops = new Set<string>();
   const additions: BusLine[] = [];
   for (const item of items) {
     const line = JSON.parse(item.line) as BusLine;
     const via = line.via_stops ?? [];
     const updated: BusLine = { ...line, city: base?.city ?? approval.city, start_stop: via[0]?.name, end_stop: via.at(-1)?.name };
-    for (const stop of via) affectedStops.add(stopKey(stop));
     if (item.kind === 'new') {
+      for (const stop of via) affectedStops.add(stopKey(stop));
       if (names.has(key(line.name)) || ids.has(line.id))
         throw new MergeConflict(`已有相同方向或线路编号（${line.name}），请在审核时指定要覆盖的旧方向。`);
       ids.add(line.id);
       names.add(key(line.name));
       additions.push({ ...updated, communityAdded: approval.mode !== 'batch' });
-    } else {
+    } else if (item.kind === 'deleted') {
       const matches = item.before ? byFingerprint.get(item.before) : undefined;
       const index = matches?.[0];
-      if (index === undefined || matches?.length !== 1 || changed.has(index))
+      if (index === undefined || matches?.length !== 1 || changed.has(index) || deleted.has(index))
+        throw new MergeConflict(`线路基准已变化或方向不明确（${line.name}），请重新打开线路后提交。`);
+      deleted.add(index);
+      const previous = lines[index];
+      for (const stop of previous.via_stops ?? []) affectedStops.add(stopKey(stop));
+    } else {
+      for (const stop of via) affectedStops.add(stopKey(stop));
+      const matches = item.before ? byFingerprint.get(item.before) : undefined;
+      const index = matches?.[0];
+      if (index === undefined || matches?.length !== 1 || changed.has(index) || deleted.has(index))
         throw new MergeConflict(`线路基准已变化或方向不明确（${line.name}），请重新打开线路后提交。`);
       changed.add(index);
       const previous = lines[index];
@@ -54,10 +64,11 @@ function merge(base: CityDataset | null, approval: Approval, items: Change[]): C
       lines[index] = { ...updated, id: previous.id, communityAdded: previous.communityAdded };
     }
   }
+  const surviving = lines.filter((_, index) => !deleted.has(index));
   const merged = [
-    ...lines.filter(line => !line.communityAdded),
+    ...surviving.filter(line => !line.communityAdded),
     ...additions.filter(line => !line.communityAdded),
-    ...lines.filter(line => line.communityAdded),
+    ...surviving.filter(line => line.communityAdded),
     ...additions.filter(line => line.communityAdded),
   ];
   const stops = new Map((base?.stops ?? []).map(stop => [stopKey(stop), stop]));
@@ -193,6 +204,18 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
       }
     }
   } finally { db.close(); }
+}
+
+export function hasPendingRoutePublications(root: string): boolean {
+  try {
+    const db = new DatabaseSync(join(root, 'route-edits.sqlite'), { readOnly: true });
+    try {
+      const row = db.prepare(`SELECT 1 FROM edit_orders o
+        JOIN edit_submission_details d ON d.order_id=o.id
+        WHERE o.state='approved' AND d.publish_requested IS NOT NULL LIMIT 1`).get();
+      return Boolean(row);
+    } finally { db.close(); }
+  } catch { return false; }
 }
 
 export function markRoutePublicationPublished(root: string, approval: Pick<Approval, 'id' | 'city' | 'mode'>) {

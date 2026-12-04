@@ -80,6 +80,7 @@ export function normalizeCityDataset(input: any): CityDataset {
       stime: text(line.stime, 20), etime: text(line.etime, 20), scheduleDescription: text(line.scheduleDescription, 4000),
       scheduleDataVersion: Number.isInteger(line.scheduleDataVersion) ? line.scheduleDataVersion : undefined,
       ...(line.communityAdded === true ? { communityAdded: true } : {}),
+      ...(line.suspended === true ? { suspended: true } : {}),
       sourceQueries: Array.isArray(line.sourceQueries) ? [...new Set<string>(line.sourceQueries.map((name: unknown) => text(name)).filter(Boolean))].slice(0, 200) : [],
     });
   }

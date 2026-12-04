@@ -349,7 +349,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.status(201).json({ id });
   }));
 
-  async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown }[]) {
+  async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown; action?: unknown }[]) {
     const order = draftOf(req, user);
     if (!Array.isArray(items) || !items.length || items.length > 32 || (['draw', 'edit'].includes(order.mode) && items.length > 1))
       throw fail(400, '提交条目数量无效。');
@@ -371,11 +371,14 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         if (order.mode === 'batch' && !reason) throw fail(400, '批量新增和修改每条都需要理由。');
         const line = proposed(order.city, input.line);
         const target = typeof input.target === 'string' ? input.target : undefined;
+        const action = input.action === 'delete' ? 'delete' : undefined;
         if (order.mode === 'edit' && !target) throw fail(400, '请选择要修改的线路方向。');
         if (!['edit','mixed'].includes(order.mode) && target) throw fail(400, '该提交方式不支持指定替换目标。');
+        if (action === 'delete' && (!target || !['edit', 'mixed'].includes(order.mode)))
+          throw fail(400, '仅支持对已有线路提交不存在删除。');
         const delta = order.mode === 'draw' || (order.mode === 'mixed' && !target)
-          ? { kind: 'new' as const, fields: [], target: undefined, before: undefined }
-          : baseline.compare(catalog, line, target);
+          ? { kind: 'new' as const, name: line.name, fields: [], target: undefined, before: undefined }
+          : baseline.compare(catalog, line, target, action);
         if (delta.kind === 'new') {
           const key = nameKey(line.name);
           if (newNames.has(key) && newNames.get(key) !== item) throw fail(409, '同一方向不能重复提交。');
@@ -383,12 +386,12 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         }
         if (delta.kind === 'ambiguous') throw fail(409, '线路匹配不明确，请单独选择线路方向后修改。');
         if (delta.kind === 'unchanged') throw fail(400, '线路没有变化。');
-        if (order.mode === 'edit' && delta.kind !== 'modified') throw fail(409, '原线路已改变，请重新打开线路详情。');
+        if (order.mode === 'edit' && !['modified', 'deleted'].includes(delta.kind)) throw fail(409, '原线路已改变，请重新打开线路详情。');
         if (['draw','edit'].includes(order.mode) && one('SELECT item_id FROM edit_items WHERE order_id=? AND item_id!=?', order.id, item))
           throw fail(409, '单线路提交只能包含一个方向。');
         if (delta.target && one('SELECT item_id FROM edit_items WHERE order_id=? AND target=? AND item_id!=?', order.id, delta.target, item))
           throw fail(409, '一次提交只能修改同一方向一次。');
-        write.run(order.id, item, delta.target ?? null, line.name, delta.kind, JSON.stringify(delta.fields),
+        write.run(order.id, item, delta.target ?? null, delta.name ?? line.name, delta.kind, JSON.stringify(delta.fields),
           delta.before ?? null, reason, JSON.stringify(line));
         return { item, kind: delta.kind, fields: delta.fields };
       });
@@ -500,8 +503,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const order = orderFor(req.params.id);
     mayReadOrder(order, user, role);
     const offset = Math.max(0, Math.min(10000, Number.parseInt(String(req.query.offset), 10) || 0));
-    const kind = ['new','modified'].includes(String(req.query.kind)) ? String(req.query.kind) : '';
-    const field = ['name','geometry','stops','schedule'].includes(String(req.query.field)) ? String(req.query.field) : '';
+    const kind = ['new','modified','deleted'].includes(String(req.query.kind)) ? String(req.query.kind) : '';
+    const field = ['name','geometry','stops','schedule','status'].includes(String(req.query.field)) ? String(req.query.field) : '';
     const where = "order_id=? AND (?='' OR kind=?) AND (?='' OR EXISTS(SELECT 1 FROM json_each(edit_items.fields) WHERE value=?))";
     const filters = [order.id, kind, kind, field, field];
     const catalog = order.state === 'pending' ? await baseline.get(order.city) : undefined;
@@ -537,7 +540,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     mayReadOrder(fresh, user, currentRole);
     const options = fresh.state === 'pending' && item.kind === 'new' && mayReview(fresh, user, currentRole)
       ? sameName(catalog, item.name).map(({ target, name }) => ({ target, name })) : [];
-    res.json({ old, proposed: proposedLine, baselineChanged: catalog.revision !== order.revision,
+    res.json({ old, proposed: item.kind === 'deleted' ? null : proposedLine, kind: item.kind,
+      baselineChanged: catalog.revision !== order.revision,
       options, replacement: item.replacement ?? null, revision: catalog.revision });
   }));
 

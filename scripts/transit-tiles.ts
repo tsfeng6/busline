@@ -122,12 +122,14 @@ export class TransitTilePublisher {
       };
       for (const line of data.lines ?? []) {
         if (!line.name || !line.path?.length) continue;
-        if (z === TIMELINE_TILE_ZOOM && (!formatOperatingTime(line.stime) || !formatOperatingTime(line.etime))) continue;
+        if (z === TIMELINE_TILE_ZOOM && (line.suspended || !formatOperatingTime(line.stime) || !formatOperatingTime(line.etime))) continue;
         // Keep the two compact display times with the tile. The viewport deliberately
         // avoids a second AMap request after a map click, so dropping these fields
         // makes an otherwise complete route look like it has no operating hours.
         for (const [key, paths] of tileRoutePaths(line.path, z)) {
-          add(key, [0, data.city, line.id ?? '', line.name, line.stime ?? '', line.etime ?? '', paths]);
+          add(key, line.suspended
+            ? [0, data.city, line.id ?? '', line.name, line.stime ?? '', line.etime ?? '', paths, 1]
+            : [0, data.city, line.id ?? '', line.name, line.stime ?? '', line.etime ?? '', paths]);
         }
       }
       for (const stop of z === TIMELINE_TILE_ZOOM ? [] : stops.values()) {

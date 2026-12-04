@@ -2,7 +2,7 @@ import type { BusLine } from '../types';
 
 export type RouteEditUser = { id: string; nickname: string; reviewerCities: string[]; canManage: boolean; adminUnlocked: boolean };
 export type EditOrder = { id: string; city: string; mode: string; state: string; count?: number; updated: number; decision?: string; reviewerName?: string; authorName?: string; publicationError?: string };
-export type EditDelta = { name: string; kind: 'new' | 'modified' | 'unchanged' | 'ambiguous'; fields: string[] };
+export type EditDelta = { name: string; kind: 'new' | 'modified' | 'deleted' | 'unchanged' | 'ambiguous'; fields: string[] };
 export type EditItem = EditDelta & { item_id: string; reason: string; sameName?: number };
 export type EditableLine = { line: BusLine; target: string; revision: string };
 
@@ -36,7 +36,7 @@ export function* routeEditChunks<T>(items: T[]) {
   if (batch.length) yield batch;
 }
 
-export type RouteSubmissionItem = { line: BusLine; target?: string; reason: string; photos?: string[] };
+export type RouteSubmissionItem = { line: BusLine; target?: string; action?: 'delete'; reason: string; photos?: string[] };
 
 export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'batch' | 'mixed',
   items: RouteSubmissionItem[], revision?: string, evidence: string[] = [], signal?: AbortSignal) {
@@ -60,7 +60,7 @@ export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'bat
 }
 
 export const routeEditFields: Record<string, string> = {
-  name: '名称', geometry: '走向', stops: '站点', schedule: '运营时间',
+  name: '名称', geometry: '走向', stops: '站点', schedule: '运营时间', status: '运营状态',
 };
 export const routeEditStates: Record<string, string> = {
   pending: '待审核', approved: '已通过，待发布', rejected: '已驳回', published: '已发布', conflict: '发布冲突',

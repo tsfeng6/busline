@@ -377,7 +377,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       const overviewKeys = reuseGeometry ? previous.overviewKeys : cityTiles.keys;
       const schedules = new Map<string, NonNullable<CityContribution['hours']>[number]>();
       for (const line of latest.lines ?? []) {
-        if (!line.path?.length || !line.name) continue;
+        if (!line.path?.length || !line.name || line.suspended) continue;
         const first = formatOperatingTime(line.stime), last = formatOperatingTime(line.etime);
         if (!first || !last) continue;
         const key = `${first}/${last}`;

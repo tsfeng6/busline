@@ -59,6 +59,7 @@ interface PreparedCityGeometry {
   refMx1: number;
   refMy1: number;
   overviewPaths: Path2D[];
+  suspendedOverviewPaths: Path2D[];
   groupPaths: { id: string; color: string; paths: Path2D[] }[];
   timelineLines: { line: BusLine; path: Path2D; hasSchedule: boolean }[];
 }
@@ -117,6 +118,7 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
   const refMy1 = toMercatorY(refLat1);
 
   const overviewBatcher = new PathBatcher();
+  const suspendedOverviewBatcher = new PathBatcher();
   const leafGroups = flattenLeafGroups(groups);
   const groupBatchers = new Map<string, { id: string; color: string; batcher: PathBatcher }>();
   const lineGroupIds = new Map<BusLine, string[]>();
@@ -137,7 +139,8 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
     if (!raw || raw.length < 2) continue;
     const linePath = new Path2D();
     appendLineToPath(linePath, raw, refMx0, refMy0);
-    overviewBatcher.addPath(linePath);
+    if (line.suspended) suspendedOverviewBatcher.addPath(linePath);
+    else overviewBatcher.addPath(linePath);
     const gids = lineGroupIds.get(line);
     if (gids) {
       for (const gid of gids) {
@@ -145,7 +148,9 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
         if (entry) entry.batcher.addPath(linePath);
       }
     }
-    timelineLines.push({ line, path: linePath, hasSchedule: isLineOperating(line, 0) !== null });
+    if (!line.suspended) {
+      timelineLines.push({ line, path: linePath, hasSchedule: isLineOperating(line, 0) !== null });
+    }
   }
 
   return {
@@ -158,6 +163,7 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
     refMx1,
     refMy1,
     overviewPaths: overviewBatcher.paths,
+    suspendedOverviewPaths: suspendedOverviewBatcher.paths,
     groupPaths: [...groupBatchers.values()].map(g => ({ id: g.id, color: g.color, paths: g.batcher.paths })),
     timelineLines,
   };
@@ -353,8 +359,13 @@ export function ExploreTransitLayer({
       offCtx.lineJoin = 'bevel';
 
       if (mode === 'overview') {
-        offCtx.strokeStyle = '#346DB3';
         offCtx.lineWidth = lineWidthMercator;
+        if (geom.suspendedOverviewPaths.length) {
+          offCtx.strokeStyle = '#94a3b8';
+          offCtx.globalAlpha = 0.72;
+          strokePaths(offCtx, geom.suspendedOverviewPaths);
+        }
+        offCtx.strokeStyle = '#346DB3';
         offCtx.globalAlpha = 0.82;
         strokePaths(offCtx, geom.overviewPaths);
       } else if (mode === 'routes') {

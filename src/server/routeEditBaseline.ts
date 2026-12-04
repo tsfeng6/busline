@@ -9,8 +9,8 @@ import { lineBaseIdentity } from '../utils/lineIdentity';
 import { formatOperatingTime } from '../utils/operatingHours';
 import type { BusLine } from '../types';
 
-export type ChangeField = 'name' | 'geometry' | 'stops' | 'schedule';
-const fields: ChangeField[] = ['name', 'geometry', 'stops', 'schedule'];
+export type ChangeField = 'name' | 'geometry' | 'stops' | 'schedule' | 'status';
+const fields: ChangeField[] = ['name', 'geometry', 'stops', 'schedule', 'status'];
 type Fingerprints = Record<ChangeField, string>;
 type IndexedLine = { id: string; name: string; hashes: Fingerprints; part: number; index: number; target: string };
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -24,6 +24,7 @@ export function fingerprints(line: BusLine): Fingerprints {
     geometry: hash(line.path.map(([lng, lat]) => [coordinate(lng), coordinate(lat)])),
     stops: hash((line.via_stops ?? []).map(stop => [key(stop.name || ''), coordinate(stop.location.lng), coordinate(stop.location.lat)])),
     schedule: hash([time(line.stime), time(line.etime), (line.scheduleDescription || '').trim()]),
+    status: hash(line.suspended === true),
   };
 }
 
@@ -47,7 +48,7 @@ type Catalog = {
   readPart: (part: number) => Promise<{ lines: BusLine[] }>;
 };
 export type RouteDelta = {
-  kind: 'new' | 'modified' | 'unchanged' | 'ambiguous';
+  kind: 'new' | 'modified' | 'deleted' | 'unchanged' | 'ambiguous';
   name: string;
   fields: ChangeField[];
   target?: string;
@@ -112,7 +113,7 @@ export class RouteEditBaseline {
     return { city, revision: manifest?.snapshotId ?? hash(active), byId, byName, byTarget, byBaseName, readPart };
   }
 
-  compare(catalog: Catalog, line: BusLine, target?: string): RouteDelta {
+  compare(catalog: Catalog, line: BusLine, target?: string, action?: 'delete'): RouteDelta {
     const named = catalog.byName.get(key(line.name)) ?? [];
     const identified = line.id ? catalog.byId.get(line.id) ?? [] : [];
     const same = identified.filter(value => key(value.name) === key(line.name));
@@ -122,6 +123,10 @@ export class RouteEditBaseline {
       return { kind: 'ambiguous', name: line.name, fields: [] };
     }
     const match = candidates[0];
+    if (action === 'delete') {
+      if (!target || !match) return { kind: 'ambiguous', name: line.name, fields: [] };
+      return { kind: 'deleted', name: match.name, fields: ['status'], target: match.target, before: hash(match.hashes) };
+    }
     if (!match) return { kind: 'new', name: line.name, fields: [] };
     const next = fingerprints(line);
     const changed = fields.filter(field => next[field] !== match.hashes[field]);

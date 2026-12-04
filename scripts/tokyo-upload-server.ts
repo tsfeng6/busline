@@ -1,5 +1,5 @@
 import express from 'express';
-import { markRoutePublicationPublished } from './publish-route-edits';
+import { hasPendingRoutePublications, markRoutePublicationPublished } from './publish-route-edits';
 import { createRouteEditApi, type PublicationActivity, type PublicationStatus } from '../src/server/routeEditApi';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -99,6 +99,7 @@ function prepareRoutePublicationsInChild() {
 }
 
 async function drainRoutePublicationsInChild() {
+  if (!hasPendingRoutePublications(root)) return;
   const prepared = await prepareRoutePublicationsInChild();
   if (!prepared.length) return;
   // The prepare worker has now exited and freed all memory; run tile publication alone.

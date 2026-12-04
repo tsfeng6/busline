@@ -368,7 +368,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
     <div className="flex gap-1">
       <select aria-label="变更分类" className={input} value={kind} disabled={busy}
         onChange={event => { setKind(event.target.value); void detail(open.order.id, 0, event.target.value, field); }}>
-        <option value="">全部分类</option><option value="new">新增</option><option value="modified">修改</option>
+        <option value="">全部分类</option><option value="new">新增</option><option value="modified">修改</option><option value="deleted">删除</option>
       </select>
       <select aria-label="变更类型" className={input} value={field} disabled={busy}
         onChange={event => { setField(event.target.value); void detail(open.order.id, 0, kind, event.target.value); }}>
@@ -381,7 +381,8 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
         onClick={async () => {
           setBusy(true); setMessage('');
           try { await preview(open.order, row); } catch (error) { setMessage(errorMessage(error)); } finally { setBusy(false); }
-        }}>{row.kind === 'new' ? '新增' : '修改'} · {row.name}
+        }}>{row.kind === 'new' ? '新增' : row.kind === 'deleted' ? '删除' : '修改'} · {row.name}
+        {row.kind === 'deleted' && <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">不存在线路</span>}
         {!!row.sameName && <span className="block text-xs font-normal">已有同名线路，请核对方向</span>}
         {!!row.fields.length && <span className="block text-xs font-normal">{row.fields.map(f => routeEditFields[f]).join('、')}</span>}
       </button>
@@ -416,9 +417,10 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
         {[['修改前', comparison.old], ['修改后', comparison.proposed]].map(([caption, line]) => {
           const route = line as BusLine | null;
           return <div key={String(caption)} className="mt-2"><strong>{String(caption)}</strong>
-            {route ? <><p>{route.name} · {route.via_stops?.length ?? 0} 站</p>
+            {route ? <><p>{route.name} · {route.via_stops?.length ?? 0} 站{route.suspended ? ' · 停运线路' : ''}</p>
               <p>首末班：{route.stime || '—'} / {route.etime || '—'}</p>
-              <p>{route.via_stops?.map(stop => stop.name).join(' → ')}</p></> : <p>无对应基准线路</p>}
+              <p>{route.via_stops?.map(stop => stop.name).join(' → ')}</p></>
+              : <p>{caption === '修改后' ? '将删除此线路（不存在线路）' : '无对应基准线路'}</p>}
           </div>;
         })}
       </details>}
@@ -521,7 +523,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
           {drawer === 'drafts' && <div className="space-y-3">
             <ul className="divide-y divide-m3-outline-variant">{drafts.map(draft => <li key={draft.localId} className="flex items-start justify-between gap-2 py-2">
               <div className="min-w-0"><strong className="break-words">{draft.line.name}</strong>
-                <p className="text-xs">{draft.city} · {draft.target ? '修改' : '新增'} · {draft.photos?.length ?? 0} 张图片</p>
+                <p className="text-xs">{draft.city} · {draft.action === 'delete' ? '删除（不存在线路）' : draft.line.suspended ? '停运线路' : draft.target ? '修改' : '新增'} · {draft.photos?.length ?? 0} 张图片</p>
                 {!!draft.reason && <p className="break-words whitespace-pre-wrap text-sm">{draft.reason}</p>}
               </div>
               <button className={secondary} aria-label={`移除 ${draft.line.name}`} title="移除" disabled={submitting} onClick={() => onRemoveDraft(draft.localId)}><X size={16}/></button>

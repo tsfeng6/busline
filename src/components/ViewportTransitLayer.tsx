@@ -90,7 +90,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
       const lowMemory = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4) <= 4;
       const cache = new TransitTileCache(transport.load, schedulePaint, (lowMemory ? 12 : 28) * 1024 ** 2, lowMemory ? 3 : 5);
       const layer = new AMap.CustomLayer(canvas, { zIndex: 5, zooms: [2, 30] });
-      let routePaths = new WeakMap<TransitTileData, { blocked: Options['blocked']; path: Path2D; names: string[] }>();
+      let routePaths = new WeakMap<TransitTileData, { blocked: Options['blocked']; path: Path2D; suspendedPath: Path2D | null; names: string[] }>();
       const stopMetadata = new WeakMap<TransitTileData, { blocked: Options['blocked']; stops: Map<TileStop, ViewportStop | null> }>();
       let timelinePaths = new WeakMap<TransitTileData, { blocked: Options['blocked']; groups: Map<string, { route: TileRoute; path: Path2D; directions: Set<string> }> }>();
       let timelineCities = index.timelineCities;
@@ -221,7 +221,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
             if (!geometry || geometry.blocked !== settings.blocked) {
               const groups = new Map<string, { route: TileRoute; path: Path2D; directions: Set<string> }>();
               for (const route of data.routes) {
-                if (settings.blocked(route.name) || isLineOperating(route, 0) === null) continue;
+                if (route.suspended || settings.blocked(route.name) || isLineOperating(route, 0) === null) continue;
                 const key = `${route.stime}/${route.etime}`;
                 let group = groups.get(key);
                 if (!group) {
@@ -244,15 +244,26 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
             let geometry = routePaths.get(data);
             if (!geometry || geometry.blocked !== settings.blocked) {
               const path = new Path2D(), names: string[] = [];
+              let suspendedPath: Path2D | null = null;
               for (const route of data.routes) {
                 if (settings.blocked(route.name)) continue;
                 names.push(`${route.city}\0${route.name.split(/[（(]/)[0]}`);
-                appendRoutePath(path, route);
+                if (route.suspended) {
+                  if (!suspendedPath) suspendedPath = new Path2D();
+                  appendRoutePath(suspendedPath, route);
+                } else {
+                  appendRoutePath(path, route);
+                }
               }
-              geometry = { path, names, blocked: settings.blocked };
+              geometry = { path, suspendedPath, names, blocked: settings.blocked };
               routePaths.set(data, geometry);
             }
             geometry.names.forEach(name => routes.add(name));
+            if (geometry.suspendedPath) {
+              context.strokeStyle = '#94a3b8';
+              context.stroke(geometry.suspendedPath);
+              context.strokeStyle = '#346DB3';
+            }
             context.stroke(geometry.path);
           }
           context.restore();
