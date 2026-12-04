@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import type { RankedPuzzle } from './utils/rankedGame';
 import { isGameAnswerCorrect } from './utils/gameAnswers';
 import {NearbyRoutes,type NearbyState} from './components/NearbyRoutes';
@@ -6417,8 +6418,8 @@ export default function App() {
         )}
 
         {/* Naming Station Overlay Pop-up Modal */}
-        {namingStopIdx !== null && (
-          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/20 backdrop-blur-sm pointer-events-auto">
+        {namingStopIdx !== null && createPortal(
+          <div className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-slate-950/20 backdrop-blur-sm pointer-events-auto">
             <div className={`bg-slate-900 border border-slate-700 p-6 rounded-3xl shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
               <h3 className="text-base font-black tracking-tight text-center">修改站点名称</h3>
               <input
@@ -6449,12 +6450,13 @@ export default function App() {
                 </button>
               </div>
             </div>
-          </div>
+          </div>,
+          document.body
         )}
 
         {/* User Submission Info Form Modal */}
-        {showSubmitModal && (
-          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-sm pointer-events-auto">
+        {showSubmitModal && createPortal(
+          <div className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-sm pointer-events-auto">
             <div className={`bg-slate-900 border border-slate-700 px-6 py-6 rounded-[2.5rem] shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
               <div className="flex items-center gap-2">
                 <span className={`w-2 h-2 rounded-full ${editorLineStatus === 'deleted' ? 'bg-red-500' : editorLineStatus === 'suspended' ? 'bg-slate-400' : 'bg-emerald-500 animate-pulse'}`} />
@@ -6628,12 +6630,13 @@ export default function App() {
                 </button>
               </div>
             </div>
-          </div>
+          </div>,
+          document.body
         )}
 
         {/* Use Drawing Guidelines Tips Notice Modal */}
-        {showDrawNotice && (
-          <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md pointer-events-auto">
+        {showDrawNotice && createPortal(
+          <div className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md pointer-events-auto">
             <div className={`bg-slate-900 border border-slate-700 p-6 md:p-8 rounded-[2.5rem] shadow-2xl w-full max-w-sm md:max-w-md flex flex-col gap-5 text-white animate-in fade-in duration-200 max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
               <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
                 <Info className="w-5 h-5 text-emerald-400 shrink-0" />
@@ -6672,7 +6675,8 @@ export default function App() {
                 </button>
               </div>
             </div>
-          </div>
+          </div>,
+          document.body
         )}
 
         {/* User Submission Local & Net Status History Modal */}
