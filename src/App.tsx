@@ -7565,6 +7565,10 @@ export default function App() {
                       } catch (e) {}
                       activeBusLinePolylineRef.current = null;
                     }
+                    if (!roadOverlaysRef.current.length) {
+                      displayedLineNamesRef.current = [];
+                      setTimelineAvailable(false);
+                    }
                     activeRawMarkersRef.current = roadStopMarkersRef.current;
                     allMapStopsRef.current = new Map(roadStopsDataRef.current);
                   }}
