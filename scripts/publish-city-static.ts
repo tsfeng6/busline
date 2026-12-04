@@ -364,7 +364,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
         groupHashes.set(group, hash);
       } : undefined);
       const geometryHash = publicationCacheDir ? createHash('sha256') : undefined;
-      if (geometryHash) for (const line of latest.lines) geometryHash.update(JSON.stringify(line.path ?? [])).update('\n');
+      if (geometryHash) for (const line of latest.lines) geometryHash.update(JSON.stringify(line.path ?? [])).update(line.suspended ? ':s\n' : '\n');
       const geometryDigest = geometryHash?.digest('hex');
       const thumbnailPath = `city-data/v1/thumbnails/${city}-geo-v4.png`;
       const reuseGeometry = Boolean(restored && geometryDigest && previous?.geometryDigest === geometryDigest &&
@@ -412,7 +412,11 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
         overviews.push(overview);
         const overviewDigests: Record<string, string> = {};
         const coverage = await cityTiles.serializeLayer(publicationCacheDir ? (key, pixels) => {
-          overviewDigests[key] = createHash('sha256').update(pixels).digest('hex');
+          const base = key.startsWith('s/') ? key.slice(2) : key;
+          const digest = createHash('sha256').update(pixels).digest('hex');
+          overviewDigests[base] = overviewDigests[base]
+            ? createHash('sha256').update(overviewDigests[base]).update(key).update(digest).digest('hex')
+            : (key.startsWith('s/') ? `s:${digest}` : digest);
         } : undefined);
         const lowZoomCoverage = await cityTiles.serializeLayer(undefined, key => tileZoom(key) <= LOW_ZOOM_MAX);
         if (publicationCacheDir) contribution.overviewDigests = overviewDigests;
@@ -458,7 +462,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   if(!restored)for(const contribution of contributions.values())for(const key of contribution.overviewKeys)affectedOverview.add(key);
   // A single city has a fixed guard, but the nationwide merge admits the
   // deduplicated union of validated city contributions.
-  const tiles=new CityOverviewTiles({cacheDirectory:tileCache,maxResidentTiles:64,maxTiles:Math.max(1,affectedOverview.size)});
+  const tiles=new CityOverviewTiles({cacheDirectory:tileCache,maxResidentTiles:64,maxTiles:Math.max(1,affectedOverview.size*2)});
   console.log(`Merging ${affectedOverview.size} overview tiles`);
   let mergedOverviewLayers = 0;
   let mergedLowZoomOnly = 0;

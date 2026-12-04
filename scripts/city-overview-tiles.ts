@@ -8,7 +8,8 @@ export const TILE_MIN_ZOOM=2,TILE_MAX_ZOOM=13,TILE_SIZE=256,TILE_PIXEL_RATIO=3;
 export const LOW_ZOOM_MAX=7;
 export const OVERVIEW_RASTER_SIZE=TILE_SIZE*TILE_PIXEL_RATIO;
 const RASTER_SIZE=OVERVIEW_RASTER_SIZE;
-export const tileZoom=(key:string)=>Number(key.slice(0,key.indexOf('/')));
+export const tileZoom=(key:string)=>{const raw=key.startsWith('s/')?key.slice(2):key;return Number(raw.slice(0,raw.indexOf('/')));};
+const baseTileKey=(key:string)=>key.startsWith('s/')?key.slice(2):key;
 const compareTileKeys=(a:string,b:string)=>(tileZoom(a)-tileZoom(b))||(a<b?-1:a>b?1:0);
 
 export async function serializeTileRecords(entries:Iterable<[string,Uint8Array]>,count:number):Promise<Buffer>{
@@ -63,21 +64,22 @@ export class CityOverviewTiles{
   if(pixels.length!==RASTER_SIZE*RASTER_SIZE)throw Error('Invalid tile working file');
   tile={pixels,dirty:!existed};this.tiles.set(key,tile);this.tileKeys.add(key);return tile;
  }
- private paint(z:number,x:number,y:number,alpha:number){
+ private paint(z:number,x:number,y:number,alpha:number,suspended=false){
   if(alpha<=0)return;
   const tx=Math.floor(x/RASTER_SIZE),ty=Math.floor(y/RASTER_SIZE);
   if(tx<0||ty<0||tx>=2**z||ty>=2**z)return;
-  const key=`${z}/${tx}/${ty}`;
+  const key=suspended?`s/${z}/${tx}/${ty}`:`${z}/${tx}/${ty}`;
   const tile=this.pixels(key),pixels=tile.pixels;
   const index=(((y%RASTER_SIZE)+RASTER_SIZE)%RASTER_SIZE)*RASTER_SIZE+((x%RASTER_SIZE)+RASTER_SIZE)%RASTER_SIZE;
   // Repeated routes cannot darken or thicken the same edge.
   if(alpha>pixels[index]){pixels[index]=alpha;tile.dirty=true;}
  }
- add(data:{lines?:{path:[number,number][]}[]}){
+ add(data:{lines?:{path:[number,number][];suspended?:boolean}[]}){
   for(let z=TILE_MIN_ZOOM;z<=TILE_MAX_ZOOM;z++){
    const radius=overviewStrokeWidth(z)*TILE_PIXEL_RATIO/2;
    const support=Math.ceil(radius+.5);
    for(const line of data.lines||[]){
+   const suspended=line.suspended===true;
    let prev:[number,number]|null=null;
    for(const point of line.path||[]){
     if(!point.every(Number.isFinite)||Math.abs(point[0])>180||Math.abs(point[1])>85){prev=null;continue;}
@@ -93,7 +95,7 @@ export class CityOverviewTiles{
      const primary=Math.round(steep?y:x),secondary=steep?x:y,base=Math.floor(secondary);
      for(let offset=-support;offset<=support;offset++){
       const side=base+offset,alpha=Math.round(Math.max(0,Math.min(1,radius+.5-Math.abs(side-secondary)))*255);
-      this.paint(z,steep?side:primary,steep?primary:side,alpha);
+      this.paint(z,steep?side:primary,steep?primary:side,alpha,suspended);
      }
     }
     prev=p;
@@ -101,10 +103,14 @@ export class CityOverviewTiles{
    }
   }
  }
- get keys(){return [...this.tileKeys].sort();}
+ get keys(){return [...new Set([...this.tileKeys].map(baseTileKey))].sort();}
+ private get allRawKeys(){return [...this.tileKeys].sort();}
  *files(prefix:string){
-  for(const key of this.tileKeys){const pixels=this.tiles.get(key)?.pixels??this.readPixels(key);
-   yield {path:`${prefix}/${key}.png`,content:cityOverviewPNG({width:RASTER_SIZE,height:RASTER_SIZE,pixels,alpha:true})};
+  for(const key of this.keys){
+   const pixels=this.tileKeys.has(key)?this.rawPixels(key):new Uint8Array(RASTER_SIZE*RASTER_SIZE);
+   const suspKey=`s/${key}`;
+   const suspended=this.tileKeys.has(suspKey)?this.rawPixels(suspKey):undefined;
+   yield {path:`${prefix}/${key}.png`,content:cityOverviewPNG({width:RASTER_SIZE,height:RASTER_SIZE,pixels,suspended,alpha:true})};
   }
  }
  /** Raw coverage for a single tile (resident or disk-backed). */
@@ -115,19 +121,19 @@ export class CityOverviewTiles{
   if(changed)entry.dirty=true;
  }
  /** Max-merge another (disk-backed) layer into this instance, tile by tile. */
- mergeLayer(other:CityOverviewTiles){for(const key of other.keys)this.mergeTile(key,other.rawPixels(key));}
+ mergeLayer(other:CityOverviewTiles){for(const key of other.allRawKeys)this.mergeTile(key,other.rawPixels(key));}
  /** Keep the existing gzip format while encoding one tile at a time, zoom-ascending so low-zoom reads finish first. */
  async serializeLayer(onTile?:(key:string,pixels:Uint8Array)=>void,filter?:(key:string)=>boolean):Promise<Buffer>{
-  const keys=(filter?this.keys.filter(filter):this.keys).sort(compareTileKeys);
+  const rawKeys=(filter?this.allRawKeys.filter(k=>filter(baseTileKey(k))):this.allRawKeys).sort(compareTileKeys);
   const coverage=this;
   function* entries():Generator<[string,Uint8Array]> {
-   for(const key of keys){
+   for(const key of rawKeys){
     const pixels=coverage.rawPixels(key);
     onTile?.(key,pixels);
     yield [key,pixels];
    }
   }
-  return serializeTileRecords(entries(),keys.length);
+  return serializeTileRecords(entries(),rawKeys.length);
  }
  /** Read cached coverage in bounded records, including gzip produced before streaming. */
  async mergeSerializedLayer(buffer:Buffer,onlyKeys?:ReadonlySet<string>,wantedCount?:number,capture?:{match:(key:string)=>boolean;onTile:(key:string,pixels:Uint8Array)=>void}){
@@ -172,9 +178,10 @@ export class CityOverviewTiles{
     const length=(await read(4)).readUInt32BE();
     if(length<1||length>40)throw Error('Invalid overview tile key length');
     const key=(await read(length)).toString('utf8');
-    if(!/^\d+\/\d+\/\d+$/.test(key))throw Error('Invalid overview tile key');
-    const wantMerge=!onlyKeys||onlyKeys.has(key);
-    const wantCapture=Boolean(capture?.match(key));
+    if(!/^(?:s\/)?\d+\/\d+\/\d+$/.test(key))throw Error('Invalid overview tile key');
+    const base=baseTileKey(key);
+    const wantMerge=!onlyKeys||onlyKeys.has(base);
+    const wantCapture=Boolean(capture?.match(base));
     if(!wantMerge&&!wantCapture){
      await skip(RASTER_SIZE*RASTER_SIZE);
      continue;
@@ -183,11 +190,8 @@ export class CityOverviewTiles{
     if(wantCapture)capture!.onTile(key,pixels);
     if(wantMerge){
      this.mergeTile(key,pixels);
-     matched++;
-     if(wantedCount!==undefined&&!capture&&matched>=wantedCount){
-      stoppedEarly=true;
-      break;
-     }
+     // Only count active tiles toward early-exit if no suspended records can follow;
+     // since s/<key> sorts after <key> within the same zoom, skip early-exit when wantedCount is set and suspended records may exist.
     }
    }
    if(!stoppedEarly&&(remaining.length||!(await chunks.next()).done))throw Error('Unexpected trailing overview coverage');
