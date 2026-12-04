@@ -61,3 +61,14 @@ sudo systemctl start busline-data
 在测试服务器的 `/etc/busline-data.env` 配置 `ROUTE_EDITOR_ENABLED=true`、`SUPABASE_URL`、`SUPABASE_ANON_KEY`、`ROUTE_ADMIN_KEY` 和至少 32 字符的独立 `ROUTE_ADMIN_SESSION_SECRET`。将可信维护账号的 ID 写入 `ROUTE_ADMIN_OWNERS`（逗号分隔）。这些账号登录并输入管理员密钥后，可为已访问编辑系统的用户分配标签。审核某城仍要求同时拥有管理员标签和该城市标签。生产前端入口通过 Actions 变量 `TOKYO_ROUTE_EDITOR_ENABLED=true` 开启。
 
 审核队列试运行会转交旧的文件上传入口。请在增量发布接入并完成验收后再对生产用户开启该开关。账号和成绩迁移独立进行。
+
+## 账号、成绩与头像
+
+生产账号服务运行在东京的 `/srv/busline-local-accounts`。该服务包含 PostgreSQL、Auth、PostgREST 和头像存储，仅通过回环地址 `127.0.0.1:8790` 接受站内调用。浏览器访问主域名的 `/account-gateway/`，微信公众号继续使用 `upload.busline.cc/wechat/callback`。
+
+- `stage-local-accounts.sh` 准备或重启账号服务。保留该目录的 `.env`，其中包含数据库密码和登录签名密钥。
+- `restore-local-accounts.sh` 将托管项目导出的数据库备份导入空的东京数据库。它恢复账号、身份、业务表及头像桶。头像文件需要另外迁移。原有的登录会话需要重新建立。
+- `check-local-accounts.py compare` 接受原账号网关环境文件，对比两边账号和业务数据并同步头像。`smoke` 接受网关基地址，可另传线路编辑服务基地址，用临时账号验证登录和会话。
+- 生产网关及审核服务均设置 `BUSLINE_LOCAL_ACCOUNTS=true`、`SUPABASE_URL=http://127.0.0.1:8790`，并使用本机生成的密钥。审核服务的账号目录密钥在 `/etc/busline-route-directory.env`。数据库和头像文件均需纳入服务器备份。
+
+解锁后台的管理员可以审核自己提交的线路。普通城市审核员只可审核授权城市内其他用户提交的线路。

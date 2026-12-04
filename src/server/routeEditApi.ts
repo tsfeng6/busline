@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { lineBaseIdentity } from '../utils/lineIdentity';
+import { accountBackendUrl } from '../utils/accountBackend';
 import { cityDataKey } from '../utils/cityDataset';
 import { RouteEditBaseline, normalizeProposedRoute } from './routeEditBaseline';
 
@@ -39,7 +40,7 @@ export function canReviewCity(role: Role, city: string) {
 async function authenticate(req: Request, env: NodeJS.ProcessEnv): Promise<User> {
   const token = cookie(req, 'busline_game_session');
   if (!token || token.length > 4096) throw fail(401, '请先登录。');
-  const url = env.SUPABASE_URL ?? '';
+  const url = accountBackendUrl(env.SUPABASE_URL, env.BUSLINE_LOCAL_ACCOUNTS === 'true');
   if (!env.SUPABASE_ANON_KEY && env.ROUTE_AUTH_GATEWAY === 'https://upload.busline.cc') {
     const response = await fetch(env.ROUTE_AUTH_GATEWAY + '/game-auth/me', {
       headers: { Cookie: 'busline_game_session=' + encodeURIComponent(token), Origin: 'https://busline.cc' },
@@ -52,7 +53,7 @@ async function authenticate(req: Request, env: NodeJS.ProcessEnv): Promise<User>
     if (!idPattern.test(account?.id ?? '')) throw fail(401, '登录资料无效。');
     return { id: account.id.toLowerCase(), nickname: String(account.displayName || '').slice(0, 60) };
   }
-  if (!/^https:\/\/[a-z0-9.-]+\.supabase\.co$/i.test(url) || !env.SUPABASE_ANON_KEY)
+  if (!url || !env.SUPABASE_ANON_KEY)
     throw fail(503, '账号验证服务尚未配置。');
   const response = await fetch(url + '/auth/v1/user', {
     headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + token },
@@ -66,9 +67,9 @@ async function authenticate(req: Request, env: NodeJS.ProcessEnv): Promise<User>
 }
 
 function supabaseDirectory(env: NodeJS.ProcessEnv) {
-  const origin = env.SUPABASE_URL;
+  const origin = accountBackendUrl(env.SUPABASE_URL, env.BUSLINE_LOCAL_ACCOUNTS === 'true');
   const key = env.ROUTE_DIRECTORY_SECRET;
-  if (!origin || !/^https:\/\/[a-z0-9.-]+\.supabase\.co$/i.test(origin) || !key) return;
+  if (!origin || !key) return;
   let pending: Promise<DirectoryUser[]> | undefined;
   let expires = 0;
   const read = async (): Promise<DirectoryUser[]> => {

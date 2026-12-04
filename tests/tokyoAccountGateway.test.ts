@@ -62,3 +62,45 @@ test('Tokyo proxies existing account sessions and preserves the public callback 
     await rm(state, { recursive: true, force: true });
   }
 });
+
+test('Tokyo serves self-hosted account verification and avatars without exposing other Auth routes', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'busline-local-gateway-'));
+  const id = '8ba148b1-ddd5-4a3c-8a96-2efdb47796ab';
+  const served: string[] = [];
+  const server = createTokyoAccountGateway({
+    BUSLINE_LOCAL_ACCOUNTS: 'true', SUPABASE_URL: 'http://127.0.0.1:8790',
+    SUPABASE_ANON_KEY: 'test-local-key', SUPABASE_SERVICE_ROLE_KEY: 'test-local-service',
+  }, state, async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, 'http://127.0.0.1:8790');
+    served.push(url.pathname);
+    if (url.pathname === '/rest/v1/rpc/current_game_profile') {
+      return Response.json({ id, display_name: '自托管测试', avatar_path: id + '/avatar.webp' });
+    }
+    if (url.pathname === '/auth/v1/verify') {
+      assert.equal(init?.redirect, 'manual');
+      assert.equal(url.searchParams.get('redirect_to'), 'https://busline.cc/?wechat=logged-in');
+      return new Response(null, { status: 302, headers: { Location: 'https://busline.cc/?wechat=logged-in#access_token=test' } });
+    }
+    return new Response('avatar');
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base = `http://127.0.0.1:${address.port}`;
+  try {
+    const profile = await fetch(base + '/game-auth/me', { headers: { Cookie: 'busline_game_session=test' } }).then(r => r.json());
+    const publicAvatar = 'https://busline.cc/account-gateway/storage/v1/object/public/game-avatars/' + id + '/avatar.webp';
+    assert.equal(profile.account.avatarUrl, publicAvatar);
+    assert.equal(await fetch(base + new URL(publicAvatar).pathname.replace('/account-gateway', '')).then(r => r.text()), 'avatar');
+    const verified = await fetch(base + '/auth/v1/verify?type=magiclink&token=test&redirect_to=https://other.invalid', { redirect: 'manual' });
+    assert.equal(verified.status, 303);
+    assert.equal(verified.headers.get('location'), 'https://busline.cc/?wechat=logged-in#access_token=test');
+    assert.equal((await fetch(base + '/auth/v1/admin/users')).status, 404);
+    assert.equal(served.length, 3);
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(state, { recursive: true, force: true });
+  }
+});

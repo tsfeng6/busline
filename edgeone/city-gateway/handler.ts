@@ -1,3 +1,4 @@
+import { accountBackendUrl } from '../../src/utils/accountBackend';
 import { contestRules, contests, contestPrompts } from '../../src/utils/contestRules';
 import { createRankedQuestion } from './rankedGame';
 import { drawContestQuestion } from '../../src/utils/contestDrawing';
@@ -41,10 +42,10 @@ async function handleWechatGateway(request:Request,env:Env,json:(data:unknown,st
   if(path!=='/wechat/callback'&&path!=='/wechat/login'&&path!=='/wechat/web-login'&&path!=='/wechat/qr-login'&&path!=='/wechat/registration')return null;
   // Supabase's sb_secret keys supersede the legacy service_role JWT. Accept
   // both during migration, but only send a legacy JWT as Authorization.
-  const base=env.SUPABASE_URL?.replace(/\/$/,'')||'',serviceKey=env.SUPABASE_SECRET_KEY||env.SUPABASE_SERVICE_ROLE_KEY;
+  const base=accountBackendUrl(env.SUPABASE_URL, env.BUSLINE_LOCAL_ACCOUNTS === 'true'),serviceKey=env.SUPABASE_SECRET_KEY||env.SUPABASE_SERVICE_ROLE_KEY;
   const callbackToken=env.WECHAT_CALLBACK_TOKEN||'',appUrl=publicUrl(env.PUBLIC_APP_URL),gatewayUrl=publicUrl(env.PUBLIC_GATEWAY_URL);
   if(!base||!serviceKey||!callbackToken||!appUrl||!gatewayUrl)throw fail(503,'微信公众号账号服务尚未配置。');
-  if(!/^https:\/\/[a-z0-9.-]+\.supabase\.co$/i.test(base)||callbackToken.length<16)throw fail(503,'微信公众号账号服务配置无效。');
+  if(callbackToken.length<16)throw fail(503,'微信公众号账号服务配置无效。');
   const admin=async(pathname:string,init:RequestInit={})=>{
     const legacyJwt=/^eyJ/.test(serviceKey);const response=await transport(base+pathname,{...init,headers:{apikey:serviceKey,...(legacyJwt?{Authorization:`Bearer ${serviceKey}`} : {}),'Content-Type':'application/json',...(init.headers||{})},signal:AbortSignal.timeout(15000)});
     const body=await response.json().catch(()=>({}));if(!response.ok)throw fail(503,String(body.message||body.msg||'账号服务暂时不可用。').slice(0,120));return body;
@@ -62,7 +63,17 @@ async function handleWechatGateway(request:Request,env:Env,json:(data:unknown,st
     const user=await admin('/auth/v1/admin/users/'+encodeURIComponent(userId),{method:'GET'});let email=String(user?.email||'');
     if(!email){email=`wx-${hash(userId).slice(0,32)}@login.busline.invalid`;await admin('/auth/v1/admin/users/'+encodeURIComponent(userId),{method:'PUT',body:JSON.stringify({email,email_confirm:true})});}
     const generated=await admin('/auth/v1/admin/generate_link',{method:'POST',body:JSON.stringify({type:'magiclink',email,options:{redirectTo:appUrl+'/?wechat=logged-in'}})});
-    const action=String(generated?.properties?.action_link||generated?.action_link||'');if(!/^https:\/\//.test(action))throw fail(503,'登录服务暂时不可用。');return action;
+    const action = String(generated?.properties?.action_link || generated?.action_link || '');
+    if (env.BUSLINE_LOCAL_ACCOUNTS === 'true') {
+      const verify = new URL(action, base);
+      const publicVerify = new URL(appUrl + '/account-gateway/auth/v1/verify');
+      if (![new URL(base).origin, publicVerify.origin].includes(verify.origin)
+        || !['/auth/v1/verify', publicVerify.pathname].includes(verify.pathname)) throw fail(503, '登录链接无效。');
+      publicVerify.search = verify.search;
+      return publicVerify.href;
+    }
+    if (!/^https:\/\//.test(action)) throw fail(503, '登录服务暂时不可用。');
+    return action;
   };
   if(path==='/wechat/web-login'){
     if(request.method==='GET'){
@@ -167,8 +178,8 @@ async function handleGameGateway(request:Request,env:Env,json:(data:unknown,stat
   const configured=!!env.SUPABASE_URL&&!!env.SUPABASE_ANON_KEY;
   if(!path.startsWith('/game-auth/')&&!path.startsWith('/game-runs')&&!path.startsWith('/ranked-game-runs')&&path!=='/contest-leaderboards'&&path!=='/contest-results'&&path!=='/game-profile'&&path!=='/wechat/complete')return null;
   if(!configured)throw fail(503,'账号与排行榜服务尚未配置。');
-  const base=env.SUPABASE_URL!.replace(/\/$/,'');
-  if(!/^https:\/\/[a-z0-9.-]+\.supabase\.co$/i.test(base))throw fail(503,'账号服务配置无效。');
+  const base = accountBackendUrl(env.SUPABASE_URL, env.BUSLINE_LOCAL_ACCOUNTS === 'true');
+  if (!base) throw fail(503, '账号服务配置无效。');
   // A browser session is held in an HttpOnly, same-site cookie.  Keep the
   // Authorization fallback solely for the one-time bootstrap request and
   // older clients; normal game traffic never exposes a token to JavaScript.
@@ -190,7 +201,15 @@ async function handleGameGateway(request:Request,env:Env,json:(data:unknown,stat
     if(!response.ok)throw fail(503,'用户资料读取失败。');
     return response.json();
   };
-  const withAvatarUrl=(account:ReturnType<typeof gameAccount>)=>{if(account.avatarUrl)account.avatarUrl=base+'/storage/v1/object/public/game-avatars/'+account.avatarUrl;return account;};
+  const avatarUrl = (value?: string) => {
+    if (!value) return undefined;
+    if (/^https:\/\//i.test(value)) return value;
+    const avatarOrigin = env.BUSLINE_LOCAL_ACCOUNTS === 'true'
+      ? publicUrl(env.PUBLIC_APP_URL) + '/account-gateway' : base;
+    return avatarOrigin + '/storage/v1/object/public/game-avatars/' + value;
+  };
+  const withAvatarUrl = (account: ReturnType<typeof gameAccount>) =>
+    ({ ...account, avatarUrl: avatarUrl(account.avatarUrl) });
   const authenticatedProfile = async (auth: string, verifiedUser?: { id?: string }) => {
     if (!auth) throw fail(401, '请先登录。');
     const profile = await profileFor(auth);
@@ -302,7 +321,7 @@ async function handleGameGateway(request:Request,env:Env,json:(data:unknown,stat
     return json({ entries: (Array.isArray(data) ? data : []).map(item => ({
       rank: Number(item.rank), displayName: String(item.display_name), score: Number(item.score),
       achievedAt: String(item.achieved_at), isCurrentUser: item.is_current_user === true,
-      avatarUrl: item.avatar_url || (item.avatar_path ? base + '/storage/v1/object/public/game-avatars/' + item.avatar_path : undefined),
+      avatarUrl: avatarUrl(item.avatar_url || item.avatar_path),
     })) });
   }
   if (path === '/contest-results' && request.method === 'POST') {

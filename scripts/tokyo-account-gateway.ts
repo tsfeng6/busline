@@ -1,4 +1,5 @@
 import express from 'express';
+import { accountBackendUrl } from '../src/utils/accountBackend';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -51,6 +52,39 @@ export function createTokyoAccountGateway(env: NodeJS.ProcessEnv, storage: strin
     res.json({ platform: 'tokyo', configured: Boolean(config.SUPABASE_URL && config.SUPABASE_ANON_KEY &&
       (config.SUPABASE_SECRET_KEY || config.SUPABASE_SERVICE_ROLE_KEY) && (config.WECHAT_CALLBACK_TOKEN?.length ?? 0) >= 16) });
   });
+  const upstream = accountBackendUrl(config.SUPABASE_URL, config.BUSLINE_LOCAL_ACCOUNTS === 'true');
+  if (config.BUSLINE_LOCAL_ACCOUNTS === 'true' && upstream?.startsWith('http://127.0.0.1:')) {
+    const origin = 'https://busline.cc';
+    app.get('/auth/v1/verify', async (req, res) => {
+      res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+      try {
+        const query = new URL(req.originalUrl, origin).searchParams;
+        if (query.get('type') !== 'magiclink' || !query.get('token') || req.originalUrl.length > 4096) {
+          res.sendStatus(400); return;
+        }
+        query.set('redirect_to', origin + '/?wechat=logged-in');
+        const verified = await transport(upstream + '/auth/v1/verify?' + query, {
+          headers: { apikey: config.SUPABASE_ANON_KEY || '' }, redirect: 'manual', signal: AbortSignal.timeout(8000),
+        });
+        const result = verified.headers.get('location');
+        const destination = result && new URL(result);
+        if (verified.status < 300 || verified.status >= 400 || !destination || destination.origin !== origin || destination.pathname !== '/') {
+          res.sendStatus(400); return;
+        }
+        res.redirect(303, destination.href);
+      } catch { res.sendStatus(503); }
+    });
+    app.get(/^\/storage\/v1\/object\/public\/game-avatars\/[a-f0-9-]{36}\/avatar\.(?:webp|jpeg)$/i, async (req, res) => {
+      try {
+        const preview = await transport(upstream + req.path, { headers: { apikey: config.SUPABASE_ANON_KEY || '' }, redirect: 'error', signal: AbortSignal.timeout(10000) });
+        if (!preview.ok) { res.sendStatus(preview.status === 404 ? 404 : 502); return; }
+        const type = req.path.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+        const bytes = Buffer.from(await preview.arrayBuffer());
+        if (bytes.length > 180 * 1024) { res.sendStatus(502); return; }
+        res.set({ 'Cache-Control': 'public, max-age=60', 'X-Content-Type-Options': 'nosniff' }).type(type).send(bytes);
+      } catch { res.sendStatus(503); }
+    });
+  }
   app.use(express.raw({ type: () => true, limit: '1mb' }));
   app.use(async (req, res, next) => {
     try {
