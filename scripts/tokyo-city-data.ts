@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { cp, mkdir, readFile, readdir, readlink, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -36,6 +36,7 @@ async function publishRelease(root: string, build: (output: string) => Promise<v
     const data = join(release, dataPath);
     const manifest = JSON.parse(await readFile(join(data, 'publication.json'), 'utf8'));
     const overrides = JSON.parse((await optionalRead(join(root, 'province-overrides.json')))?.toString() ?? '{}');
+    await rm(join(data, 'provinces.json'), { force: true });
     const provinces = await writeCityProvinceIndex(data, overrides);
     if (!provinces.length || provinces.reduce((sum, province) => sum + province.count, 0) !== manifest.cities) {
       throw Error('Province index count does not match the publication manifest');
@@ -51,7 +52,9 @@ async function publishRelease(root: string, build: (output: string) => Promise<v
       for (const entry of await readdir(releases, { withFileTypes: true })) {
         if (entry.isDirectory() && /^[a-f0-9-]{36}$/.test(entry.name)
           && entry.name !== id && join('releases', entry.name) !== previous) {
-          await rm(join(releases, entry.name), { recursive: true });
+          const oldRelease = join(releases, entry.name);
+          if (process.platform === 'win32') await rm(oldRelease, { recursive: true });
+          else await new Promise<void>(resolve => execFile('rm', ['-rf', '--', oldRelease], () => resolve()));
         }
       }
     } catch (error) { console.warn('Could not remove old data releases', error); }
@@ -123,8 +126,12 @@ export async function publishTokyoData(root: string) {
   const output = join(root, 'builds', head);
   await mirrorCitySnapshots(head, output, repo, join(root, 'layers'), join(root, 'cache'), { siteLimit: Infinity, resume: true });
   await publishRelease(root, async release => {
-    // Keep the flat checkpoint until the separate live layout passes validation.
-    await cp(join(output, 'city-data'), join(release, 'city-data'), { recursive: true });
+    try {
+      await rename(join(output, 'city-data'), join(release, 'city-data'));
+    } catch (error: any) {
+      if (error?.code !== 'EXDEV') throw error;
+      await cp(join(output, 'city-data'), join(release, 'city-data'), { recursive: true });
+    }
   });
   await rm(output, { recursive: true, force: true });
 }

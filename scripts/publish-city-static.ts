@@ -1,8 +1,8 @@
 import { formatOperatingTime } from '../src/utils/operatingHours';
 import {provinceForCity,savedCountySeats} from '../src/utils/localTransit';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash, type Hash } from 'node:crypto';
-import { cp, mkdir, writeFile, mkdtemp, rename, rm, readFile } from 'node:fs/promises';
+import { copyFile, cp, link, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { readdirSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -58,21 +58,69 @@ async function readJson<T>(path: string): Promise<T | undefined> {
   try { return JSON.parse(await readFile(path, 'utf8')) as T; } catch { return undefined; }
 }
 
-/** Copy a previous successful publication before replacing changed files. */
+async function fastRemove(path: string): Promise<void> {
+  if (process.platform === 'win32') {
+    await rm(path, { recursive: true, force: true });
+    return;
+  }
+  await new Promise<void>(resolve => {
+    execFile('rm', ['-rf', '--', path], error => {
+      if (error) void rm(path, { recursive: true, force: true }).then(() => resolve(), () => resolve());
+      else resolve();
+    });
+  });
+}
+
+async function hardlinkOrCopy(from: string, to: string): Promise<void> {
+  try {
+    await link(from, to);
+  } catch (error: any) {
+    if (error?.code === 'EXDEV' || error?.code === 'EPERM' || error?.code === 'EMLINK') {
+      await copyFile(from, to);
+    } else throw error;
+  }
+}
+
+async function cloneTreeHardlink(from: string, to: string): Promise<void> {
+  await mkdir(to, { recursive: true });
+  const entries = await readdir(from, { withFileTypes: true });
+  for (const entry of entries) {
+    const src = join(from, entry.name), dst = join(to, entry.name);
+    if (entry.isDirectory()) await cloneTreeHardlink(src, dst);
+    else if (entry.isFile()) await hardlinkOrCopy(src, dst);
+  }
+}
+
+/** Copy a previous successful publication via hardlinks before replacing changed files. */
 async function restorePublication(cacheDir: string, output: string): Promise<boolean> {
   const from = join(cacheDir, 'static', 'city-data', 'v1');
   if (!existsSync(join(from, 'transit.json')) || !existsSync(join(from, 'overview.json'))) return false;
-  await cp(from, join(output, 'city-data', 'v1'), { recursive: true });
+  await cloneTreeHardlink(from, join(output, 'city-data', 'v1'));
   return true;
 }
 
-async function savePublication(cacheDir: string, output: string): Promise<void> {
+async function savePublication(cacheDir: string, output: string,
+  incremental?: { written: ReadonlySet<string>; removed: ReadonlySet<string> }): Promise<void> {
   const target = join(cacheDir, 'static', 'city-data', 'v1');
+  if (incremental && existsSync(target)) {
+    for (const rel of incremental.removed) {
+      await rm(join(cacheDir, 'static', rel), { recursive: true, force: true });
+    }
+    for (const rel of incremental.written) {
+      const src = join(output, rel);
+      const dst = join(cacheDir, 'static', rel);
+      if (!existsSync(src)) continue;
+      await mkdir(dirname(dst), { recursive: true });
+      await rm(dst, { force: true });
+      await hardlinkOrCopy(src, dst);
+    }
+    return;
+  }
   const staging = `${target}.next`;
-  await rm(staging, { recursive: true, force: true });
+  await fastRemove(staging);
   await mkdir(dirname(staging), { recursive: true });
-  await cp(join(output, 'city-data', 'v1'), staging, { recursive: true });
-  await rm(target, { recursive: true, force: true });
+  await cloneTreeHardlink(join(output, 'city-data', 'v1'), staging);
+  await fastRemove(target);
   await rename(staging, target);
 }
 
@@ -146,19 +194,33 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const changed = new Set<string>();
   try {
   const copied = new Set<string>();
+  const writtenPaths = new Set<string>();
+  const removedPaths = new Set<string>();
+  const removeOutput = async (rel: string, recursive = false) => {
+    removedPaths.add(rel);
+    writtenPaths.delete(rel);
+    await rm(join(output, rel), { recursive, force: true });
+  };
   let newPlannerBytes = 0;
   const writePlanner = async (path: string, content: string | Uint8Array) => {
     const destination = join(output, path);
     await mkdir(dirname(destination), { recursive: true });
+    // Unlink first so writing never mutates a hardlinked file in cache/static or a live release.
+    await rm(destination, { force: true });
     await writeFile(destination, content);
+    writtenPaths.add(path);
     newPlannerBytes += typeof content === 'string' ? Buffer.byteLength(content) : content.byteLength;
   };
   const copy = async (path: string, content: string | Uint8Array) => {
     if (copied.has(path)) return;
     bytes += typeof content==='string'?Buffer.byteLength(content):content.byteLength;
     if (bytes > siteLimit) throw Error('Shared city files exceed static publication budget');
-    await mkdir(dirname(join(output, path)), { recursive: true });
-    await writeFile(join(output, path), content); copied.add(path);
+    const destination = join(output, path);
+    await mkdir(dirname(destination), { recursive: true });
+    await rm(destination, { force: true });
+    await writeFile(destination, content);
+    copied.add(path);
+    writtenPaths.add(path);
   };
   const snapshot = async (prefix: string, path: string, id?: string) => {
     const content = source(path), parsed = JSON.parse(content);
@@ -265,7 +327,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       if (files.has(metaPath)) await copy(metaPath, source(metaPath));
       const active = await snapshot(prefix, file, currentId);
       const latest = await readLatest(active, prefix);
-      await rm(join(output, PLANNER_TILES_BASE, city), { recursive: true, force: true });
+      await removeOutput(`${PLANNER_TILES_BASE}/${city}`, true);
       const planner = await publishPlannerCity(city, fingerprint, latest, cityBvpkManifest(active), writePlanner);
       const cityTransit = new TransitTilePublisher(join(tileCache, 'contributions', city));
       const groupHashes = new Map<string, Hash>();
@@ -333,7 +395,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       }
       await rm(join(tileCache,city),{recursive:true,force:true});
     }
-    await rm(join(output, 'city-data/v1/thumbnails', `${city}-geo-v3.png`), { force: true });
+    await removeOutput(`city-data/v1/thumbnails/${city}-geo-v3.png`);
     if (!unchanged && files.has(historyPath)) {
       const text = source(historyPath), records = JSON.parse(text);
       await copy(historyPath, text);
@@ -357,9 +419,9 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   // in the next publication.  Its former shared tiles are rebuilt below.
   for (const city of Object.keys(previousCities)) if (!contributions.has(city)) {
     changed.add(city);
-    await rm(join(output, 'city-data/v1', city), { recursive: true, force: true });
-    await rm(join(output, PLANNER_TILES_BASE, city), { recursive: true, force: true });
-    for (const version of ['v3', 'v4']) await rm(join(output, 'city-data/v1/thumbnails', `${city}-geo-${version}.png`), { force: true });
+    await removeOutput(`city-data/v1/${city}`, true);
+    await removeOutput(`${PLANNER_TILES_BASE}/${city}`, true);
+    for (const version of ['v3', 'v4']) await removeOutput(`city-data/v1/thumbnails/${city}-geo-${version}.png`);
   }
   const tileBase='tiles/xyz-v1';
   const effectiveLayers=new Map(cachedLayers); for(const [city,layer] of newLayers)effectiveLayers.set(city,layer);
@@ -423,7 +485,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   if(!cachedTransit?.groups)for(const group of allGroups)affectedGroups.add(group);
   const groups: TransitTileIndex['groups'] = {...(cachedTransit?.groups||{})};
   for(const group of affectedGroups){
-    const old=groups[group]; if(old)await rm(join(output,'city-data/v1',TRANSIT_TILE_BASE,`${group}-${old[1]}.pack`),{force:true});
+    const old=groups[group]; if(old)await removeOutput(`city-data/v1/${TRANSIT_TILE_BASE}/${group}-${old[1]}.pack`);
     delete groups[group];
   }
   if(publicationCacheDir) for(const [city,contribution] of contributions){
@@ -441,7 +503,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   for(const group of Object.keys(groups))if(!allGroups.has(group))delete groups[group];
   const activeOverviewKeys = new Set([...contributions.values()].flatMap(contribution => contribution.overviewKeys));
   for (const key of affectedOverview) {
-    if (!activeOverviewKeys.has(key)) await rm(join(output, rasterPrefix, `${key}.png`), { force: true });
+    if (!activeOverviewKeys.has(key)) await removeOutput(`${rasterPrefix}/${key}.png`);
   }
   const overviewKeys = [...activeOverviewKeys].sort();
   const plannerIndex: PlannerIndex = { version: 1, cities: Object.create(null), tiles: Object.create(null) };
@@ -503,20 +565,23 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   if (staticBytes > siteLimit) {
     // Do not block an otherwise valid map update due to the optional planning index.
     console.warn('Static planning tiles exceed the publication budget; retaining city-based routing.');
-    await rm(plannerDirectory, { recursive: true, force: true });
+    await removeOutput(PLANNER_TILES_BASE, true);
   } else bytes += newPlannerBytes;
+  const publicationFile = 'city-data/v1/publication.json';
   await mkdir(join(output, 'city-data/v1'), { recursive: true });
-  await writeFile(join(output, 'city-data/v1/publication.json'), JSON.stringify({ commit, cities, historySnapshots, bytes, publishedAt: new Date().toISOString() }));
+  await rm(join(output, publicationFile), { force: true });
+  await writeFile(join(output, publicationFile), JSON.stringify({ commit, cities, historySnapshots, bytes, publishedAt: new Date().toISOString() }));
+  writtenPaths.add(publicationFile);
   if(layersDir)await saveLayers(layersDir,newLayers);
   if(publicationCacheDir){
-    await savePublication(publicationCacheDir,output);
+    await savePublication(publicationCacheDir,output, restored && !initial ? { written: writtenPaths, removed: removedPaths } : undefined);
     await mkdir(publicationCacheDir,{recursive:true});
     await writeFile(cacheFile,JSON.stringify({version:PUBLICATION_CACHE_VERSION,cities:Object.fromEntries(contributions)} satisfies PublicationCache));
   }
   const recomputed = { overviewTiles: affectedOverview.size, overviewLayers: mergedOverviewLayers, transitGroups: affectedGroups.size };
   console.log(`Rebuild: ${recomputed.overviewTiles} overview tiles from ${mergedOverviewLayers} city layers, ${recomputed.transitGroups} transit packs`);
   return { cities, historySnapshots, bytes, commit, reused, recomputed };
-  } finally {await rm(tileCache,{recursive:true,force:true});}
+  } finally {await fastRemove(tileCache);}
 }
 // ---- 发布步骤的仓库解析：Vercel 构建环境没有 `origin` 远程 ----
 
