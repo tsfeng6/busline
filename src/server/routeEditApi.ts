@@ -202,7 +202,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   const restricted = (order: Order) => owners.has(order.author) || readRole(order.author).admin
     || one('SELECT manager_only FROM edit_submission_details WHERE order_id=?', order.id)?.manager_only === 1;
   const mayReview = (req: Request, order: Order, user: User, role: Role) =>
-    order.author !== user.id && (isManager(req, user) || (!restricted(order) && canReviewCity(role, order.city)));
+    isManager(req, user) || (order.author !== user.id && !restricted(order) && canReviewCity(role, order.city));
   const newNameExists = (catalog: Awaited<ReturnType<typeof baseline.get>>, name: string) =>
     catalog.baseNames.has(lineBaseIdentity(name));
 
@@ -393,14 +393,14 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       if (selected && !manager && !canReviewCity(role, selected)) throw fail(403, '你无权审核这个城市。');
       const cities = selected ? [selected] : role.cities;
       const scope = manager && !selected ? '' : ' AND o.city IN (' + cities.map(() => '?').join(',') + ')';
-      const restriction = manager ? '' : `AND NOT EXISTS (
+      const restriction = manager ? '' : `AND o.author!=? AND NOT EXISTS (
         SELECT 1 FROM edit_users u LEFT JOIN edit_submission_details d ON d.order_id=o.id
         WHERE u.id=o.author AND (u.admin=1 OR d.manager_only=1 ${owners.size ? "OR u.id IN (" + [...owners].map(() => '?').join(',') + ")" : ""})
       )`;
       const offset = Math.max(0, Number.parseInt(String(req.query.offset), 10) || 0);
       const rows = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o
-        WHERE o.state='pending' AND o.author!=? ${scope} ${restriction} ORDER BY updated DESC,id DESC LIMIT 51 OFFSET ?`)
-        .all(user.id, ...(scope ? cities : []), ...(manager ? [] : [...owners]), offset);
+        WHERE o.state='pending' ${scope} ${restriction} ORDER BY updated DESC,id DESC LIMIT 51 OFFSET ?`)
+        .all(...(scope ? cities : []), ...(manager ? [] : [user.id, ...owners]), offset);
       return res.json({ orders: rows.slice(0, 50).map(shownOrder), hasMore: rows.length > 50 });
     }
     const rows = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o

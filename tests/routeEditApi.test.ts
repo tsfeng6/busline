@@ -198,6 +198,15 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('owner', '/admin/applications/' + applicationId, 'POST', { decision: 'approved' })).status, 200);
     assert.deepEqual((await request('author', '/me').then(r => r.json())).reviewerCities, ['上海']);
 
+    const own = (await request('owner', '/orders', 'POST', { city: '上海', mode: 'draw' }).then(response => response.json())).id;
+    assert.equal((await request('owner', `/orders/${own}/items/${randomUUID()}`, 'PUT', { line: { ...baseLine, id: 'owner-route', name: '8路(甲--乙)' } })).status, 200);
+    assert.equal((await request('owner', `/orders/${own}/submit`, 'POST')).status, 200);
+    assert.ok((await request('owner', '/orders?review=1&city=上海').then(response => response.json())).orders.some((row: { id: string }) => row.id === own));
+    assert.equal((await request('owner', `/orders/${own}`).then(response => response.json())).canReview, true);
+    assert.equal((await request('reviewer', `/orders/${own}/review`, 'POST', { decision: 'approved' })).status, 403);
+    assert.equal((await request('owner', '/orders/review', 'POST', { ids: [own] })).status, 200);
+
+
   } finally {
     server.close();
     await once(server, 'close');
