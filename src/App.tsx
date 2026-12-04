@@ -11,6 +11,7 @@ import { AMAP_PROVIDER_STORAGE, COCOMAP_KEY_STORAGE, createCocomapSearchServices
 import { CityOverviewLayer } from './components/CityOverviewLayer';
 import { ViewportTransitLayer, type ViewportTransitSelection, type ViewportRoute, type ViewportStop } from './components/ViewportTransitLayer';
 import { CityExplorePanel, CityExplorePill, type ExploreViewMode } from './components/CityExplorePanel';
+import { ExploreTransitLayer } from './components/ExploreTransitLayer';
 import { classifyCityLines, countUniqueStops, shortCityName, type ExploreChangeRecord } from './utils/cityExplore';
 import { GeometryDebugPanel } from './components/GeometryDebugPanel';
 import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS } from './utils/cityOverview';
@@ -2288,7 +2289,6 @@ export default function App() {
   const [exploreSelectedLine, setExploreSelectedLine] = useState<BusLine | null>(null);
   const [exploreMinute, setExploreMinute] = useState<number>(480);
   const [explorePlaying, setExplorePlaying] = useState(false);
-  const exploreOverlaysRef = useRef<any[]>([]);
   const exploreSelectedOverlaysRef = useRef<any[]>([]);
   const exploreFitDoneRef = useRef<string>('');
 
@@ -2402,13 +2402,14 @@ export default function App() {
     return () => { cancelled = true; };
   }, [exploreCity]);
 
-  // Resize map smoothly after container transitions in/out of explore mode
+  // Resize map smoothly throughout and after container shrink/expand animation
   useEffect(() => {
     const map = mapInstance;
     if (!map) return;
-    const t1 = window.setTimeout(() => { try { map.resize(); } catch {} }, 60);
-    const t2 = window.setTimeout(() => { try { map.resize(); } catch {} }, 340);
-    return () => { window.clearTimeout(t1); window.clearTimeout(t2); };
+    const timers = [80, 220, 360, 460].map(delay =>
+      window.setTimeout(() => { try { map.resize(); } catch {} }, delay),
+    );
+    return () => { timers.forEach(id => window.clearTimeout(id)); };
   }, [exploreCity, mapInstance]);
 
   // Timeline playback loop in explore mode
@@ -2426,112 +2427,39 @@ export default function App() {
     return () => cancelAnimationFrame(frame);
   }, [exploreCity, exploreView, explorePlaying]);
 
-  // Render explore city-only lines on the map (overview / colored categories / vertical timeline)
+  // Smoothly fit map bounds once when entering a city's explore mode (without building heavy polylines)
   useEffect(() => {
     const map = mapInstance;
     const AMap = (window as any).AMap;
-    const clearOverlays = () => {
-      if (map && exploreOverlaysRef.current.length) {
-        try { map.remove(exploreOverlaysRef.current); } catch {}
-      }
-      exploreOverlaysRef.current = [];
-    };
-    clearOverlays();
-    if (!exploreCity || !exploreDataset || !map || !AMap) return;
-
-    const overlays: any[] = [];
-    const weight = lineThickness === 'thin' ? 2.5 : 3.5;
-
-    if (exploreView === 'overview') {
-      const allPaths: any[] = [];
-      for (const line of exploreDataset.lines) {
-        if (line.path && line.path.length >= 2) allPaths.push(line.path);
-      }
-      if (allPaths.length) {
-        overlays.push(new AMap.Polyline({
-          path: allPaths,
-          strokeColor: '#346DB3',
-          strokeWeight: weight,
-          strokeOpacity: 0.78,
-          lineJoin: 'round',
-          lineCap: 'round',
-          bubble: true,
-          zIndex: 30,
-        }));
-      }
-    } else if (exploreView === 'routes') {
-      const dimmed = Boolean(exploreSelectedLine);
-      for (const group of exploreGroups) {
-        if (!exploreVisibleGroups.has(group.id)) continue;
-        const paths: any[] = [];
-        for (const route of group.routes) {
-          for (const dir of route.directions) {
-            if (dir.path && dir.path.length >= 2) paths.push(dir.path);
-          }
-        }
-        if (paths.length) {
-          overlays.push(new AMap.Polyline({
-            path: paths,
-            strokeColor: group.color,
-            strokeWeight: dimmed ? 2.5 : weight,
-            strokeOpacity: dimmed ? 0.16 : 0.84,
-            lineJoin: 'round',
-            lineCap: 'round',
-            bubble: true,
-            zIndex: 32,
-          }));
-        }
-      }
-    } else if (exploreView === 'timeline') {
-      const activePaths: any[] = [];
-      const inactivePaths: any[] = [];
-      for (const line of exploreDataset.lines) {
-        if (!line.path || line.path.length < 2) continue;
-        const operating = isLineOperating(line, exploreMinute);
-        if (operating === true) activePaths.push(line.path);
-        else inactivePaths.push(line.path);
-      }
-      if (inactivePaths.length) {
-        overlays.push(new AMap.Polyline({
-          path: inactivePaths,
-          strokeColor: '#94a3b8',
-          strokeWeight: 2,
-          strokeOpacity: 0.12,
-          lineJoin: 'round',
-          lineCap: 'round',
-          bubble: true,
-          zIndex: 28,
-        }));
-      }
-      if (activePaths.length) {
-        overlays.push(new AMap.Polyline({
-          path: activePaths,
-          strokeColor: '#346DB3',
-          strokeWeight: weight,
-          strokeOpacity: 0.88,
-          lineJoin: 'round',
-          lineCap: 'round',
-          bubble: true,
-          zIndex: 34,
-        }));
+    if (!exploreCity || !exploreDataset || !exploreDataset.lines.length || !map || !AMap?.Bounds) return;
+    if (exploreFitDoneRef.current === exploreCity) return;
+    exploreFitDoneRef.current = exploreCity;
+    let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
+    for (const line of exploreDataset.lines) {
+      const path = line.path;
+      if (!path || path.length < 2) continue;
+      // Sample endpoints + midpoint for instant O(lines) bbox calculation
+      const indices = [0, Math.floor(path.length / 2), path.length - 1];
+      for (const idx of indices) {
+        const pt: any = path[idx];
+        const lng = Array.isArray(pt) ? Number(pt[0]) : Number(pt?.lng);
+        const lat = Array.isArray(pt) ? Number(pt[1]) : Number(pt?.lat);
+        if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+        if (lng < minLng) minLng = lng;
+        if (lat < minLat) minLat = lat;
+        if (lng > maxLng) maxLng = lng;
+        if (lat > maxLat) maxLat = lat;
       }
     }
-
-    if (overlays.length) {
-      map.add(overlays);
-      exploreOverlaysRef.current = overlays;
-      if (exploreFitDoneRef.current !== exploreCity) {
-        exploreFitDoneRef.current = exploreCity;
-        window.setTimeout(() => {
-          try {
-            map.resize();
-            map.setFitView(overlays, false, [40, 40, 40, 40]);
-          } catch {}
-        }, 180);
-      }
-    }
-    return clearOverlays;
-  }, [exploreCity, exploreDataset, exploreView, exploreGroups, exploreVisibleGroups, exploreSelectedLine, exploreMinute, lineThickness, mapInstance]);
+    if (!Number.isFinite(minLng) || !Number.isFinite(maxLng)) return;
+    const timer = window.setTimeout(() => {
+      try {
+        map.resize();
+        map.setBounds(new AMap.Bounds([minLng, minLat], [maxLng, maxLat]), false, [40, 40, 40, 40]);
+      } catch {}
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [exploreCity, exploreDataset, mapInstance]);
 
   // Highlight selected line in explore routes view
   useEffect(() => {
@@ -5970,9 +5898,11 @@ export default function App() {
 
       <main className={editorPage
         ? 'editor-map-frame'
-        : exploreCity
-          ? 'fixed inset-x-3 top-3 bottom-[calc(54dvh+0.75rem)] md:inset-y-3.5 md:right-3.5 md:left-[380px] md:bottom-3.5 overflow-hidden rounded-[22px] border border-m3-outline-variant/80 bg-m3-surface shadow-[0_12px_36px_-10px_rgba(22,39,67,0.18)] transition-all duration-300 ease-out'
-          : 'relative flex-1 transition-all duration-300 ease-out'}>
+        : `fixed overflow-hidden bg-m3-surface transition-[top,right,bottom,left,border-radius,box-shadow] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            exploreCity
+              ? 'top-3 right-3 bottom-[calc(54dvh+0.75rem)] left-3 md:top-3.5 md:right-3.5 md:bottom-3.5 md:left-[380px] rounded-[22px] border border-m3-outline-variant/80 shadow-[0_14px_40px_-10px_rgba(22,39,67,0.20)]'
+              : 'top-0 right-0 bottom-0 left-0 rounded-none border-0 shadow-none'
+          }`}>
         <div className="relative w-full h-full">
           <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showTimeline && !showMinigameModal && !exploreCity} detailReady={viewportDetailReady} subdued={foregroundTransit} />
           <ViewportTransitLayer map={mapInstance}
@@ -5982,6 +5912,17 @@ export default function App() {
             stationMode={stationMode} thick={lineThickness === 'thick'} stationLineStats={stationLineStats}
             subdued={!tiledTimeline && (foregroundTransit || timelineAvailable)}
             blocked={viewportLineBlocked} selection={viewportSelectionRef} onStats={setViewportStats} onDetailReady={setViewportDetailReady} />
+          <ExploreTransitLayer
+            map={mapInstance}
+            enabled={Boolean(exploreCity && exploreDataset && !editorPage)}
+            lines={exploreDataset?.lines ?? []}
+            groups={exploreGroups}
+            view={exploreView}
+            visibleGroupIds={exploreVisibleGroups}
+            selectedLine={exploreSelectedLine}
+            minute={exploreMinute}
+            thin={lineThickness === 'thin'}
+          />
           <div ref={containerRef} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
           {reviewing && <div className="editor-map-legend">
             {reviewComparison ? <>
