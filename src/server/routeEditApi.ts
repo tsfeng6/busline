@@ -688,6 +688,39 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ status });
   }));
 
+  router.get('/public-history', (req, res, next) => {
+    res.set('Cache-Control', 'public, max-age=60');
+    try {
+      const selected = cityKey(req.query.city);
+      const rows = db.prepare(`SELECT h.order_id AS id,h.city,h.approved_at AS updated,o.mode,
+        (SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count
+        FROM edit_change_history h JOIN edit_orders o ON o.id=h.order_id
+        WHERE h.city=? AND o.state IN ('approved','published')
+        ORDER BY h.approved_at DESC,h.order_id DESC LIMIT 5`).all(selected);
+      const sampleStmt = db.prepare('SELECT name,kind FROM edit_items WHERE order_id=? ORDER BY rowid LIMIT 3');
+      const records = rows.map(row => {
+        const samples = sampleStmt.all(row.id) as { name: string; kind: string }[];
+        const names = samples.map(s => String(s.name).replace(/[（(].*$/, '').trim()).filter(Boolean);
+        const uniqueNames = [...new Set(names)];
+        const count = Number(row.count) || 0;
+        const summary = row.mode === 'city_replace'
+          ? `整城线路数据更新（${count} 个方向）`
+          : uniqueNames.length
+            ? `${uniqueNames.join('、')}${count > uniqueNames.length ? ` 等 ${count} 个方向` : ''}`
+            : `更新 ${count} 个线路方向`;
+        return {
+          id: String(row.id),
+          city: String(row.city),
+          updated: Number(row.updated),
+          mode: String(row.mode),
+          count,
+          summary,
+        };
+      });
+      res.json({ records });
+    } catch (error) { next(error); }
+  });
+
   router.get('/history', route((req, res, user, role) => {
     const selected = req.query.city === undefined ? '' : cityKey(req.query.city);
     const manager = owners.has(user.id);

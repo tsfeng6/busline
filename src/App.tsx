@@ -10,6 +10,8 @@ import { resolveAmapCredentials } from './utils/amapCredentials';
 import { AMAP_PROVIDER_STORAGE, COCOMAP_KEY_STORAGE, createCocomapSearchServices, isCocomapKey, readCocomapKey } from './utils/cocomap';
 import { CityOverviewLayer } from './components/CityOverviewLayer';
 import { ViewportTransitLayer, type ViewportTransitSelection, type ViewportRoute, type ViewportStop } from './components/ViewportTransitLayer';
+import { CityExplorePanel, CityExplorePill, type ExploreViewMode } from './components/CityExplorePanel';
+import { classifyCityLines, countUniqueStops, shortCityName, type ExploreChangeRecord } from './utils/cityExplore';
 import { GeometryDebugPanel } from './components/GeometryDebugPanel';
 import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS } from './utils/cityOverview';
 import { cityDataCache } from './utils/spatialLoader';
@@ -2274,6 +2276,315 @@ export default function App() {
   const [selectedSegmentName, setSelectedSegmentName] = useState<string | null>(null);
   const [selectedSegmentAddress, setSelectedSegmentAddress] = useState<string | null>(null);
   const [currentCity, setCurrentCity] = useState<string>('全国');
+  const [publishedCities, setPublishedCities] = useState<PublishedCity[]>([]);
+  const [exploreCity, setExploreCity] = useState<string | null>(null);
+  const [exploreView, setExploreView] = useState<ExploreViewMode>('overview');
+  const [exploreDataset, setExploreDataset] = useState<{ city: string; lines: BusLine[]; capturedAt?: string } | null>(null);
+  const [exploreLoading, setExploreLoading] = useState(false);
+  const [exploreError, setExploreError] = useState('');
+  const [exploreHistory, setExploreHistory] = useState<ExploreChangeRecord[]>([]);
+  const [exploreHistoryLoading, setExploreHistoryLoading] = useState(false);
+  const [exploreVisibleGroups, setExploreVisibleGroups] = useState<Set<string>>(() => new Set());
+  const [exploreSelectedLine, setExploreSelectedLine] = useState<BusLine | null>(null);
+  const [exploreMinute, setExploreMinute] = useState<number>(480);
+  const [explorePlaying, setExplorePlaying] = useState(false);
+  const exploreOverlaysRef = useRef<any[]>([]);
+  const exploreSelectedOverlaysRef = useRef<any[]>([]);
+  const exploreFitDoneRef = useRef<string>('');
+
+  useEffect(() => {
+    if (editorPage || gamePage || !sharedCityDataEnabled) return;
+    let active = true;
+    void loadPublishedCities().then(list => { if (active) setPublishedCities(list); }).catch(() => {});
+    return () => { active = false; };
+  }, [editorPage, gamePage]);
+
+  const matchedExploreCity = useMemo(() => {
+    if (!currentCity || currentCity === '全国' || !publishedCities.length) return null;
+    const normalized = currentCity.replace(/市$/, '');
+    const shortTarget = shortCityName(currentCity);
+    const hit = publishedCities.find(item =>
+      item.city === currentCity ||
+      item.city.replace(/市$/, '') === normalized ||
+      shortCityName(item.city) === shortTarget,
+    );
+    return hit?.city ?? null;
+  }, [currentCity, publishedCities]);
+
+  const exploreGroups = useMemo(() => (
+    exploreDataset ? classifyCityLines(exploreDataset.lines) : []
+  ), [exploreDataset]);
+
+  const exploreTotalRoutes = useMemo(
+    () => exploreGroups.reduce((sum, group) => sum + group.routes.length, 0),
+    [exploreGroups],
+  );
+
+  const exploreTotalStops = useMemo(
+    () => (exploreDataset ? countUniqueStops(exploreDataset.lines) : 0),
+    [exploreDataset],
+  );
+
+  const exploreScheduledLines = useMemo(() => {
+    if (!exploreDataset) return [] as BusLine[];
+    return exploreDataset.lines.filter(line => isLineOperating(line, 0) !== null);
+  }, [exploreDataset]);
+
+  const exploreActiveTimelineCount = useMemo(() => {
+    if (!exploreScheduledLines.length) return 0;
+    let count = 0;
+    for (const line of exploreScheduledLines) {
+      if (isLineOperating(line, exploreMinute) === true) count++;
+    }
+    return count;
+  }, [exploreScheduledLines, exploreMinute]);
+
+  const enterExplore = useCallback((cityName: string) => {
+    setNearbyPanel(null);
+    setSelectedStop(null);
+    setSelectedSegmentLines(null);
+    setActiveBusLine(null);
+    setShowTimeline(false);
+    setShowBusPlanner(false);
+    setExploreSelectedLine(null);
+    setExploreView('overview');
+    setExplorePlaying(false);
+    setExploreMinute(480);
+    setExploreCity(cityName);
+    exploreFitDoneRef.current = '';
+  }, []);
+
+  const exitExplore = useCallback(() => {
+    setExploreCity(null);
+    setExploreView('overview');
+    setExploreSelectedLine(null);
+    setExplorePlaying(false);
+    setExploreDataset(null);
+    setExploreHistory([]);
+    setExploreError('');
+    exploreFitDoneRef.current = '';
+  }, []);
+
+  // Load city lines and public recent history when entering explore mode
+  useEffect(() => {
+    if (!exploreCity) return;
+    let cancelled = false;
+    setExploreLoading(true);
+    setExploreError('');
+    setExploreHistoryLoading(true);
+    setExploreHistory([]);
+    void cityDataCache.get(exploreCity).then(dataset => {
+      if (cancelled) return;
+      if (!dataset || !dataset.lines.length) {
+        setExploreDataset({ city: exploreCity, lines: [] });
+        setExploreError('暂未读取到该城市的线路数据。');
+        return;
+      }
+      setExploreDataset({ city: dataset.city || exploreCity, lines: dataset.lines, capturedAt: dataset.capturedAt });
+      const groups = classifyCityLines(dataset.lines);
+      setExploreVisibleGroups(new Set(groups.map(g => g.id)));
+    }).catch(() => {
+      if (!cancelled) setExploreError('读取城市线路数据失败，请稍后重试。');
+    }).finally(() => {
+      if (!cancelled) setExploreLoading(false);
+    });
+
+    void fetch(`/route-editor/public-history?city=${encodeURIComponent(exploreCity)}`, { signal: AbortSignal.timeout(8000) })
+      .then(res => (res.ok ? res.json() : { records: [] }))
+      .then(body => {
+        if (!cancelled && Array.isArray(body?.records)) setExploreHistory(body.records.slice(0, 5));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setExploreHistoryLoading(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [exploreCity]);
+
+  // Resize map smoothly after container transitions in/out of explore mode
+  useEffect(() => {
+    const map = mapInstance;
+    if (!map) return;
+    const t1 = window.setTimeout(() => { try { map.resize(); } catch {} }, 60);
+    const t2 = window.setTimeout(() => { try { map.resize(); } catch {} }, 340);
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2); };
+  }, [exploreCity, mapInstance]);
+
+  // Timeline playback loop in explore mode
+  useEffect(() => {
+    if (!exploreCity || exploreView !== 'timeline' || !explorePlaying) return;
+    let frame = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      setExploreMinute(prev => (prev + dt * 45) % 1440);
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [exploreCity, exploreView, explorePlaying]);
+
+  // Render explore city-only lines on the map (overview / colored categories / vertical timeline)
+  useEffect(() => {
+    const map = mapInstance;
+    const AMap = (window as any).AMap;
+    const clearOverlays = () => {
+      if (map && exploreOverlaysRef.current.length) {
+        try { map.remove(exploreOverlaysRef.current); } catch {}
+      }
+      exploreOverlaysRef.current = [];
+    };
+    clearOverlays();
+    if (!exploreCity || !exploreDataset || !map || !AMap) return;
+
+    const overlays: any[] = [];
+    const weight = lineThickness === 'thin' ? 2.5 : 3.5;
+
+    if (exploreView === 'overview') {
+      const allPaths: any[] = [];
+      for (const line of exploreDataset.lines) {
+        if (line.path && line.path.length >= 2) allPaths.push(line.path);
+      }
+      if (allPaths.length) {
+        overlays.push(new AMap.Polyline({
+          path: allPaths,
+          strokeColor: '#346DB3',
+          strokeWeight: weight,
+          strokeOpacity: 0.78,
+          lineJoin: 'round',
+          lineCap: 'round',
+          bubble: true,
+          zIndex: 30,
+        }));
+      }
+    } else if (exploreView === 'routes') {
+      const dimmed = Boolean(exploreSelectedLine);
+      for (const group of exploreGroups) {
+        if (!exploreVisibleGroups.has(group.id)) continue;
+        const paths: any[] = [];
+        for (const route of group.routes) {
+          for (const dir of route.directions) {
+            if (dir.path && dir.path.length >= 2) paths.push(dir.path);
+          }
+        }
+        if (paths.length) {
+          overlays.push(new AMap.Polyline({
+            path: paths,
+            strokeColor: group.color,
+            strokeWeight: dimmed ? 2.5 : weight,
+            strokeOpacity: dimmed ? 0.16 : 0.84,
+            lineJoin: 'round',
+            lineCap: 'round',
+            bubble: true,
+            zIndex: 32,
+          }));
+        }
+      }
+    } else if (exploreView === 'timeline') {
+      const activePaths: any[] = [];
+      const inactivePaths: any[] = [];
+      for (const line of exploreDataset.lines) {
+        if (!line.path || line.path.length < 2) continue;
+        const operating = isLineOperating(line, exploreMinute);
+        if (operating === true) activePaths.push(line.path);
+        else inactivePaths.push(line.path);
+      }
+      if (inactivePaths.length) {
+        overlays.push(new AMap.Polyline({
+          path: inactivePaths,
+          strokeColor: '#94a3b8',
+          strokeWeight: 2,
+          strokeOpacity: 0.12,
+          lineJoin: 'round',
+          lineCap: 'round',
+          bubble: true,
+          zIndex: 28,
+        }));
+      }
+      if (activePaths.length) {
+        overlays.push(new AMap.Polyline({
+          path: activePaths,
+          strokeColor: '#346DB3',
+          strokeWeight: weight,
+          strokeOpacity: 0.88,
+          lineJoin: 'round',
+          lineCap: 'round',
+          bubble: true,
+          zIndex: 34,
+        }));
+      }
+    }
+
+    if (overlays.length) {
+      map.add(overlays);
+      exploreOverlaysRef.current = overlays;
+      if (exploreFitDoneRef.current !== exploreCity) {
+        exploreFitDoneRef.current = exploreCity;
+        window.setTimeout(() => {
+          try {
+            map.resize();
+            map.setFitView(overlays, false, [40, 40, 40, 40]);
+          } catch {}
+        }, 180);
+      }
+    }
+    return clearOverlays;
+  }, [exploreCity, exploreDataset, exploreView, exploreGroups, exploreVisibleGroups, exploreSelectedLine, exploreMinute, lineThickness, mapInstance]);
+
+  // Highlight selected line in explore routes view
+  useEffect(() => {
+    const map = mapInstance;
+    const AMap = (window as any).AMap;
+    const clearSelected = () => {
+      if (map && exploreSelectedOverlaysRef.current.length) {
+        try { map.remove(exploreSelectedOverlaysRef.current); } catch {}
+      }
+      exploreSelectedOverlaysRef.current = [];
+    };
+    clearSelected();
+    if (!exploreCity || exploreView !== 'routes' || !exploreSelectedLine || !map || !AMap) return;
+
+    const group = exploreGroups.find(g =>
+      g.routes.some(r => r.directions.some(d => d.id === exploreSelectedLine.id && d.name === exploreSelectedLine.name)),
+    );
+    const color = group?.color || '#346DB3';
+    const overlays: any[] = [];
+    if (exploreSelectedLine.path && exploreSelectedLine.path.length >= 2) {
+      overlays.push(new AMap.Polyline({
+        path: exploreSelectedLine.path,
+        strokeColor: color,
+        strokeWeight: 6,
+        strokeOpacity: 0.98,
+        isOutline: true,
+        outlineColor: '#ffffff',
+        borderWeight: 2,
+        showDir: true,
+        lineJoin: 'round',
+        lineCap: 'round',
+        zIndex: 85,
+      }));
+    }
+    for (const stop of exploreSelectedLine.via_stops ?? []) {
+      if (!stop.location) continue;
+      overlays.push(new AMap.CircleMarker({
+        center: [stop.location.lng, stop.location.lat],
+        radius: TRANSIT_STOP_RADIUS,
+        fillColor: color,
+        fillOpacity: 0.95,
+        strokeColor: '#ffffff',
+        strokeWeight: 1.5,
+        zIndex: 90,
+      }));
+    }
+    if (overlays.length) {
+      map.add(overlays);
+      exploreSelectedOverlaysRef.current = overlays;
+      try { map.setFitView([overlays[0]], false, [60, 60, 60, 60]); } catch {}
+    }
+    return clearSelected;
+  }, [exploreCity, exploreView, exploreSelectedLine, exploreGroups, mapInstance]);
   const [searchQuery, setSearchQuery] = useState('');
   const [suggestions, setSuggestions] = useState<BuslineSearchResult[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -5403,7 +5714,7 @@ export default function App() {
           }} onDraw={drawBusPlan} />}
       </AnimatePresence>
 
-      <header ref={mapDockRef} className={`busline-map-dock map-home-controls fixed inset-x-0 px-3 pointer-events-none md:top-0 md:px-4 md:pt-5 ${editorPage ? 'hidden' : showSuggestions ? 'z-[80]' : 'z-[60] md:z-20'}`}>
+      <header ref={mapDockRef} className={`busline-map-dock map-home-controls fixed inset-x-0 px-3 pointer-events-none md:top-0 md:px-4 md:pt-5 ${editorPage || exploreCity ? 'hidden' : showSuggestions ? 'z-[80]' : 'z-[60] md:z-20'}`}>
         {!isAnswering && !isDrawingMode && (
           <div className="flex w-full flex-col gap-1.5 md:h-[46px] md:flex-row md:items-center md:justify-between md:gap-2">
             {/* Pure Material 3 Search Bar (without logo, slightly narrower) */}
@@ -5577,14 +5888,6 @@ export default function App() {
                 <Gamepad2 className="h-4 w-4" aria-hidden="true" />
                 巴士猜线
               </a>
-
-              {(timelineAvailable || viewportStats.lines > 0 || showTimeline) && !isSearching && !loading && !isDrawingMode && !showMinigameModal && (
-                <button type="button" aria-pressed={showTimeline} aria-label="时间轴" title="时间轴" onClick={() => void openTimeline()}
-                  className={`workspace-control pointer-events-auto flex h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-bold md:w-[38px] md:p-0 ${showTimeline ? 'bg-m3-primary text-white' : 'text-m3-primary hover:bg-m3-primary-container/70'}`}>
-                  <Clock className="h-4 w-4" />
-                  <span className="md:hidden">时间轴</span>
-                </button>
-              )}
               <button type="button" onClick={() => { setSettingsTab('general'); setShowSettings(true); }}
                 className="flex min-h-[42px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold text-m3-primary md:hidden">
                 <Settings className="h-4.5 w-4.5" aria-hidden="true" /> 设置
@@ -5596,7 +5899,60 @@ export default function App() {
 
       </header>
 
-      {!editorPage && nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
+      <AnimatePresence>
+        {!editorPage && !gamePage && !exploreCity && !isDrawingMode && !showBusPlanner && !showMinigameModal && !isAnswering && !activeBusLine && viewportDetailReady && matchedExploreCity && (
+          <CityExplorePill city={matchedExploreCity} onEnter={() => enterExplore(matchedExploreCity)} />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {!editorPage && exploreCity && (
+          <CityExplorePanel
+            city={exploreCity}
+            loading={exploreLoading}
+            error={exploreError}
+            capturedAt={exploreDataset?.capturedAt}
+            groups={exploreGroups}
+            totalRoutes={exploreTotalRoutes}
+            totalDirections={exploreDataset?.lines.length ?? 0}
+            totalStops={exploreTotalStops}
+            history={exploreHistory}
+            historyLoading={exploreHistoryLoading}
+            view={exploreView}
+            onViewChange={next => {
+              setExploreView(next);
+              if (next !== 'routes') setExploreSelectedLine(null);
+              if (next !== 'timeline') setExplorePlaying(false);
+            }}
+            onClose={exitExplore}
+            visibleGroupIds={exploreVisibleGroups}
+            onToggleGroup={id => {
+              setExploreVisibleGroups(prev => {
+                const next = new Set(prev);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              });
+            }}
+            onSoloGroup={id => {
+              setExploreVisibleGroups(prev =>
+                prev.size === 1 && prev.has(id) ? new Set(exploreGroups.map(g => g.id)) : new Set([id]),
+              );
+            }}
+            onShowAllGroups={() => setExploreVisibleGroups(new Set(exploreGroups.map(g => g.id)))}
+            selectedLine={exploreSelectedLine}
+            onSelectLine={setExploreSelectedLine}
+            minute={exploreMinute}
+            onMinuteChange={value => { setExplorePlaying(false); setExploreMinute(value); }}
+            playing={explorePlaying}
+            onTogglePlaying={() => setExplorePlaying(p => !p)}
+            activeTimelineDirections={exploreActiveTimelineCount}
+            scheduledTimelineDirections={exploreScheduledLines.length}
+          />
+        )}
+      </AnimatePresence>
+
+      {!editorPage && !exploreCity && nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
       {editorPage && <RouteEditPanel signedIn={Boolean(gameAccount)} loading={gameAuthLoading}
@@ -5614,11 +5970,13 @@ export default function App() {
 
       <main className={editorPage
         ? 'editor-map-frame'
-        : 'relative flex-1'}>
+        : exploreCity
+          ? 'fixed inset-x-3 top-3 bottom-[calc(54dvh+0.75rem)] md:inset-y-3.5 md:right-3.5 md:left-[380px] md:bottom-3.5 overflow-hidden rounded-[22px] border border-m3-outline-variant/80 bg-m3-surface shadow-[0_12px_36px_-10px_rgba(22,39,67,0.18)] transition-all duration-300 ease-out'
+          : 'relative flex-1 transition-all duration-300 ease-out'}>
         <div className="relative w-full h-full">
-          <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showTimeline && !showMinigameModal} detailReady={viewportDetailReady} subdued={foregroundTransit} />
+          <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showTimeline && !showMinigameModal && !exploreCity} detailReady={viewportDetailReady} subdued={foregroundTransit} />
           <ViewportTransitLayer map={mapInstance}
-            enabled={!reviewing && sharedCityDataEnabled && (!showTimeline || tiledTimeline) && !showMinigameModal}
+            enabled={!reviewing && !exploreCity && sharedCityDataEnabled && (!showTimeline || tiledTimeline) && !showMinigameModal}
             timelineMinute={tiledTimeline ? timelineMinute : undefined} onTimelineStats={setTimelineTileStats}
             suspendNeighborPrefetch={plannerPreloading || tiledTimeline}
             stationMode={stationMode} thick={lineThickness === 'thick'} stationLineStats={stationLineStats}
@@ -6813,7 +7171,7 @@ export default function App() {
           account={gameAccount}
           accessToken={gameAccessToken}
           authLoading={gameAuthLoading}
-          hideTrigger={isAnswering || editorPage}
+          hideTrigger={isAnswering || editorPage || Boolean(exploreCity)}
           triggerClassName="hidden md:block"
           open={showSettings}
           tab={settingsTab}
@@ -7655,7 +8013,7 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {!editorPage && !isAnswering && !isDrawingMode && (
+        {!editorPage && !exploreCity && !isAnswering && !isDrawingMode && (
           <button 
             type="button"
             onClick={handleLocate}
@@ -7686,7 +8044,7 @@ export default function App() {
 
       </main>
 
-      {!editorPage && !isAnswering && <footer className="fixed bottom-[var(--busline-dock-clearance)] right-4 md:bottom-6 md:right-[82px] z-20 pointer-events-none flex flex-col items-end gap-1.5">
+      {!editorPage && !exploreCity && !isAnswering && <footer className="fixed bottom-[var(--busline-dock-clearance)] right-4 md:bottom-6 md:right-[82px] z-20 pointer-events-none flex flex-col items-end gap-1.5">
         <div className="flex items-center gap-2 rounded-full border border-m3-outline-variant/65 bg-m3-surface/88 px-3 py-1 shadow-[0_2px_10px_-4px_rgba(22,39,67,0.14)] backdrop-blur-md">
           <p className="max-w-[65vw] truncate text-[10px] font-medium leading-snug text-m3-secondary">
             公交线路数据来源：高德地图开放平台 · 仅供参考
