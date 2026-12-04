@@ -491,19 +491,19 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
       </div>
     </aside> : <section className="editor-dock" aria-label="绘制工具">
       <div className="editor-dock-heading">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto">
           <span className="editor-dock-icon">{loading ? <Loader2 size={19} className="animate-spin"/> : signedIn ? <PencilLine size={19}/> : <LockKeyhole size={18}/>}</span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-bold sm:text-base">{editing ? editorName || '新线路' : linkedRouteName || '线路绘制'}</h1>
             <p className="truncate text-xs text-m3-secondary">{loading ? '正在检查登录…' : !signedIn ? '登录后即可绘制或提交线路。' : !mapReady ? '正在准备地图…' : editing ? '点地图添加节点，拖动查看周边。' : ''}</p>
           </div>
         </div>
         {!signedIn && !loading && <button className={primary + ' shrink-0'} onClick={onSignIn}>登录</button>}
         {signedIn && !editing && <div className="editor-dock-actions">
-          <button className={primary} onClick={onOpenLine || onDraw} disabled={!mapReady}><PencilLine size={16}/>{onOpenLine ? '打开线路' : '绘制新线路'}</button>
+          {!!drafts.length && <button className={primary} onClick={() => setDrawer('drafts')}>待提交 · {drafts.length}</button>}
+          <button className={drafts.length ? secondary : primary} onClick={onOpenLine || onDraw} disabled={!mapReady}><PencilLine size={16}/>{onOpenLine ? '打开线路' : '绘制新线路'}</button>
           {onOpenLine && <button className={secondary} onClick={onDraw} disabled={!mapReady}>新建</button>}
           <button className={secondary} onClick={() => { setImportOpened(true); setDrawer('import'); }}><FileUp size={16}/>批量导入</button>
-          {!!drafts.length && <button className={secondary} onClick={() => setDrawer('drafts')}>待提交 · {drafts.length}</button>}
           <button className={secondary} onClick={() => { setOpen(undefined); clearItem(); setDrawer('orders'); }}><ClipboardList size={16}/>我的提交</button>
         </div>}
       </div>
