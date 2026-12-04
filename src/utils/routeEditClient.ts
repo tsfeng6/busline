@@ -4,7 +4,7 @@ export type RouteEditUser = { id: string; nickname: string; reviewerCities: stri
 export type EditOrder = { id: string; city: string; mode: string; state: string; count?: number; updated: number; decision?: string; reviewerName?: string; authorName?: string; publicationError?: string };
 export type EditDelta = { name: string; kind: 'new' | 'modified' | 'deleted' | 'unchanged' | 'ambiguous'; fields: string[] };
 export type EditItem = EditDelta & { item_id: string; reason: string; sameName?: number };
-export type EditableLine = { line: BusLine; target: string; revision: string };
+export type EditableLine = { line: BusLine; target: string; revision: string; siblings?: { line: BusLine; target: string }[] };
 
 export async function routeEditRequest<T>(path: string, init?: { method: string; body?: unknown }, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/route-editor' + path, {

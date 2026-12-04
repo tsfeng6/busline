@@ -1491,6 +1491,7 @@ export default function App() {
   }, [foregroundTransit, lineThickness]);
   const [editorTarget, setEditorTarget] = useState<(EditableLine & { originalPoints: any[] }) | null>(null);
   const [editorLineStatus, setEditorLineStatus] = useState<'normal' | 'suspended' | 'deleted'>('normal');
+  const [applyToAllDirections, setApplyToAllDirections] = useState(true);
   const editorLineStatusRef = useRef(editorLineStatus);
   editorLineStatusRef.current = editorLineStatus;
   const [editorVersion, setEditorVersion] = useState(0);
@@ -3762,6 +3763,7 @@ export default function App() {
     }
     setEditorTarget(target ? { ...target, originalPoints: points } : null);
     setEditorLineStatus(target?.line.suspended ? 'suspended' : 'normal');
+    setApplyToAllDirections(true);
     setSubmitLineName(target?.line.name || '');
     setSubmitDataSourceText('');
     setSubmitDataSourceImages([]);
@@ -3947,8 +3949,35 @@ export default function App() {
         alert('该方向已在待提交列表中。');
         return;
       }
-      setEditorDrafts(drafts => [...drafts, { localId: crypto.randomUUID(), city, revision: editorTarget?.revision, line,
-        target, action, reason: submitDataSourceText, photos: submitDataSourceImages }]);
+      const nextDrafts = [{
+        localId: crypto.randomUUID(), city, revision: editorTarget?.revision, line,
+        target, action, reason: submitDataSourceText, photos: submitDataSourceImages,
+      }];
+      const isUnsuspending = Boolean(original?.suspended && editorLineStatus === 'normal');
+      if (applyToAllDirections && editorTarget?.siblings?.length && (editorLineStatus === 'suspended' || editorLineStatus === 'deleted' || isUnsuspending)) {
+        for (const sibling of editorTarget.siblings) {
+          if (editorDrafts.some(draft => draft.city === city && draft.target === sibling.target)) continue;
+          if (editorLineStatus === 'suspended' && sibling.line.suspended) continue;
+          if (isUnsuspending && !sibling.line.suspended) continue;
+          const siblingLine: BusLine = {
+            ...sibling.line,
+            city: sibling.line.city || city,
+            stops: [],
+            suspended: editorLineStatus === 'suspended' ? true : undefined,
+          };
+          nextDrafts.push({
+            localId: crypto.randomUUID(),
+            city,
+            revision: editorTarget.revision,
+            line: siblingLine,
+            target: sibling.target,
+            action,
+            reason: submitDataSourceText,
+            photos: submitDataSourceImages,
+          });
+        }
+      }
+      setEditorDrafts(drafts => [...drafts, ...nextDrafts]);
       setEditorSubmitNotice('');
       setShowSubmitModal(false); setIsDrawingMode(false); setEditorTarget(null); setEditorLineStatus('normal'); setDrawnPoints([]);
       return;
@@ -6475,6 +6504,36 @@ export default function App() {
               <p className="text-xs text-slate-400">
                 {editorPage ? '保存到待提交列表后，可以继续绘制其他线路。' : '核对线路信息后提交审核。'}
               </p>
+
+              {editorPage && editorTarget?.siblings && editorTarget.siblings.length > 0 && (() => {
+                const isUnsuspending = Boolean(editorTarget.line.suspended && editorLineStatus === 'normal');
+                const eligible = editorLineStatus === 'deleted'
+                  ? editorTarget.siblings
+                  : editorLineStatus === 'suspended'
+                    ? editorTarget.siblings.filter(s => !s.line.suspended)
+                    : isUnsuspending
+                      ? editorTarget.siblings.filter(s => s.line.suspended)
+                      : [];
+                if (!eligible.length) return null;
+                return (
+                  <label className="flex items-start gap-2 rounded-xl border border-slate-700/60 bg-slate-800/50 px-3 py-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 shrink-0"
+                      checked={applyToAllDirections}
+                      onChange={e => setApplyToAllDirections(e.target.checked)}
+                    />
+                    <span className="min-w-0">
+                      <span className="font-bold block">
+                        同时应用到其他 {eligible.length} 个方向
+                      </span>
+                      <span className="text-[11px] opacity-75 block truncate">
+                        {eligible.map(s => s.line.name).join('、')}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })()}
 
               <div className="flex flex-col gap-3">
                 <div className="flex items-center gap-3 w-full">

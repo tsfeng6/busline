@@ -141,6 +141,23 @@ export class RouteEditBaseline {
     const matches = identified.length ? identified : catalog.byName.get(key(name)) ?? [];
     if (matches.length !== 1) return null;
     const { part, index, target } = matches[0];
-    return { line: (await catalog.readPart(part)).lines[index], target };
+    const partCache = new Map<number, { lines: BusLine[] }>();
+    const read = async (partIndex: number) => {
+      let loaded = partCache.get(partIndex);
+      if (!loaded) {
+        loaded = await catalog.readPart(partIndex);
+        partCache.set(partIndex, loaded);
+      }
+      return loaded;
+    };
+    const line = (await read(part)).lines[index];
+    const sameBase = (catalog.byBaseName.get(lineBaseIdentity(line.name)) ?? [])
+      .filter(entry => entry.target !== target)
+      .slice(0, 16);
+    const siblings = await Promise.all(sameBase.map(async entry => ({
+      line: (await read(entry.part)).lines[entry.index],
+      target: entry.target,
+    })));
+    return { line, target, siblings };
   }
 }
