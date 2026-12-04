@@ -99,9 +99,23 @@ function supabaseDirectory(env: NodeJS.ProcessEnv) {
   };
 }
 
+export type PublicationActivity = {
+  phase: 'preparing' | 'publishing';
+  cities: string[];
+  startedAt: number;
+};
+
+export type PublicationStatus = {
+  phase: PublicationActivity['phase'] | 'idle' | 'paused' | 'retrying' | 'checking';
+  cities: string[];
+  startedAt?: number;
+  retryAt?: number;
+};
+
 export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   identify: (req: Request) => Promise<User> = req => authenticate(req, env),
-  readDirectory = supabaseDirectory(env)) {
+  readDirectory = supabaseDirectory(env),
+  readPublicationStatus?: () => Promise<PublicationStatus>) {
   const router = express.Router();
   const baseline = new RouteEditBaseline(root);
   const evidenceRoot = join(root, 'route-edit-evidence');
@@ -570,6 +584,15 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
     res.status(202).json({ id });
+  }));
+
+  router.get('/admin/server-status', route(async (req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    if (!readPublicationStatus) throw fail(503, '当前服务器没有提供发布进度。');
+    const status = await readPublicationStatus();
+    const queued = one("SELECT count(*) AS count FROM edit_orders WHERE state='approved'")?.count ?? 0;
+    const lastPublished = one("SELECT city, updated FROM edit_orders WHERE state='published' ORDER BY updated DESC LIMIT 1");
+    res.json({ ...status, queued, lastPublished });
   }));
 
   router.get('/admin/applications', route((req, res, user) => {

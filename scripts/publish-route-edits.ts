@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
+import type { PublicationActivity } from '../src/server/routeEditApi';
 import { fingerprints } from '../src/server/routeEditBaseline';
 import type { BusLine } from '../src/types';
 import { cityDataKey, cityDatasetExpiresAt, type CityDataset } from '../src/utils/cityDataset';
@@ -82,7 +83,8 @@ function merge(base: CityDataset | null, approval: Approval, items: Change[]): C
 }
 
 /** Called by the same worker that writes administrative uploads. New approvals are queued in the approval transaction. */
-export async function drainRoutePublications(root: string, repo = join(root, 'snapshots'), publish = publishTokyoData) {
+export async function drainRoutePublications(root: string, repo = join(root, 'snapshots'), publish = publishTokyoData,
+  onProgress?: (phase: PublicationActivity['phase'], cities: string[]) => void) {
   const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
   db.exec('PRAGMA busy_timeout=5000');
   try {
@@ -90,6 +92,8 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
       JOIN edit_submission_details d ON d.order_id=o.id
       WHERE o.state='approved' AND d.publish_requested IS NOT NULL ORDER BY d.publish_requested,o.id LIMIT 25`).all() as Approval[];
     for (const approval of list) {
+      const cities = [approval.city];
+      onProgress?.('preparing', cities);
       const prefix = `city-data/v1/${cityDataKey(approval.city)}`;
       const read = async (path: string) => JSON.parse((await optionalRead(join(repo, path)))?.toString() ?? 'null');
       try {
@@ -139,6 +143,7 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
             throw error;
           }
         }
+        onProgress?.('publishing', cities);
         await publish(root);
         db.exec('BEGIN IMMEDIATE');
         try {

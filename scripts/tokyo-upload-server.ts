@@ -1,6 +1,6 @@
 import express from 'express';
 import { drainRoutePublications } from './publish-route-edits';
-import { createRouteEditApi } from '../src/server/routeEditApi';
+import { createRouteEditApi, type PublicationActivity, type PublicationStatus } from '../src/server/routeEditApi';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -69,6 +69,7 @@ async function saveBatch(entries: Upload[]) {
     const job = await store.get(`jobs/${entry.id}.json`);
     if (!job || ['completed', 'retained', 'failed'].includes(job.state)) continue;
     if (job.expires <= Date.now()) continue;
+    setActivity('preparing', [entry.city]);
     await report(entry, 'running', '正在校验线路数据。');
     try {
       const data = await readCityUpload(new URL(origin), entry.id, entry.city, env.CALLBACK_SECRET!, internalFetch);
@@ -100,6 +101,7 @@ async function saveBatch(entries: Upload[]) {
     }
   }
   if (!results.length) return;
+  setActivity('publishing', results.map(({ entry }) => entry.city));
   for (const { entry } of results) await report(entry, 'running', '线路数据已校验，正在生成瓦片并发布。');
   // Rebuild once for the entire batch. Leave the durable queue in place on publication failure.
   await new Promise<void>((resolve, reject) => {
@@ -118,12 +120,27 @@ async function saveBatch(entries: Upload[]) {
 let working = false;
 let retryAt = 0;
 let retryDelay = 60000;
+let activity: PublicationActivity | undefined;
+
+function setActivity(phase: PublicationActivity['phase'], cities: string[]) {
+  activity = { phase, cities: [...new Set(cities)], startedAt: Date.now() };
+}
+
+async function readPublicationStatus(): Promise<PublicationStatus> {
+  const isPaused = (await optionalRead(paused)) !== null;
+  if (working && activity) return activity;
+  if (isPaused) return { phase: 'paused', cities: [] };
+  if (retryAt > Date.now()) return { phase: 'retrying', cities: activity?.cities ?? [], retryAt };
+  return { phase: working ? 'checking' : 'idle', cities: [] };
+}
 async function drainQueue() {
   if (working || Date.now() < retryAt) return;
   working = true;
   try {
-    if (await optionalRead(paused)) return;
-    if (editorEnabled) await drainRoutePublications(root, repo);
+    if ((await optionalRead(paused)) !== null) return;
+    activity = undefined;
+    if (editorEnabled) await drainRoutePublications(root, repo, undefined, setActivity);
+    activity = undefined;
     for (const item of (await readdir(queue)).filter(file => file.endsWith('.json')).sort()) {
       const path = join(queue, item);
       const entries = JSON.parse((await optionalRead(path))!.toString()) as Upload[];
@@ -137,6 +154,7 @@ async function drainQueue() {
       await rm(path);
     }
     retryDelay = 60000;
+    activity = undefined;
   } catch (error) {
     retryAt = Date.now() + retryDelay;
     console.error(`Pending Busline publication will retry in ${retryDelay / 1000}s`, error);
@@ -158,7 +176,7 @@ const app = express();
 app.set('trust proxy', 'loopback');
 const editorEnabled = env.ROUTE_EDITOR_ENABLED === 'true';
 const redirectUploadsToReview = editorEnabled && env.ROUTE_REVIEW_UPLOADS_REQUIRED === 'true';
-if (editorEnabled) app.use('/route-editor', createRouteEditApi(root, env));
+if (editorEnabled) app.use('/route-editor', createRouteEditApi(root, env, undefined, undefined, readPublicationStatus));
 app.use(express.raw({ type: () => true, limit: CITY_CHUNK_BYTES }));
 app.use(async (req, res, next) => {
   try {

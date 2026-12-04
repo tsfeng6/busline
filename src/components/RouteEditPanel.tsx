@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowUpRight, ClipboardList, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
+import { ArrowLeft, ClipboardList, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
 import { importFormats, makeCityImportDataset, type CityImportFormat, type CityImportGeometry, type ImportCrs } from '../utils/cityImportFormats';
 import { detectImportCity } from '../utils/cityImportDetection';
 import { loadPublishedCities } from '../utils/publishedTransit';
@@ -445,7 +445,6 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
           onClick={() => { if (tab !== 'review') resetSelection(); onTab('review'); }}><ShieldCheck size={16}/>审核</button>
       </nav>
       <div className="flex min-w-0 items-center justify-end gap-1">
-        {user?.canManage && <a className="workspace-control editor-navlink" href="/admin/" aria-label="后台管理"><ArrowUpRight size={16}/><span className="hidden md:inline">后台</span></a>}
         <button className="workspace-control editor-navlink" onClick={onSignIn} aria-label={signedIn ? '打开个人主页' : '登录'}>
           <UserRound size={18}/><span className="hidden max-w-24 truncate sm:inline">{accountName || '登录'}</span>
         </button>
@@ -478,8 +477,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
       <h2 className="text-sm font-bold">审核队列</h2>
       {!signedIn ? <button className={primary} onClick={onSignIn}>登录</button> : user && !user.adminUnlocked
         ? <><p className="text-sm">您暂无任何审核权限，可申请成为审核员。</p>
-          <button className={primary} onClick={() => setDrawer('application')}>申请成为审核员</button>
-          {user.canManage && <a className={secondary} href="/admin/">验证管理员密钥</a>}</>
+          <button className={primary} onClick={() => setDrawer('application')}>申请成为审核员</button></>
         : <p className="text-sm">{message || '正在读取审核权限和城市…'}</p>}
     </aside> : <section className="editor-dock" aria-label="绘制工具">
       <div className="editor-dock-heading">

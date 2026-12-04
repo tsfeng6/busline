@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, History, LayoutDashboard, LockKeyhole, RefreshCw, Route, Search, ShieldCheck, SlidersHorizontal, UserRound, Upload, Users, X } from 'lucide-react';
+import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, History, LayoutDashboard, LockKeyhole, RefreshCw, Route, Search, ShieldCheck, SlidersHorizontal, UserRound, Upload, Users, X } from 'lucide-react';
 import { routeEditFields, routeEditRequest, routeEditStates, type EditItem, type EditOrder, type RouteEditUser } from '../utils/routeEditClient';
+
+import type { PublicationStatus } from '../server/routeEditApi';
 
 type ManagedUser = { id: string; nickname: string; admin: boolean; cities: string[]; suspended: boolean; owner: boolean; createdAt?: string };
 type Listing = {
@@ -59,6 +61,47 @@ function AdminApplications({ revision, onChange }: { revision: number; onChange:
         <button type="button" className={button} disabled={busy} onClick={() => void decide(row.id, 'rejected')}>拒绝申请</button>
       </div>
     </article>)}
+  </section>;
+}
+
+function AdminServerStatus({ revision }: { revision: number }) {
+  const [status, setStatus] = useState<PublicationStatus & { queued: number; lastPublished?: { city: string; updated: number } }>();
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const result = await routeEditRequest<NonNullable<typeof status>>('/admin/server-status', undefined, controller.signal);
+        if (!controller.signal.aborted) { setStatus(result); setUnavailable(false); }
+      } catch {
+        if (!controller.signal.aborted) setUnavailable(true);
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(poll, 8000);
+      }
+    };
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [revision]);
+  const labels: Record<PublicationStatus['phase'], string> = {
+    idle: status?.queued ? '等待发布' : '当前无线路更新',
+    checking: '正在检查发布队列',
+    paused: '发布已暂停',
+    retrying: '发布暂缓，等待重试',
+    preparing: '正在校验与整理线路',
+    publishing: '正在生成瓦片与发布',
+  };
+  const formatTime = (value: number) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
+  return <section className={panel + ' flex items-start gap-3 p-5 sm:p-6'}>
+    <Activity size={20} className="mt-0.5 shrink-0 text-teal-800"/>
+    <div className="min-w-0 space-y-1">
+      <h2 className="font-bold">服务器发布状态</h2>
+      <p role="status" className="break-words text-sm text-slate-700">{unavailable ? '暂时无法读取服务器状态'
+        : !status ? '正在读取…'
+        : [labels[status.phase], status.cities.join('、')].filter(Boolean).join(' · ')}</p>
+      {!unavailable && status?.retryAt && <p className="text-xs text-slate-600">下次重试 {formatTime(status.retryAt)}</p>}
+      {!unavailable && status?.lastPublished && <p className="text-xs text-slate-600">最近完成的审核发布 · {status.lastPublished.city} · {formatTime(status.lastPublished.updated)}</p>}
+    </div>
   </section>;
 }
 
@@ -377,6 +420,7 @@ export function RouteAdminPage() {
         </section> : <>
           {listing && !listing.directory && <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">注册账号目录尚未接入，当前仅显示已有编辑记录的账号。</p>}
           {section === 'overview' && <>
+            <AdminServerStatus revision={revision}/>
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{[
               { label: listing?.directory ? '注册账号' : '账号', value: totals?.total, icon: Users, href: '/admin/users/' },
               { label: '可审核账号', value: totals?.reviewers, icon: ShieldCheck, href: '/admin/users/?filter=reviewers' },

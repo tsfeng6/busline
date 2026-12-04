@@ -64,7 +64,7 @@ test('editing requires login, and review requires both role and matching city pe
   }, async () => [
     ...Object.values(ids).map(id => ({ id, nickname: '测试用户' })),
     { id: inactiveId, nickname: '尚未访问的用户' },
-  ]));
+  ], async () => ({ phase: 'publishing', cities: ['石家庄'], startedAt: 123 })));
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const ip = server.address();
@@ -81,10 +81,14 @@ test('editing requires login, and review requires both role and matching city pe
     for (const who of ['owner', 'author', 'tagged', 'reviewer'] as const) assert.equal((await request(who, '/me')).status, 200);
     assert.equal((await request('author', '/admin/session', 'POST', { key })).status, 403);
     assert.equal((await request('owner', '/admin/users')).status, 403);
+    assert.equal((await request('owner', '/admin/server-status')).status, 403);
     const opened = await request('owner', '/admin/session', 'POST', { key });
     assert.equal(opened.status, 200);
     adminCookie = opened.headers.get('set-cookie')!.split(';')[0];
     assert.match(opened.headers.get('set-cookie')!, /HttpOnly/);
+    assert.equal((await request('reviewer', '/admin/server-status')).status, 403);
+    assert.deepEqual(await request('owner', '/admin/server-status').then(response => response.json()),
+      { phase: 'publishing', cities: ['石家庄'], startedAt: 123, queued: 0 });
     const inactive = await request('owner', '/admin/users?q=' + inactiveId).then(r => r.json());
     assert.equal(inactive.summary.total, 5);
     assert.equal(inactive.users[0].id, inactiveId);

@@ -204,7 +204,9 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     const replacement = await replace('owner');
     assert.equal(replacement.status, 202);
     const replacementId = (await replacement.json()).id;
-    await drainRoutePublications(root);
+    const phases: string[] = [];
+    await drainRoutePublications(root, undefined, undefined, (phase, cities) => phases.push(phase + ':' + cities.join(',')));
+    assert.deepEqual(phases, ['preparing:广州', 'publishing:广州']);
     const refreshed = await readCity();
     assert.deepEqual(refreshed.lines.map(line => line.name), ['88路(甲--乙)']);
     assert.equal((await api('/orders/' + replacementId, undefined, 'owner')).result.order.state, 'published');
