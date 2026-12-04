@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { X } from 'lucide-react';
+import { Info, LogOut, SlidersHorizontal, UserRound, X } from 'lucide-react';
 import { compressAvatar, deleteGameAccount, endGameSession, gameAccountGateway as gateway, passwordLogin, updateGameProfile, type GameAccount } from '../utils/gameAccount';
 type AccountTab = 'profile' | 'general' | 'about';
 const avatarInitials = (name: string) => { const value = name.trim() || '人'; return /^[A-Za-z]/.test(value) ? (value.match(/[A-Za-z]/g)?.join('').slice(0, 2).toUpperCase() || '人') : value.slice(0, 1); };
@@ -94,8 +95,58 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
   const busyLabel = (label: string, current: typeof busy) => busy === current ? '处理中…' : label;
   const fileInput = <input ref={avatarInput} type="file" accept="image/*" className="hidden" onChange={event => chooseAvatar(event.target.files?.[0])} />;
 
-  const loginPanel = mode === 'password' ? <><h2 className="text-xl font-black">账号密码登录</h2><input value={accountName} onChange={event => setAccountName(event.target.value.toLowerCase())} placeholder="登录账号" className="w-full rounded-xl border border-slate-300 px-3 py-3" /><input type="password" value={password} onChange={event => setPassword(event.target.value)} placeholder="密码" className="w-full rounded-xl border border-slate-300 px-3 py-3" /><button disabled={!!busy} onClick={() => void loginWithPassword()} className="w-full rounded-xl bg-m3-primary py-3 font-bold text-white disabled:opacity-60">{busyLabel('登录', 'login')}</button><button disabled={!!busy} onClick={() => { setMode('qr'); setMessage(''); }} className="w-full text-sm text-m3-primary">使用公众号登录码</button></> : <><h2 className="text-xl font-black">公众号登录</h2><img src="/wechat-official-account-qr.jpg" alt="巴士线路图公众号二维码" className="mx-auto h-52 w-52 rounded-2xl" /><p className="text-center text-sm font-semibold leading-6 text-slate-600">扫描并关注公众号后发送“账户登录”<br />收到动态码后填入下方</p><input value={loginCode} onChange={event => setLoginCode(event.target.value.toUpperCase())} maxLength={8} placeholder="8 位登录码" className="w-full rounded-xl border border-slate-300 px-3 py-3 text-center font-mono tracking-[0.3em]" /><button disabled={!!busy} onClick={() => void confirmWechatCode()} className="w-full rounded-xl bg-m3-primary py-3 font-bold text-white disabled:opacity-60">{busyLabel('使用登录码登录', 'login')}</button><button disabled={!!busy} onClick={() => { setMode('password'); setMessage(''); }} className="w-full text-sm text-slate-500">账号密码登录</button></>;
-  const registerPanel = <><div className="text-center"><button type="button" onClick={() => avatarInput.current?.click()} className="relative mx-auto block h-20 w-20 rounded-full ring-4 ring-m3-primary-container focus:outline-none"><Avatar name={name || '人'} image={avatarPreview} className="h-20 w-20 text-3xl" /><span className="absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white">点击上传头像</span></button>{fileInput}</div><div><h2 className="text-xl font-black">完成注册</h2><p className="mt-1 text-sm leading-5 text-slate-500">填写账号、昵称和密码。头像可选，未上传时会使用昵称首字作为默认头像。</p></div><input value={accountName} onChange={event => setAccountName(event.target.value.toLowerCase())} placeholder="登录账号（小写字母、数字或下划线）" className="w-full rounded-xl border border-slate-300 px-3 py-3" /><input value={name} onChange={event => setName(event.target.value)} placeholder="昵称" className="w-full rounded-xl border border-slate-300 px-3 py-3" /><input type="password" value={password} onChange={event => setPassword(event.target.value)} placeholder="设置密码（至少 8 位）" className="w-full rounded-xl border border-slate-300 px-3 py-3" /><input type="password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} placeholder="再次输入密码" className="w-full rounded-xl border border-slate-300 px-3 py-3" /><button disabled={!!busy} onClick={() => void register()} className="w-full rounded-xl bg-m3-primary py-3 font-bold text-white disabled:opacity-60">{busyLabel('注册并登录', 'register')}</button></>;
+  const fieldClass = 'w-full rounded-xl border border-m3-outline-variant bg-white/90 px-3.5 py-2.5 text-sm text-m3-on-surface outline-none transition placeholder:text-m3-secondary/70 focus:border-m3-primary focus:ring-3 focus:ring-m3-primary/15';
+  const primaryBtnClass = 'workspace-control w-full rounded-xl bg-m3-primary py-2.5 text-sm font-bold text-white shadow-[0_6px_16px_-6px_rgba(52,109,179,0.55)] hover:bg-[#285489] disabled:opacity-55';
+  const loginPanel = mode === 'password' ? (
+    <div className="flex flex-col items-center gap-4">
+      <div className="text-center">
+        <h2 className="text-xl font-black tracking-tight text-m3-on-surface">账号密码登录</h2>
+        <p className="mt-1 text-xs text-m3-secondary">使用已绑定的 Busline 账号登录</p>
+      </div>
+      <div className="w-full space-y-3">
+        <input value={accountName} onChange={event => setAccountName(event.target.value.toLowerCase())} placeholder="登录账号" className={fieldClass} />
+        <input type="password" value={password} onChange={event => setPassword(event.target.value)} placeholder="密码" className={fieldClass} />
+        <button disabled={!!busy} onClick={() => void loginWithPassword()} className={primaryBtnClass}>{busyLabel('登录', 'login')}</button>
+      </div>
+      <button disabled={!!busy} onClick={() => { setMode('qr'); setMessage(''); }} className="text-xs font-semibold text-m3-primary transition hover:text-[#285489]">使用公众号登录码</button>
+    </div>
+  ) : (
+    <div className="flex flex-col items-center gap-4">
+      <div className="text-center">
+        <h2 className="text-xl font-black tracking-tight text-m3-on-surface">公众号登录</h2>
+        <p className="mt-1 text-xs leading-5 text-m3-secondary">微信扫码关注公众号后发送「账户登录」<br />将收到的 8 位动态码填入下方</p>
+      </div>
+      <div className="rounded-2xl bg-white p-3 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.14)] ring-1 ring-m3-outline-variant/60">
+        <img src="/wechat-official-account-qr.jpg" alt="巴士线路图公众号二维码" className="h-48 w-48 rounded-xl" />
+      </div>
+      <div className="w-full space-y-3">
+        <input value={loginCode} onChange={event => setLoginCode(event.target.value.toUpperCase())} maxLength={8} placeholder="请输入 8 位登录码"
+          className={`${fieldClass} text-center font-mono text-base font-bold tracking-[0.26em] placeholder:font-sans placeholder:text-sm placeholder:font-medium placeholder:tracking-normal`} />
+        <button disabled={!!busy} onClick={() => void confirmWechatCode()} className={primaryBtnClass}>{busyLabel('使用登录码登录', 'login')}</button>
+      </div>
+      <button disabled={!!busy} onClick={() => { setMode('password'); setMessage(''); }} className="text-xs font-semibold text-m3-secondary transition hover:text-m3-primary">账号密码登录</button>
+    </div>
+  );
+  const registerPanel = (
+    <div className="flex flex-col items-center gap-4">
+      <div className="text-center">
+        <button type="button" onClick={() => avatarInput.current?.click()} className="relative mx-auto block h-20 w-20 rounded-full ring-4 ring-m3-primary-container transition hover:scale-105 focus:outline-none">
+          <Avatar name={name || '人'} image={avatarPreview} className="h-20 w-20 text-3xl" />
+          <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-m3-on-surface px-2.5 py-0.5 text-[10px] font-bold text-white shadow-sm">上传头像</span>
+        </button>
+        {fileInput}
+        <h2 className="mt-4 text-xl font-black tracking-tight text-m3-on-surface">完成注册</h2>
+        <p className="mt-1 text-xs leading-5 text-m3-secondary">填写账号、昵称和密码。头像可选，未上传时使用昵称首字。</p>
+      </div>
+      <div className="w-full space-y-2.5">
+        <input value={accountName} onChange={event => setAccountName(event.target.value.toLowerCase())} placeholder="登录账号（小写字母、数字或下划线）" className={fieldClass} />
+        <input value={name} onChange={event => setName(event.target.value)} placeholder="昵称" className={fieldClass} />
+        <input type="password" value={password} onChange={event => setPassword(event.target.value)} placeholder="设置密码（至少 8 位）" className={fieldClass} />
+        <input type="password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} placeholder="再次输入密码" className={fieldClass} />
+        <button disabled={!!busy} onClick={() => void register()} className={primaryBtnClass}>{busyLabel('注册并登录', 'register')}</button>
+      </div>
+    </div>
+  );
 
   const profileContent = account && (
     <section className="mx-auto max-w-lg space-y-5">
@@ -137,48 +188,75 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
     onOpen();
   };
 
-  return <>
-    {!open && !hideTrigger && <button type="button" aria-label="打开个人主页" onClick={openAccount} className={`pointer-events-auto fixed right-4 top-5 z-[110] h-[42px] w-[42px] rounded-full border border-white/80 bg-m3-primary shadow-sm transition-transform hover:scale-105 active:scale-95 ${triggerClassName}`}>
-      <Avatar name={account?.displayName || '人'} image={account?.avatarUrl} className="h-full w-full text-base" />
-    </button>}
+  const navItems = [
+    { id: 'profile' as const, label: '个人主页', Icon: UserRound },
+    { id: 'general' as const, label: '应用设置', Icon: SlidersHorizontal },
+    { id: 'about' as const, label: '关于', Icon: Info },
+  ].filter(item => !profileOnly || item.id === 'profile');
+
+  const modal = (
     <AnimatePresence>
-      {open && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-        className="fixed inset-0 z-[101] flex items-center justify-center bg-m3-dark-surface/30 p-3 backdrop-blur-sm pointer-events-auto sm:p-6" onClick={close}>
+      {open && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}
+        className="fixed inset-0 z-[220] flex items-center justify-center bg-[#162743]/34 p-3 backdrop-blur-md pointer-events-auto sm:p-6" onClick={close}>
         <motion.div role="dialog" aria-modal="true" aria-label="个人主页"
-          initial={{ scale: .96, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: .96, y: 12 }}
-          transition={{ type: 'spring', damping: 24, stiffness: 220 }}
+          initial={{ opacity: 0, scale: .96, y: 12 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .97, y: 8 }}
+          transition={{ type: 'spring', damping: 28, stiffness: 320 }}
           onClick={event => event.stopPropagation()}
-          className="profile-workspace relative flex h-[680px] max-h-[86dvh] w-full max-w-[920px] flex-col overflow-hidden rounded-[28px] border border-m3-outline-variant/30 bg-m3-surface shadow-2xl md:flex-row">
-          <nav aria-label="个人主页导航" className="flex shrink-0 flex-wrap items-center gap-1.5 bg-m3-surface-container-highest p-3 pr-14 md:w-[210px] md:flex-col md:items-stretch md:border-r md:border-m3-outline-variant/20 md:p-4">
-            {([{ id: 'profile', label: '个人主页' }, { id: 'general', label: '应用设置' }, { id: 'about', label: '关于' }] as const).filter(item => !profileOnly || item.id === 'profile').map(({ id, label }) => (
-              <button key={id} type="button" disabled={!!busy} aria-current={tab === id ? 'page' : undefined}
-                onClick={() => onTabChange(id)}
-                className={`flex min-w-0 items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-bold transition-colors md:px-4 md:py-2.5 ${tab === id ? 'bg-m3-primary-container text-m3-on-primary-container shadow-sm' : 'text-slate-600 hover:bg-m3-primary/5'}`}>
-                {id === 'profile' && <Avatar name={account?.displayName || '人'} image={account?.avatarUrl} className="hidden h-9 w-9 shrink-0 text-sm md:block" />}
-                <span className="min-w-0">
-                  {label}
-                  {id === 'profile' && account && <span className="hidden truncate pt-0.5 text-[10px] text-slate-500 md:block">{account.displayName}</span>}
-                </span>
-              </button>
-            ))}
-            {account && <button type="button" disabled={!!busy} onClick={() => { onTabChange('profile'); void logout(); }} className="rounded-xl px-2.5 py-2 text-left text-xs font-bold text-red-600 hover:bg-red-50 disabled:opacity-60 md:mt-auto md:px-4 md:py-2.5">{busyLabel('退出登录', 'logout')}</button>}
+          className="profile-workspace relative flex h-[660px] max-h-[86dvh] w-full max-w-[880px] flex-col overflow-hidden rounded-[24px] border border-m3-outline-variant/75 bg-m3-surface shadow-[0_28px_72px_-16px_rgba(22,39,67,0.28)] md:flex-row">
+          <nav aria-label="个人主页导航" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-m3-outline-variant/50 bg-m3-surface-container/85 p-3 pr-14 md:w-[224px] md:flex-col md:items-stretch md:border-b-0 md:border-r md:p-4">
+            <div className="hidden items-center gap-2.5 px-2 pb-3 pt-1 md:flex">
+              <Avatar name={account?.displayName || '人'} image={account?.avatarUrl} className="h-9 w-9 shrink-0 text-sm ring-2 ring-white" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-extrabold text-m3-on-surface">{account ? account.displayName : '巴士线路图'}</p>
+                <p className="truncate text-[11px] font-medium text-m3-secondary">{account ? '已登录账号' : '未登录'}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 md:flex-col md:items-stretch">
+              {navItems.map(({ id, label, Icon }) => {
+                const active = tab === id;
+                return (
+                  <button key={id} type="button" disabled={!!busy} aria-current={active ? 'page' : undefined}
+                    onClick={() => onTabChange(id)}
+                    className={`workspace-control flex min-w-0 items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold md:px-3.5 md:py-2.5 md:text-[13px] ${active ? 'bg-m3-primary-container text-m3-on-primary-container shadow-[0_1px_2px_rgba(22,39,67,0.06)]' : 'text-m3-secondary hover:bg-m3-surface/80 hover:text-m3-on-surface'}`}>
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {account && <button type="button" disabled={!!busy} onClick={() => { onTabChange('profile'); void logout(); }}
+              className="workspace-control flex items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-red-600 hover:bg-red-50/90 disabled:opacity-60 md:mt-auto md:px-3.5 md:py-2.5 md:text-[13px]">
+              <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {busyLabel('退出登录', 'logout')}
+            </button>}
           </nav>
-          <button type="button" aria-label="关闭" disabled={!!busy} onClick={close} className="absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-m3-surface-container text-slate-500 hover:bg-m3-surface-container-high disabled:opacity-50 sm:right-4 sm:top-4">
-            <X className="h-5 w-5" />
-          </button>
-          <div key={tab} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 md:p-8">
-            {tab !== 'profile' ? children : <>
-              {authLoading ? <div role="status" className="flex min-h-[280px] flex-col items-center justify-center gap-4">
-                <span className="h-10 w-10 animate-spin rounded-full border-4 border-m3-primary/20 border-t-m3-primary" />
-                <p className="text-sm font-bold text-slate-600">正在确认登录状态…</p>
-              </div> : account ? profileContent : <section className="mx-auto max-w-sm space-y-4 md:py-4">
-                {mode === 'register' ? registerPanel : loginPanel}
-              </section>}
-              {message && <p role="status" className="mx-auto mt-5 max-w-lg rounded-xl bg-m3-surface-container p-3 text-sm text-slate-600">{message}</p>}
-            </>}
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            <button type="button" aria-label="关闭" disabled={!!busy} onClick={close}
+              className="workspace-control absolute right-3.5 top-3.5 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-m3-outline-variant/60 bg-m3-surface/95 text-m3-secondary shadow-xs hover:bg-m3-surface-container hover:text-m3-on-surface disabled:opacity-50 sm:right-4 sm:top-4">
+              <X className="h-4 w-4" />
+            </button>
+            <div key={tab} className="custom-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto px-5 pb-6 pt-14 sm:px-8 md:pb-8 md:pt-12">
+              {tab !== 'profile' ? children : <div className="flex min-h-full flex-col justify-center">
+                {authLoading ? <div role="status" className="flex min-h-[280px] flex-col items-center justify-center gap-4">
+                  <span className="h-9 w-9 animate-spin rounded-full border-3 border-m3-primary/20 border-t-m3-primary" />
+                  <p className="text-sm font-bold text-m3-secondary">正在确认登录状态…</p>
+                </div> : account ? profileContent : <section className="mx-auto w-full max-w-[340px]">
+                  {mode === 'register' ? registerPanel : loginPanel}
+                </section>}
+                {message && <p role="status" className="mx-auto mt-5 w-full max-w-md rounded-xl border border-m3-outline-variant/60 bg-m3-surface-container/90 px-3.5 py-2.5 text-center text-xs font-medium text-m3-on-surface">{message}</p>}
+              </div>}
+            </div>
           </div>
         </motion.div>
       </motion.div>}
     </AnimatePresence>
+  );
+
+  return <>
+    {!open && !hideTrigger && <button type="button" aria-label="打开个人主页" onClick={openAccount}
+      className={`workspace-control pointer-events-auto fixed right-4 top-5 z-[60] h-[46px] w-[46px] rounded-full border-2 border-m3-surface/95 bg-m3-primary shadow-[0_6px_20px_-6px_rgba(22,39,67,0.28)] hover:scale-105 active:scale-95 ${triggerClassName}`}>
+      <Avatar name={account?.displayName || '人'} image={account?.avatarUrl} className="h-full w-full text-base shadow-none" />
+    </button>}
+    {typeof document !== 'undefined' ? createPortal(modal, document.body) : modal}
   </>;
 }

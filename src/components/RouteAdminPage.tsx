@@ -13,10 +13,10 @@ type Listing = {
   directory: boolean;
   summary: { total: number; reviewers: number; suspended: number; pending: number; waitingPublication: number };
 };
-const button = 'workspace-control inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 transition hover:border-teal-700 hover:text-teal-800 disabled:opacity-45';
-const primary = 'workspace-control inline-flex items-center justify-center gap-2 rounded-lg bg-teal-800 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-900 disabled:opacity-45';
-const input = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus-visible:border-teal-700 focus-visible:ring-2 focus-visible:ring-teal-700/20';
-const panel = 'console-panel rounded-2xl border border-slate-200 bg-white';
+const button = 'workspace-control inline-flex items-center justify-center gap-2 rounded-xl border border-[#ddd9cb] bg-white px-3.5 py-2 text-sm font-semibold text-[#162743] transition hover:border-[#346DB3] hover:text-[#346DB3] disabled:opacity-45';
+const primary = 'workspace-control inline-flex items-center justify-center gap-2 rounded-xl bg-[#346DB3] px-4 py-2 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(52,109,179,0.5)] hover:bg-[#285489] disabled:opacity-45';
+const input = 'rounded-xl border border-[#ddd9cb] bg-white px-3 py-2 text-sm text-[#162743] outline-none focus-visible:border-[#346DB3] focus-visible:ring-3 focus-visible:ring-[#346DB3]/15';
+const panel = 'console-panel rounded-2xl border border-[#e5e0d3] bg-[#fffdf8]';
 function currentSection() {
   const match = /^\/admin\/(users|orders|history|applications|city-replacement)(?:\/|$)/.exec(window.location.pathname);
   return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
@@ -54,7 +54,7 @@ function AdminApplications({ revision, onChange }: { revision: number; onChange:
     {!applications.length && <p className="p-5 text-sm text-slate-600">{loading ? '正在读取申请…' : '暂无待处理的申请。'}</p>}
     {applications.map(row => <article className="space-y-3 p-4 sm:p-5" key={row.id}>
       <div><h2 className="font-bold">{row.nickname || '未设置昵称'} · {row.city}</h2>
-        <a className="break-all text-sm text-teal-800" href={`mailto:${row.email}`}>{row.email}</a></div>
+        <a className="break-all text-sm font-medium text-[#346DB3] hover:underline" href={`mailto:${row.email}`}>{row.email}</a></div>
       <p className="whitespace-pre-wrap break-words text-sm">{row.reason}</p>
       <div className="flex gap-2">
         <button type="button" className={primary} disabled={busy} onClick={() => void decide(row.id, 'approved')}>授予审核权限</button>
@@ -93,7 +93,7 @@ function AdminServerStatus({ revision }: { revision: number }) {
   };
   const formatTime = (value: number) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
   return <section className={panel + ' flex items-start gap-3 p-5 sm:p-6'}>
-    <Activity size={20} className="mt-0.5 shrink-0 text-teal-800"/>
+    <Activity size={20} className="mt-0.5 shrink-0 text-[#346DB3]"/>
     <div className="min-w-0 space-y-1">
       <h2 className="font-bold">服务器发布状态</h2>
       <p role="status" className="break-words text-sm text-slate-700">{unavailable ? '暂时无法读取服务器状态'
@@ -378,44 +378,47 @@ export function RouteAdminPage() {
   }
 
   const totals = listing?.summary;
-  const navClass = (active: boolean) => 'workspace-control flex min-w-0 items-center justify-center gap-1 rounded-xl px-1 py-2.5 text-xs font-semibold md:justify-start md:gap-2.5 md:px-3 md:text-sm ' +
-    (active ? 'bg-teal-50 text-teal-900 ring-1 ring-inset ring-teal-100' : 'text-slate-600 hover:bg-slate-100');
-  return <div className="admin-console h-dvh overflow-y-auto bg-slate-100 text-slate-900">
-    <header className="console-header sticky top-0 z-20 flex h-14 items-center justify-between gap-3 bg-slate-950 px-4 text-white sm:px-7">
-      <a href="/admin/" className="flex items-center gap-2.5 font-bold"><Route size={22} className="text-teal-300" />Busline <span className="ml-1 hidden border-l border-slate-700 pl-3 text-sm font-medium text-slate-300 sm:inline">管理台</span></a>
-      <div className="flex items-center gap-4 text-sm"><a href="/" className="flex items-center gap-1.5 text-slate-300 hover:text-white">查看地图 <ArrowUpRight size={14}/></a>
-        {account && <span className="flex items-center gap-1.5"><UserRound size={16} className="text-slate-400" />{account.nickname || '管理员'}</span>}</div>
+  const navClass = (active: boolean) => 'workspace-control flex min-w-0 items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-xs font-semibold md:justify-start md:gap-2.5 md:px-3 md:text-sm ' +
+    (active ? 'bg-[#dceaff] text-[#193b69] shadow-[0_1px_2px_rgba(22,39,67,0.06)]' : 'text-[#506785] hover:bg-[#f4efde] hover:text-[#162743]');
+  return <div className="admin-console h-dvh overflow-y-auto bg-[#f6f4ec] text-[#162743]">
+    <header className="console-header sticky top-0 z-20 flex h-14 items-center justify-between gap-3 bg-[#162743] px-4 text-white sm:px-7">
+      <a href="/admin/" className="flex items-center gap-2.5 font-bold tracking-tight"><Route size={21} className="text-[#9abde8]" />Busline <span className="ml-1 hidden border-l border-white/20 pl-3 text-sm font-medium text-white/75 sm:inline">管理台</span></a>
+      <div className="flex items-center gap-4 text-sm"><a href="/" className="flex items-center gap-1.5 text-white/80 transition hover:text-white">查看地图 <ArrowUpRight size={14}/></a>
+        {account && <span className="flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold"><UserRound size={14} className="text-[#9abde8]" />{account.nickname || '管理员'}</span>}</div>
     </header>
-    <div className="min-h-[calc(100dvh-3.5rem)] md:grid md:grid-cols-[12rem_minmax(0,1fr)]">
-      <aside className="console-sidebar sticky top-14 z-10 self-start border-b border-slate-200 bg-white px-3 py-2 md:h-[calc(100dvh-3.5rem)] md:border-r md:border-b-0 md:p-4">
-        <nav aria-label="管理菜单" className="grid grid-cols-5 gap-1 md:space-y-1 md:block">
-          <a className={navClass(section === 'overview')} aria-current={section === 'overview' ? 'page' : undefined} href="/admin/"><LayoutDashboard size={18}/>概览</a>
-          <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="/admin/users/"><Users size={18}/>用户管理</a>
-          <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={18}/>审核队列</a>
-          <a className={navClass(section === 'applications')} aria-current={section === 'applications' ? 'page' : undefined} href="/admin/applications/"><ShieldCheck size={18}/>审核员申请</a>
+    <div className="min-h-[calc(100dvh-3.5rem)] md:grid md:grid-cols-[12.5rem_minmax(0,1fr)]">
+      <aside className="console-sidebar sticky top-14 z-10 self-start border-b border-[#e5e0d3] bg-[#fffdf6] px-3 py-2.5 md:h-[calc(100dvh-3.5rem)] md:border-r md:border-b-0 md:p-4">
+        <nav aria-label="管理菜单" className="grid grid-cols-3 gap-1 sm:grid-cols-6 md:block md:space-y-1">
+          <a className={navClass(section === 'overview')} aria-current={section === 'overview' ? 'page' : undefined} href="/admin/"><LayoutDashboard size={17}/>概览</a>
+          <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="/admin/users/"><Users size={17}/>用户管理</a>
+          <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={17}/>审核队列</a>
+          <a className={navClass(section === 'applications')} aria-current={section === 'applications' ? 'page' : undefined} href="/admin/applications/"><ShieldCheck size={17}/>审核员申请</a>
           <a className={navClass(section === 'city-replacement')} aria-current={section === 'city-replacement' ? 'page' : undefined}
-            href="/admin/city-replacement/"><Upload size={18}/>整城覆盖</a>
-          <a className={navClass(section === 'history')} aria-current={section === 'history' ? 'page' : undefined} href="/admin/history/"><History size={18}/>变更记录</a>
+            href="/admin/city-replacement/"><Upload size={17}/>整城覆盖</a>
+          <a className={navClass(section === 'history')} aria-current={section === 'history' ? 'page' : undefined} href="/admin/history/"><History size={17}/>变更记录</a>
         </nav>
       </aside>
       <main key={section} className="workspace-enter mx-auto w-full min-w-0 max-w-[1250px] space-y-5 px-3 py-6 sm:px-7 sm:py-8 xl:px-10">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-[1.7rem] font-bold tracking-tight md:text-3xl">{sectionTitles[section]}</h1>
+          <h1 className="text-2xl font-black tracking-tight text-[#162743] md:text-[1.75rem]">{sectionTitles[section]}</h1>
           {account?.adminUnlocked && <button className={button + " workspace-icon"} aria-label="刷新" title="刷新" onClick={() => setRevision(value => value + 1)} disabled={loading}><RefreshCw size={17} className={loading ? 'animate-spin' : ''}/></button>}
         </div>
-        {error && !editing && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
-        {message && <p role="status" className="workspace-enter fixed right-4 bottom-4 z-30 flex items-center gap-2 rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm font-semibold text-teal-900 shadow-lg sm:right-8"><CheckCircle2 size={17}/>{message}</p>}
-        {!account?.adminUnlocked ? <section className={panel + ' mx-auto mt-8 max-w-md p-7'}>
-          <LockKeyhole size={21} className="mb-4 box-content rounded-xl bg-teal-50 p-3 text-teal-800"/>
-          <h2 className="text-lg font-bold">后台验证</h2>
-          {accountLoading ? <p className="mt-2 text-sm text-slate-600">正在确认登录状态…</p>
-            : !account ? <a href="/edit" className={button + ' mt-4'}><ArrowLeft size={16}/>前往登录</a>
-              : !account.canManage ? <p className="mt-2 text-sm text-slate-600">此账号没有后台管理权限。</p>
-                : <form className="mt-4 space-y-3" onSubmit={event => { event.preventDefault(); void unlock(); }}>
-                  <label htmlFor="route-admin-key" className="text-sm font-semibold">管理员密钥</label>
+        {error && !editing && (account || error !== '请先登录。') && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
+        {message && <p role="status" className="workspace-enter fixed right-4 bottom-4 z-30 flex items-center gap-2 rounded-xl border border-[#c3dafa] bg-white px-4 py-3 text-sm font-semibold text-[#193b69] shadow-lg sm:right-8"><CheckCircle2 size={17} className="text-[#346DB3]"/>{message}</p>}
+        {!account?.adminUnlocked ? <section className={panel + ' mx-auto mt-10 max-w-md p-8 text-center sm:mt-16'}>
+          <div className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-[#dceaff] text-[#346DB3]"><LockKeyhole size={22}/></div>
+          <h2 className="text-lg font-extrabold text-[#162743]">后台验证</h2>
+          {accountLoading ? <p className="mt-2 text-sm text-[#506785]">正在确认登录状态…</p>
+            : !account ? <>
+                <p className="mt-2 text-sm leading-6 text-[#506785]">请先登录您的 Busline 管理员账号，再输入管理员密钥解锁后台操作。</p>
+                <a href="/edit" className={primary + ' mt-5'}>前往登录 <ArrowRight size={16}/></a>
+              </>
+              : !account.canManage ? <p className="mt-2 text-sm leading-6 text-[#506785]">当前账号没有后台管理权限。</p>
+                : <form className="mt-5 space-y-3 text-left" onSubmit={event => { event.preventDefault(); void unlock(); }}>
+                  <label htmlFor="route-admin-key" className="text-xs font-bold text-[#506785]">管理员密钥</label>
                   <input id="route-admin-key" type="password" autoComplete="current-password" value={key} onChange={event => setKey(event.target.value)}
-                    maxLength={256} className={input + ' block w-full'} required/>
-                  <button className={primary} disabled={busy || !key}>进入后台</button>
+                    maxLength={256} placeholder="请输入管理员密钥" className={input + ' block w-full'} required/>
+                  <button className={primary + ' w-full'} disabled={busy || !key}>进入后台</button>
                 </form>}
         </section> : <>
           {listing && !listing.directory && <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">注册账号目录尚未接入，当前仅显示已有编辑记录的账号。</p>}
@@ -428,7 +431,7 @@ export function RouteAdminPage() {
               { label: '待发布', value: totals?.waitingPublication, icon: Route, href: '/admin/orders/?state=approved' },
             ].map(item => <a className={panel + ' console-stat workspace-control group block p-4 sm:p-5'} href={item.href} key={item.label}>
               <span className="flex items-center justify-between gap-1.5">
-                <item.icon size={18} className="box-content rounded-xl bg-teal-50 p-2 text-teal-800"/>
+                <item.icon size={18} className="box-content rounded-xl bg-[#dceaff] p-2 text-[#346DB3]"/>
                 <ArrowUpRight size={16} className="text-slate-500 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"/>
               </span>
               <strong className="mt-4 block text-3xl font-semibold tabular-nums">{item.value ?? '—'}</strong>
@@ -463,7 +466,7 @@ export function RouteAdminPage() {
                   {listing?.users.map(user => <tr key={user.id} className="console-row">
                     <td className="px-4 py-3"><strong className="font-semibold">{label(user)}</strong><span className="mt-1 block break-all font-mono text-[11px] text-slate-500">{user.id}</span></td>
                     <td data-label="角色" className="px-4 py-3">{[user.owner && '后台管理员', user.admin && '审核管理员'].filter(Boolean).join('、') || '普通用户'}</td>
-                    <td data-label="审核城市" className="max-w-72 px-4 py-3"><div className="flex flex-wrap gap-1">{user.owner ? <span className="rounded bg-teal-50 px-1.5 py-0.5 text-xs font-medium text-teal-800">全部城市</span> : user.cities.length ? user.cities.map(city => <span key={city} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{city}</span>) : '—'}</div></td>
+                    <td data-label="审核城市" className="max-w-72 px-4 py-3"><div className="flex flex-wrap gap-1">{user.owner ? <span className="rounded-md bg-[#dceaff] px-2 py-0.5 text-xs font-semibold text-[#193b69]">全部城市</span> : user.cities.length ? user.cities.map(city => <span key={city} className="rounded-md bg-[#f4efde] px-2 py-0.5 text-xs text-[#162743]">{city}</span>) : '—'}</div></td>
                     <td data-label="状态" className="px-4 py-3"><span className="console-badge" data-status={user.suspended ? 'pending' : 'published'}>{user.suspended ? '已暂停' : '正常'}</span></td>
                     <td className="px-4 py-3"><button className={button + " workspace-icon"} aria-label="编辑权限" title="编辑权限" onClick={() => {
                       setMessage(''); setError(''); setEditing(user);

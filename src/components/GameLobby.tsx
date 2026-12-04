@@ -62,15 +62,15 @@ const contestsById = new Map<string, Contest>(contests.map(contest => [contest.i
 
 function BoardPreview({ contest, board }: { contest: Contest; board: Board }) {
   const leaders = board.entries.filter(entry => entry.rank <= 3).slice(0, 3);
-  return <section className="min-w-0">
-    <h3 className="mb-2 text-[11px] font-bold text-white/90 sm:text-xs">{gameNames[contest.game]}</h3>
+  return <section className="min-w-0 rounded-xl bg-white/[0.08] px-2.5 py-2 backdrop-blur-[2px]">
+    <h4 className="mb-1.5 text-[11px] font-bold tracking-wide text-white/90 sm:text-xs">{gameNames[contest.game]}</h4>
     {leaders.length ? <ol className="space-y-1">
-      {leaders.map(entry => <li key={entry.rank} className="flex items-baseline gap-1.5 text-xs">
-        <span className="font-bold tabular-nums text-[#f8e3a9]">{entry.rank}</span>
-        <span className="min-w-0 flex-1 truncate">{entry.displayName}</span>
-        <span className="font-semibold tabular-nums">{entry.score}</span>
+      {leaders.map(entry => <li key={entry.rank} className="flex items-baseline gap-2 text-xs">
+        <span className="w-3 shrink-0 font-bold tabular-nums text-[#f8e3a9]">{entry.rank}</span>
+        <span className="min-w-0 flex-1 truncate text-white/95">{entry.displayName}</span>
+        <span className="shrink-0 font-semibold tabular-nums text-white">{entry.score}</span>
       </li>)}
-    </ol> : <p className="text-xs text-white/85">{board.loading ? '读取中…' : board.error || '暂无成绩'}</p>}
+    </ol> : <p className="text-xs text-white/75">{board.loading ? '读取中…' : board.error || '暂无成绩'}</p>}
   </section>;
 }
 
@@ -204,26 +204,31 @@ export function GameLobby(props: LobbyProps) {
   };
 
   return <main ref={pane} className="game-lobby absolute inset-0 z-[90] overflow-y-auto bg-m3-background text-m3-on-surface">
-    <div className="mx-auto max-w-7xl px-4 py-5 sm:px-8 sm:py-8">
-      <header className="game-lobby-header flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <a href="/" aria-label="返回地图" title="返回地图" className="rounded-full bg-m3-surface p-2.5 text-m3-primary shadow-sm"><ArrowLeft size={20} /></a>
-          <h1 className="text-2xl font-black tracking-tight sm:text-3xl">巴士猜线</h1>
+    <div className="mx-auto max-w-7xl px-4 py-4 sm:px-8 sm:py-6">
+      <header className="mb-6 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/92 px-3 py-2 shadow-[0_4px_18px_-6px_rgba(22,39,67,0.10)] backdrop-blur-xl sm:mb-8 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <a href="/" aria-label="返回地图" title="返回地图" className="workspace-control inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-sm font-bold text-m3-primary hover:bg-m3-primary-container">
+            <ArrowLeft size={18} /><span className="hidden sm:inline">返回地图</span>
+          </a>
+          <span className="hidden h-4 w-px bg-m3-outline-variant sm:inline-block" aria-hidden="true" />
+          <h1 className="truncate text-base font-black tracking-tight text-m3-on-surface sm:text-lg">巴士猜线</h1>
         </div>
-        {props.accountEnabled && <button type="button" onClick={props.onAccount} className={choice(false)}>
-          {props.accountLoading ? '正在确认登录' : props.accountName ?? '登录'}
-        </button>}
+        <nav aria-label="游戏大厅">
+          <div className="flex gap-1 rounded-full border border-m3-outline-variant/65 bg-m3-surface-container p-1">
+            {(['contest', 'simulation'] as const).map(division => <button
+              key={division} type="button" aria-pressed={props.division === division}
+              onClick={() => props.onDivision(division)} className={`workspace-control flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold sm:px-6 sm:text-sm ${props.division === division
+                ? 'bg-m3-primary text-m3-on-primary shadow-[0_2px_8px_-2px_rgba(52,109,179,0.45)]' : 'text-m3-primary hover:bg-m3-primary-container'}`}>
+              {division === 'contest' ? <><Trophy size={15} />竞赛</> : <><Gamepad2 size={15} />模拟</>}
+            </button>)}
+          </div>
+        </nav>
+        <div className="flex justify-end">
+          {props.accountEnabled && <button type="button" onClick={props.onAccount} className="workspace-control rounded-full border border-m3-outline-variant/70 bg-m3-surface-container/70 px-3.5 py-1.5 text-xs font-bold text-m3-primary hover:bg-m3-primary-container sm:text-sm">
+            {props.accountLoading ? '确认中…' : props.accountName ?? '登录'}
+          </button>}
+        </div>
       </header>
-      <nav aria-label="游戏大厅" className="my-6 flex justify-center sm:my-8">
-        <div className="flex gap-1 rounded-2xl border border-m3-outline-variant/30 bg-m3-surface p-1 shadow-sm">
-          {(['contest', 'simulation'] as const).map(division => <button
-            key={division} type="button" aria-pressed={props.division === division}
-            onClick={() => props.onDivision(division)} className={`workspace-control flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition-colors sm:px-8 ${props.division === division
-              ? 'bg-m3-primary text-m3-on-primary' : 'text-m3-primary hover:bg-m3-primary-container'}`}>
-            {division === 'contest' ? <><Trophy size={17} />竞赛</> : <><Gamepad2 size={17} />模拟</>}
-          </button>)}
-        </div>
-      </nav>
       {competitive ? <>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-black text-m3-primary sm:text-xl">{contestSeason} 赛季</h2>
@@ -273,10 +278,10 @@ export function GameLobby(props: LobbyProps) {
               <ContestCardOutline region={item.id} />
               <div className="relative col-start-2 flex min-w-0 flex-col py-1 pr-1 text-white">
                 <h3 className="mb-3 text-right text-2xl font-black tracking-tight sm:mb-5 sm:text-4xl">{item.title}</h3>
-                <div className={`grid gap-x-3 gap-y-2 ${item.contests.length > 1 ? 'min-[490px]:grid-cols-3' : ''}`}>
+                <div className={`grid gap-2.5 ${item.contests.length > 1 ? 'min-[520px]:grid-cols-3' : 'max-w-[230px] ml-auto w-full'}`}>
                   {item.contests.map(id => <BoardPreview key={id} contest={contestsById.get(id)!} board={boardFor(id)} />)}
                 </div>
-                <ArrowUpRight aria-hidden="true" size={27} className="ml-auto mt-auto pt-1 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                <ArrowUpRight aria-hidden="true" size={24} className="ml-auto mt-auto pt-2 text-white/85 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-white" />
               </div>
               <button type="button" aria-label={`展开${item.title}竞赛`} onClick={() => showRegion(item)}
                 className="absolute inset-0 z-10 rounded-[24px] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-m3-primary" />
@@ -297,10 +302,10 @@ export function GameLobby(props: LobbyProps) {
         </section>
         <GameOptions {...props} competitive={false} />
       </div>}
-      {competitive && <footer className="mt-7 space-y-1.5 px-1 pb-6 text-xs leading-relaxed text-slate-600">
-        <p>1.参与竞赛需要您登录巴士线路图账号</p>
-        <p>2.参与竞赛则代表您已知晓<button type="button" aria-expanded={showRules} onClick={() => setShowRules(value => !value)} className="underline">《“巴士猜线”公平游戏条例》</button>相关内容，若我们发现您的游戏行为违反了此条例，您将不再被允许参与巴士猜线的竞赛项目</p>
-        {showRules && <p className="mt-2 rounded-xl bg-m3-surface p-3">请独立作答。禁止使用脚本自动答题、读取隐藏题目数据或篡改比赛成绩。违反条例的账号将失去竞赛资格。</p>}
+      {competitive && <footer className="mt-7 space-y-1.5 rounded-2xl border border-m3-outline-variant/50 bg-m3-surface/75 px-4 py-3.5 text-xs leading-6 text-m3-secondary">
+        <p>1. 参与竞赛需要您登录巴士线路图账号。</p>
+        <p>2. 参与竞赛即代表您已知晓 <button type="button" aria-expanded={showRules} onClick={() => setShowRules(value => !value)} className="font-semibold text-m3-primary underline decoration-m3-primary/45 underline-offset-4 transition hover:text-[#285489]">《“巴士猜线”公平游戏条例》</button> 相关内容；若发现违规游戏行为，将取消竞赛资格。</p>
+        {showRules && <p className="mt-2 rounded-xl border border-m3-outline-variant/60 bg-m3-surface-container/70 p-3 text-m3-on-surface">请独立作答。禁止使用脚本自动答题、读取隐藏题目数据或篡改比赛成绩。违反条例的账号将失去竞赛资格。</p>}
       </footer>}
     </div>
   </main>;

@@ -5404,9 +5404,9 @@ export default function App() {
 
       <header ref={mapDockRef} className={`busline-map-dock map-home-controls fixed inset-x-0 px-3 pointer-events-none md:top-0 md:px-4 md:pt-5 ${editorPage ? 'hidden' : showSuggestions ? 'z-[80]' : 'z-[60] md:z-20'}`}>
         {!isAnswering && !isDrawingMode && (
-          <div className="flex w-full flex-col gap-1.5 md:h-[46px] md:flex-row md:items-start md:justify-between md:gap-2">
+          <div className="flex w-full flex-col gap-1.5 md:h-[46px] md:flex-row md:items-center md:justify-between md:gap-2">
             {/* Pure Material 3 Search Bar (without logo, slightly narrower) */}
-            <div ref={searchContainerRef} className="map-search-surface relative flex h-12 w-full min-w-0 items-center rounded-[1.45rem] border border-m3-outline-variant/40 bg-m3-surface/98 shadow-lg backdrop-blur-xl pointer-events-auto md:h-[46px] md:max-w-[320px] md:flex-1 md:rounded-full md:shadow-sm">
+            <div ref={searchContainerRef} className="map-search-surface relative flex h-12 w-full min-w-0 items-center rounded-[1.45rem] border border-m3-outline-variant/80 bg-m3-surface/94 shadow-[0_6px_20px_-6px_rgba(22,39,67,0.16),0_1px_3px_rgba(22,39,67,0.06)] backdrop-blur-xl pointer-events-auto md:h-[46px] md:max-w-[340px] md:flex-1 md:rounded-full">
 
               {/* Search Lead Icon */}
               <div className="flex items-center justify-center pl-4 pr-1.5 shrink-0 text-m3-primary">
@@ -5510,11 +5510,11 @@ export default function App() {
             </div>
 
             {/* Quick Actions Container - Material Design 3 (Stations and Basemap moved to bottom hub) */}
-            <div className="map-quick-actions flex min-h-11 w-full flex-wrap items-center justify-evenly gap-1 rounded-[1.25rem] border border-m3-outline-variant/40 bg-m3-surface/96 px-2 py-0.5 shadow-md backdrop-blur-xl pointer-events-auto md:mr-12 md:min-h-0 md:w-auto md:shrink-0 md:justify-start md:gap-2 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none md:pointer-events-none">
+            <div className="map-quick-actions flex min-h-11 w-full flex-wrap items-center justify-evenly gap-1 rounded-[1.25rem] border border-m3-outline-variant/40 bg-m3-surface/96 px-2 py-0.5 shadow-md backdrop-blur-xl pointer-events-auto md:mr-[58px] md:min-h-0 md:w-auto md:shrink-0 md:justify-start md:gap-1.5 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none md:pointer-events-none">
 
               {/* Custom Draw Mode Paintbrush FAB - hidden when showUserSubmittedData is disabled */}
               {routeEditorEnabled && !editorPage && <a aria-label="绘制" title="绘制"
-                className="workspace-control pointer-events-auto grid h-[42px] w-[42px] shrink-0 place-items-center rounded-xl bg-m3-primary-container text-m3-on-primary-container" href="/edit/"><Edit3 size={21} /></a>}
+                className="workspace-control pointer-events-auto grid h-[38px] w-[38px] shrink-0 place-items-center rounded-full bg-m3-primary-container text-m3-on-primary-container hover:bg-[#c8dffd]" href="/edit/"><Edit3 size={18} /></a>}
               {!routeEditorEnabled && showUserSubmittedData && (
                 <div className="pointer-events-auto shrink-0">
                   <button 
@@ -5572,15 +5572,15 @@ export default function App() {
               )}
 
               <a href="/game"
-                className="workspace-control pointer-events-auto inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-m3-primary px-3 text-[12px] font-extrabold text-white transition hover:bg-[#285489] active:scale-95 md:gap-2 md:rounded-full md:px-4 md:text-sm md:shadow-sm">
-                <Gamepad2 className="h-4 w-4 md:h-4.5 md:w-4.5" aria-hidden="true" />
+                className="workspace-control pointer-events-auto inline-flex h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-m3-primary px-3.5 text-[12px] font-extrabold text-white transition hover:bg-[#285489] active:scale-95 md:gap-2 md:px-4 md:text-[13px]">
+                <Gamepad2 className="h-4 w-4" aria-hidden="true" />
                 巴士猜线
               </a>
 
               {(timelineAvailable || viewportStats.lines > 0 || showTimeline) && !isSearching && !loading && !isDrawingMode && !showMinigameModal && (
                 <button type="button" aria-pressed={showTimeline} aria-label="时间轴" title="时间轴" onClick={() => void openTimeline()}
-                  className={`pointer-events-auto flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold md:w-[42px] md:rounded-2xl md:border md:border-m3-outline-variant/40 md:p-0 md:shadow-sm ${showTimeline ? 'bg-m3-primary text-white' : 'text-m3-primary md:bg-m3-surface/95'}`}>
-                  <Clock className="h-4.5 w-4.5" />
+                  className={`workspace-control pointer-events-auto flex h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-bold md:w-[38px] md:p-0 ${showTimeline ? 'bg-m3-primary text-white' : 'text-m3-primary hover:bg-m3-primary-container/70'}`}>
+                  <Clock className="h-4 w-4" />
                   <span className="md:hidden">时间轴</span>
                 </button>
               )}
@@ -7685,12 +7685,15 @@ export default function App() {
 
       </main>
 
-      {!editorPage && !isAnswering && <footer className="fixed bottom-[var(--busline-dock-clearance)] right-4 md:bottom-3 md:right-6 z-10 pointer-events-none flex flex-col items-end gap-1.5">
-        <p className="max-w-[70vw] text-right text-[10px] leading-snug text-slate-600 bg-m3-surface/85 rounded px-1.5 py-0.5">
-          公交线路数据来源：高德地图开放平台 · 仅供参考
-        </p>
-        <div className="mr-1 cursor-pointer pointer-events-auto" onClick={handleFooterClick}>
-          <span className="text-[9px] font-bold text-slate-400 opacity-60 uppercase tracking-widest leading-none select-none">@TsFeng</span>
+      {!editorPage && !isAnswering && <footer className="fixed bottom-[var(--busline-dock-clearance)] right-4 md:bottom-6 md:right-[82px] z-20 pointer-events-none flex flex-col items-end gap-1.5">
+        <div className="flex items-center gap-2 rounded-full border border-m3-outline-variant/65 bg-m3-surface/88 px-3 py-1 shadow-[0_2px_10px_-4px_rgba(22,39,67,0.14)] backdrop-blur-md">
+          <p className="max-w-[65vw] truncate text-[10px] font-medium leading-snug text-m3-secondary">
+            公交线路数据来源：高德地图开放平台 · 仅供参考
+          </p>
+          <span className="h-2.5 w-px bg-m3-outline-variant/80" aria-hidden="true" />
+          <div className="cursor-pointer pointer-events-auto" onClick={handleFooterClick}>
+            <span className="text-[10px] font-bold tracking-wider text-m3-secondary/80 transition hover:text-m3-primary select-none">@TsFeng</span>
+          </div>
         </div>
         {showMoreInfo && (
           <div className="hidden md:flex backdrop-blur-xl bg-white/70 border border-white/50 p-1 px-4 rounded-xl shadow-xl items-center gap-2 pointer-events-auto h-[44px]">

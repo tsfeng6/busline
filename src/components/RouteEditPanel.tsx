@@ -473,12 +473,20 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
           {history.map(record => <button key={record.id} className={button + ' mt-1 w-full text-left'} disabled={busy} onClick={() => { setKind(''); setField(''); void detail(record.id); }}>
             {new Date(record.updated).toLocaleString('zh-CN')} · {record.count} 个方向{record.reviewerName ? ' · ' + record.reviewerName : ''}</button>)}</details>}
       </div>
-    </aside> : tab === 'review' ? <aside className="editor-review workspace-enter space-y-3 p-4" aria-label="审核队列">
-      <h2 className="text-sm font-bold">审核队列</h2>
-      {!signedIn ? <button className={primary} onClick={onSignIn}>登录</button> : user && !user.canManage
-        ? <><p className="text-sm">您暂无任何审核权限，可申请成为审核员。</p>
-          <button className={primary} onClick={() => setDrawer('application')}>申请成为审核员</button></>
-        : <p className="text-sm">{message || '正在读取审核权限和城市…'}</p>}
+    </aside> : tab === 'review' ? <aside className="editor-review workspace-enter flex flex-col items-center justify-center p-6 text-center" aria-label="审核队列">
+      <div className="mx-auto flex max-w-[240px] flex-col items-center gap-3">
+        <span className="grid h-12 w-12 place-items-center rounded-2xl bg-m3-primary-container text-m3-primary">
+          {!signedIn ? <LockKeyhole size={22} /> : <ShieldCheck size={22} />}
+        </span>
+        <h2 className="text-base font-extrabold text-m3-on-surface">审核队列</h2>
+        {!signedIn ? <>
+          <p className="text-xs leading-5 text-m3-secondary">登录后可查看授权城市的待审线路并进行对比审核。</p>
+          <button className={primary + ' mt-1'} onClick={onSignIn}>登录账号</button>
+        </> : user && !user.canManage ? <>
+          <p className="text-xs leading-5 text-m3-secondary">您暂无城市审核权限，可提交资料申请成为所在城市的审核员。</p>
+          <button className={primary + ' mt-1'} onClick={() => setDrawer('application')}>申请成为审核员</button>
+        </> : <p className="text-xs leading-5 text-m3-secondary">{message || '正在读取审核权限和城市…'}</p>}
+      </div>
     </aside> : <section className="editor-dock" aria-label="绘制工具">
       <div className="editor-dock-heading">
         <div className="flex min-w-0 items-center gap-3">
