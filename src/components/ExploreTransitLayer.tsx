@@ -226,7 +226,7 @@ export function ExploreTransitLayer({
   const rebuildSnapshotRef = useRef<((preferViewport?: boolean) => void) | null>(null);
 
   useEffect(() => {
-    rebuildSnapshotRef.current?.(false);
+    rebuildSnapshotRef.current?.(true);
   }, [geometry, view, visibleGroupIds, selectedLine, timelineBucket, thin]);
 
   useEffect(() => {
@@ -285,9 +285,11 @@ export function ExploreTransitLayer({
       let mw = cityMw;
       let mh = cityMh;
 
-      // When zoomed in deeply, rasterize a crisp 1.5x viewport-sized tile instead of stretching city overview
+      // Rasterize a 1.35x viewport-matched crisp bitmap whenever the viewport is narrower than the full city
       const zoom = map.getZoom?.() ?? 11;
-      if (preferViewport && zoom >= 12.2) {
+      const size = map.getSize?.();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (preferViewport) {
         const bounds = map.getBounds?.();
         const sw = bounds?.getSouthWest?.();
         const ne = bounds?.getNorthEast?.();
@@ -298,9 +300,9 @@ export function ExploreTransitLayer({
           const vMy1 = toMercatorY(sw.lat) - geom.refMy0;
           const vw = vMx1 - vMx0;
           const vh = vMy1 - vMy0;
-          if (vw > 0 && vh > 0 && vw < cityMw * 0.85) {
-            const padX = vw * 0.28;
-            const padY = vh * 0.28;
+          if (vw > 0 && vh > 0 && (vw < cityMw * 0.9 || vh < cityMh * 0.9)) {
+            const padX = vw * 0.22;
+            const padY = vh * 0.22;
             mx0 = Math.max(0, vMx0 - padX);
             my0 = Math.max(0, vMy0 - padY);
             const mx1 = Math.min(cityMw, vMx1 + padX);
@@ -314,14 +316,17 @@ export function ExploreTransitLayer({
       }
 
       const aspect = mw / mh;
+      const targetMax = size?.width && size?.height
+        ? Math.min(MAX_BITMAP_DIM, Math.max(1280, Math.round(Math.max(size.width, size.height) * dpr * 1.45)))
+        : MAX_BITMAP_DIM;
       let bw: number;
       let bh: number;
       if (aspect >= 1) {
-        bw = MAX_BITMAP_DIM;
-        bh = Math.max(256, Math.round(MAX_BITMAP_DIM / aspect));
+        bw = targetMax;
+        bh = Math.max(256, Math.round(targetMax / aspect));
       } else {
-        bh = MAX_BITMAP_DIM;
-        bw = Math.max(256, Math.round(MAX_BITMAP_DIM * aspect));
+        bh = targetMax;
+        bw = Math.max(256, Math.round(targetMax * aspect));
       }
 
       if (offscreen.width !== bw || offscreen.height !== bh) {
@@ -332,23 +337,29 @@ export function ExploreTransitLayer({
       offCtx.clearRect(0, 0, bw, bh);
 
       const pxPerMercator = bw / mw;
-      const strokePx = zoom >= 13.5 ? (isThin ? 2.2 : 3.2) : zoom >= 11.5 ? (isThin ? 1.8 : 2.6) : (isThin ? 1.5 : 2.2);
+      // Match screen pixel line weight accurately based on current screen scale
+      const originPx = map.lngLatToContainer([geom.refLng0, geom.refLat0]);
+      const eastPx = map.lngLatToContainer([geom.refLng1, geom.refLat0]);
+      const screenPxPerMercator = originPx && eastPx && cityMw > 0
+        ? Math.hypot(eastPx.x - originPx.x, eastPx.y - originPx.y) / cityMw
+        : pxPerMercator / dpr;
+      const desiredScreenPx = zoom >= 13.5 ? (isThin ? 2.2 : 3.2) : zoom >= 11.5 ? (isThin ? 1.8 : 2.5) : (isThin ? 1.4 : 2.0);
+      const lineWidthMercator = desiredScreenPx / Math.max(1e-6, screenPxPerMercator);
 
       offCtx.save();
       offCtx.scale(pxPerMercator, bh / mh);
       offCtx.translate(-mx0, -my0);
-      // Use butt/bevel instead of round/round so Safari CoreGraphics rasterizes 5x faster
       offCtx.lineCap = 'butt';
       offCtx.lineJoin = 'bevel';
 
       if (mode === 'overview') {
         offCtx.strokeStyle = '#346DB3';
-        offCtx.lineWidth = strokePx / pxPerMercator;
+        offCtx.lineWidth = lineWidthMercator;
         offCtx.globalAlpha = 0.82;
         strokePaths(offCtx, geom.overviewPaths);
       } else if (mode === 'routes') {
         const dimmed = Boolean(selected);
-        offCtx.lineWidth = (dimmed ? Math.max(1.2, strokePx * 0.85) : strokePx) / pxPerMercator;
+        offCtx.lineWidth = dimmed ? lineWidthMercator * 0.85 : lineWidthMercator;
         offCtx.globalAlpha = dimmed ? 0.16 : 0.85;
         for (let i = 0; i < geom.groupPaths.length; i++) {
           const g = geom.groupPaths[i];
@@ -359,12 +370,12 @@ export function ExploreTransitLayer({
       } else if (mode === 'timeline') {
         const { active, inactive } = getTimelinePaths(geom, bucket);
         offCtx.strokeStyle = '#94a3b8';
-        offCtx.lineWidth = Math.max(1, strokePx * 0.75) / pxPerMercator;
+        offCtx.lineWidth = lineWidthMercator * 0.75;
         offCtx.globalAlpha = 0.15;
         strokePaths(offCtx, inactive);
 
         offCtx.strokeStyle = '#346DB3';
-        offCtx.lineWidth = strokePx / pxPerMercator;
+        offCtx.lineWidth = lineWidthMercator;
         offCtx.globalAlpha = 0.88;
         strokePaths(offCtx, active);
       }
@@ -419,17 +430,9 @@ export function ExploreTransitLayer({
     const scheduleIdleSharpRefresh = () => {
       if (idleTimer) window.clearTimeout(idleTimer);
       idleTimer = window.setTimeout(() => {
-        if (disposed) return;
-        const geom = stateRef.current.geometry;
-        if (!geom) return;
-        const zoom = map.getZoom?.() ?? 11;
-        if (zoom >= 12.2) {
-          buildSnapshot(true);
-        } else if (snapshot && snapshot.mw < (geom.refMx1 - geom.refMx0) * 0.95) {
-          // Zoomed back out from a sub-region: restore full-city snapshot
-          buildSnapshot(false);
-        }
-      }, 160);
+        if (disposed || !stateRef.current.geometry) return;
+        buildSnapshot(true);
+      }, 120);
     };
 
     rebuildSnapshotRef.current = buildSnapshot;
