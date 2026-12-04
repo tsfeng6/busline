@@ -7997,16 +7997,7 @@ export default function App() {
 
       </main>
 
-      {!editorPage && !exploreCity && !isAnswering && <footer className="fixed bottom-[var(--busline-dock-clearance)] right-4 md:bottom-6 md:right-[82px] z-20 pointer-events-none flex flex-col items-end gap-1.5">
-        <div className="flex items-center gap-2 rounded-full border border-m3-outline-variant/65 bg-m3-surface/88 px-3 py-1 shadow-[0_2px_10px_-4px_rgba(22,39,67,0.14)] backdrop-blur-md">
-          <p className="max-w-[65vw] truncate text-[10px] font-medium leading-snug text-m3-secondary">
-            公交线路数据来源：高德地图开放平台 · 仅供参考
-          </p>
-          <span className="h-2.5 w-px bg-m3-outline-variant/80" aria-hidden="true" />
-          <div className="cursor-pointer pointer-events-auto" onClick={handleFooterClick}>
-            <span className="text-[10px] font-bold tracking-wider text-m3-secondary/80 transition hover:text-m3-primary select-none">@TsFeng</span>
-          </div>
-        </div>
+      {!editorPage && !exploreCity && !isAnswering && showMoreInfo && <footer className="fixed bottom-[var(--busline-dock-clearance)] right-4 md:bottom-6 md:right-[82px] z-20 pointer-events-none flex flex-col items-end gap-1.5">
         {showMoreInfo && (
           <div className="hidden md:flex backdrop-blur-xl bg-white/70 border border-white/50 p-1 px-4 rounded-xl shadow-xl items-center gap-2 pointer-events-auto h-[44px]">
             <div className="py-2 flex items-center gap-3 text-slate-500">
