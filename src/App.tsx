@@ -3945,30 +3945,24 @@ export default function App() {
       }
       const target = editorTarget?.target;
       const action = editorLineStatus === 'deleted' && target ? 'delete' as const : undefined;
-      if (editorDrafts.some(draft => draft.city === city && (target ? draft.target === target : draft.line.name === line.name))) {
-        alert('该方向已在待提交列表中。');
-        return;
-      }
-      const nextDrafts = [{
-        localId: crypto.randomUUID(), city, revision: editorTarget?.revision, line,
-        target, action, reason: submitDataSourceText, photos: submitDataSourceImages,
-      }];
       const isUnsuspending = Boolean(original?.suspended && editorLineStatus === 'normal');
+      const siblingDrafts: typeof editorDrafts = [];
       if (applyToAllDirections && editorTarget?.siblings?.length && (editorLineStatus === 'suspended' || editorLineStatus === 'deleted' || isUnsuspending)) {
         for (const sibling of editorTarget.siblings) {
-          if (editorDrafts.some(draft => draft.city === city && draft.target === sibling.target)) continue;
+          const siblingCity = sibling.city || sibling.line.city || city;
+          if (editorDrafts.some(draft => draft.city === siblingCity && draft.target === sibling.target)) continue;
           if (editorLineStatus === 'suspended' && sibling.line.suspended) continue;
           if (isUnsuspending && !sibling.line.suspended) continue;
           const siblingLine: BusLine = {
             ...sibling.line,
-            city: sibling.line.city || city,
+            city: siblingCity,
             stops: [],
             suspended: editorLineStatus === 'suspended' ? true : undefined,
           };
-          nextDrafts.push({
+          siblingDrafts.push({
             localId: crypto.randomUUID(),
-            city,
-            revision: editorTarget.revision,
+            city: siblingCity,
+            revision: sibling.revision || editorTarget.revision,
             line: siblingLine,
             target: sibling.target,
             action,
@@ -3977,6 +3971,25 @@ export default function App() {
           });
         }
       }
+      const selfUnchanged = Boolean(
+        original && !action && preserveGeometry
+        && line.name === original.name
+        && (line.stime || '') === (original.stime || '')
+        && (line.etime || '') === (original.etime || '')
+        && Boolean(line.suspended) === Boolean(original.suspended)
+      );
+      const nextDrafts: typeof editorDrafts = [];
+      if (!selfUnchanged || !siblingDrafts.length) {
+        if (editorDrafts.some(draft => draft.city === city && (target ? draft.target === target : draft.line.name === line.name))) {
+          alert('该方向已在待提交列表中。');
+          return;
+        }
+        nextDrafts.push({
+          localId: crypto.randomUUID(), city, revision: editorTarget?.revision, line,
+          target, action, reason: submitDataSourceText, photos: submitDataSourceImages,
+        });
+      }
+      nextDrafts.push(...siblingDrafts);
       setEditorDrafts(drafts => [...drafts, ...nextDrafts]);
       setEditorSubmitNotice('');
       setShowSubmitModal(false); setIsDrawingMode(false); setEditorTarget(null); setEditorLineStatus('normal'); setDrawnPoints([]);
@@ -6515,6 +6528,7 @@ export default function App() {
                       ? editorTarget.siblings.filter(s => s.line.suspended)
                       : [];
                 if (!eligible.length) return null;
+                const crossCities = [...new Set(eligible.map(s => s.city).filter((c): c is string => Boolean(c)))];
                 return (
                   <label className="flex items-start gap-2 rounded-xl border border-slate-700/60 bg-slate-800/50 px-3 py-2 text-xs cursor-pointer">
                     <input
@@ -6525,10 +6539,10 @@ export default function App() {
                     />
                     <span className="min-w-0">
                       <span className="font-bold block">
-                        同时应用到其他 {eligible.length} 个方向
+                        同时应用到其他 {eligible.length} 个方向{crossCities.length ? `（含跨城：${crossCities.join('、')}）` : ''}
                       </span>
                       <span className="text-[11px] opacity-75 block truncate">
-                        {eligible.map(s => s.line.name).join('、')}
+                        {eligible.map(s => (s.city ? `[${s.city}] ` : '') + s.line.name).join('、')}
                       </span>
                     </span>
                   </label>

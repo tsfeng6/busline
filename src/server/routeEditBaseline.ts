@@ -55,11 +55,45 @@ export type RouteDelta = {
   before?: string;
 };
 
+type OverviewCity = { city: string; bounds?: [number, number, number, number] };
+
+function pathBounds(path: [number, number][] | undefined): [number, number, number, number] | null {
+  if (!path?.length) return null;
+  let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
+  for (const [lng, lat] of path) {
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+    if (lng < minLng) minLng = lng;
+    if (lat < minLat) minLat = lat;
+    if (lng > maxLng) maxLng = lng;
+    if (lat > maxLat) maxLat = lat;
+  }
+  return Number.isFinite(minLng) ? [minLng, minLat, maxLng, maxLat] : null;
+}
+
+function boundsOverlap(a: [number, number, number, number], b: [number, number, number, number]) {
+  return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+}
+
 export class RouteEditBaseline {
   private catalogs = new Map<string, Promise<Catalog>>();
+  private overviewCache?: { key: string; cities: OverviewCity[] };
   private loading: Promise<unknown> = Promise.resolve();
 
   constructor(private root: string) {}
+
+  private async overviewCities(): Promise<OverviewCity[]> {
+    try {
+      const release = await readlink(join(this.root, 'current'));
+      const file = join(this.root, release, 'city-data/v1/overview-map.json');
+      const st = await stat(file);
+      const key = `${release}:${Math.trunc(st.mtimeMs)}:${st.size}`;
+      if (this.overviewCache?.key === key) return this.overviewCache.cities;
+      const data = JSON.parse(await readFile(file, 'utf8')) as { cities?: OverviewCity[] };
+      const cities = Array.isArray(data.cities) ? data.cities : [];
+      this.overviewCache = { key, cities };
+      return cities;
+    } catch { return []; }
+  }
 
   async get(city: string) {
     const cityKey = cityDataKey(city);
@@ -151,13 +185,47 @@ export class RouteEditBaseline {
       return loaded;
     };
     const line = (await read(part)).lines[index];
-    const sameBase = (catalog.byBaseName.get(lineBaseIdentity(line.name)) ?? [])
+    const baseName = lineBaseIdentity(line.name);
+    const sameBase = (catalog.byBaseName.get(baseName) ?? [])
       .filter(entry => entry.target !== target)
       .slice(0, 16);
-    const siblings = await Promise.all(sameBase.map(async entry => ({
-      line: (await read(entry.part)).lines[entry.index],
-      target: entry.target,
-    })));
+    const siblings: { line: BusLine; target: string; city?: string; revision?: string }[] = await Promise.all(
+      sameBase.map(async entry => ({
+        line: (await read(entry.part)).lines[entry.index],
+        target: entry.target,
+      })),
+    );
+    const bounds = pathBounds(line.path);
+    if (bounds) {
+      const selfKey = cityDataKey(catalog.city);
+      const neighbors = (await this.overviewCities())
+        .filter(other => other.bounds && cityDataKey(other.city) !== selfKey && boundsOverlap(bounds, other.bounds))
+        .slice(0, 6);
+      for (const neighbor of neighbors) {
+        try {
+          const otherCatalog = await this.get(neighbor.city);
+          const candidates = (otherCatalog.byBaseName.get(baseName) ?? []).slice(0, 8);
+          if (!candidates.length) continue;
+          const otherPartCache = new Map<number, { lines: BusLine[] }>();
+          for (const entry of candidates) {
+            let loaded = otherPartCache.get(entry.part);
+            if (!loaded) {
+              loaded = await otherCatalog.readPart(entry.part);
+              otherPartCache.set(entry.part, loaded);
+            }
+            const otherLine = loaded.lines[entry.index];
+            const otherBounds = pathBounds(otherLine.path);
+            if (!otherBounds || !boundsOverlap(bounds, otherBounds)) continue;
+            siblings.push({
+              line: otherLine,
+              target: entry.target,
+              city: neighbor.city,
+              revision: otherCatalog.revision,
+            });
+          }
+        } catch { /* ignore unreadable neighbor */ }
+      }
+    }
     return { line, target, siblings };
   }
 }
