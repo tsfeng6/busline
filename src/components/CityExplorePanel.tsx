@@ -24,7 +24,6 @@ import {
   leafGroupIds,
   shortCityName,
   type ExploreChangeRecord,
-  type ExploreClassifyMode,
   type ExploreRouteEntry,
   type ExploreRouteGroup,
 } from '../utils/cityExplore';
@@ -37,9 +36,6 @@ interface CityExplorePanelProps {
   error: string;
   capturedAt?: string;
   groups: ExploreRouteGroup[];
-  classifyMode: ExploreClassifyMode;
-  onClassifyModeChange: (mode: ExploreClassifyMode) => void;
-  districtLoading: boolean;
   totalRoutes: number;
   totalDirections: number;
   totalStops: number;
@@ -90,9 +86,6 @@ export function CityExplorePanel({
   error,
   capturedAt,
   groups,
-  classifyMode,
-  onClassifyModeChange,
-  districtLoading,
   totalRoutes,
   totalDirections,
   totalStops,
@@ -470,34 +463,8 @@ export function CityExplorePanel({
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               className="flex h-full flex-col overflow-hidden rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.12)]"
             >
-              {/* 分类方式切换 + 搜索 */}
+              {/* 搜索与操作 */}
               <div className="shrink-0 space-y-2 border-b border-m3-outline-variant/50 p-3">
-                <div role="tablist" aria-label="线路分类方式" className="grid grid-cols-2 gap-1 rounded-xl border border-m3-outline-variant/60 bg-m3-surface-container p-1">
-                  {([
-                    ['prefix', '前缀线路'],
-                    ['district', '行政区划线路'],
-                  ] as const).map(([modeKey, label]) => (
-                    <button
-                      key={modeKey}
-                      type="button"
-                      role="tab"
-                      aria-selected={classifyMode === modeKey}
-                      onClick={() => {
-                        setExpandedGroupId(null);
-                        setExpandedSubgroupId(null);
-                        onClassifyModeChange(modeKey);
-                      }}
-                      className={`workspace-control rounded-lg py-1.5 text-xs font-bold ${
-                        classifyMode === modeKey
-                          ? 'bg-m3-primary text-white shadow-xs'
-                          : 'text-m3-secondary hover:text-m3-on-surface'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
                 <div className="relative flex items-center">
                   <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-m3-secondary" />
                   <input
@@ -548,14 +515,7 @@ export function CityExplorePanel({
 
               {/* 分类手风琴列表 */}
               <div className="custom-scrollbar min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
-                {classifyMode === 'district' && districtLoading && filteredGroups.length === 0 ? (
-                  <div className="flex items-center justify-center py-12 text-xs font-semibold text-m3-secondary">
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin text-m3-primary" />
-                    加载行政区划…
-                  </div>
-                ) : (
-                  <>
-                    {filteredGroups.map(group => {
+                {filteredGroups.map(group => {
                       const groupLeafIds = group.subgroups?.length ? group.subgroups.map(s => s.id) : [group.id];
                       const visibleCount = groupLeafIds.filter(id => visibleGroupIds.has(id)).length;
                       const visible = visibleCount > 0;
@@ -678,16 +638,8 @@ export function CityExplorePanel({
                         </div>
                       );
                     })}
-                    {classifyMode === 'district' && districtLoading && (
-                      <div className="flex items-center justify-center py-3 text-[11px] font-semibold text-m3-secondary">
-                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin text-m3-primary" />
-                        加载中…
-                      </div>
-                    )}
-                    {filteredGroups.length === 0 && !districtLoading && (
-                      <p className="py-8 text-center text-xs text-m3-secondary">暂无匹配线路</p>
-                    )}
-                  </>
+                {filteredGroups.length === 0 && (
+                  <p className="py-8 text-center text-xs text-m3-secondary">暂无匹配线路</p>
                 )}
               </div>
             </motion.div>

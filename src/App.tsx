@@ -14,15 +14,11 @@ import { CityExplorePanel, CityExplorePill, type ExploreViewMode } from './compo
 import { ExploreTransitLayer } from './components/ExploreTransitLayer';
 import {
   classifyCityLines,
-  classifyCityLinesByDistrict,
   countUniqueStops,
   flattenLeafGroups,
   leafGroupIds,
-  loadCityDistrictBoundaries,
   shortCityName,
-  type CityBoundaryData,
   type ExploreChangeRecord,
-  type ExploreClassifyMode,
 } from './utils/cityExplore';
 import { GeometryDebugPanel } from './components/GeometryDebugPanel';
 import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS } from './utils/cityOverview';
@@ -2291,10 +2287,7 @@ export default function App() {
   const [publishedCities, setPublishedCities] = useState<PublishedCity[]>([]);
   const [exploreCity, setExploreCity] = useState<string | null>(null);
   const [exploreView, setExploreView] = useState<ExploreViewMode>('overview');
-  const [exploreClassifyMode, setExploreClassifyMode] = useState<ExploreClassifyMode>('prefix');
   const [exploreDataset, setExploreDataset] = useState<{ city: string; lines: BusLine[]; capturedAt?: string } | null>(null);
-  const [exploreBoundary, setExploreBoundary] = useState<CityBoundaryData | null>(null);
-  const [exploreDistrictLoading, setExploreDistrictLoading] = useState(false);
   const [exploreLoading, setExploreLoading] = useState(false);
   const [exploreError, setExploreError] = useState('');
   const [exploreHistory, setExploreHistory] = useState<ExploreChangeRecord[]>([]);
@@ -2325,21 +2318,13 @@ export default function App() {
     return hit?.city ?? null;
   }, [currentCity, publishedCities]);
 
-  const explorePrefixGroups = useMemo(() => (
+  const exploreGroups = useMemo(() => (
     exploreDataset ? classifyCityLines(exploreDataset.lines) : []
   ), [exploreDataset]);
 
-  const exploreDistrictGroups = useMemo(() => (
-    exploreDataset && exploreBoundary
-      ? classifyCityLinesByDistrict(exploreDataset.city, exploreDataset.lines, exploreBoundary)
-      : []
-  ), [exploreDataset, exploreBoundary]);
-
-  const exploreGroups = exploreClassifyMode === 'district' ? exploreDistrictGroups : explorePrefixGroups;
-
   const exploreTotalRoutes = useMemo(
-    () => explorePrefixGroups.reduce((sum, group) => sum + group.routes.length, 0),
-    [explorePrefixGroups],
+    () => exploreGroups.reduce((sum, group) => sum + group.routes.length, 0),
+    [exploreGroups],
   );
 
   const exploreTotalStops = useMemo(
@@ -2370,8 +2355,6 @@ export default function App() {
     setShowBusPlanner(false);
     setExploreSelectedLine(null);
     setExploreView('overview');
-    setExploreClassifyMode('prefix');
-    setExploreBoundary(null);
     setExplorePlaying(false);
     setExploreMinute(480);
     setExploreCity(cityName);
@@ -2381,11 +2364,9 @@ export default function App() {
   const exitExplore = useCallback(() => {
     setExploreCity(null);
     setExploreView('overview');
-    setExploreClassifyMode('prefix');
     setExploreSelectedLine(null);
     setExplorePlaying(false);
     setExploreDataset(null);
-    setExploreBoundary(null);
     setExploreHistory([]);
     setExploreError('');
     exploreFitDoneRef.current = '';
@@ -2395,23 +2376,6 @@ export default function App() {
   useEffect(() => {
     setExploreVisibleGroups(new Set(leafGroupIds(exploreGroups)));
   }, [exploreGroups]);
-
-  // Lazily fetch administrative district polygons when user switches to district classification
-  useEffect(() => {
-    if (!exploreCity || exploreClassifyMode !== 'district' || exploreBoundary?.city === exploreCity) return;
-    const AMap = (window as any).AMap;
-    if (!AMap) return;
-    let cancelled = false;
-    setExploreDistrictLoading(true);
-    void loadCityDistrictBoundaries(AMap, exploreCity, partial => {
-      if (!cancelled) setExploreBoundary(partial);
-    }).then(data => {
-      if (!cancelled && data) setExploreBoundary(data);
-    }).finally(() => {
-      if (!cancelled) setExploreDistrictLoading(false);
-    });
-    return () => { cancelled = true; };
-  }, [exploreCity, exploreClassifyMode, exploreBoundary?.city]);
 
   // Load city lines and public recent history when entering explore mode
   useEffect(() => {
@@ -5887,12 +5851,6 @@ export default function App() {
             error={exploreError}
             capturedAt={exploreDataset?.capturedAt}
             groups={exploreGroups}
-            classifyMode={exploreClassifyMode}
-            onClassifyModeChange={mode => {
-              setExploreSelectedLine(null);
-              setExploreClassifyMode(mode);
-            }}
-            districtLoading={exploreDistrictLoading}
             totalRoutes={exploreTotalRoutes}
             totalDirections={exploreDataset?.lines.length ?? 0}
             totalStops={exploreTotalStops}
