@@ -3,7 +3,7 @@ import type { BusLine } from '../types';
 export type RouteEditUser = { id: string; nickname: string; reviewerCities: string[]; canManage: boolean; adminUnlocked: boolean };
 export type EditOrder = { id: string; city: string; mode: string; state: string; count?: number; updated: number; decision?: string; reviewerName?: string; authorName?: string; publicationError?: string };
 export type EditDelta = { name: string; kind: 'new' | 'modified' | 'unchanged' | 'ambiguous'; fields: string[] };
-export type EditItem = EditDelta & { item_id: string; reason: string };
+export type EditItem = EditDelta & { item_id: string; reason: string; sameName?: number };
 export type EditableLine = { line: BusLine; target: string; revision: string };
 
 export async function routeEditRequest<T>(path: string, init?: { method: string; body?: unknown }, signal?: AbortSignal): Promise<T> {

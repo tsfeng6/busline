@@ -221,7 +221,7 @@ function BatchImport({ onSent }: { onSent: () => void }) {
   </section>;
 }
 
-export type RouteComparison = { old: BusLine | null; proposed: BusLine; baselineChanged: boolean };
+export type RouteComparison = { old: BusLine | null; proposed: BusLine; baselineChanged: boolean; options?: { target: string; name: string }[]; replacement?: string | null; revision?: string };
 export type EditorTab = 'draw' | 'review';
 
 const primary = 'workspace-control editor-primary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold';
@@ -382,6 +382,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
           setBusy(true); setMessage('');
           try { await preview(open.order, row); } catch (error) { setMessage(errorMessage(error)); } finally { setBusy(false); }
         }}>{row.kind === 'new' ? '新增' : '修改'} · {row.name}
+        {!!row.sameName && <span className="block text-xs font-normal">已有同名线路，请核对方向</span>}
         {!!row.fields.length && <span className="block text-xs font-normal">{row.fields.map(f => routeEditFields[f]).join('、')}</span>}
       </button>
       {(item?.item_id === row.item_id || tab === 'draw') && <div className="flex flex-wrap gap-2">
@@ -392,6 +393,23 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
       </div>}
       {(item?.item_id === row.item_id || tab === 'draw') && row.reason &&
         <p className="break-words whitespace-pre-wrap px-2 text-xs">理由：{row.reason}</p>}
+      {item?.item_id === row.item_id && comparison && !!comparison.options?.length && <label className="block px-2 text-xs">
+        发布方式
+        <select className={input + ' block w-full'} disabled={busy} value={comparison.replacement ?? ''} onChange={async event => {
+          const target = event.target.value || null;
+          setBusy(true); setMessage('');
+          try {
+            await routeEditRequest(`/orders/${open.order.id}/items/${row.item_id}/replacement`, {
+              method: 'PUT', body: { target, revision: comparison.revision },
+            });
+            await preview(open.order, row);
+          } catch (error) { setMessage(errorMessage(error)); }
+          finally { setBusy(false); }
+        }}>
+          <option value="">保留旧线路，新增此方向</option>
+          {comparison.options.map(option => <option key={option.target} value={option.target}>覆盖 {option.name}</option>)}
+        </select>
+      </label>}
       {item?.item_id === row.item_id && comparison && <details className="rounded-xl bg-m3-surface-container p-2 text-xs">
         <summary className="cursor-pointer font-bold">线路信息</summary>
         {comparison.baselineChanged && <p className="mt-1">城市基准已更新。</p>}

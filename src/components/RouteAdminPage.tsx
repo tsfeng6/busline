@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, History, LayoutDashboard, LockKeyhole, RefreshCw, Route, Search, ShieldCheck, SlidersHorizontal, UserRound, Users, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, History, LayoutDashboard, LockKeyhole, RefreshCw, Route, Search, ShieldCheck, SlidersHorizontal, UserRound, Upload, Users, X } from 'lucide-react';
 import { routeEditFields, routeEditRequest, routeEditStates, type EditItem, type EditOrder, type RouteEditUser } from '../utils/routeEditClient';
 
 type ManagedUser = { id: string; nickname: string; admin: boolean; cities: string[]; suspended: boolean; owner: boolean; createdAt?: string };
@@ -16,10 +16,10 @@ const primary = 'workspace-control inline-flex items-center justify-center gap-2
 const input = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus-visible:border-teal-700 focus-visible:ring-2 focus-visible:ring-teal-700/20';
 const panel = 'console-panel rounded-2xl border border-slate-200 bg-white';
 function currentSection() {
-  const match = /^\/admin\/(users|orders|history|applications)(?:\/|$)/.exec(window.location.pathname);
+  const match = /^\/admin\/(users|orders|history|applications|city-replacement)(?:\/|$)/.exec(window.location.pathname);
   return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
 }
-const sectionTitles: Record<string, string> = { overview: '概览', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请' };
+const sectionTitles: Record<string, string> = { overview: '概览', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-replacement': '整城覆盖' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
 
 type ReviewerApplication = { id: string; nickname: string; city: string; email: string; reason: string };
@@ -60,6 +60,68 @@ function AdminApplications({ revision, onChange }: { revision: number; onChange:
       </div>
     </article>)}
   </section>;
+}
+
+function AdminCityReplacement() {
+  const [city, setCity] = useState('');
+  const [crs, setCrs] = useState('wgs84');
+  const [file, setFile] = useState<File>();
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [order, setOrder] = useState<EditOrder>();
+  const [error, setError] = useState('');
+  const [id, setId] = useState('');
+  useEffect(() => {
+    if (!id || (order && order.state !== 'approved')) return;
+    const controller = new AbortController();
+    const poll = async () => {
+      try {
+        const result = await routeEditRequest<{ order: EditOrder }>('/orders/' + id, undefined, controller.signal);
+        if (!controller.signal.aborted) { setOrder(result.order); setError(''); }
+      } catch (failure) {
+        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : '无法读取发布状态。');
+      }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 5000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [id, order?.state]);
+  return <form className={panel + ' grid max-w-2xl gap-4 p-5 sm:p-6'} onSubmit={async event => {
+    event.preventDefault();
+    if (!file || !confirm || busy || (id && (!order || order.state === 'approved'))) return;
+    if (!file.name.toLowerCase().endsWith('.js') || file.size > 64 * 1024 ** 2) {
+      setError('请选择不超过 64 MB 的 Bundle.js 文件。'); return;
+    }
+    setBusy(true); setError('');
+    try {
+      const query = new URLSearchParams({ city: city.trim(), crs });
+      const response = await fetch('/route-editor/admin/city-replacement?' + query, {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.id) throw Error(result?.error || '上传失败，请重新选择文件。');
+      setOrder(undefined); setId(result.id); setConfirm(false);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : '上传失败。'); }
+    finally { setBusy(false); }
+  }}>
+    <label className="grid gap-1 text-sm font-semibold">城市<input className={input} required value={city}
+      onChange={event => { setCity(event.target.value); setConfirm(false); }} placeholder="例如 石家庄"/></label>
+    <label className="grid gap-1 text-sm font-semibold">源文件坐标系<select className={input} value={crs}
+      onChange={event => { setCrs(event.target.value); setConfirm(false); }}>
+      <option value="wgs84">WGS84（GPS）</option><option value="gcj02">GCJ-02（高德）</option><option value="bd09">BD-09（百度）</option>
+    </select></label>
+    <label className="grid gap-1 text-sm font-semibold">完整 Bundle<input className={input} type="file" accept=".js" required
+      onChange={event => { setFile(event.target.files?.[0]); setConfirm(false); }}/></label>
+    <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={confirm}
+      onChange={event => setConfirm(event.target.checked)}/>确认覆盖{city.trim() || '该城市'}，未包含在线路文件中的旧线路会下线。</label>
+    <button type="submit" className={primary + ' justify-self-start'}
+      disabled={busy || !file || !city.trim() || !confirm || (!!id && (!order || order.state === 'approved'))}>
+      <Upload size={17}/>{busy ? '正在上传…' : '覆盖并发布'}
+    </button>
+    {id && <p role="status" className="text-sm">{order ? (routeEditStates[order.state] ?? order.state) : '已接收，等待发布。'}
+      {order?.publicationError && ` · ${order.publicationError}`}</p>}
+    {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+  </form>;
 }
 
 function AdminOrders({ history, revision }: { history: boolean; revision: number }) {
@@ -143,6 +205,7 @@ function AdminOrders({ history, revision }: { history: boolean; revision: number
         {selected.decision && <p className="whitespace-pre-wrap text-sm">审核意见：{selected.decision}</p>}
         {detail ? <><ul className="divide-y divide-slate-100">{detail.items.map(item => <li key={item.item_id} className="space-y-1 py-2 text-sm">
           <strong>{item.kind === 'new' ? '新增' : '修改'} · {item.name}</strong>
+          {!!item.sameName && <p className="text-amber-800">已有同名线路，请到审核地图核对方向。</p>}
           {!!item.fields.length && <p className="text-slate-600">{item.fields.map(field => routeEditFields[field]).join('、')}</p>}
           {item.reason && <p className="whitespace-pre-wrap text-slate-600">{item.reason}</p>}
         </li>)}</ul>{detail.total > 100 && <div className="flex gap-2">
@@ -287,6 +350,8 @@ export function RouteAdminPage() {
           <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="/admin/users/"><Users size={18}/>用户管理</a>
           <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={18}/>审核队列</a>
           <a className={navClass(section === 'applications')} aria-current={section === 'applications' ? 'page' : undefined} href="/admin/applications/"><ShieldCheck size={18}/>审核员申请</a>
+          <a className={navClass(section === 'city-replacement')} aria-current={section === 'city-replacement' ? 'page' : undefined}
+            href="/admin/city-replacement/"><Upload size={18}/>整城覆盖</a>
           <a className={navClass(section === 'history')} aria-current={section === 'history' ? 'page' : undefined} href="/admin/history/"><History size={18}/>变更记录</a>
         </nav>
       </aside>
@@ -330,6 +395,7 @@ export function RouteAdminPage() {
               <a href="/admin/history/" className={button}>查看变更记录 <ArrowRight size={15}/></a>
             </section>
           </>}
+          {section === 'city-replacement' && <AdminCityReplacement/>}
           {section === 'applications' && <AdminApplications revision={revision} onChange={() => setRevision(value => value + 1)}/> }
           {(section === 'orders' || section === 'history') && <AdminOrders history={section === 'history'} revision={revision} />}
           {section === 'users' && <section className={panel}>

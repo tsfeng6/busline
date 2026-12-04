@@ -175,6 +175,40 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.equal(orders.filter((order: { state: string }) => order.state === 'published').length, 2);
     assert.equal(orders.filter((order: { state: string }) => order.state === 'conflict').length, 1);
     assert.ok(orders.find((order: { state: string }) => order.state === 'conflict').publicationError);
+    const sameNumber = await create({ ...original.lines[0], id: 'new-direction', name: '1路(甲--新站)' });
+    const { result: details } = await api('/orders/' + sameNumber, undefined, 'owner');
+    assert.equal(details.items[0].sameName, 1);
+    const itemUrl = '/orders/' + sameNumber + '/items/' + details.items[0].item_id;
+    const { result: comparison } = await api(itemUrl, undefined, 'owner');
+    await api(itemUrl + '/replacement', {
+      target: comparison.options[0].target, revision: comparison.revision,
+    }, 'owner', 'PUT');
+    await api('/orders/review', { ids: [sameNumber] }, 'owner');
+    await drainRoutePublications(root);
+    const readCity = async () => resolveCityStorage(JSON.parse(await readFile(join(live, 'latest.json'), 'utf8')),
+      async name => JSON.parse(await readFile(join(live, name), 'utf8')),
+      part => readNodeCityBvpkPart(part, name => readFile(join(live, name))));
+    const overwritten = await readCity();
+    assert.deepEqual(overwritten.lines.map(line => line.name), ['1路(甲--新站)', '11路']);
+    assert.equal(overwritten.lines[0].id, 'line');
+
+    const bundle = `throw new Error('must never execute');
+      window.MANIFEST={files:[{id:'whole',category:'overlay/bus'}]};
+      window.DATA={whole:{name:'88路',line:{x:[113,113.01],y:[23,23.01]},
+        points:{x:[113,113.01],y:[23,23.01],text:['甲','乙']}}};`;
+    const replace = (subject: string) => fetch(`http://127.0.0.1:${address.port}/route-editor/admin/city-replacement?city=${encodeURIComponent('广州')}&crs=gcj02`, {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/octet-stream', 'x-test-role': subject,
+        Cookie: subject === 'owner' ? cookie : '' }, body: bundle,
+    });
+    assert.equal((await replace('author')).status, 403);
+    const replacement = await replace('owner');
+    assert.equal(replacement.status, 202);
+    const replacementId = (await replacement.json()).id;
+    await drainRoutePublications(root);
+    const refreshed = await readCity();
+    assert.deepEqual(refreshed.lines.map(line => line.name), ['88路(甲--乙)']);
+    assert.equal((await api('/orders/' + replacementId, undefined, 'owner')).result.order.state, 'published');
+
   } finally {
     if (server) { server.close(); await once(server, 'close'); }
     await rm(dir, { recursive: true, force: true });

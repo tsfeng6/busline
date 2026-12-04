@@ -5,7 +5,8 @@ import { fingerprints } from '../src/server/routeEditBaseline';
 import type { BusLine } from '../src/types';
 import { cityDataKey, cityDatasetExpiresAt, type CityDataset } from '../src/utils/cityDataset';
 import { CITY_BVPK_FORMAT, resolveCityStorage } from '../src/utils/cityBvpk';
-import { lineBaseIdentity } from '../src/utils/lineIdentity';
+import { readCityImport } from '../src/utils/cityFileImport';
+import type { ImportCrs } from '../src/utils/cityImportFormats';
 import { packCitySnapshot, readNodeCityBvpkPart } from './city-bvpk-files';
 import { commitTokyoSnapshot, git, optionalRead, publishTokyoData } from './tokyo-city-data';
 
@@ -19,11 +20,9 @@ class MergeConflict extends Error {}
 function merge(base: CityDataset | null, approval: Approval, items: Change[]): CityDataset {
   const lines = [...(base?.lines ?? [])];
   const byFingerprint = new Map<string, number[]>();
-  const existingNames = new Set<string>();
   lines.forEach((line, index) => {
     const fingerprint = hash(fingerprints(line));
     byFingerprint.set(fingerprint, [...(byFingerprint.get(fingerprint) ?? []), index]);
-    existingNames.add(lineBaseIdentity(line.name));
   });
   const ids = new Set(lines.map(line => line.id));
   const names = new Set(lines.map(line => key(line.name)));
@@ -36,8 +35,8 @@ function merge(base: CityDataset | null, approval: Approval, items: Change[]): C
     const updated: BusLine = { ...line, city: base?.city ?? approval.city, start_stop: via[0]?.name, end_stop: via.at(-1)?.name };
     for (const stop of via) affectedStops.add(stopKey(stop));
     if (item.kind === 'new') {
-      if (names.has(key(line.name)) || existingNames.has(lineBaseIdentity(line.name)) || ids.has(line.id))
-        throw new MergeConflict(`已有同名线路或方向（${line.name}），请重新核对后提交。`);
+      if (names.has(key(line.name)) || ids.has(line.id))
+        throw new MergeConflict(`已有相同方向或线路编号（${line.name}），请在审核时指定要覆盖的旧方向。`);
       ids.add(line.id);
       names.add(key(line.name));
       additions.push({ ...updated, communityAdded: approval.mode !== 'batch' });
@@ -103,9 +102,24 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
               if (!bytes) throw Error('City BVPK part is missing');
               return bytes;
             }));
-          const items = db.prepare('SELECT kind,before,line FROM edit_items WHERE order_id=? ORDER BY rowid').all(approval.id) as Change[];
-          if (!items.length) throw new MergeConflict('没有可发布的线路。');
-          const dataset = merge(base, approval, items);
+          let dataset: CityDataset;
+          if (approval.mode === 'replace') {
+            const source = db.prepare('SELECT crs,bundle FROM edit_city_replacements WHERE order_id=?').get(approval.id) as
+              { crs: ImportCrs; bundle: Uint8Array } | undefined;
+            if (!source) throw new MergeConflict('覆盖文件已丢失，请重新上传。');
+            try {
+              dataset = await readCityImport(new Blob([Uint8Array.from(source.bundle)]), 'bundle', base?.city ?? approval.city, source.crs);
+              dataset.capturedAt = new Date(Math.max(approval.capturedAt, Date.parse(base?.capturedAt ?? '') || 0)).toISOString();
+            } catch {
+              throw new MergeConflict('无法读取 Bundle 中的线路，请检查文件和坐标系后重新上传。');
+            }
+          } else {
+            const items = db.prepare(`SELECT CASE WHEN r.target IS NOT NULL THEN 'modified' ELSE i.kind END AS kind,
+              coalesce(r.before,i.before) AS before,i.line FROM edit_items i
+              LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
+            if (!items.length) throw new MergeConflict('没有可发布的线路。');
+            dataset = merge(base, approval, items);
+          }
           const id = `${dataset.capturedAt.replace(/[:.]/g, '-')}-${hash(approval.id).slice(0,12)}`;
           const { files, manifest } = await packCitySnapshot(dataset, prefix, id);
           try {
@@ -130,6 +144,14 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
         try {
           db.prepare("UPDATE edit_orders SET state='published',updated=? WHERE id=? AND state='approved'").run(Date.now(), approval.id);
           db.prepare('UPDATE edit_submission_details SET publication_error=NULL WHERE order_id=?').run(approval.id);
+          if (approval.mode === 'replace') {
+            db.prepare('DELETE FROM edit_city_replacements WHERE order_id=?').run(approval.id);
+            db.prepare('INSERT OR IGNORE INTO edit_change_history(order_id,city,approved_at) VALUES(?,?,?)')
+              .run(approval.id, approval.city, Date.now());
+            db.prepare(`DELETE FROM edit_change_history WHERE city=? AND order_id NOT IN (
+              SELECT order_id FROM edit_change_history WHERE city=? ORDER BY approved_at DESC,order_id DESC LIMIT 5
+            )`).run(approval.city, approval.city);
+          }
           db.exec('COMMIT');
         } catch (error) { db.exec('ROLLBACK'); throw error; }
       } catch (error) {
@@ -142,6 +164,7 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
         try {
           db.prepare("UPDATE edit_orders SET state='conflict',updated=? WHERE id=?").run(Date.now(), approval.id);
           db.prepare('UPDATE edit_submission_details SET publication_error=? WHERE order_id=?').run(error.message, approval.id);
+          if (approval.mode === 'replace') db.prepare('DELETE FROM edit_city_replacements WHERE order_id=?').run(approval.id);
           db.prepare('DELETE FROM edit_change_history WHERE order_id=?').run(approval.id);
           db.exec('COMMIT');
         } catch (failure) { db.exec('ROLLBACK'); throw failure; }

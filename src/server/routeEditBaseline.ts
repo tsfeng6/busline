@@ -43,7 +43,7 @@ type Catalog = {
   byId: Map<string, IndexedLine[]>;
   byName: Map<string, IndexedLine[]>;
   byTarget: Map<string, IndexedLine>;
-  baseNames: Set<string>;
+  byBaseName: Map<string, IndexedLine[]>;
   readPart: (part: number) => Promise<{ lines: BusLine[] }>;
 };
 export type RouteDelta = {
@@ -91,7 +91,7 @@ export class RouteEditBaseline {
       if (legacy) return decodeCityPart(await read(validateCityPart(legacy.parts[part])));
       return active as { lines: BusLine[] };
     };
-    const baseNames = new Set<string>();
+    const byBaseName = new Map<string, IndexedLine[]>();
     const byId = new Map<string, IndexedLine[]>(), byName = new Map<string, IndexedLine[]>(), byTarget = new Map<string, IndexedLine>();
     const add = (map: Map<string, IndexedLine[]>, name: string, entry: IndexedLine) => {
       const list = map.get(name) ?? [];
@@ -105,11 +105,11 @@ export class RouteEditBaseline {
           target: hash([line.id, line.name, part, index]) };
         if (line.id) add(byId, line.id, entry);
         add(byName, key(line.name), entry);
-        baseNames.add(lineBaseIdentity(line.name));
+        add(byBaseName, lineBaseIdentity(line.name), entry);
         byTarget.set(entry.target, entry);
       });
     }
-    return { city, revision: manifest?.snapshotId ?? hash(active), byId, byName, byTarget, baseNames, readPart };
+    return { city, revision: manifest?.snapshotId ?? hash(active), byId, byName, byTarget, byBaseName, readPart };
   }
 
   compare(catalog: Catalog, line: BusLine, target?: string): RouteDelta {

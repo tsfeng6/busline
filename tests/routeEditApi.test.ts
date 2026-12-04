@@ -175,7 +175,8 @@ test('editing requires login, and review requires both role and matching city pe
       { id: randomUUID(), line, target: changes[1].target, reason: '发车时间' },
     ] });
     assert.equal(uploads.status, 200);
-    assert.equal((await request('author', `/orders/${rejected}/items/${randomUUID()}`, 'PUT', { line: { ...baseLine, id: 'new-id', name: '1路(甲--丙)' } })).status, 409);
+    const overlapId = randomUUID();
+    assert.equal((await request('author', `/orders/${rejected}/items/${overlapId}`, 'PUT', { line: { ...baseLine, id: 'new-id', name: '1路(甲--丙)' } })).status, 200);
     const itemPhoto = await request('author', `/orders/${rejected}/evidence`, 'POST', {
       item: itemId, image: 'data:image/png;base64,iVBORw0KGgo=',
     });
@@ -188,6 +189,14 @@ test('editing requires login, and review requires both role and matching city pe
     assert.ok(!(await request('reviewer', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
     assert.ok((await request('owner', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
     assert.equal((await request('reviewer', `/orders/${rejected}/review`, 'POST', { decision: 'approved' })).status, 403);
+    const overlap = await request('owner', `/orders/${rejected}`).then(r => r.json());
+    assert.equal(overlap.items.find((item: { item_id: string }) => item.item_id === overlapId).sameName, 1);
+    const overwrite = await request('owner', `/orders/${rejected}/items/${overlapId}`).then(r => r.json());
+    assert.equal(overwrite.options.length, 1);
+    const replacementPath = `/orders/${rejected}/items/${overlapId}/replacement`;
+    const selection = { target: overwrite.options[0].target, revision: overwrite.revision };
+    assert.equal((await request('reviewer', replacementPath, 'PUT', selection)).status, 403);
+    assert.equal((await request('owner', replacementPath, 'PUT', selection)).status, 409);
     assert.equal((await request('owner', `/orders/${rejected}/review`, 'POST', { decision: 'rejected' })).status, 400);
     assert.equal((await request('owner', `/orders/${rejected}/review`, 'POST', { decision: 'rejected', reason: '请补发车公告' })).status, 200);
     const personal = await request('author', `/orders/${rejected}`).then(r => r.json());

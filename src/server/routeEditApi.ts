@@ -142,6 +142,15 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       before TEXT, reason TEXT NOT NULL, line TEXT NOT NULL,
       PRIMARY KEY(order_id,item_id), UNIQUE(order_id,target)
     );
+    CREATE TABLE IF NOT EXISTS edit_replacements (
+      order_id TEXT NOT NULL, item_id TEXT NOT NULL, target TEXT NOT NULL, before TEXT NOT NULL,
+      PRIMARY KEY(order_id,item_id), UNIQUE(order_id,target),
+      FOREIGN KEY(order_id,item_id) REFERENCES edit_items(order_id,item_id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS edit_city_replacements (
+      order_id TEXT PRIMARY KEY REFERENCES edit_orders(id) ON DELETE CASCADE,
+      crs TEXT NOT NULL, bundle BLOB NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS edit_admin_attempts (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS edit_change_history (
       order_id TEXT PRIMARY KEY REFERENCES edit_orders(id) ON DELETE CASCADE,
@@ -204,11 +213,11 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     || one('SELECT manager_only FROM edit_submission_details WHERE order_id=?', order.id)?.manager_only === 1;
   const mayReview = (req: Request, order: Order, user: User, role: Role) =>
     isManager(req, user) || (order.author !== user.id && !restricted(order) && canReviewCity(role, order.city));
-  const newNameExists = (catalog: Awaited<ReturnType<typeof baseline.get>>, name: string) =>
-    catalog.baseNames.has(lineBaseIdentity(name));
+  const sameName = (catalog: Awaited<ReturnType<typeof baseline.get>>, name: string) =>
+    catalog.byBaseName.get(lineBaseIdentity(name)) ?? [];
 
   router.use(express.json({ limit: '10mb' }));
-  const route = (fn: (req: Request, res: Response, user: User, role: Role) => unknown) => (req: Request, res: Response, next: express.NextFunction) => {
+  const route = (fn: (req: Request, res: Response, user: User, role: Role, next: express.NextFunction) => unknown) => (req: Request, res: Response, next: express.NextFunction) => {
     res.set('Cache-Control', 'no-store');
     void Promise.resolve().then(async () => {
       if (!allowedMethods.has(req.method) && req.get('Origin') !== origin) throw fail(403, '此来源不允许提交。');
@@ -220,7 +229,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         .run(user.id, user.nickname);
       const role = readRole(user.id);
       if (role.suspended) throw fail(403, '该账号已暂停线路编辑和审核。');
-      return fn(req, res, user, role);
+      return fn(req, res, user, role, next);
     }).catch(next);
   };
 
@@ -283,11 +292,9 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         const target = typeof input.target === 'string' ? input.target : undefined;
         if (order.mode === 'edit' && !target) throw fail(400, '请选择要修改的线路方向。');
         if (!['edit','mixed'].includes(order.mode) && target) throw fail(400, '该提交方式不支持指定替换目标。');
-        const delta = baseline.compare(catalog, line, target);
-        if ((order.mode === 'draw' || (order.mode === 'mixed' && !target)) && newNameExists(catalog, line.name))
-          throw fail(409, '该城市已有同名线路，请从线路详情进入修改。');
-        if (delta.kind === 'new' && newNameExists(catalog, line.name))
-          throw fail(409, '该城市已有同名线路，请核对线路方向后再提交。');
+        const delta = order.mode === 'draw' || (order.mode === 'mixed' && !target)
+          ? { kind: 'new' as const, fields: [], target: undefined, before: undefined }
+          : baseline.compare(catalog, line, target);
         if (delta.kind === 'new') {
           const key = nameKey(line.name);
           if (newNames.has(key) && newNames.get(key) !== item) throw fail(409, '同一方向不能重复提交。');
@@ -295,7 +302,6 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         }
         if (delta.kind === 'ambiguous') throw fail(409, '线路匹配不明确，请单独选择线路方向后修改。');
         if (delta.kind === 'unchanged') throw fail(400, '线路没有变化。');
-        if (order.mode === 'draw' && delta.kind !== 'new') throw fail(409, '该方向已存在，请通过线路详情修改。');
         if (order.mode === 'edit' && delta.kind !== 'modified') throw fail(409, '原线路已改变，请重新打开线路详情。');
         if (['draw','edit'].includes(order.mode) && one('SELECT item_id FROM edit_items WHERE order_id=? AND item_id!=?', order.id, item))
           throw fail(409, '单线路提交只能包含一个方向。');
@@ -409,7 +415,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ orders: rows.map(shownOrder) });
   }));
 
-  router.get('/orders/:id', route((req, res, user, role) => {
+  router.get('/orders/:id', route(async (req, res, user, role) => {
     const order = orderFor(req.params.id);
     mayReadOrder(req, order, user, role);
     const offset = Math.max(0, Math.min(10000, Number.parseInt(String(req.query.offset), 10) || 0));
@@ -417,8 +423,11 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const field = ['name','geometry','stops','schedule'].includes(String(req.query.field)) ? String(req.query.field) : '';
     const where = "order_id=? AND (?='' OR kind=?) AND (?='' OR EXISTS(SELECT 1 FROM json_each(edit_items.fields) WHERE value=?))";
     const filters = [order.id, kind, kind, field, field];
+    const catalog = order.state === 'pending' ? await baseline.get(order.city) : undefined;
+    mayReadOrder(req, orderFor(order.id), user, readRole(user.id));
     const items = db.prepare(`SELECT item_id,name,kind,fields,reason FROM edit_items WHERE ${where} ORDER BY rowid LIMIT 100 OFFSET ?`)
-      .all(...filters, offset).map(row => ({ ...row, fields: JSON.parse(String(row.fields)) }));
+      .all(...filters, offset).map(row => ({ ...row, fields: JSON.parse(String(row.fields)),
+        sameName: catalog && row.kind === 'new' ? sameName(catalog, String(row.name)).length : 0 }));
     let evidence: string[] = [];
     if (order.state === 'pending') {
       try { evidence = readdirSync(join(evidenceRoot, order.id)); }
@@ -431,13 +440,50 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   router.get('/orders/:id/items/:item', route(async (req, res, user, role) => {
     const order = orderFor(req.params.id);
     mayReadOrder(req, order, user, role);
-    const item = one('SELECT line,target FROM edit_items WHERE order_id=? AND item_id=?', order.id, String(req.params.item));
+    const item = one(`SELECT i.line,i.name,i.kind,i.target,r.target AS replacement,r.before AS replacementBefore
+      FROM edit_items i LEFT JOIN edit_replacements r USING(order_id,item_id)
+      WHERE i.order_id=? AND i.item_id=?`, order.id, String(req.params.item));
     if (!item) throw fail(404, '提交条目不存在。');
     const catalog = await baseline.get(order.city);
-    const entry = catalog.revision === order.revision && item.target ? catalog.byTarget.get(item.target) : undefined;
-    const old = entry ? (await catalog.readPart(entry.part)).lines[entry.index] : null;
-    mayReadOrder(req, orderFor(order.id), user, readRole(user.id));
-    res.json({ old, proposed: JSON.parse(item.line), baselineChanged: catalog.revision !== order.revision });
+    const proposedLine = JSON.parse(item.line);
+    const entry = item.replacement
+      ? catalog.byTarget.get(item.replacement)
+      : catalog.revision === order.revision && item.target ? catalog.byTarget.get(item.target) : undefined;
+    const valid = entry && (!item.replacement ||
+      baseline.compare(catalog, proposedLine, entry.target).before === item.replacementBefore);
+    const old = valid ? (await catalog.readPart(entry.part)).lines[entry.index] : null;
+    const fresh = orderFor(order.id), currentRole = readRole(user.id);
+    mayReadOrder(req, fresh, user, currentRole);
+    const options = fresh.state === 'pending' && item.kind === 'new' && mayReview(req, fresh, user, currentRole)
+      ? sameName(catalog, item.name).map(({ target, name }) => ({ target, name })) : [];
+    res.json({ old, proposed: proposedLine, baselineChanged: catalog.revision !== order.revision,
+      options, replacement: item.replacement ?? null, revision: catalog.revision });
+  }));
+
+  router.put('/orders/:id/items/:item/replacement', route(async (req, res, user) => {
+    const order = orderFor(req.params.id);
+    const catalog = await baseline.get(order.city);
+    const fresh = orderFor(order.id);
+    if (!mayReview(req, fresh, user, readRole(user.id))) throw fail(403, '你无权审核此提交。');
+    if (fresh.state !== 'pending' || req.body?.revision !== catalog.revision)
+      throw fail(409, '提交或城市线路已更新，请重新打开。');
+    const item = one('SELECT item_id,name,kind,line FROM edit_items WHERE order_id=? AND item_id=?', order.id, String(req.params.item));
+    if (!item || item.kind !== 'new') throw fail(404, '新增线路不存在。');
+    const target = req.body?.target;
+    if (target === null) {
+      db.prepare('DELETE FROM edit_replacements WHERE order_id=? AND item_id=?').run(order.id, item.item_id);
+    } else {
+      if (typeof target !== 'string' || !sameName(catalog, item.name).some(entry => entry.target === target))
+        throw fail(400, '请选择同名线路的覆盖方向。');
+      if (one('SELECT 1 FROM edit_replacements WHERE order_id=? AND target=? AND item_id!=?', order.id, target, item.item_id)
+        || one('SELECT 1 FROM edit_items WHERE order_id=? AND target=?', order.id, target))
+        throw fail(409, '该方向已在本次提交中被修改或覆盖。');
+      const delta = baseline.compare(catalog, JSON.parse(item.line), target);
+      db.prepare(`INSERT INTO edit_replacements(order_id,item_id,target,before) VALUES(?,?,?,?)
+        ON CONFLICT(order_id,item_id) DO UPDATE SET target=excluded.target,before=excluded.before`)
+        .run(order.id, item.item_id, target, delta.before!);
+    }
+    res.json({ ok: true });
   }));
 
   async function reviewOrders(req: Request, user: User, role: Role, ids: unknown, decision: unknown, reason: unknown) {
@@ -501,6 +547,29 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     db.prepare("INSERT INTO reviewer_applications(id,author,city,email,reason,status,created) VALUES(?,?,?,?,?,'pending',?)")
       .run(id,user.id,city,email,reason,Date.now());
     res.status(201).json({ id });
+  }));
+
+  router.post('/admin/city-replacement', route((req, _res, user, _role, next) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    next();
+  }), express.raw({ type: 'application/octet-stream', limit: '64mb', inflate: false }), route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const city = cityKey(req.query.city), crs = String(req.query.crs ?? '');
+    if (!['wgs84', 'gcj02', 'bd09'].includes(crs) || !Buffer.isBuffer(req.body) || !req.body.length)
+      throw fail(400, '请选择坐标系和有效的 Bundle 文件。');
+    const id = randomUUID(), now = Date.now();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (one("SELECT 1 FROM edit_orders WHERE mode='replace' AND state='approved' AND city=?", city))
+        throw fail(409, '这个城市已有整城覆盖正在发布。');
+      db.prepare("INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated,reviewer,decision) VALUES(?,?,?,'replace','','approved',?,?,?,'整城 Bundle 覆盖')")
+        .run(id, user.id, city, now, now, user.id);
+      db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only,reviewer_name,publish_requested) VALUES(?,?,1,?,?)')
+        .run(id, user.nickname, user.nickname, now);
+      db.prepare('INSERT INTO edit_city_replacements(order_id,crs,bundle) VALUES(?,?,?)').run(id, crs, req.body);
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    res.status(202).json({ id });
   }));
 
   router.get('/admin/applications', route((req, res, user) => {
