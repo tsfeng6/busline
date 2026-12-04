@@ -6,6 +6,8 @@ import type { ExploreViewMode } from './CityExplorePanel';
 
 const WORLD_EXTENT = 65536;
 const DEG2RAD = Math.PI / 180;
+// Keep each Path2D modest so Chrome/macOS Skia never drops oversized single paths
+const LINES_PER_PATH = 64;
 
 function toMercatorX(lng: number): number {
   return ((lng + 180) / 360) * WORLD_EXTENT;
@@ -31,6 +33,26 @@ function normalizePair(point: any): [number, number] | null {
   return null;
 }
 
+class PathBatcher {
+  paths: Path2D[] = [];
+  private current: Path2D | null = null;
+  private count = 0;
+
+  nextTarget(): Path2D {
+    if (!this.current || this.count >= LINES_PER_PATH) {
+      this.current = new Path2D();
+      this.paths.push(this.current);
+      this.count = 0;
+    }
+    this.count++;
+    return this.current;
+  }
+
+  addPath(path: Path2D) {
+    this.nextTarget().addPath(path);
+  }
+}
+
 interface PreparedCityGeometry {
   refLng0: number;
   refLat0: number;
@@ -40,8 +62,8 @@ interface PreparedCityGeometry {
   refMy0: number;
   refMx1: number;
   refMy1: number;
-  overviewPath: Path2D;
-  groupPaths: { id: string; color: string; path: Path2D }[];
+  overviewPaths: Path2D[];
+  groupPaths: { id: string; color: string; paths: Path2D[] }[];
   timelineLines: { line: BusLine; path: Path2D; hasSchedule: boolean }[];
 }
 
@@ -50,7 +72,6 @@ function appendLineToPath(target: Path2D, raw: any[], originMx: number, originMy
   let lastX = 0;
   let lastY = 0;
   const len = raw.length;
-  // Minimum Mercator delta (~0.015 units ≈ ~9m) filters redundant sub-pixel vertices once upfront
   const minDeltaSq = 0.000225;
   for (let i = 0; i < len; i++) {
     const p = normalizePair(raw[i]);
@@ -86,7 +107,6 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
   }
   if (!Number.isFinite(minLng) || !Number.isFinite(maxLng)) return null;
 
-  // Choose two well-separated reference points so affine transform precision is rock-solid
   const refLng0 = minLng;
   const refLat0 = maxLat;
   const refLng1 = Math.abs(maxLng - minLng) > 0.05 ? maxLng : minLng + 0.1;
@@ -96,11 +116,11 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
   const refMx1 = toMercatorX(refLng1);
   const refMy1 = toMercatorY(refLat1);
 
-  const overviewPath = new Path2D();
-  const groupPathMap = new Map<string, { id: string; color: string; path: Path2D }>();
+  const overviewBatcher = new PathBatcher();
+  const groupBatchers = new Map<string, { id: string; color: string; batcher: PathBatcher }>();
   const lineGroupId = new Map<BusLine, string>();
   for (const group of groups) {
-    groupPathMap.set(group.id, { id: group.id, color: group.color, path: new Path2D() });
+    groupBatchers.set(group.id, { id: group.id, color: group.color, batcher: new PathBatcher() });
     for (const route of group.routes) {
       for (const dir of route.directions) lineGroupId.set(dir, group.id);
     }
@@ -110,14 +130,14 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
   for (const line of lines) {
     const raw = line.path;
     if (!raw || raw.length < 2) continue;
-    appendLineToPath(overviewPath, raw, refMx0, refMy0);
-    const gid = lineGroupId.get(line);
-    if (gid) {
-      const entry = groupPathMap.get(gid);
-      if (entry) appendLineToPath(entry.path, raw, refMx0, refMy0);
-    }
     const linePath = new Path2D();
     appendLineToPath(linePath, raw, refMx0, refMy0);
+    overviewBatcher.addPath(linePath);
+    const gid = lineGroupId.get(line);
+    if (gid) {
+      const entry = groupBatchers.get(gid);
+      if (entry) entry.batcher.addPath(linePath);
+    }
     timelineLines.push({ line, path: linePath, hasSchedule: isLineOperating(line, 0) !== null });
   }
 
@@ -130,8 +150,8 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
     refMy0,
     refMx1,
     refMy1,
-    overviewPath,
-    groupPaths: [...groupPathMap.values()],
+    overviewPaths: overviewBatcher.paths,
+    groupPaths: [...groupBatchers.values()].map(g => ({ id: g.id, color: g.color, paths: g.batcher.paths })),
     timelineLines,
   };
 }
@@ -148,11 +168,6 @@ interface ExploreTransitLayerProps {
   thin: boolean;
 }
 
-/**
- * Zero-allocation, pre-projected Mercator Path2D CustomLayer for City Explore mode.
- * Each frame performs only 2 lngLatToContainer calls + 1 canvas affine transform +
- * a handful of native Path2D strokes -> locked 60fps panning & zooming.
- */
 export function ExploreTransitLayer({
   map,
   enabled,
@@ -169,9 +184,8 @@ export function ExploreTransitLayer({
     [enabled, lines, groups],
   );
 
-  // Cache bucketed timeline Path2D per 5-minute step so scrubbing is instant
   const timelineBucket = Math.round(minute / 5) * 5;
-  const timelineCacheRef = useRef<Map<number, { active: Path2D; inactive: Path2D }>>(new Map());
+  const timelineCacheRef = useRef<Map<number, { active: Path2D[]; inactive: Path2D[] }>>(new Map());
   useEffect(() => {
     timelineCacheRef.current.clear();
   }, [geometry]);
@@ -205,20 +219,24 @@ export function ExploreTransitLayer({
     const getTimelinePaths = (geom: PreparedCityGeometry, bucket: number) => {
       const cached = timelineCacheRef.current.get(bucket);
       if (cached) return cached;
-      const active = new Path2D();
-      const inactive = new Path2D();
+      const activeBatcher = new PathBatcher();
+      const inactiveBatcher = new PathBatcher();
       for (let i = 0; i < geom.timelineLines.length; i++) {
         const item = geom.timelineLines[i];
         if (item.hasSchedule && isLineOperating(item.line, bucket) === true) {
-          active.addPath(item.path);
+          activeBatcher.addPath(item.path);
         } else {
-          inactive.addPath(item.path);
+          inactiveBatcher.addPath(item.path);
         }
       }
       if (timelineCacheRef.current.size > 48) timelineCacheRef.current.clear();
-      const pair = { active, inactive };
+      const pair = { active: activeBatcher.paths, inactive: inactiveBatcher.paths };
       timelineCacheRef.current.set(bucket, pair);
       return pair;
+    };
+
+    const strokePaths = (paths: Path2D[]) => {
+      for (let i = 0; i < paths.length; i++) ctx.stroke(paths[i]);
     };
 
     const renderNow = () => {
@@ -242,7 +260,6 @@ export function ExploreTransitLayer({
       const { geometry: geom, view: mode, visibleGroupIds: visible, selectedLine: selected, timelineBucket: bucket, thin: isThin } = stateRef.current;
       if (!geom) return;
 
-      // Only 3 projection calls per frame -> full 2D affine matrix (pan, zoom, and rotation locked in sync)
       const origin = map.lngLatToContainer([geom.refLng0, geom.refLat0]);
       const east = map.lngLatToContainer([geom.refLng1, geom.refLat0]);
       const south = map.lngLatToContainer([geom.refLng0, geom.refLat1]);
@@ -270,8 +287,8 @@ export function ExploreTransitLayer({
       if (mode === 'overview') {
         ctx.strokeStyle = '#346DB3';
         ctx.lineWidth = screenWidth / scale;
-        ctx.globalAlpha = 0.78;
-        ctx.stroke(geom.overviewPath);
+        ctx.globalAlpha = 0.8;
+        strokePaths(geom.overviewPaths);
       } else if (mode === 'routes') {
         const dimmed = Boolean(selected);
         ctx.lineWidth = (dimmed ? Math.max(1.2, screenWidth * 0.85) : screenWidth) / scale;
@@ -280,19 +297,19 @@ export function ExploreTransitLayer({
           const g = geom.groupPaths[i];
           if (!visible.has(g.id)) continue;
           ctx.strokeStyle = g.color;
-          ctx.stroke(g.path);
+          strokePaths(g.paths);
         }
       } else if (mode === 'timeline') {
         const { active, inactive } = getTimelinePaths(geom, bucket);
         ctx.strokeStyle = '#94a3b8';
         ctx.lineWidth = Math.max(1, screenWidth * 0.75) / scale;
         ctx.globalAlpha = 0.14;
-        ctx.stroke(inactive);
+        strokePaths(inactive);
 
         ctx.strokeStyle = '#346DB3';
         ctx.lineWidth = screenWidth / scale;
         ctx.globalAlpha = 0.88;
-        ctx.stroke(active);
+        strokePaths(active);
       }
 
       ctx.restore();
@@ -312,7 +329,16 @@ export function ExploreTransitLayer({
     return () => {
       disposed = true;
       repaintRef.current = null;
-      try { map.remove(layer); } catch {}
+      try {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        canvas.width = 0;
+        canvas.height = 0;
+        layer.hide?.();
+        layer.setMap?.(null);
+        map.remove(layer);
+        canvas.remove();
+      } catch {}
     };
   }, [map, enabled]);
 
