@@ -262,8 +262,8 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
   const [refresh, setRefresh] = useState(0);
   const [catalog, setCatalog] = useState<string[]>([]);
   const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
-  const cities = user?.adminUnlocked ? [...new Set([...catalog, ...user.reviewerCities])] : user?.reviewerCities ?? [];
-  const currentCity = user?.adminUnlocked && !city ? '' : cities.includes(city) ? city : cities[0];
+  const cities = user?.canManage ? [...new Set([...catalog, ...user.reviewerCities])] : user?.reviewerCities ?? [];
+  const currentCity = user?.canManage && !city ? '' : cities.includes(city) ? city : cities[0];
   useEffect(() => {
     if (!signedIn || tab !== 'review') return;
     let active = true;
@@ -282,7 +282,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
     return () => controller.abort();
   }, [signedIn, refresh]);
   useEffect(() => {
-    if (!signedIn || (tab === 'review' && !currentCity && !user?.adminUnlocked)) return;
+    if (!signedIn || (tab === 'review' && !currentCity && !user?.canManage)) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ review: '1', offset: String(listOffset) });
     if (currentCity) params.set('city', currentCity);
@@ -297,7 +297,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
         .then(result => setHistory(result.records)).catch(error => { if (!controller.signal.aborted) setMessage(errorMessage(error)); });
     }
     return () => controller.abort();
-  }, [signedIn, currentCity, listOffset, tab, version, refresh, drawer, user?.adminUnlocked]);
+  }, [signedIn, currentCity, listOffset, tab, version, refresh, drawer, user?.canManage]);
   useEffect(() => {
     if (!signedIn || (drawer !== 'orders' && tab !== 'review')) return;
     const timer = window.setInterval(() => setRefresh(value => value + 1), 12000);
@@ -450,11 +450,11 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
         </button>
       </div>
     </header>
-    {tab === 'review' && (currentCity || user?.adminUnlocked) ? <aside className="editor-review workspace-enter" aria-label="审核队列">
+    {tab === 'review' && (currentCity || user?.canManage) ? <aside className="editor-review workspace-enter" aria-label="审核队列">
       <div className="editor-review-heading">
         <label className="text-xs font-bold text-m3-secondary" htmlFor="route-review-city">审核城市</label>
         <select id="route-review-city" className={input} value={currentCity} disabled={busy} onChange={event => { resetSelection(); setCity(event.target.value); }}>
-          {user?.adminUnlocked && <option value="">全部城市</option>}
+          {user?.canManage && <option value="">全部城市</option>}
           {cities.map(value => <option key={value}>{value}</option>)}</select>
       </div>
       <div className="space-y-2 p-3 sm:p-4">
@@ -475,7 +475,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
       </div>
     </aside> : tab === 'review' ? <aside className="editor-review workspace-enter space-y-3 p-4" aria-label="审核队列">
       <h2 className="text-sm font-bold">审核队列</h2>
-      {!signedIn ? <button className={primary} onClick={onSignIn}>登录</button> : user && !user.adminUnlocked
+      {!signedIn ? <button className={primary} onClick={onSignIn}>登录</button> : user && !user.canManage
         ? <><p className="text-sm">您暂无任何审核权限，可申请成为审核员。</p>
           <button className={primary} onClick={() => setDrawer('application')}>申请成为审核员</button></>
         : <p className="text-sm">{message || '正在读取审核权限和城市…'}</p>}

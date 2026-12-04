@@ -2,7 +2,7 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 import { TransitTileCache } from '../utils/transitTileCache';
 import { transitTileTransport } from '../utils/transitTileTransport';
 import { isLineOperating } from '../utils/timeline';
-import { CITY_DETAIL_ZOOM, transitStrokeWidth } from '../utils/cityOverview';
+import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS, transitStrokeWidth } from '../utils/cityOverview';
 import {
   TRANSIT_TILE_EXTENT as EXTENT, tileKey, tileLngLat, tileAncestor, tilesInBounds, transitLevel, timelineTransitLevel, TIMELINE_TILE_ZOOM, TIMELINE_OVERVIEW_ZOOM,
   transitTileSource, transitTileIndexed, validTimelineCities, validTransitTileIndex, type TileRoute, type TileStop, type TransitTileData, type TransitBounds, type TransitPoint, type TransitTile, type TransitTileIndex,
@@ -199,7 +199,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
           return;
         }
         const stationPaths = new Map<string, Path2D>();
-        const stationRadius = settings.stationMode === 'terminal' ? 9.5 : zoom >= 15 ? 7.5 : 5.5;
+        const stationRadius = TRANSIT_STOP_RADIUS;
         const strokeWidth = transitStrokeWidth(zoom, map.getZooms?.()?.[1] ?? 20, settings.thick);
         const cells = visibleCells();
         const tiles = sources(cells);

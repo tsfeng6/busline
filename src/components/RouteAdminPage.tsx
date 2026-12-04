@@ -463,7 +463,7 @@ export function RouteAdminPage() {
                   {listing?.users.map(user => <tr key={user.id} className="console-row">
                     <td className="px-4 py-3"><strong className="font-semibold">{label(user)}</strong><span className="mt-1 block break-all font-mono text-[11px] text-slate-500">{user.id}</span></td>
                     <td data-label="角色" className="px-4 py-3">{[user.owner && '后台管理员', user.admin && '审核管理员'].filter(Boolean).join('、') || '普通用户'}</td>
-                    <td data-label="审核城市" className="max-w-72 px-4 py-3"><div className="flex flex-wrap gap-1">{user.cities.length ? user.cities.map(city => <span key={city} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{city}</span>) : '—'}</div></td>
+                    <td data-label="审核城市" className="max-w-72 px-4 py-3"><div className="flex flex-wrap gap-1">{user.owner ? <span className="rounded bg-teal-50 px-1.5 py-0.5 text-xs font-medium text-teal-800">全部城市</span> : user.cities.length ? user.cities.map(city => <span key={city} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{city}</span>) : '—'}</div></td>
                     <td data-label="状态" className="px-4 py-3"><span className="console-badge" data-status={user.suspended ? 'pending' : 'published'}>{user.suspended ? '已暂停' : '正常'}</span></td>
                     <td className="px-4 py-3"><button className={button + " workspace-icon"} aria-label="编辑权限" title="编辑权限" onClick={() => {
                       setMessage(''); setError(''); setEditing(user);

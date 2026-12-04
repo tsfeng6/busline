@@ -225,8 +225,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   const restricted = (order: Order) => owners.has(order.author) || readRole(order.author).admin
     || one('SELECT manager_only FROM edit_submission_details WHERE order_id=?', order.id)?.manager_only === 1;
-  const mayReview = (req: Request, order: Order, user: User, role: Role) =>
-    isManager(req, user) || (order.author !== user.id && !restricted(order) && canReviewCity(role, order.city));
+  const mayReview = (order: Order, user: User, role: Role) =>
+    owners.has(user.id) || (order.author !== user.id && !restricted(order) && canReviewCity(role, order.city));
   const sameName = (catalog: Awaited<ReturnType<typeof baseline.get>>, name: string) =>
     catalog.byBaseName.get(lineBaseIdentity(name)) ?? [];
 
@@ -242,7 +242,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         WHERE excluded.nickname!='' AND edit_users.nickname!=excluded.nickname`)
         .run(user.id, user.nickname);
       const role = readRole(user.id);
-      if (role.suspended) throw fail(403, '该账号已暂停线路编辑和审核。');
+      if (!owners.has(user.id) && role.suspended) throw fail(403, '该账号已暂停线路编辑和审核。');
       return fn(req, res, user, role, next);
     }).catch(next);
   };
@@ -365,13 +365,13 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.status(201).json({ name });
   }));
 
-  const mayReadOrder = (req: Request, order: Order, user: User, role: Role) => {
-    if (order.author !== user.id && (order.state === 'draft' || (!isManager(req, user) && (restricted(order) || !canReviewCity(role, order.city)))))
+  const mayReadOrder = (order: Order, user: User, role: Role) => {
+    if (order.author !== user.id && (order.state === 'draft' || (!owners.has(user.id) && (restricted(order) || !canReviewCity(role, order.city)))))
       throw fail(404, '提交记录不存在。');
   };
   router.get('/orders/:id/evidence/:file', route((req, res, user, role) => {
     const order = orderFor(req.params.id);
-    mayReadOrder(req, order, user, role);
+    mayReadOrder(order, user, role);
     const file = String(req.params.file);
     if (!['draft', 'pending'].includes(order.state) || !/^(?:[a-f0-9-]{36}_)?[a-f0-9-]{36}\.(?:jpeg|png|webp)$/i.test(file))
       throw fail(404, '图片已过期。');
@@ -408,7 +408,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.get('/orders', route((req, res, user, role) => {
     if (req.query.review === '1') {
-      const manager = isManager(req, user);
+      const manager = owners.has(user.id);
       if (!manager && (!role.admin || !role.cities.length)) throw fail(403, '暂无审核权限。');
       const selected = req.query.city === undefined ? '' : cityKey(req.query.city);
       if (selected && !manager && !canReviewCity(role, selected)) throw fail(403, '你无权审核这个城市。');
@@ -431,14 +431,14 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.get('/orders/:id', route(async (req, res, user, role) => {
     const order = orderFor(req.params.id);
-    mayReadOrder(req, order, user, role);
+    mayReadOrder(order, user, role);
     const offset = Math.max(0, Math.min(10000, Number.parseInt(String(req.query.offset), 10) || 0));
     const kind = ['new','modified'].includes(String(req.query.kind)) ? String(req.query.kind) : '';
     const field = ['name','geometry','stops','schedule'].includes(String(req.query.field)) ? String(req.query.field) : '';
     const where = "order_id=? AND (?='' OR kind=?) AND (?='' OR EXISTS(SELECT 1 FROM json_each(edit_items.fields) WHERE value=?))";
     const filters = [order.id, kind, kind, field, field];
     const catalog = order.state === 'pending' ? await baseline.get(order.city) : undefined;
-    mayReadOrder(req, orderFor(order.id), user, readRole(user.id));
+    mayReadOrder(orderFor(order.id), user, readRole(user.id));
     const items = db.prepare(`SELECT item_id,name,kind,fields,reason FROM edit_items WHERE ${where} ORDER BY rowid LIMIT 100 OFFSET ?`)
       .all(...filters, offset).map(row => ({ ...row, fields: JSON.parse(String(row.fields)),
         sameName: catalog && row.kind === 'new' ? sameName(catalog, String(row.name)).length : 0 }));
@@ -447,13 +447,13 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       try { evidence = readdirSync(join(evidenceRoot, order.id)); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     }
-    res.json({ order: shownOrder(order), canReview: mayReview(req, order, user, role), items, evidence,
+    res.json({ order: shownOrder(order), canReview: mayReview(order, user, role), items, evidence,
       total: one(`SELECT count(*) AS count FROM edit_items WHERE ${where}`, ...filters)?.count });
   }));
 
   router.get('/orders/:id/items/:item', route(async (req, res, user, role) => {
     const order = orderFor(req.params.id);
-    mayReadOrder(req, order, user, role);
+    mayReadOrder(order, user, role);
     const item = one(`SELECT i.line,i.name,i.kind,i.target,r.target AS replacement,r.before AS replacementBefore
       FROM edit_items i LEFT JOIN edit_replacements r USING(order_id,item_id)
       WHERE i.order_id=? AND i.item_id=?`, order.id, String(req.params.item));
@@ -467,8 +467,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       baseline.compare(catalog, proposedLine, entry.target).before === item.replacementBefore);
     const old = valid ? (await catalog.readPart(entry.part)).lines[entry.index] : null;
     const fresh = orderFor(order.id), currentRole = readRole(user.id);
-    mayReadOrder(req, fresh, user, currentRole);
-    const options = fresh.state === 'pending' && item.kind === 'new' && mayReview(req, fresh, user, currentRole)
+    mayReadOrder(fresh, user, currentRole);
+    const options = fresh.state === 'pending' && item.kind === 'new' && mayReview(fresh, user, currentRole)
       ? sameName(catalog, item.name).map(({ target, name }) => ({ target, name })) : [];
     res.json({ old, proposed: proposedLine, baselineChanged: catalog.revision !== order.revision,
       options, replacement: item.replacement ?? null, revision: catalog.revision });
@@ -478,7 +478,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const order = orderFor(req.params.id);
     const catalog = await baseline.get(order.city);
     const fresh = orderFor(order.id);
-    if (!mayReview(req, fresh, user, readRole(user.id))) throw fail(403, '你无权审核此提交。');
+    if (!mayReview(fresh, user, readRole(user.id))) throw fail(403, '你无权审核此提交。');
     if (fresh.state !== 'pending' || req.body?.revision !== catalog.revision)
       throw fail(409, '提交或城市线路已更新，请重新打开。');
     const item = one('SELECT item_id,name,kind,line FROM edit_items WHERE order_id=? AND item_id=?', order.id, String(req.params.item));
@@ -500,21 +500,21 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ ok: true });
   }));
 
-  async function reviewOrders(req: Request, user: User, role: Role, ids: unknown, decision: unknown, reason: unknown) {
+  async function reviewOrders(user: User, role: Role, ids: unknown, decision: unknown, reason: unknown) {
     if (!Array.isArray(ids) || !ids.length || ids.length > 50) throw fail(400, '请选择 1 到 50 条审核记录。');
     if (decision !== 'approved' && decision !== 'rejected') throw fail(400, '审核结论无效。');
     const note = cleanReason(reason ?? '');
     if (decision === 'rejected' && !note) throw fail(400, '请填写拒绝理由。');
     const orders = [...new Set(ids)].map(orderFor);
     for (const order of orders) {
-      if (!mayReview(req, order, user, role)) throw fail(403, '你无权审核其中一项提交。');
+      if (!mayReview(order, user, role)) throw fail(403, '你无权审核其中一项提交。');
       if (order.state !== 'pending') throw fail(409, '其中一项提交已审核。');
     }
     const reviewedAt = Date.now();
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const order of orders) {
-        if (!mayReview(req, order, user, readRole(user.id))) throw fail(403, '审核权限已变更。');
+        if (!mayReview(order, user, readRole(user.id))) throw fail(403, '审核权限已变更。');
         const result = db.prepare("UPDATE edit_orders SET state=?,reviewer=?,decision=?,updated=? WHERE id=? AND state='pending'")
           .run(decision, user.id, note, reviewedAt, order.id);
         if (!result.changes) throw fail(409, '其中一项提交已审核。');
@@ -539,9 +539,9 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   }
 
   router.post('/orders/review', route(async (req, res, user, role) =>
-    res.json(await reviewOrders(req, user, role, req.body?.ids, 'approved', ''))));
+    res.json(await reviewOrders(user, role, req.body?.ids, 'approved', ''))));
   router.post('/orders/:id/review', route(async (req, res, user, role) =>
-    res.json(await reviewOrders(req, user, role, [req.params.id], req.body?.decision, req.body?.reason))));
+    res.json(await reviewOrders(user, role, [req.params.id], req.body?.decision, req.body?.reason))));
 
   router.get('/applications', route((_req, res, user) =>
     res.json({ applications: db.prepare('SELECT id,city,status,created FROM reviewer_applications WHERE author=? ORDER BY created DESC LIMIT 100').all(user.id) })));
@@ -623,7 +623,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.get('/history', route((req, res, user, role) => {
     const selected = req.query.city === undefined ? '' : cityKey(req.query.city);
-    const manager = isManager(req, user);
+    const manager = owners.has(user.id);
     if (selected ? !manager && !canReviewCity(role, selected) : !manager) throw fail(403, '无权查看此变更记录。');
     const offset = Math.max(0, Number.parseInt(String(req.query.offset), 10) || 0);
     const records = db.prepare(`SELECT h.order_id AS id,h.city,h.approved_at AS updated,o.state,o.decision,o.mode,u.nickname AS reviewerName,
@@ -674,16 +674,16 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const users = accounts.map(account => {
       const row = localById.get(account.id);
       return { ...account, nickname: row?.nickname || account.nickname, admin: row?.admin === 1,
-        suspended: row?.suspended === 1, cities: JSON.parse(row?.cities ?? '[]') as string[], owner: owners.has(account.id) };
+        suspended: !owners.has(account.id) && row?.suspended === 1, cities: JSON.parse(row?.cities ?? '[]') as string[], owner: owners.has(account.id) };
     });
-    const reviewers = users.filter(row => row.admin && !row.suspended && row.cities.length > 0).length;
+    const reviewers = users.filter(row => row.owner || (row.admin && !row.suspended && row.cities.length > 0)).length;
     const suspended = users.filter(row => row.suspended).length;
     const pending = Number(one("SELECT count(*) AS total FROM edit_orders WHERE state='pending'")?.total ?? 0);
     const waitingPublication = Number(one("SELECT count(*) AS total FROM edit_orders WHERE state='approved'")?.total ?? 0);
     const filter = req.query.filter;
     const filtered = users.filter(row => (row.id.includes(search) || row.nickname.toLowerCase().includes(search) ||
       row.cities.some(city => city.toLowerCase().includes(search))) &&
-      (filter === 'reviewers' ? row.admin && !row.suspended && row.cities.length > 0 : filter !== 'suspended' || row.suspended));
+      (filter === 'reviewers' ? row.owner || (row.admin && !row.suspended && row.cities.length > 0) : filter !== 'suspended' || row.suspended));
     filtered.sort((a, b) => Number(b.owner) - Number(a.owner) || a.nickname.localeCompare(b.nickname, 'zh-CN') || a.id.localeCompare(b.id));
     const lastPage = Math.max(1, Math.ceil(filtered.length / 20));
     const page = Math.max(1, Math.min(lastPage, Number.parseInt(String(req.query.page ?? ''), 10) || 1));

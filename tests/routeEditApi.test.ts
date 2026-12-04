@@ -94,7 +94,7 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(inactive.users[0].id, inactiveId);
     assert.equal((await request('owner', '/admin/users/' + inactiveId, 'PUT', { admin: true, cities: ['上海市'], suspended: false })).status, 200);
     const eligible = await request('owner', '/admin/users?filter=reviewers').then(r => r.json());
-    assert.equal(eligible.users[0].id, inactiveId);
+    assert.deepEqual(eligible.users.map((row: { id: string }) => row.id), [ids.owner, inactiveId]);
     assert.equal((await request('owner', '/admin/users/' + randomUUID(), 'PUT', { admin: true, cities: [], suspended: false })).status, 404);
     const roles = (who: keyof typeof ids, admin: boolean, cities: string[]) =>
       request('owner', '/admin/users/' + ids[who], 'PUT', { admin, cities, suspended: false });
@@ -210,6 +210,14 @@ test('editing requires login, and review requires both role and matching city pe
     assert.deepEqual(personal.evidence, []);
     assert.equal((await request('owner', '/admin/applications/' + applicationId, 'POST', { decision: 'approved' })).status, 200);
     assert.deepEqual((await request('author', '/me').then(r => r.json())).reviewerCities, ['上海']);
+
+    adminCookie = '';
+    const lockedOwner = await request('owner', '/me').then(response => response.json());
+    assert.equal(lockedOwner.adminUnlocked, false);
+    assert.deepEqual(lockedOwner.reviewerCities, []);
+    assert.equal((await request('owner', '/orders?review=1&city=北京')).status, 200);
+    assert.equal((await request('owner', '/history')).status, 200);
+    assert.equal((await request('owner', '/admin/users')).status, 403);
 
     const own = (await request('owner', '/orders', 'POST', { city: '上海', mode: 'draw' }).then(response => response.json())).id;
     assert.equal((await request('owner', `/orders/${own}/items/${randomUUID()}`, 'PUT', { line: { ...baseLine, id: 'owner-route', name: '8路(甲--乙)' } })).status, 200);

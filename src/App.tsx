@@ -11,7 +11,7 @@ import { AMAP_PROVIDER_STORAGE, COCOMAP_KEY_STORAGE, createCocomapSearchServices
 import { CityOverviewLayer } from './components/CityOverviewLayer';
 import { ViewportTransitLayer, type ViewportTransitSelection, type ViewportRoute, type ViewportStop } from './components/ViewportTransitLayer';
 import { GeometryDebugPanel } from './components/GeometryDebugPanel';
-import { CITY_DETAIL_ZOOM } from './utils/cityOverview';
+import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS } from './utils/cityOverview';
 import { cityDataCache } from './utils/spatialLoader';
 import { lazyTimelineRoute } from './utils/lazyTimelineRoute';
 import { lazyStopMarker, viewportStopMarkers, syncLazyMarkers, clearStopMarkerGroup } from './utils/lazyStopMarker';
@@ -241,6 +241,14 @@ const parseDataSourceImages = (val: string | null | undefined): string[] => {
   return [val];
 };
 
+function roadNetworkStyle(subdued: boolean, thin: boolean) {
+  return {
+    strokeOpacity: subdued ? 0.22 : 0.9,
+    outlineColor: subdued ? 'transparent' : '#ffffff',
+    borderWeight: subdued ? 0 : thin ? 0.5 : 1.5,
+  };
+}
+
 export default function App() {
   const routeEditorEnabled = import.meta.env.VITE_ROUTE_EDITOR_ENABLED === 'true';
   const editorPage = /^\/edit(?:\/index\.html|\/)?$/.test(window.location.pathname);
@@ -276,6 +284,7 @@ export default function App() {
 
   // Search results preservation refs
   const roadOverlaysRef = useRef<any[]>([]);
+  const communityRoutesRef = useRef<any>(null);
   const roadViewportCleanupRef = useRef<(() => void) | null>(null);
   const roadStopMarkersRef = useRef<any[]>([]);
   const activeRawMarkersRef = useRef<any[]>([]);
@@ -1459,6 +1468,15 @@ export default function App() {
   }, [isDrawingMode, reviewing]);
 
   const [drawnPoints, setDrawnPoints] = useState<any[]>([]);
+  const foregroundTransit = plannerRouteVisible || Boolean(activeBusLine) || coverageActive
+    || (isDrawingMode && !reviewing && drawnPoints.length > 0);
+  const foregroundTransitRef = useRef(foregroundTransit);
+  foregroundTransitRef.current = foregroundTransit;
+  useEffect(() => {
+    const paint = roadNetworkStyle(foregroundTransit, lineThickness === 'thin');
+    for (const overlay of roadOverlaysRef.current) overlay.setOptions(paint);
+    communityRoutesRef.current?.setOptions({ strokeOpacity: paint.strokeOpacity });
+  }, [foregroundTransit, lineThickness]);
   const [editorTarget, setEditorTarget] = useState<(EditableLine & { originalPoints: any[] }) | null>(null);
   const [editorVersion, setEditorVersion] = useState(0);
   const [editorDrafts, setEditorDrafts] = useState<(RouteSubmissionItem & { localId: string; city: string; revision?: string })[]>([]);
@@ -1918,8 +1936,8 @@ export default function App() {
         if (isSelected) {
           o.setOptions({
             strokeColor: '#B56666',
-            strokeWeight: 4,
-            radius: 10,
+            strokeWeight: 2,
+            radius: TRANSIT_STOP_RADIUS,
             fillColor: '#F5DDDD'
           });
           if (o.setZIndex) o.setZIndex(100);
@@ -1928,8 +1946,8 @@ export default function App() {
           const originalColor = stationLineStatsRef.current ? getStopColor(count, '#346DB3') : '#346DB3';
           o.setOptions({
             strokeColor: '#fff',
-            strokeWeight: 2,
-            radius: 8,
+            strokeWeight: 1.5,
+            radius: TRANSIT_STOP_RADIUS,
             fillColor: originalColor
           });
           if (o.setZIndex) o.setZIndex(30);
@@ -1942,7 +1960,7 @@ export default function App() {
     const AMap = (window as any).AMap;
     if (!mapInstance || !AMap || showMinigameModal || showTimeline) return;
     const markers = boxSelectedStops.filter(stop => stop.key.startsWith('tile:')).map(stop => new AMap.CircleMarker({
-      center: getLatLng(stop.location), radius: 6, fillColor: '#f5dddd', strokeColor: '#b56666',
+      center: getLatLng(stop.location), radius: TRANSIT_STOP_RADIUS, fillColor: '#f5dddd', strokeColor: '#b56666',
       strokeWeight: 2, zIndex: 101, bubble: true,
     }));
     if (markers.length) mapInstance.add(markers);
@@ -2504,14 +2522,14 @@ export default function App() {
     const eligibleCount = visibleMarkers.length;
     if (!activeBusLine) visibleMarkers = viewportStopMarkers(visibleMarkers, map);
     if (isTerminalMode) {
-      // Style every terminal station marker with an obvious gray circle
+      // Use a distinct terminal color at the standard station size.
       visibleMarkers.forEach((marker: any) => {
         try {
           marker.setOptions({
             fillColor: '#52525B', // Deep neutral charcoal/zinc gray
             strokeColor: '#FFFFFF', // High-contrast crisp white border
-            strokeWeight: 3,
-            radius: 9, // Obvious larger circle
+            strokeWeight: 1.5,
+            radius: TRANSIT_STOP_RADIUS,
             fillOpacity: 0.95,
             zIndex: 85
           });
@@ -2526,7 +2544,7 @@ export default function App() {
             fillColor: ext?.originalColor || '#3b82f6',
             strokeColor: '#FFFFFF',
             strokeWeight: 1.5,
-            radius: ext?.originalRadius || 6,
+            radius: TRANSIT_STOP_RADIUS,
             fillOpacity: 0.9,
             zIndex: 60
           });
@@ -2594,18 +2612,6 @@ export default function App() {
           lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
           activeBusLinePolylineRef.current = null;
         }
-        // Faint out all existing road search polylines asynchronously without blocking UI thread
-        requestAnimationFrame(() => {
-          roadOverlaysRef.current.forEach((polyline: any) => {
-            try {
-              polyline.setOptions({
-                strokeOpacity: 0.09,
-                outlineColor: 'transparent',
-                borderWeight: 0
-              });
-            } catch (e) {}
-          });
-        });
       }
 
       let polyline: any = null;
@@ -2783,7 +2789,7 @@ export default function App() {
 
         const marker = lazyStopMarker(AMap, {
           center: [stop.location.lng, stop.location.lat],
-          radius: 6,
+          radius: TRANSIT_STOP_RADIUS,
           fillColor: getStopColor(count, '#3b82f6'),
           strokeColor: '#fff',
           strokeWeight: 1.5,
@@ -4074,13 +4080,13 @@ export default function App() {
           anchor: 'center',
           offset: new AMap.Pixel(0, 0),
           content: `
-            <div class="relative flex items-center justify-center" style="width: 18px; height: 18px;">
+            <div class="relative flex items-center justify-center" style="width: 11px; height: 11px;">
               <!-- Absolute centered text label positioned above the station node -->
               <div class="absolute bottom-full mb-1.5 left-1/2 transform -translate-x-1/2 px-2 py-0.5 bg-emerald-600 text-white font-bold text-[9px] rounded-lg shadow-xl whitespace-nowrap border border-emerald-500 z-10">
                 ${nameLabel}
               </div>
               <!-- Station Node Circle -->
-              <div class="w-4.5 h-4.5 rounded-full bg-emerald-500 border-2 border-white shadow-lg flex items-center justify-center ${isSelected ? 'ring-4 ring-blue-500' : ''}">
+              <div class="w-full h-full rounded-full bg-emerald-500 border-2 shadow-lg flex items-center justify-center ${isSelected ? 'border-blue-700' : 'border-white'}">
                 <div class="w-1.5 h-1.5 rounded-full bg-white"></div>
               </div>
             </div>
@@ -4499,7 +4505,7 @@ export default function App() {
 
   useEffect(() => {
     if (mapInstance && (window as any).AMap) syncStopMarkersToMap(mapInstance, (window as any).AMap);
-  }, [showStations, mapInstance]);
+  }, [showStations, mapInstance, activeBusLine]);
 
   // Initial markers search if stations are shown on load could be handled here or just wait for map click/search button
   // Removing the effect that called handleSearch on showStations toggle
@@ -4772,12 +4778,10 @@ export default function App() {
           path: joinedPaths,
           strokeColor: color,
           strokeWeight: lineThickness === 'thin' ? 3 : 6,
-          strokeOpacity: 0.9,
+          ...roadNetworkStyle(foregroundTransitRef.current, lineThickness === 'thin'),
           lineJoin: 'round',
           lineCap: 'round',
           isOutline: true,
-          outlineColor: '#ffffff',
-          borderWeight: lineThickness === 'thin' ? 0.5 : 1.5,
           bubble: true,
           zIndex: color === '#B56666' ? 15 : (color === '#C29B63' ? 12 : 10)
         });
@@ -4939,6 +4943,7 @@ export default function App() {
     const overlay = new AMap.Polyline({
       path: [], strokeColor: '#9c7a97', strokeWeight: lineThickness === 'thin' ? 3 : 6,
       lineCap: 'round', lineJoin: 'round', bubble: true, zIndex: 10,
+      strokeOpacity: roadNetworkStyle(foregroundTransitRef.current, lineThickness === 'thin').strokeOpacity,
     });
     const refresh = () => {
       const bounds = mapInstance.getBounds();
@@ -4947,6 +4952,7 @@ export default function App() {
         ? index.visiblePaths({ minLng: sw.lng, minLat: sw.lat, maxLng: ne.lng, maxLat: ne.lat }) : new Map();
       overlay.setPath([...visible.values()].flat());
     };
+    communityRoutesRef.current = overlay;
     mapInstance.add(overlay);
     refresh();
     mapInstance.on('moveend', refresh);
@@ -4955,6 +4961,7 @@ export default function App() {
       mapInstance.off('moveend', refresh);
       mapInstance.off('zoomend', refresh);
       mapInstance.remove(overlay);
+      if (communityRoutesRef.current === overlay) communityRoutesRef.current = null;
     };
   }, [mapInstance, showUserSubmittedData, filterUserSubmissions, approvedUserLines, showMinigameModal,
     showTimeline, timelineAvailable, viewportLineBlocked, lineThickness]);
@@ -5116,7 +5123,7 @@ export default function App() {
     setPlannerMapSelection(null);
     const overlays: any[] = [];
     const markers = plannerTransferMarkers(plan.steps);
-    const stepOverlays = new Map<number, { border: any; line: any }>();
+    const stepOverlays = new Map<number, { border: any; line: any; walking: boolean }>();
     const markerOverlays: any[] = [];
     let routeIndex: RouteRenderIndex | undefined;
     plannerMapHitRef.current = point => {
@@ -5136,21 +5143,21 @@ export default function App() {
     plan.steps.forEach((step, index) => {
       if (step.path.length < 2) return;
       const walking = step.mode === 'WALK';
-      const options = { path: step.path, strokeStyle: walking ? 'dashed' : 'solid', strokeOpacity: 1,
+      const options = { path: step.path, strokeStyle: 'solid', strokeOpacity: 1,
         lineJoin: 'round', lineCap: 'round', cursor: 'pointer', bubble: false };
-      const border = new AMap.Polyline({ ...options, strokeColor: '#775419', strokeWeight: walking ? 6 : 9, zIndex: 80 });
-      const line = new AMap.Polyline({ ...options, strokeColor: '#FFD43B', strokeWeight: walking ? 4 : 7, zIndex: 81 });
+      const border = new AMap.Polyline({ ...options, strokeColor: walking ? '#115e59' : '#775419', strokeWeight: walking ? 6 : 9, zIndex: 80 });
+      const line = new AMap.Polyline({ ...options, strokeColor: walking ? '#14b8a6' : '#FFD43B', strokeWeight: walking ? 4 : 7, zIndex: 81 });
       for (const overlay of [border, line]) overlay.on('click', (event: any) => {
         if (event?.lnglat) handlePlannerMapClick(getLatLng(event.lnglat), map, { kind: 'step', indices: [index] });
         else if (plannerMapModeRef.current && !plannerStopPickerRef.current) setPlannerMapSelection({ kind: 'step', indices: [index] });
       });
-      stepOverlays.set(index, { border, line });
+      stepOverlays.set(index, { border, line, walking });
       overlays.push(border, line);
     });
     markers.forEach(({ center }, index) => {
       const marker = new AMap.CircleMarker({
-        center, radius: 6, fillColor: '#dc2626', fillOpacity: 1, strokeColor: '#fff',
-        strokeWeight: 2, zIndex: 94, cursor: 'pointer', bubble: false,
+        center, radius: 4, fillColor: '#dc2626', fillOpacity: 1, strokeColor: '#fff',
+        strokeWeight: 1.5, zIndex: 94, cursor: 'pointer', bubble: false,
       });
       marker.on('click', () => {
         if (!plannerMapModeRef.current || pickPlannerMapStop(center, map)) return;
@@ -5161,16 +5168,16 @@ export default function App() {
     });
     plannerMapFocusRef.current = selection => {
       const targets: any[] = [];
-      stepOverlays.forEach(({ border, line }, index) => {
+      stepOverlays.forEach(({ border, line, walking }, index) => {
         const selected = selection?.kind === 'step' && selection.indices.includes(index);
-        border.setOptions({ strokeColor: selected ? '#9a3412' : '#775419', zIndex: selected ? 82 : 80 });
-        line.setOptions({ strokeColor: selected ? '#f97316' : '#FFD43B', zIndex: selected ? 83 : 81 });
+        border.setOptions({ strokeColor: walking ? (selected ? '#134e4a' : '#115e59') : (selected ? '#9a3412' : '#775419'), zIndex: selected ? 82 : 80 });
+        line.setOptions({ strokeColor: walking ? (selected ? '#0d9488' : '#14b8a6') : (selected ? '#f97316' : '#FFD43B'), zIndex: selected ? 83 : 81 });
         if (selected) targets.push(line);
       });
       markerOverlays.forEach((marker, index) => {
         const selected = selection?.kind === 'transfer' && selection.index === index;
-        marker.setOptions({ radius: selected ? 11 : 6, strokeColor: selected ? '#c2410c' : '#fff',
-          strokeWeight: selected ? 3 : 2, fillOpacity: selected ? .75 : 1, zIndex: selected ? 96 : 94 });
+        marker.setOptions({ radius: selected ? 6 : 4, strokeColor: selected ? '#c2410c' : '#fff',
+          strokeWeight: selected ? 2 : 1.5, fillOpacity: selected ? .75 : 1, zIndex: selected ? 96 : 94 });
         if (selected) targets.push(marker);
       });
       if (selection?.fromDetails && targets.length) {
@@ -5608,13 +5615,13 @@ export default function App() {
         ? 'editor-map-frame'
         : 'relative flex-1'}>
         <div className="relative w-full h-full">
-          <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showTimeline && !showMinigameModal} detailReady={viewportDetailReady} subdued={plannerRouteVisible} />
+          <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showTimeline && !showMinigameModal} detailReady={viewportDetailReady} subdued={foregroundTransit} />
           <ViewportTransitLayer map={mapInstance}
             enabled={!reviewing && sharedCityDataEnabled && (!showTimeline || tiledTimeline) && !showMinigameModal}
             timelineMinute={tiledTimeline ? timelineMinute : undefined} onTimelineStats={setTimelineTileStats}
             suspendNeighborPrefetch={plannerPreloading || tiledTimeline}
             stationMode={stationMode} thick={lineThickness === 'thick'} stationLineStats={stationLineStats}
-            subdued={!tiledTimeline && (plannerRouteVisible || !!activeBusLine || coverageActive || timelineAvailable)}
+            subdued={!tiledTimeline && (foregroundTransit || timelineAvailable)}
             blocked={viewportLineBlocked} selection={viewportSelectionRef} onStats={setViewportStats} onDetailReady={setViewportDetailReady} />
           <div ref={containerRef} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
           {reviewing && <div className="editor-map-legend">
@@ -7556,21 +7563,6 @@ export default function App() {
                     }
                     activeRawMarkersRef.current = roadStopMarkersRef.current;
                     allMapStopsRef.current = new Map(roadStopsDataRef.current);
-                    if (mapInstance && (window as any).AMap) {
-
-                    }
-                    requestAnimationFrame(() => {
-                      const bw = lineThickness === 'thin' ? 0.5 : 1.5;
-                      roadOverlaysRef.current.forEach((polyline: any) => {
-                        try {
-                          polyline.setOptions({
-                            strokeOpacity: 0.9,
-                            outlineColor: '#ffffff',
-                            borderWeight: bw
-                          });
-                        } catch (e) {}
-                      });
-                    });
                   }}
                   className="absolute top-2.5 right-2.5 md:top-3 md:right-3 w-7 h-7 flex items-center justify-center hover:bg-m3-surface-container-high rounded-full transition-colors bg-m3-surface-container text-m3-outline hover:text-m3-primary shadow-xs z-10"
                 >
@@ -7638,7 +7630,7 @@ export default function App() {
                             }
                           }}
                         >
-                          <div className={`flex flex-col items-center shrink-0 pt-0.5 my-2 md:my-0 md:mr-3 ${isSelected ? 'scale-125' : 'group-hover:scale-125'} transition-transform`}>
+                          <div className="flex flex-col items-center shrink-0 pt-0.5 my-2 md:my-0 md:mr-3">
                             <div className="w-[12px] h-[12px] md:w-[14px] md:h-[14px] rounded-full border-2 md:border-3 border-white shadow-xs z-10" style={{ backgroundColor: iconColor, boxShadow: `0 0 0 1px ${iconColor}4D` }} />
                           </div>
                           <div className={`text-[10px] md:text-xs font-bold leading-tight md:pt-0.5 transition-colors w-full text-center md:text-left truncate px-1 md:px-0 ${isSelected ? 'text-m3-primary font-black' : 'text-slate-700 group-hover:text-m3-primary'}`}>
