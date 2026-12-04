@@ -1,8 +1,8 @@
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import type { PublicationActivity } from '../src/server/routeEditApi';
 import { fingerprints } from '../src/server/routeEditBaseline';
 import type { BusLine } from '../src/types';
@@ -104,14 +104,26 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
           let dataset: CityDataset;
           if (approval.mode === 'replace') {
             const source = db.prepare('SELECT crs,bundle FROM edit_city_replacements WHERE order_id=?').get(approval.id) as
-              { crs: ImportCrs; bundle: Uint8Array } | undefined;
+              { crs: ImportCrs | 'dataset-gz'; bundle: Uint8Array } | undefined;
             if (!source) throw new MergeConflict('覆盖文件已丢失，请重新上传。');
             const baseCity = typeof metadata?.city === 'string' && metadata.city.trim() ? metadata.city : approval.city;
             const baseCapturedAt = typeof metadata?.capturedAt === 'string' ? Date.parse(metadata.capturedAt) || 0 : 0;
             try {
-              const bundleBytes = source.bundle as Uint8Array<ArrayBuffer>;
-              dataset = await readCityImport(new Blob([bundleBytes]), 'bundle', baseCity, source.crs);
-              dataset.capturedAt = new Date(Math.max(approval.capturedAt, baseCapturedAt)).toISOString();
+              if (source.crs === 'dataset-gz') {
+                const parsed = JSON.parse(gunzipSync(source.bundle).toString('utf8')) as CityDataset;
+                if (parsed?.schemaVersion !== 1 || !Array.isArray(parsed.lines) || !parsed.lines.length || !Array.isArray(parsed.stops)) {
+                  throw Error('Invalid packed city dataset');
+                }
+                dataset = {
+                  ...parsed,
+                  city: baseCity,
+                  capturedAt: new Date(Math.max(approval.capturedAt, baseCapturedAt)).toISOString(),
+                };
+              } else {
+                const bundleBytes = source.bundle as Uint8Array<ArrayBuffer>;
+                dataset = await readCityImport(new Blob([bundleBytes]), 'bundle', baseCity, source.crs);
+                dataset.capturedAt = new Date(Math.max(approval.capturedAt, baseCapturedAt)).toISOString();
+              }
             } catch {
               throw new MergeConflict('无法读取 Bundle 中的线路，请检查文件和坐标系后重新上传。');
             }
@@ -183,21 +195,142 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
   } finally { db.close(); }
 }
 
-function publishTokyoInChild(root: string) {
-  return new Promise<void>((resolvePromise, reject) => {
-    const script = fileURLToPath(new URL('./tokyo-city-data.ts', import.meta.url));
-    const publisher = execFile(process.execPath, ['--max-old-space-size=960', '--import', 'tsx', script, 'publish'],
-      { env: { ...process.env, BUSLINE_DATA_ROOT: root } },
-      error => { if (error) reject(error); else resolvePromise(); });
-    publisher.stdout?.pipe(process.stdout);
-    publisher.stderr?.pipe(process.stderr);
-  });
+export function markRoutePublicationPublished(root: string, approval: Pick<Approval, 'id' | 'city' | 'mode'>) {
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+  db.exec('PRAGMA busy_timeout=5000');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare("UPDATE edit_orders SET state='published',updated=? WHERE id=? AND state='approved'").run(Date.now(), approval.id);
+      db.prepare('UPDATE edit_submission_details SET publication_error=NULL WHERE order_id=?').run(approval.id);
+      if (approval.mode === 'replace') {
+        db.prepare('DELETE FROM edit_city_replacements WHERE order_id=?').run(approval.id);
+        db.prepare('INSERT OR IGNORE INTO edit_change_history(order_id,city,approved_at) VALUES(?,?,?)')
+          .run(approval.id, approval.city, Date.now());
+        db.prepare(`DELETE FROM edit_change_history WHERE city=? AND order_id NOT IN (
+          SELECT order_id FROM edit_change_history WHERE city=? ORDER BY approved_at DESC,order_id DESC LIMIT 5
+        )`).run(approval.city, approval.city);
+      }
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  } finally { db.close(); }
+}
+
+/**
+ * Prepare and commit pending approved edits to the git snapshot repository without
+ * running tile publication in the same process, so the caller can let this worker
+ * exit and reclaim 100% of its memory before spawning tile publication.
+ */
+export async function prepareRoutePublications(root: string, repo = join(root, 'snapshots'),
+  onProgress?: (phase: PublicationActivity['phase'], cities: string[]) => void): Promise<Pick<Approval, 'id' | 'city' | 'mode'>[]> {
+  const prepared: Pick<Approval, 'id' | 'city' | 'mode'>[] = [];
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+  db.exec('PRAGMA busy_timeout=5000');
+  try {
+    const list = db.prepare(`SELECT o.id,o.city,o.mode,o.revision,d.publish_requested AS capturedAt FROM edit_orders o
+      JOIN edit_submission_details d ON d.order_id=o.id
+      WHERE o.state='approved' AND d.publish_requested IS NOT NULL ORDER BY d.publish_requested,o.id LIMIT 25`).all() as Approval[];
+    for (const approval of list) {
+      const cities = [approval.city];
+      onProgress?.('preparing', cities);
+      const prefix = `city-data/v1/${cityDataKey(approval.city)}`;
+      const read = async (path: string) => JSON.parse((await optionalRead(join(repo, path)))?.toString() ?? 'null');
+      try {
+        const metadata = await read(`${prefix}/meta.json`);
+        if (metadata?.routeReviewId !== approval.id) {
+          let dataset: CityDataset;
+          if (approval.mode === 'replace') {
+            const source = db.prepare('SELECT crs,bundle FROM edit_city_replacements WHERE order_id=?').get(approval.id) as
+              { crs: ImportCrs | 'dataset-gz'; bundle: Uint8Array } | undefined;
+            if (!source) throw new MergeConflict('覆盖文件已丢失，请重新上传。');
+            const baseCity = typeof metadata?.city === 'string' && metadata.city.trim() ? metadata.city : approval.city;
+            const baseCapturedAt = typeof metadata?.capturedAt === 'string' ? Date.parse(metadata.capturedAt) || 0 : 0;
+            try {
+              if (source.crs === 'dataset-gz') {
+                const parsed = JSON.parse(gunzipSync(source.bundle).toString('utf8')) as CityDataset;
+                if (parsed?.schemaVersion !== 1 || !Array.isArray(parsed.lines) || !parsed.lines.length || !Array.isArray(parsed.stops)) {
+                  throw Error('Invalid packed city dataset');
+                }
+                dataset = {
+                  ...parsed,
+                  city: baseCity,
+                  capturedAt: new Date(Math.max(approval.capturedAt, baseCapturedAt)).toISOString(),
+                };
+              } else {
+                const bundleBytes = source.bundle as Uint8Array<ArrayBuffer>;
+                dataset = await readCityImport(new Blob([bundleBytes]), 'bundle', baseCity, source.crs);
+                dataset.capturedAt = new Date(Math.max(approval.capturedAt, baseCapturedAt)).toISOString();
+              }
+            } catch {
+              throw new MergeConflict('无法读取 Bundle 中的线路，请检查文件和坐标系后重新上传。');
+            }
+          } else {
+            const latest = await read(`${prefix}/latest.json`);
+            const base = latest && await resolveCityStorage(latest, name => read(`${prefix}/${name}`),
+              part => readNodeCityBvpkPart(part, async name => {
+                const bytes = await optionalRead(join(repo, prefix, name));
+                if (!bytes) throw Error('City BVPK part is missing');
+                return bytes;
+              }));
+            const items = db.prepare(`SELECT CASE WHEN r.target IS NOT NULL THEN 'modified' ELSE i.kind END AS kind,
+              coalesce(r.before,i.before) AS before,i.line FROM edit_items i
+              LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
+            if (!items.length) throw new MergeConflict('没有可发布的线路。');
+            dataset = merge(base, approval, items);
+          }
+          const id = `${dataset.capturedAt.replace(/[:.]/g, '-')}-${hash(approval.id).slice(0,12)}`;
+          const { files, manifest } = await packCitySnapshot(dataset, prefix, id);
+          try {
+            await commitTokyoSnapshot(repo, [
+              ...files,
+              { path: `${prefix}/latest.json`, content: JSON.stringify(manifest) },
+              { path: `${prefix}/meta.json`, content: JSON.stringify({
+                schemaVersion: 1, storage: CITY_BVPK_FORMAT, city: dataset.city, capturedAt: dataset.capturedAt,
+                expiresAt: cityDatasetExpiresAt(dataset), retrievalComplete: dataset.retrievalComplete,
+                filtered: false, lineDirections: dataset.lines.length, stops: dataset.stops.length,
+                snapshotId: id, routeReviewId: approval.id,
+              }) },
+            ]);
+          } catch (error) {
+            git(repo, 'reset', '--hard', 'HEAD');
+            git(repo, 'clean', '-fd', '--', prefix);
+            throw error;
+          }
+        }
+        prepared.push({ id: approval.id, city: approval.city, mode: approval.mode });
+      } catch (error) {
+        if (!(error instanceof MergeConflict)) {
+          db.prepare('UPDATE edit_submission_details SET publication_error=? WHERE order_id=?')
+            .run('发布暂未完成，系统会重试。', approval.id);
+          throw error;
+        }
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.prepare("UPDATE edit_orders SET state='conflict',updated=? WHERE id=?").run(Date.now(), approval.id);
+          db.prepare('UPDATE edit_submission_details SET publication_error=? WHERE order_id=?').run(error.message, approval.id);
+          if (approval.mode === 'replace') db.prepare('DELETE FROM edit_city_replacements WHERE order_id=?').run(approval.id);
+          db.prepare('DELETE FROM edit_change_history WHERE order_id=?').run(approval.id);
+          db.exec('COMMIT');
+        } catch (failure) { db.exec('ROLLBACK'); throw failure; }
+      }
+    }
+  } finally { db.close(); }
+  return prepared;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const root = resolve(process.argv[2] || process.env.BUSLINE_DATA_ROOT || '/srv/busline-data');
-  const repo = resolve(process.argv[3] || join(root, 'snapshots'));
-  await drainRoutePublications(root, repo, publishTokyoInChild, (phase, cities) => {
-    process.send?.({ type: 'progress', phase, cities });
-  });
+  const mode = process.argv[2] === 'prepare' ? 'prepare' : 'drain';
+  const offset = mode === 'prepare' ? 3 : 2;
+  const root = resolve(process.argv[offset] || process.env.BUSLINE_DATA_ROOT || '/srv/busline-data');
+  const repo = resolve(process.argv[offset + 1] || join(root, 'snapshots'));
+  if (mode === 'prepare') {
+    const orders = await prepareRoutePublications(root, repo, (phase, cities) => {
+      process.send?.({ type: 'progress', phase, cities });
+    });
+    process.send?.({ type: 'prepared', orders });
+  } else {
+    await drainRoutePublications(root, repo, publishTokyoData, (phase, cities) => {
+      process.send?.({ type: 'progress', phase, cities });
+    });
+  }
 }

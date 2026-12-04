@@ -635,9 +635,11 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     next();
   }), express.raw({ type: 'application/octet-stream', limit: '512mb', inflate: false }), route((req, res, user) => {
     if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
-    const city = cityKey(req.query.city), crs = String(req.query.crs ?? '');
+    const city = cityKey(req.query.city), crs = String(req.query.crs ?? ''), format = req.query.format === 'dataset-gz' ? 'dataset-gz' : 'bundle';
     if (!['wgs84', 'gcj02', 'bd09'].includes(crs) || !Buffer.isBuffer(req.body) || !req.body.length)
       throw fail(400, '请选择坐标系和有效的 Bundle 文件。');
+    if (format === 'dataset-gz' && (req.body.length < 2 || req.body[0] !== 0x1f || req.body[1] !== 0x8b))
+      throw fail(400, '压缩数据包格式无效，请重新选择文件。');
     const id = randomUUID(), now = Date.now();
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -647,7 +649,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         .run(id, user.id, city, now, now, user.id);
       db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only,reviewer_name,publish_requested) VALUES(?,?,1,?,?)')
         .run(id, user.nickname, user.nickname, now);
-      db.prepare('INSERT INTO edit_city_replacements(order_id,crs,bundle) VALUES(?,?,?)').run(id, crs, req.body);
+      db.prepare('INSERT INTO edit_city_replacements(order_id,crs,bundle) VALUES(?,?,?)').run(id, format === 'dataset-gz' ? 'dataset-gz' : crs, req.body);
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
     res.status(202).json({ id });

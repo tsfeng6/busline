@@ -110,7 +110,7 @@ function AdminCityReplacement() {
   const [crs, setCrs] = useState('wgs84');
   const [file, setFile] = useState<File>();
   const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'parsing' | 'uploading' | ''>('');
   const [order, setOrder] = useState<EditOrder>();
   const [error, setError] = useState('');
   const [id, setId] = useState('');
@@ -129,23 +129,38 @@ function AdminCityReplacement() {
     const timer = window.setInterval(poll, 5000);
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [id, order?.state]);
+  const packBundleInWorker = (bundleFile: File, cityName: string, coordSystem: string) =>
+    new Promise<Uint8Array>((resolve, reject) => {
+      const worker = new Worker(new URL('../utils/cityFileImport.worker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = ({ data }: MessageEvent<{ packed?: Uint8Array; error?: string }>) => {
+        worker.terminate();
+        if (data.packed) resolve(data.packed);
+        else reject(Error(data.error || '无法解析 Bundle 文件。'));
+      };
+      worker.onerror = () => { worker.terminate(); reject(Error('解析 Bundle 失败。')); };
+      worker.postMessage({ file: bundleFile, format: 'bundle', crs: coordSystem, city: cityName, packReplacement: true });
+    });
   return <form className={panel + ' grid max-w-2xl gap-4 p-5 sm:p-6'} onSubmit={async event => {
     event.preventDefault();
     if (!file || !confirm || busy || (id && (!order || order.state === 'approved'))) return;
     if (!file.name.toLowerCase().endsWith('.js') || !file.size) {
       setError('请选择有效的 Bundle.js 文件。'); return;
     }
-    setBusy(true); setError('');
+    setBusy('parsing'); setError('');
     try {
-      const query = new URLSearchParams({ city: city.trim(), crs });
+      const packed = await packBundleInWorker(file, city.trim(), crs);
+      setBusy('uploading');
+      const query = new URLSearchParams({ city: city.trim(), crs, format: 'dataset-gz' });
       const response = await fetch('/route-editor/admin/city-replacement?' + query, {
-        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new Blob([packed as Uint8Array<ArrayBuffer>]),
       });
       const result = await response.json().catch(() => null);
       if (!response.ok || !result?.id) throw Error(result?.error || '上传失败，请重新选择文件。');
       setOrder(undefined); setId(result.id); setConfirm(false);
     } catch (failure) { setError(failure instanceof Error ? failure.message : '上传失败。'); }
-    finally { setBusy(false); }
+    finally { setBusy(''); }
   }}>
     <label className="grid gap-1 text-sm font-semibold">城市<input className={input} required value={city}
       onChange={event => { setCity(event.target.value); setConfirm(false); }} placeholder="例如 石家庄"/></label>
@@ -158,8 +173,8 @@ function AdminCityReplacement() {
     <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={confirm}
       onChange={event => setConfirm(event.target.checked)}/>确认覆盖{city.trim() || '该城市'}，未包含在线路文件中的旧线路会下线。</label>
     <button type="submit" className={primary + ' justify-self-start'}
-      disabled={busy || !file || !city.trim() || !confirm || (!!id && (!order || order.state === 'approved'))}>
-      <Upload size={17}/>{busy ? '正在上传…' : '覆盖并发布'}
+      disabled={!!busy || !file || !city.trim() || !confirm || (!!id && (!order || order.state === 'approved'))}>
+      <Upload size={17}/>{busy === 'parsing' ? '正在本地解析…' : busy === 'uploading' ? '正在上传…' : '覆盖并发布'}
     </button>
     {id && <p role="status" className="text-sm">{order ? (routeEditStates[order.state] ?? order.state) : '已接收，等待发布。'}
       {order?.publicationError && ` · ${order.publicationError}`}</p>}

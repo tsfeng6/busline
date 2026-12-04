@@ -282,7 +282,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       const thumbnailPath = `city-data/v1/thumbnails/${city}-geo-v4.png`;
       const reuseGeometry = Boolean(restored && geometryDigest && previous?.geometryDigest === geometryDigest &&
         cached?.id === previous.fingerprint && existsSync(join(output, thumbnailPath)));
-      const cityTiles=new CityOverviewTiles({cacheDirectory:join(tileCache,city),maxResidentTiles:128});
+      const cityTiles=new CityOverviewTiles({cacheDirectory:join(tileCache,city),maxResidentTiles:64});
       const reusedLayer=!publicationCacheDir&&Boolean(cached&&currentId&&cached.id===currentId);
       if(reusedLayer){
         reused++; await cityTiles.mergeSerializedLayer(await layerBytes(cached!.coverage)); overviews.push(cached!.overview);
@@ -371,7 +371,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   if(!restored)for(const contribution of contributions.values())for(const key of contribution.overviewKeys)affectedOverview.add(key);
   // A single city has a fixed guard, but the nationwide merge admits the
   // deduplicated union of validated city contributions.
-  const tiles=new CityOverviewTiles({cacheDirectory:tileCache,maxResidentTiles:128,maxTiles:Math.max(1,affectedOverview.size)});
+  const tiles=new CityOverviewTiles({cacheDirectory:tileCache,maxResidentTiles:64,maxTiles:Math.max(1,affectedOverview.size)});
   console.log(`Merging ${affectedOverview.size} overview tiles`);
   let mergedOverviewLayers = 0;
   let mergedLowZoomOnly = 0;

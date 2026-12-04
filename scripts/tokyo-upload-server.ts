@@ -1,4 +1,5 @@
 import express from 'express';
+import { markRoutePublicationPublished } from './publish-route-edits';
 import { createRouteEditApi, type PublicationActivity, type PublicationStatus } from '../src/server/routeEditApi';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -72,24 +73,38 @@ function publishInChild() {
   });
 }
 
-function drainRoutePublicationsInChild() {
-  return new Promise<void>((resolvePromise, reject) => {
+type PreparedRouteOrder = { id: string; city: string; mode: string };
+
+function prepareRoutePublicationsInChild() {
+  return new Promise<PreparedRouteOrder[]>((resolvePromise, reject) => {
     const script = fileURLToPath(new URL('./publish-route-edits.ts', import.meta.url));
-    const worker = spawn(process.execPath, ['--max-old-space-size=960', '--import', 'tsx', script, root, repo], {
+    let prepared: PreparedRouteOrder[] = [];
+    const worker = spawn(process.execPath, ['--max-old-space-size=960', '--import', 'tsx', script, 'prepare', root, repo], {
       env,
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });
     worker.on('message', (message: any) => {
       if (message?.type === 'progress' && typeof message.phase === 'string' && Array.isArray(message.cities)) {
         setActivity(message.phase, message.cities);
+      } else if (message?.type === 'prepared' && Array.isArray(message.orders)) {
+        prepared = message.orders;
       }
     });
     worker.on('error', reject);
     worker.on('exit', (code, signal) => {
-      if (code === 0) resolvePromise();
+      if (code === 0) resolvePromise(prepared);
       else reject(Error(`Route publication worker exited (${signal ?? code})`));
     });
   });
+}
+
+async function drainRoutePublicationsInChild() {
+  const prepared = await prepareRoutePublicationsInChild();
+  if (!prepared.length) return;
+  // The prepare worker has now exited and freed all memory; run tile publication alone.
+  setActivity('publishing', prepared.map(order => order.city));
+  await publishInChild();
+  for (const order of prepared) markRoutePublicationPublished(root, order);
 }
 
 async function saveBatch(entries: Upload[]) {
