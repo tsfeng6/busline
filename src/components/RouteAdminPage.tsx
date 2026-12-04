@@ -410,7 +410,7 @@ export function RouteAdminPage() {
           <h2 className="text-lg font-extrabold text-[#162743]">后台验证</h2>
           {accountLoading ? <p className="mt-2 text-sm text-[#506785]">正在确认登录状态…</p>
             : !account ? <>
-                <p className="mt-2 text-sm leading-6 text-[#506785]">请先登录您的 Busline 管理员账号，再输入管理员密钥解锁后台操作。</p>
+                <p className="mt-2 text-sm leading-6 text-[#506785]">请先登录 Busline 管理员账号，再输入密钥解锁后台。</p>
                 <a href="/edit" className={primary + ' mt-5'}>前往登录 <ArrowRight size={16}/></a>
               </>
               : !account.canManage ? <p className="mt-2 text-sm leading-6 text-[#506785]">当前账号没有后台管理权限。</p>

@@ -62,15 +62,15 @@ const contestsById = new Map<string, Contest>(contests.map(contest => [contest.i
 
 function BoardPreview({ contest, board }: { contest: Contest; board: Board }) {
   const leaders = board.entries.filter(entry => entry.rank <= 3).slice(0, 3);
-  return <section className="min-w-0 rounded-xl bg-white/[0.08] px-2.5 py-2 backdrop-blur-[2px]">
-    <h4 className="mb-1.5 text-[11px] font-bold tracking-wide text-white/90 sm:text-xs">{gameNames[contest.game]}</h4>
+  return <section className="min-w-0 rounded-xl bg-white/[0.08] px-2 py-1.5 backdrop-blur-[2px]">
+    <h4 className="mb-1.5 truncate text-[11px] font-bold text-white/90" title={gameNames[contest.game]}>{gameNames[contest.game]}</h4>
     {leaders.length ? <ol className="space-y-1">
-      {leaders.map(entry => <li key={entry.rank} className="flex items-baseline gap-2 text-xs">
-        <span className="w-3 shrink-0 font-bold tabular-nums text-[#f8e3a9]">{entry.rank}</span>
+      {leaders.map(entry => <li key={entry.rank} className="flex items-baseline gap-1 text-[11px]">
+        <span className="shrink-0 font-bold tabular-nums text-[#f8e3a9]">{entry.rank}</span>
         <span className="min-w-0 flex-1 truncate text-white/95">{entry.displayName}</span>
         <span className="shrink-0 font-semibold tabular-nums text-white">{entry.score}</span>
       </li>)}
-    </ol> : <p className="text-xs text-white/75">{board.loading ? '读取中…' : board.error || '暂无成绩'}</p>}
+    </ol> : <p className="text-[11px] text-white/75">{board.loading ? '读取中…' : board.error || '暂无成绩'}</p>}
   </section>;
 }
 
