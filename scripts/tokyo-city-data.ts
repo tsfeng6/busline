@@ -122,8 +122,11 @@ export async function publishTokyoData(root: string) {
   const repo = join(root, 'snapshots');
   const head = git(repo, 'rev-parse', 'HEAD');
   const active = JSON.parse((await optionalRead(join(root, 'current', dataPath, 'publication.json')))?.toString() ?? '{}');
-  if (active.commit === head) return;
   const output = join(root, 'builds', head);
+  if (active.commit === head) {
+    await rm(output, { recursive: true, force: true });
+    return;
+  }
   await mirrorCitySnapshots(head, output, repo, join(root, 'layers'), join(root, 'cache'), { siteLimit: Infinity, resume: true });
   await publishRelease(root, async release => {
     try {

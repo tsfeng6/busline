@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -204,11 +204,25 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     const replacement = await replace('owner');
     assert.equal(replacement.status, 202);
     const replacementId = (await replacement.json()).id;
+    const previous = await readlink(join(root, 'current'));
+    const previousData = join(root, previous, 'city-data/v1');
+    const overview = JSON.parse(await readFile(join(previousData, 'overview.json'), 'utf8'));
+    const unchangedTile = join('tiles/xyz-v1', overview.tiles.keys[0] + '.png');
+    const previousTile = await stat(join(previousData, unchangedTile));
+    const overrides = join(root, 'province-overrides.json');
+    await writeFile(overrides, JSON.stringify({ 广州: '无效省份' }));
+    await assert.rejects(drainRoutePublications(root), /Unknown province for 广州/);
+    assert.equal(await readlink(join(root, 'current')), previous);
+    assert.deepEqual((await readCity()).lines.map(line => line.name), ['1路(甲--新站)', '11路']);
+    await rm(overrides);
+
     const phases: string[] = [];
     await drainRoutePublications(root, undefined, undefined, (phase, cities) => phases.push(phase + ':' + cities.join(',')));
     assert.deepEqual(phases, ['preparing:广州', 'publishing:广州']);
     const refreshed = await readCity();
     assert.deepEqual(refreshed.lines.map(line => line.name), ['88路(甲--乙)']);
+    assert.equal((await stat(join(root, 'current/city-data/v1', unchangedTile))).ino, previousTile.ino);
+    assert.equal((await stat(join(previousData, unchangedTile))).ino, previousTile.ino);
     assert.equal((await api('/orders/' + replacementId, undefined, 'owner')).result.order.state, 'published');
 
   } finally {

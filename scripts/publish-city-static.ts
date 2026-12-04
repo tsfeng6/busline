@@ -2,7 +2,7 @@ import { formatOperatingTime } from '../src/utils/operatingHours';
 import {provinceForCity,savedCountySeats} from '../src/utils/localTransit';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash, type Hash } from 'node:crypto';
-import { copyFile, cp, link, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, link, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { readdirSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -88,6 +88,7 @@ async function cloneTreeHardlink(from: string, to: string): Promise<void> {
     const src = join(from, entry.name), dst = join(to, entry.name);
     if (entry.isDirectory()) await cloneTreeHardlink(src, dst);
     else if (entry.isFile()) await hardlinkOrCopy(src, dst);
+    else if (entry.isSymbolicLink()) await symlink(await readlink(src), dst);
   }
 }
 
@@ -95,7 +96,16 @@ async function cloneTreeHardlink(from: string, to: string): Promise<void> {
 async function restorePublication(cacheDir: string, output: string): Promise<boolean> {
   const from = join(cacheDir, 'static', 'city-data', 'v1');
   if (!existsSync(join(from, 'transit.json')) || !existsSync(join(from, 'overview.json'))) return false;
-  await cloneTreeHardlink(from, join(output, 'city-data', 'v1'));
+  const target = join(output, 'city-data', 'v1');
+  const staging = target + '.restore';
+  await fastRemove(staging);
+  try {
+    await cloneTreeHardlink(from, staging);
+    await fastRemove(target);
+    await rename(staging, target);
+  } finally {
+    if (existsSync(staging)) await fastRemove(staging);
+  }
   return true;
 }
 
@@ -180,7 +190,10 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   if (resume && (!publicationCacheDir || Number.isFinite(siteLimit))) throw Error('Checkpoints require an independent publication cache');
   const checkpoints = resume ? join(output, '.city-checkpoints') : '';
   const resumeFile = join(checkpoints, 'publication.json');
-  const initial = resume ? await readJson<{ commit: string; rasterVersion: number; restored: boolean }>(resumeFile) : undefined;
+  // A failed activation may already have moved city-data into a candidate release.
+  // Resume city checkpoints only when their working tree is still available.
+  const initial = resume && existsSync(join(output, 'city-data', 'v1'))
+    ? await readJson<{ commit: string; rasterVersion: number; restored: boolean }>(resumeFile) : undefined;
   if (initial && (initial.commit !== commit || initial.rasterVersion !== CITY_OVERVIEW_RASTER_VERSION)) {
     throw Error('City checkpoints belong to a different publication');
   }
@@ -576,7 +589,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   if(publicationCacheDir){
     await savePublication(publicationCacheDir,output, restored && !initial ? { written: writtenPaths, removed: removedPaths } : undefined);
     await mkdir(publicationCacheDir,{recursive:true});
-    await writeFile(cacheFile,JSON.stringify({version:PUBLICATION_CACHE_VERSION,cities:Object.fromEntries(contributions)} satisfies PublicationCache));
+    await writeCheckpoint(cacheFile, { version: PUBLICATION_CACHE_VERSION, cities: Object.fromEntries(contributions) } satisfies PublicationCache);
   }
   const recomputed = { overviewTiles: affectedOverview.size, overviewLayers: mergedOverviewLayers, transitGroups: affectedGroups.size };
   console.log(`Rebuild: ${recomputed.overviewTiles} overview tiles from ${mergedOverviewLayers} city layers, ${recomputed.transitGroups} transit packs`);
