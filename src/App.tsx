@@ -7555,6 +7555,10 @@ export default function App() {
                 <button 
                   onClick={() => {
                     setActiveBusLine(null);
+                    dismissSearchSuggestions();
+                    setSearchQuery('');
+                    setSuggestions([]);
+                    setShowSuggestions(false);
                     if (lineGroupRef.current && activeBusLinePolylineRef.current) {
                       try {
                         lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
@@ -7568,8 +7572,8 @@ export default function App() {
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
-                <div className="relative p-2.5 px-4 pr-24 md:p-4 md:pr-24 md:py-4 border-b border-m3-outline-variant/20 shrink-0 flex flex-col items-start gap-1">
-                  <div className="absolute right-4 top-3"><OperatingHours first={activeBusLine.stime} last={activeBusLine.etime} description={activeBusLine.scheduleDescription} /></div>
+                <div className="relative p-2.5 px-4 pr-28 md:p-4 md:pr-28 md:py-4 border-b border-m3-outline-variant/20 shrink-0 flex flex-col items-start gap-1">
+                  <div className="absolute right-11 top-2.5 md:right-12 md:top-3"><OperatingHours first={activeBusLine.stime} last={activeBusLine.etime} description={activeBusLine.scheduleDescription} /></div>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="font-black text-slate-800 text-sm md:text-lg whitespace-nowrap">
                       {parseLineInfo(activeBusLine.name).name.replace('路','')}
