@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, readlink } from 'node:fs/promises';
+import { readFile, readlink, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readNodeCityBvpkPart } from '../../scripts/city-bvpk-files';
 import { cityBvpkManifest } from '../utils/cityBvpk';
@@ -65,7 +65,9 @@ export class RouteEditBaseline {
     const cityKey = cityDataKey(city);
     const release = await readlink(join(this.root, 'current'));
     const path = join(this.root, release, 'city-data/v1', cityKey);
-    const cacheKey = release + ':' + cityKey;
+    const latestStat = await stat(join(path, 'latest.json')).catch(() => null);
+    const stamp = latestStat ? `${Math.trunc(latestStat.mtimeMs)}:${latestStat.size}` : 'missing';
+    const cacheKey = `${release}:${cityKey}:${stamp}`;
     const cached = this.catalogs.get(cacheKey);
     if (cached) return cached;
     // Index one city at a time. Each index stores fingerprints and offsets, not geography.

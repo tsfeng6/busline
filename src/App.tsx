@@ -1491,6 +1491,8 @@ export default function App() {
   }, [foregroundTransit, lineThickness]);
   const [editorTarget, setEditorTarget] = useState<(EditableLine & { originalPoints: any[] }) | null>(null);
   const [editorLineStatus, setEditorLineStatus] = useState<'normal' | 'suspended' | 'deleted'>('normal');
+  const editorLineStatusRef = useRef(editorLineStatus);
+  editorLineStatusRef.current = editorLineStatus;
   const [editorVersion, setEditorVersion] = useState(0);
   const [editorDrafts, setEditorDrafts] = useState<(RouteSubmissionItem & { localId: string; city: string; revision?: string })[]>([]);
   const [editorSubmitting, setEditorSubmitting] = useState(false);
@@ -3564,7 +3566,7 @@ export default function App() {
 
   const handleDrawingMapClick = useCallback((e: any) => {
     const AMap = (window as any).AMap;
-    if (!AMap) return;
+    if (!AMap || editorLineStatusRef.current === 'deleted') return;
 
     if (isRoutingRef.current) {
       console.log("路由搜索中，忽略重复点击");
@@ -4301,7 +4303,7 @@ export default function App() {
 
     drawingGroupRef.current.clearOverlays();
 
-    if (!isDrawingMode || reviewing) {
+    if (!isDrawingMode || reviewing || editorLineStatus === 'deleted') {
       return;
     }
 
@@ -4310,7 +4312,7 @@ export default function App() {
       if (idx > 0 && pt.pathFromPrev && pt.pathFromPrev.length > 0) {
         const poly = new AMap.Polyline({
           path: pt.pathFromPrev.map((p: any) => [p.lng, p.lat]),
-          strokeColor: '#3b82f6',
+          strokeColor: editorLineStatus === 'suspended' ? '#94a3b8' : '#3b82f6',
           strokeWeight: 4,
           strokeOpacity: 0.82,
           lineJoin: 'round',
@@ -4377,7 +4379,7 @@ export default function App() {
 
     drawingGroupRef.current.addOverlays([...polylines, ...markers]);
 
-  }, [drawnPoints, isDrawingMode, selectedPointIdx, mapInstance, reviewing]);
+  }, [drawnPoints, isDrawingMode, selectedPointIdx, mapInstance, reviewing, editorLineStatus]);
 
   const handleClearLineCache = async () => {
     await clearAllLineCache();
@@ -5569,33 +5571,35 @@ export default function App() {
       setEditorSubmitNotice(failures.length ? failures.join('；') : '已加入审核队列。');
     } finally { setEditorSubmitting(false); }
   };
+  const isEditorDeleted = editorLineStatus === 'deleted';
   const editorTools = isDrawingMode && <>
     <div className="editor-tool-row">
-      <button className={editorIcon} onClick={openNoticeManually} aria-label="绘制帮助" title="绘制帮助"><Info size={17}/></button>
-      <button className={editorControl} onClick={() => setDrawingSubMode('snap')} aria-pressed={drawingSubMode === 'snap'}>智能吸附</button>
-      <button className={editorControl} onClick={() => setDrawingSubMode('straight')} aria-pressed={drawingSubMode === 'straight'}>直线</button>
-      <button className={editorIcon} onClick={handleUndo} disabled={!undoStack.length} aria-label="撤销" title="撤销"><Undo size={17}/></button>
-      <button className={editorIcon} onClick={handleRedo} disabled={!redoStack.length} aria-label="重做" title="重做"><Redo size={17}/></button>
-      <button className={editorIcon} onClick={handleAddStopAtSelected} disabled={selectedPointIdx === null} aria-label="设置站点" title="设置站点"><MapPin size={17}/></button>
-      <button className={editorIcon} onClick={handleCloseLoop} disabled={drawnPoints.length < 2} aria-label="闭合环线" title="闭合环线"><RotateCcw size={17}/></button>
+      <button className={editorIcon} onClick={openNoticeManually} disabled={isEditorDeleted} aria-label="绘制帮助" title="绘制帮助"><Info size={17}/></button>
+      <button className={editorControl + ' disabled:opacity-40'} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'}>智能吸附</button>
+      <button className={editorControl + ' disabled:opacity-40'} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'}>直线</button>
+      <button className={editorIcon} onClick={handleUndo} disabled={isEditorDeleted || !undoStack.length} aria-label="撤销" title="撤销"><Undo size={17}/></button>
+      <button className={editorIcon} onClick={handleRedo} disabled={isEditorDeleted || !redoStack.length} aria-label="重做" title="重做"><Redo size={17}/></button>
+      <button className={editorIcon} onClick={handleAddStopAtSelected} disabled={isEditorDeleted || selectedPointIdx === null} aria-label="设置站点" title="设置站点"><MapPin size={17}/></button>
+      <button className={editorIcon} onClick={handleCloseLoop} disabled={isEditorDeleted || drawnPoints.length < 2} aria-label="闭合环线" title="闭合环线"><RotateCcw size={17}/></button>
       {editorTarget && <>
         <button
           type="button"
+          disabled={isEditorDeleted}
           aria-pressed={editorLineStatus === 'suspended'}
           onClick={() => setEditorLineStatus(s => s === 'suspended' ? 'normal' : 'suspended')}
-          className={`workspace-control rounded-xl px-3 py-2 text-sm font-bold transition ${
+          className={`workspace-control rounded-xl px-3 py-2 text-sm font-bold transition disabled:opacity-35 ${
             editorLineStatus === 'suspended'
-              ? 'bg-slate-600 text-white shadow-sm ring-2 ring-slate-400/50'
+              ? 'bg-slate-700 text-white shadow-sm ring-2 ring-slate-400/60'
               : 'bg-slate-200/85 text-slate-700 hover:bg-slate-300/80'
           }`}
         >停运线路</button>
         <button
           type="button"
-          aria-pressed={editorLineStatus === 'deleted'}
-          onClick={() => setEditorLineStatus(s => s === 'deleted' ? 'normal' : 'deleted')}
+          aria-pressed={isEditorDeleted}
+          onClick={() => setEditorLineStatus(s => s === 'deleted' ? (editorTarget?.line.suspended ? 'suspended' : 'normal') : 'deleted')}
           className={`workspace-control rounded-xl px-3 py-2 text-sm font-bold transition ${
-            editorLineStatus === 'deleted'
-              ? 'bg-red-600 text-white shadow-sm ring-2 ring-red-400/50'
+            isEditorDeleted
+              ? 'bg-red-600 text-white shadow-sm ring-2 ring-red-400/60'
               : 'bg-red-100/90 text-red-700 hover:bg-red-200/80'
           }`}
         >不存在线路</button>
@@ -5607,7 +5611,7 @@ export default function App() {
         <button className={editorControl} onClick={() => setShowExitConfirm(false)}>继续绘制</button>
       </> : <button className={editorIcon} onClick={() => drawnPoints.length ? setShowExitConfirm(true) : endEditorDrawing()} aria-label="退出编辑" title="退出编辑"><X size={17}/></button>}
     </div>
-    {drawnPoints.some(point => point.isStop) ? <details className="text-sm"><summary className="cursor-pointer font-bold">
+    {!isEditorDeleted && drawnPoints.some(point => point.isStop) ? <details className="text-sm"><summary className="cursor-pointer font-bold">
       站点 · {drawnPoints.filter(point => point.isStop).length}</summary>
       <div className="mt-2 flex flex-wrap gap-1.5">{drawnPoints.map((point, index) => point.isStop && <div key={point.id || index}
         className={'flex items-center rounded-xl ' + (selectedPointIdx === index ? 'bg-m3-primary-container' : 'bg-m3-surface-container')}>
