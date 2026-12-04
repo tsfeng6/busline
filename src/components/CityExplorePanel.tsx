@@ -20,7 +20,14 @@ import {
 } from 'lucide-react';
 import type { BusLine } from '../types';
 import { formatTimelineMinute } from '../utils/timeline';
-import { shortCityName, type ExploreChangeRecord, type ExploreRouteGroup } from '../utils/cityExplore';
+import {
+  leafGroupIds,
+  shortCityName,
+  type ExploreChangeRecord,
+  type ExploreClassifyMode,
+  type ExploreRouteEntry,
+  type ExploreRouteGroup,
+} from '../utils/cityExplore';
 
 export type ExploreViewMode = 'overview' | 'routes' | 'timeline';
 
@@ -30,6 +37,9 @@ interface CityExplorePanelProps {
   error: string;
   capturedAt?: string;
   groups: ExploreRouteGroup[];
+  classifyMode: ExploreClassifyMode;
+  onClassifyModeChange: (mode: ExploreClassifyMode) => void;
+  districtLoading: boolean;
   totalRoutes: number;
   totalDirections: number;
   totalStops: number;
@@ -39,8 +49,8 @@ interface CityExplorePanelProps {
   onViewChange: (view: ExploreViewMode) => void;
   onClose: () => void;
   visibleGroupIds: Set<string>;
-  onToggleGroup: (groupId: string) => void;
-  onSoloGroup: (groupId: string) => void;
+  onToggleGroupIds: (ids: string[]) => void;
+  onSoloGroupIds: (ids: string[]) => void;
   onShowAllGroups: () => void;
   selectedLine: BusLine | null;
   onSelectLine: (line: BusLine | null) => void;
@@ -68,12 +78,21 @@ function formatShortDate(timestamp: number): string {
   return `${m}-${d}`;
 }
 
+function filterRoutes(routes: ExploreRouteEntry[], q: string): ExploreRouteEntry[] {
+  return routes.filter(
+    r => r.baseName.toLowerCase().includes(q) || r.directions.some(d => d.name.toLowerCase().includes(q)),
+  );
+}
+
 export function CityExplorePanel({
   city,
   loading,
   error,
   capturedAt,
   groups,
+  classifyMode,
+  onClassifyModeChange,
+  districtLoading,
   totalRoutes,
   totalDirections,
   totalStops,
@@ -83,8 +102,8 @@ export function CityExplorePanel({
   onViewChange,
   onClose,
   visibleGroupIds,
-  onToggleGroup,
-  onSoloGroup,
+  onToggleGroupIds,
+  onSoloGroupIds,
   onShowAllGroups,
   selectedLine,
   onSelectLine,
@@ -96,29 +115,46 @@ export function CityExplorePanel({
   scheduledTimelineDirections,
 }: CityExplorePanelProps) {
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
+  const [expandedSubgroupId, setExpandedSubgroupId] = useState<string | null>(null);
   const [routeFilter, setRouteFilter] = useState('');
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
 
   const shortName = shortCityName(city);
   const displayHistory = history.slice(0, 5);
-  const allVisible = groups.length > 0 && visibleGroupIds.size === groups.length;
+  const allLeafIds = useMemo(() => leafGroupIds(groups), [groups]);
+  const allVisible = allLeafIds.length > 0 && allLeafIds.every(id => visibleGroupIds.has(id));
 
   const filteredGroups = useMemo(() => {
     const q = routeFilter.trim().toLowerCase();
     if (!q) return groups;
-    return groups
-      .map(group => {
-        const labelMatch = group.label.toLowerCase().includes(q);
-        const routes = labelMatch
-          ? group.routes
-          : group.routes.filter(r =>
-              r.baseName.toLowerCase().includes(q) ||
-              r.directions.some(d => d.name.toLowerCase().includes(q)),
-            );
-        return routes.length ? { ...group, routes } : null;
-      })
-      .filter((g): g is ExploreRouteGroup => g !== null);
+    const out: ExploreRouteGroup[] = [];
+    for (const group of groups) {
+      if (group.label.toLowerCase().includes(q)) {
+        out.push(group);
+        continue;
+      }
+      if (group.subgroups?.length) {
+        const subs = group.subgroups
+          .map(sub => {
+            if (sub.label.toLowerCase().includes(q)) return sub;
+            const routes = filterRoutes(sub.routes, q);
+            return routes.length ? { ...sub, routes } : null;
+          })
+          .filter((s): s is ExploreRouteGroup => s !== null);
+        if (subs.length) {
+          out.push({
+            ...group,
+            subgroups: subs,
+            routes: subs.flatMap(s => s.routes),
+          });
+        }
+      } else {
+        const routes = filterRoutes(group.routes, q);
+        if (routes.length) out.push({ ...group, routes });
+      }
+    }
+    return out;
   }, [groups, routeFilter]);
 
   const updateMinuteFromClientY = (clientY: number) => {
@@ -147,6 +183,46 @@ export function CityExplorePanel({
 
   const progressPct = Math.max(0, Math.min(100, (minute / 1439) * 100));
 
+  const renderRouteList = (routes: ExploreRouteEntry[], dotColor: string) => (
+    <ul className="max-h-56 space-y-1 overflow-y-auto custom-scrollbar pr-0.5">
+      {routes.map(route => (
+        <li key={route.baseName}>
+          {route.directions.map(dir => {
+            const active = selectedLine?.id === dir.id && selectedLine?.name === dir.name;
+            const dirLabel = dir.name.includes('(') || dir.name.includes('（')
+              ? dir.name.slice(dir.name.search(/[（(]/))
+              : '';
+            return (
+              <button
+                key={`${dir.id}-${dir.name}`}
+                type="button"
+                onClick={() => onSelectLine(active ? null : dir)}
+                className={`workspace-control flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs ${
+                  active
+                    ? 'bg-m3-primary text-white font-bold shadow-xs'
+                    : 'text-m3-on-surface hover:bg-m3-primary-container/60'
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: active ? '#ffffff' : dotColor }}
+                  />
+                  <span className="shrink-0 font-bold">{route.baseName}</span>
+                  {dirLabel && (
+                    <span className={`truncate text-[10px] ${active ? 'text-white/85' : 'text-m3-secondary'}`}>
+                      {dirLabel}
+                    </span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </li>
+      ))}
+    </ul>
+  );
+
   return (
     <motion.aside
       aria-label={`探索${shortName}线路`}
@@ -156,7 +232,7 @@ export function CityExplorePanel({
       transition={{ type: 'spring', damping: 28, stiffness: 280 }}
       className="fixed inset-x-3 bottom-3 top-auto z-40 flex max-h-[54dvh] flex-col gap-2.5 overflow-hidden md:inset-y-3.5 md:left-3.5 md:right-auto md:max-h-none md:w-[356px]"
     >
-      {/* A 处：城市名称与返回栏 */}
+      {/* A 处：城市名称 */}
       <header className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 px-3 py-2.5 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.14)] backdrop-blur-xl">
         <div className="flex min-w-0 items-center gap-2.5">
           <button
@@ -169,28 +245,25 @@ export function CityExplorePanel({
                 onClose();
               }
             }}
-            aria-label={view === 'overview' ? '退出探索模式' : '返回城市概览'}
+            aria-label={view === 'overview' ? '返回地图' : '返回概览'}
             title={view === 'overview' ? '返回地图' : '返回概览'}
             className="workspace-control grid h-9 w-9 shrink-0 place-items-center rounded-full bg-m3-surface-container text-m3-primary hover:bg-m3-primary-container"
           >
             <ArrowLeft size={18} />
           </button>
-          <div className="min-w-0">
-            <div className="flex items-baseline gap-1.5">
-              <h1 className="truncate text-lg font-black tracking-tight text-m3-on-surface">{shortName}</h1>
-              {city !== shortName && (
-                <span className="truncate text-[11px] font-semibold text-m3-secondary">{city}</span>
-              )}
-            </div>
-            <p className="text-[11px] font-medium text-m3-secondary">
-              {view === 'overview' ? '城市公交线网探索' : view === 'routes' ? '按前缀分类探索线路' : '24 小时运营时间轴'}
-            </p>
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <h1 className="truncate text-lg font-black tracking-tight text-m3-on-surface">
+              {view === 'overview' ? shortName : view === 'routes' ? `${shortName} · 探索线路` : `${shortName} · 时间轴`}
+            </h1>
+            {view === 'overview' && city !== shortName && (
+              <span className="truncate text-[11px] font-semibold text-m3-secondary">{city}</span>
+            )}
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭探索模式"
+          aria-label="关闭"
           title="关闭"
           className="workspace-control grid h-8 w-8 shrink-0 place-items-center rounded-full text-m3-secondary hover:bg-m3-surface-container hover:text-m3-on-surface"
         >
@@ -220,7 +293,7 @@ export function CityExplorePanel({
                   {loading && (
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-m3-primary">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      加载中…
+                      加载中
                     </span>
                   )}
                 </div>
@@ -231,7 +304,7 @@ export function CityExplorePanel({
                     <div className="rounded-xl border border-m3-outline-variant/50 bg-m3-surface-container/65 p-3">
                       <div className="flex items-center gap-1.5 text-[11px] font-bold text-m3-secondary">
                         <Route className="h-3.5 w-3.5 text-m3-primary" />
-                        公交线路
+                        线路
                       </div>
                       <div className="mt-1.5 flex items-baseline gap-1">
                         <strong className="text-2xl font-black tabular-nums tracking-tight text-m3-primary">
@@ -240,13 +313,13 @@ export function CityExplorePanel({
                         <span className="text-[11px] font-semibold text-m3-secondary">条</span>
                       </div>
                       <p className="mt-0.5 text-[10px] font-medium text-m3-secondary/80 tabular-nums">
-                        共 {loading ? '—' : totalDirections.toLocaleString()} 个方向
+                        {loading ? '—' : `${totalDirections.toLocaleString()} 方向`}
                       </p>
                     </div>
                     <div className="rounded-xl border border-m3-outline-variant/50 bg-m3-surface-container/65 p-3">
                       <div className="flex items-center gap-1.5 text-[11px] font-bold text-m3-secondary">
                         <MapPin className="h-3.5 w-3.5 text-m3-primary" />
-                        收录站点
+                        站点
                       </div>
                       <div className="mt-1.5 flex items-baseline gap-1">
                         <strong className="text-2xl font-black tabular-nums tracking-tight text-m3-on-surface">
@@ -254,17 +327,14 @@ export function CityExplorePanel({
                         </strong>
                         <span className="text-[11px] font-semibold text-m3-secondary">个</span>
                       </div>
-                      <p className="mt-0.5 text-[10px] font-medium text-m3-secondary/80">
-                        {groups.length ? `${groups.length} 个前缀分类` : '去重站点统计'}
-                      </p>
                     </div>
                   </div>
                 )}
               </section>
 
-              {/* C 处：近期该城市的改动（最多五个，左右交替竖向时间轴） */}
+              {/* C 处：近期改动（最多五个） */}
               <section
-                aria-label="近期城市改动"
+                aria-label="近期改动"
                 className="flex-1 rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/96 p-4 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.10)]"
               >
                 <div className="mb-3 flex items-center justify-between">
@@ -272,19 +342,20 @@ export function CityExplorePanel({
                     <History className="h-3.5 w-3.5 text-m3-primary" />
                     近期改动
                   </h2>
-                  <span className="text-[10px] font-semibold text-m3-secondary/80">
-                    {displayHistory.length ? `最近 ${displayHistory.length} 次` : '快照记录'}
-                  </span>
+                  {displayHistory.length > 0 && (
+                    <span className="text-[10px] font-semibold text-m3-secondary/80">
+                      最近 {displayHistory.length} 次
+                    </span>
+                  )}
                 </div>
 
                 {historyLoading ? (
                   <div className="flex items-center justify-center py-6 text-xs text-m3-secondary">
                     <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin text-m3-primary" />
-                    正在读取变更记录…
+                    加载中
                   </div>
                 ) : displayHistory.length > 0 ? (
                   <div className="relative py-1">
-                    {/* 中轴线 */}
                     <div className="pointer-events-none absolute bottom-2 left-1/2 top-2 w-0.5 -translate-x-1/2 rounded-full bg-m3-outline-variant/80" />
                     <ol className="space-y-3">
                       {displayHistory.map((item, idx) => {
@@ -306,7 +377,6 @@ export function CityExplorePanel({
                             ) : (
                               <div />
                             )}
-                            {/* 轴点 + 横向连接短线 */}
                             <div className="relative flex items-center justify-center">
                               <span
                                 className={`absolute top-1/2 h-0.5 w-2 -translate-y-1/2 bg-m3-primary/45 ${isLeft ? 'right-1/2' : 'left-1/2'}`}
@@ -343,63 +413,48 @@ export function CityExplorePanel({
                           <span className="text-[10px] font-bold text-m3-primary tabular-nums">
                             {capturedAt ? formatShortDate(Date.parse(capturedAt)) : '当前版本'}
                           </span>
-                          <p className="mt-0.5 text-[11px] font-semibold text-m3-on-surface">
-                            已收录城市线网快照
-                          </p>
+                          <p className="mt-0.5 text-[11px] font-semibold text-m3-on-surface">当前快照</p>
                         </div>
                       </div>
                       <div className="flex justify-center">
                         <span className="relative z-10 h-2.5 w-2.5 rounded-full border-2 border-m3-surface bg-m3-primary" />
                       </div>
                       <div className="pl-1.5">
-                        <p className="text-[11px] leading-snug text-m3-secondary">暂无近期审核更新记录</p>
+                        <p className="text-[11px] text-m3-secondary">暂无近期改动</p>
                       </div>
                     </div>
                   </div>
                 )}
               </section>
 
-              {/* D 处：探索线路 */}
+              {/* D 处：探索线路（极简，无副标题） */}
               <button
                 type="button"
-                disabled={loading || groups.length === 0}
+                disabled={loading || totalDirections === 0}
                 onClick={() => onViewChange('routes')}
-                className="workspace-control group flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-m3-primary/35 bg-m3-primary px-4 py-3.5 text-left text-white shadow-[0_8px_20px_-8px_rgba(52,109,179,0.55)] hover:bg-[#285489] disabled:opacity-50"
+                className="workspace-control group flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-m3-primary/35 bg-m3-primary px-4 py-3 text-left text-white shadow-[0_8px_20px_-8px_rgba(52,109,179,0.55)] hover:bg-[#285489] disabled:opacity-50"
               >
-                <div className="flex min-w-0 items-center gap-3">
+                <div className="flex items-center gap-3">
                   <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/15">
                     <Layers size={18} />
                   </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-black tracking-tight">探索线路</div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-white/80">
-                      <span>按前缀分类查看与地图着色</span>
-                      <span className="inline-flex items-center gap-0.5">
-                        {groups.slice(0, 4).map(g => (
-                          <span key={g.id} className="h-2 w-2 rounded-full ring-1 ring-white/70" style={{ backgroundColor: g.color }} />
-                        ))}
-                      </span>
-                    </div>
-                  </div>
+                  <span className="text-sm font-black tracking-tight">探索线路</span>
                 </div>
                 <ChevronRight size={18} className="shrink-0 transition-transform group-hover:translate-x-0.5" />
               </button>
 
-              {/* E 处：时间轴 */}
+              {/* E 处：时间轴（极简，无副标题） */}
               <button
                 type="button"
                 disabled={loading || totalDirections === 0}
                 onClick={() => onViewChange('timeline')}
-                className="workspace-control group flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 px-4 py-3.5 text-left text-m3-on-surface shadow-[0_6px_18px_-8px_rgba(22,39,67,0.12)] hover:border-m3-primary/50 hover:bg-m3-primary-container/45 disabled:opacity-50"
+                className="workspace-control group flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 px-4 py-3 text-left text-m3-on-surface shadow-[0_6px_18px_-8px_rgba(22,39,67,0.12)] hover:border-m3-primary/50 hover:bg-m3-primary-container/45 disabled:opacity-50"
               >
-                <div className="flex min-w-0 items-center gap-3">
+                <div className="flex items-center gap-3">
                   <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-m3-primary-container text-m3-primary">
                     <Clock size={18} />
                   </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-black tracking-tight">时间轴</div>
-                    <div className="mt-0.5 text-[11px] text-m3-secondary">上下滑动查看全天运营变化</div>
-                  </div>
+                  <span className="text-sm font-black tracking-tight">时间轴</span>
                 </div>
                 <ChevronRight size={18} className="shrink-0 text-m3-secondary transition-transform group-hover:translate-x-0.5 group-hover:text-m3-primary" />
               </button>
@@ -415,21 +470,47 @@ export function CityExplorePanel({
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               className="flex h-full flex-col overflow-hidden rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.12)]"
             >
-              {/* 搜索与全显控制 */}
+              {/* 分类方式切换 + 搜索 */}
               <div className="shrink-0 space-y-2 border-b border-m3-outline-variant/50 p-3">
+                <div role="tablist" aria-label="线路分类方式" className="grid grid-cols-2 gap-1 rounded-xl border border-m3-outline-variant/60 bg-m3-surface-container p-1">
+                  {([
+                    ['prefix', '前缀线路'],
+                    ['district', '行政区划线路'],
+                  ] as const).map(([modeKey, label]) => (
+                    <button
+                      key={modeKey}
+                      type="button"
+                      role="tab"
+                      aria-selected={classifyMode === modeKey}
+                      onClick={() => {
+                        setExpandedGroupId(null);
+                        setExpandedSubgroupId(null);
+                        onClassifyModeChange(modeKey);
+                      }}
+                      className={`workspace-control rounded-lg py-1.5 text-xs font-bold ${
+                        classifyMode === modeKey
+                          ? 'bg-m3-primary text-white shadow-xs'
+                          : 'text-m3-secondary hover:text-m3-on-surface'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="relative flex items-center">
                   <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-m3-secondary" />
                   <input
                     type="text"
                     value={routeFilter}
                     onChange={e => setRouteFilter(e.target.value)}
-                    placeholder={`筛选${shortName}线路或分类…`}
-                    className="w-full rounded-xl border border-m3-outline-variant/75 bg-white/90 py-2 pl-8 pr-8 text-xs font-medium text-m3-on-surface outline-none focus:border-m3-primary focus:ring-2 focus:ring-m3-primary/15"
+                    placeholder="搜索线路或分类"
+                    className="w-full rounded-xl border border-m3-outline-variant/75 bg-white/90 py-1.5 pl-8 pr-8 text-xs font-medium text-m3-on-surface outline-none focus:border-m3-primary focus:ring-2 focus:ring-m3-primary/15"
                   />
                   {routeFilter && (
                     <button
                       type="button"
-                      aria-label="清空筛选"
+                      aria-label="清空"
                       onClick={() => setRouteFilter('')}
                       className="absolute right-2 rounded-full p-1 text-m3-secondary hover:bg-m3-surface-container"
                     >
@@ -437,9 +518,10 @@ export function CityExplorePanel({
                     </button>
                   )}
                 </div>
+
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-m3-secondary">
-                    共 {groups.length} 类 · {totalRoutes} 条线路
+                    {groups.length} 类 · {totalRoutes} 条
                   </span>
                   <div className="flex items-center gap-1.5">
                     {selectedLine && (
@@ -457,7 +539,7 @@ export function CityExplorePanel({
                         onClick={onShowAllGroups}
                         className="rounded-full bg-m3-surface-container px-2 py-0.5 font-bold text-m3-primary hover:bg-m3-primary-container"
                       >
-                        显示全部分类
+                        全部显示
                       </button>
                     )}
                   </div>
@@ -466,102 +548,140 @@ export function CityExplorePanel({
 
               {/* 分类手风琴列表 */}
               <div className="custom-scrollbar min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
-                {filteredGroups.map(group => {
-                  const isOpen = expandedGroupId === group.id || Boolean(routeFilter.trim());
-                  const visible = visibleGroupIds.has(group.id);
-                  return (
-                    <div
-                      key={group.id}
-                      className={`overflow-hidden rounded-xl border transition-colors ${
-                        visible
-                          ? 'border-m3-outline-variant/65 bg-m3-surface-container/45'
-                          : 'border-m3-outline-variant/35 bg-m3-surface-container/20 opacity-65'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 px-2.5 py-2">
-                        <button
-                          type="button"
-                          onClick={() => onToggleGroup(group.id)}
-                          aria-label={visible ? `隐藏${group.label}` : `显示${group.label}`}
-                          title={visible ? '点击隐藏该分类' : '点击显示该分类'}
-                          className="workspace-control flex h-6 w-6 shrink-0 items-center justify-center rounded-lg hover:bg-m3-surface"
-                        >
-                          <span
-                            className="h-3 w-3 rounded-full transition-transform"
-                            style={{
-                              backgroundColor: visible ? group.color : 'transparent',
-                              border: `2px solid ${group.color}`,
-                            }}
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setExpandedGroupId(prev => (prev === group.id ? null : group.id))}
-                          className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-                        >
-                          <span className="truncate text-xs font-extrabold text-m3-on-surface">{group.label}</span>
-                          <span className="flex shrink-0 items-center gap-1 text-[11px] font-bold tabular-nums text-m3-secondary">
-                            {group.routes.length} 条
-                            {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSoloGroup(group.id)}
-                          aria-label={`仅看${group.label}`}
-                          title="仅看此分类"
-                          className="workspace-control grid h-6 w-6 shrink-0 place-items-center rounded-lg text-m3-secondary hover:bg-m3-primary-container hover:text-m3-primary"
-                        >
-                          {visible && visibleGroupIds.size === 1 ? <Eye size={13} /> : <EyeOff size={13} />}
-                        </button>
-                      </div>
+                {classifyMode === 'district' && districtLoading ? (
+                  <div className="flex items-center justify-center py-12 text-xs font-semibold text-m3-secondary">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin text-m3-primary" />
+                    加载行政区划…
+                  </div>
+                ) : (
+                  <>
+                    {filteredGroups.map(group => {
+                      const groupLeafIds = group.subgroups?.length ? group.subgroups.map(s => s.id) : [group.id];
+                      const visibleCount = groupLeafIds.filter(id => visibleGroupIds.has(id)).length;
+                      const visible = visibleCount > 0;
+                      const isSolo = visibleCount === groupLeafIds.length && visibleGroupIds.size === groupLeafIds.length;
+                      const isOpen = expandedGroupId === group.id || Boolean(routeFilter.trim());
 
-                      {isOpen && (
-                        <div className="border-t border-m3-outline-variant/40 bg-m3-surface/85 px-2 py-1.5">
-                          <ul className="max-h-60 space-y-1 overflow-y-auto custom-scrollbar pr-0.5">
-                            {group.routes.map(route => (
-                              <li key={route.baseName}>
-                                {route.directions.map(dir => {
-                                  const active = selectedLine?.id === dir.id && selectedLine?.name === dir.name;
-                                  const dirLabel = dir.name.includes('(') || dir.name.includes('（')
-                                    ? dir.name.slice(dir.name.search(/[（(]/))
-                                    : '';
-                                  return (
-                                    <button
-                                      key={`${dir.id}-${dir.name}`}
-                                      type="button"
-                                      onClick={() => onSelectLine(active ? null : dir)}
-                                      className={`workspace-control flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs ${
-                                        active
-                                          ? 'bg-m3-primary text-white font-bold shadow-xs'
-                                          : 'text-m3-on-surface hover:bg-m3-primary-container/60'
-                                      }`}
-                                    >
-                                      <span className="flex min-w-0 items-center gap-1.5">
-                                        <span
-                                          className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                          style={{ backgroundColor: active ? '#ffffff' : group.color }}
-                                        />
-                                        <span className="shrink-0 font-bold">{route.baseName}</span>
-                                        {dirLabel && (
-                                          <span className={`truncate text-[10px] ${active ? 'text-white/85' : 'text-m3-secondary'}`}>
-                                            {dirLabel}
-                                          </span>
+                      return (
+                        <div
+                          key={group.id}
+                          className={`overflow-hidden rounded-xl border transition-colors ${
+                            visible
+                              ? 'border-m3-outline-variant/65 bg-m3-surface-container/45'
+                              : 'border-m3-outline-variant/35 bg-m3-surface-container/20 opacity-65'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 px-2.5 py-2">
+                            <button
+                              type="button"
+                              onClick={() => onToggleGroupIds(groupLeafIds)}
+                              aria-label={visible ? `隐藏${group.label}` : `显示${group.label}`}
+                              className="workspace-control flex h-6 w-6 shrink-0 items-center justify-center rounded-lg hover:bg-m3-surface"
+                            >
+                              <span
+                                className="h-3 w-3 rounded-full"
+                                style={{
+                                  backgroundColor: visible ? group.color : 'transparent',
+                                  border: `2px solid ${group.color}`,
+                                }}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedGroupId(prev => (prev === group.id ? null : group.id))}
+                              className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                            >
+                              <span className="truncate text-xs font-extrabold text-m3-on-surface">{group.label}</span>
+                              <span className="flex shrink-0 items-center gap-1 text-[11px] font-bold tabular-nums text-m3-secondary">
+                                {group.routes.length} 条
+                                {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onSoloGroupIds(groupLeafIds)}
+                              aria-label={`仅看${group.label}`}
+                              title="仅看"
+                              className="workspace-control grid h-6 w-6 shrink-0 place-items-center rounded-lg text-m3-secondary hover:bg-m3-primary-container hover:text-m3-primary"
+                            >
+                              {isSolo ? <Eye size={13} /> : <EyeOff size={13} />}
+                            </button>
+                          </div>
+
+                          {isOpen && (
+                            <div className="border-t border-m3-outline-variant/40 bg-m3-surface/85 px-2 py-1.5">
+                              {group.subgroups?.length ? (
+                                <div className="space-y-1">
+                                  {group.subgroups.map(sub => {
+                                    const subVisible = visibleGroupIds.has(sub.id);
+                                    const subSolo = subVisible && visibleGroupIds.size === 1;
+                                    const subOpen = expandedSubgroupId === sub.id || Boolean(routeFilter.trim());
+                                    return (
+                                      <div
+                                        key={sub.id}
+                                        className={`overflow-hidden rounded-lg border ${
+                                          subVisible
+                                            ? 'border-m3-outline-variant/55 bg-m3-surface-container/40'
+                                            : 'border-m3-outline-variant/30 bg-m3-surface-container/15 opacity-60'
+                                        }`}
+                                      >
+                                        <div className="flex items-center gap-1.5 px-2 py-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() => onToggleGroupIds([sub.id])}
+                                            aria-label={subVisible ? `隐藏${sub.label}` : `显示${sub.label}`}
+                                            className="workspace-control flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-m3-surface"
+                                          >
+                                            <span
+                                              className="h-2.5 w-2.5 rounded-full"
+                                              style={{
+                                                backgroundColor: subVisible ? sub.color : 'transparent',
+                                                border: `2px solid ${sub.color}`,
+                                              }}
+                                            />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setExpandedSubgroupId(prev => (prev === sub.id ? null : sub.id))}
+                                            className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                                          >
+                                            <span className="truncate text-xs font-bold tabular-nums text-m3-on-surface">{sub.label}</span>
+                                            <span className="flex shrink-0 items-center gap-1 text-[11px] font-semibold tabular-nums text-m3-secondary">
+                                              {sub.routes.length} 条
+                                              {subOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                            </span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => onSoloGroupIds([sub.id])}
+                                            aria-label={`仅看${sub.label}`}
+                                            title="仅看"
+                                            className="workspace-control grid h-5 w-5 shrink-0 place-items-center rounded text-m3-secondary hover:bg-m3-primary-container hover:text-m3-primary"
+                                          >
+                                            {subSolo ? <Eye size={12} /> : <EyeOff size={12} />}
+                                          </button>
+                                        </div>
+                                        {subOpen && (
+                                          <div className="border-t border-m3-outline-variant/35 bg-m3-surface px-1.5 py-1">
+                                            {renderRouteList(sub.routes, sub.color)}
+                                          </div>
                                         )}
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </li>
-                            ))}
-                          </ul>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : (
+                                renderRouteList(group.routes, group.color)
+                              )}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
-                {filteredGroups.length === 0 && (
-                  <p className="py-8 text-center text-xs text-m3-secondary">没有找到匹配的线路。</p>
+                      );
+                    })}
+                    {filteredGroups.length === 0 && (
+                      <p className="py-8 text-center text-xs text-m3-secondary">暂无匹配线路</p>
+                    )}
+                  </>
                 )}
               </div>
             </motion.div>
@@ -576,27 +696,25 @@ export function CityExplorePanel({
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               className="flex h-full flex-col overflow-hidden rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 p-4 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.12)]"
             >
-              {/* 顶部当前时刻与播放控制 */}
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-m3-outline-variant/50 pb-3">
                 <div>
                   <div className="text-3xl font-black tabular-nums tracking-tight text-m3-primary">
                     {formatTimelineMinute(minute)}
                   </div>
                   <p className="mt-0.5 text-[11px] font-semibold text-m3-secondary tabular-nums">
-                    运营中 <strong className="text-m3-on-surface">{activeTimelineDirections}</strong> / {scheduledTimelineDirections} 个方向
+                    运营中 <strong className="text-m3-on-surface">{activeTimelineDirections}</strong> / {scheduledTimelineDirections}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onTogglePlaying}
-                  aria-label={playing ? '暂停时间轴' : '播放时间轴'}
+                  aria-label={playing ? '暂停' : '播放'}
                   className="workspace-control inline-flex items-center gap-1.5 rounded-full bg-m3-primary px-4 py-2 text-xs font-bold text-white shadow-[0_6px_14px_-6px_rgba(52,109,179,0.5)] hover:bg-[#285489]"
                 >
                   {playing ? <><Pause size={14} />暂停</> : <><Play size={14} />播放</>}
                 </button>
               </div>
 
-              {/* 快捷时段 */}
               <div className="mt-3 flex shrink-0 gap-1.5">
                 {QUICK_SLOTS.map(slot => (
                   <button
@@ -614,9 +732,7 @@ export function CityExplorePanel({
                 ))}
               </div>
 
-              {/* 左侧上下滑动竖向时间轴 */}
               <div className="mt-4 flex min-h-[200px] flex-1 items-stretch justify-center gap-6 px-4 py-2 select-none">
-                {/* 时刻刻度 */}
                 <div className="relative flex w-12 flex-col justify-between text-right text-[11px] font-bold tabular-nums text-m3-secondary">
                   {TIMELINE_MARKS.map(mark => (
                     <button
@@ -630,12 +746,11 @@ export function CityExplorePanel({
                   ))}
                 </div>
 
-                {/* 竖向滑轨 */}
                 <div
                   ref={trackRef}
                   role="slider"
                   tabIndex={0}
-                  aria-label="城市运营时间轴"
+                  aria-label="运营时间轴"
                   aria-orientation="vertical"
                   aria-valuemin={0}
                   aria-valuemax={1439}
@@ -651,14 +766,11 @@ export function CityExplorePanel({
                   }}
                   className="relative w-10 cursor-ns-resize touch-none"
                 >
-                  {/* 轨道底槽 */}
                   <div className="absolute bottom-0 left-1/2 top-0 w-2 -translate-x-1/2 rounded-full bg-m3-surface-container-highest" />
-                  {/* 进度填充 */}
                   <div
                     className="absolute left-1/2 top-0 w-2 -translate-x-1/2 rounded-full bg-m3-primary/80"
                     style={{ height: `${progressPct}%` }}
                   />
-                  {/* 刻度小点 */}
                   {TIMELINE_MARKS.map(mark => (
                     <span
                       key={mark}
@@ -666,7 +778,6 @@ export function CityExplorePanel({
                       style={{ top: `${(mark / 1439) * 100}%` }}
                     />
                   ))}
-                  {/* 滑块手柄 */}
                   <div
                     className="pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2"
                     style={{ top: `${progressPct}%` }}
@@ -677,7 +788,6 @@ export function CityExplorePanel({
                   </div>
                 </div>
 
-                {/* 右侧实时提示标签 */}
                 <div className="relative hidden w-24 sm:block">
                   <div
                     className="pointer-events-none absolute left-0 -translate-y-1/2 rounded-xl border border-m3-primary/25 bg-m3-primary-container/90 px-2.5 py-1 text-xs font-extrabold tabular-nums text-m3-on-primary-container shadow-xs"
@@ -687,10 +797,6 @@ export function CityExplorePanel({
                   </div>
                 </div>
               </div>
-
-              <p className="mt-2 shrink-0 text-center text-[10px] text-m3-secondary/85">
-                上下拖动滑块查看全天各时段运营线网（按首末班估算）
-              </p>
             </motion.div>
           )}
         </AnimatePresence>
@@ -699,9 +805,6 @@ export function CityExplorePanel({
   );
 }
 
-/**
- * 顶部降下的自适应文字小球入口：“探索xx线路”
- */
 export function CityExplorePill({ city, onEnter }: { city: string; onEnter: () => void }) {
   const shortName = shortCityName(city);
   if (!shortName) return null;

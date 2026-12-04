@@ -12,7 +12,18 @@ import { CityOverviewLayer } from './components/CityOverviewLayer';
 import { ViewportTransitLayer, type ViewportTransitSelection, type ViewportRoute, type ViewportStop } from './components/ViewportTransitLayer';
 import { CityExplorePanel, CityExplorePill, type ExploreViewMode } from './components/CityExplorePanel';
 import { ExploreTransitLayer } from './components/ExploreTransitLayer';
-import { classifyCityLines, countUniqueStops, shortCityName, type ExploreChangeRecord } from './utils/cityExplore';
+import {
+  classifyCityLines,
+  classifyCityLinesByDistrict,
+  countUniqueStops,
+  flattenLeafGroups,
+  leafGroupIds,
+  loadCityDistrictBoundaries,
+  shortCityName,
+  type CityBoundaryData,
+  type ExploreChangeRecord,
+  type ExploreClassifyMode,
+} from './utils/cityExplore';
 import { GeometryDebugPanel } from './components/GeometryDebugPanel';
 import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS } from './utils/cityOverview';
 import { cityDataCache } from './utils/spatialLoader';
@@ -2280,7 +2291,10 @@ export default function App() {
   const [publishedCities, setPublishedCities] = useState<PublishedCity[]>([]);
   const [exploreCity, setExploreCity] = useState<string | null>(null);
   const [exploreView, setExploreView] = useState<ExploreViewMode>('overview');
+  const [exploreClassifyMode, setExploreClassifyMode] = useState<ExploreClassifyMode>('prefix');
   const [exploreDataset, setExploreDataset] = useState<{ city: string; lines: BusLine[]; capturedAt?: string } | null>(null);
+  const [exploreBoundary, setExploreBoundary] = useState<CityBoundaryData | null>(null);
+  const [exploreDistrictLoading, setExploreDistrictLoading] = useState(false);
   const [exploreLoading, setExploreLoading] = useState(false);
   const [exploreError, setExploreError] = useState('');
   const [exploreHistory, setExploreHistory] = useState<ExploreChangeRecord[]>([]);
@@ -2311,13 +2325,21 @@ export default function App() {
     return hit?.city ?? null;
   }, [currentCity, publishedCities]);
 
-  const exploreGroups = useMemo(() => (
+  const explorePrefixGroups = useMemo(() => (
     exploreDataset ? classifyCityLines(exploreDataset.lines) : []
   ), [exploreDataset]);
 
+  const exploreDistrictGroups = useMemo(() => (
+    exploreDataset && exploreBoundary
+      ? classifyCityLinesByDistrict(exploreDataset.city, exploreDataset.lines, exploreBoundary)
+      : []
+  ), [exploreDataset, exploreBoundary]);
+
+  const exploreGroups = exploreClassifyMode === 'district' ? exploreDistrictGroups : explorePrefixGroups;
+
   const exploreTotalRoutes = useMemo(
-    () => exploreGroups.reduce((sum, group) => sum + group.routes.length, 0),
-    [exploreGroups],
+    () => explorePrefixGroups.reduce((sum, group) => sum + group.routes.length, 0),
+    [explorePrefixGroups],
   );
 
   const exploreTotalStops = useMemo(
@@ -2348,6 +2370,8 @@ export default function App() {
     setShowBusPlanner(false);
     setExploreSelectedLine(null);
     setExploreView('overview');
+    setExploreClassifyMode('prefix');
+    setExploreBoundary(null);
     setExplorePlaying(false);
     setExploreMinute(480);
     setExploreCity(cityName);
@@ -2357,13 +2381,35 @@ export default function App() {
   const exitExplore = useCallback(() => {
     setExploreCity(null);
     setExploreView('overview');
+    setExploreClassifyMode('prefix');
     setExploreSelectedLine(null);
     setExplorePlaying(false);
     setExploreDataset(null);
+    setExploreBoundary(null);
     setExploreHistory([]);
     setExploreError('');
     exploreFitDoneRef.current = '';
   }, []);
+
+  // Sync visible group IDs whenever active classification groups change
+  useEffect(() => {
+    setExploreVisibleGroups(new Set(leafGroupIds(exploreGroups)));
+  }, [exploreGroups]);
+
+  // Lazily fetch administrative district polygons when user switches to district classification
+  useEffect(() => {
+    if (!exploreCity || exploreClassifyMode !== 'district' || exploreBoundary?.city === exploreCity) return;
+    const AMap = (window as any).AMap;
+    if (!AMap) return;
+    let cancelled = false;
+    setExploreDistrictLoading(true);
+    void loadCityDistrictBoundaries(AMap, exploreCity).then(data => {
+      if (!cancelled) setExploreBoundary(data);
+    }).finally(() => {
+      if (!cancelled) setExploreDistrictLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [exploreCity, exploreClassifyMode, exploreBoundary?.city]);
 
   // Load city lines and public recent history when entering explore mode
   useEffect(() => {
@@ -2381,8 +2427,6 @@ export default function App() {
         return;
       }
       setExploreDataset({ city: dataset.city || exploreCity, lines: dataset.lines, capturedAt: dataset.capturedAt });
-      const groups = classifyCityLines(dataset.lines);
-      setExploreVisibleGroups(new Set(groups.map(g => g.id)));
     }).catch(() => {
       if (!cancelled) setExploreError('读取城市线路数据失败，请稍后重试。');
     }).finally(() => {
@@ -2474,7 +2518,7 @@ export default function App() {
     clearSelected();
     if (!exploreCity || exploreView !== 'routes' || !exploreSelectedLine || !map || !AMap) return;
 
-    const group = exploreGroups.find(g =>
+    const group = flattenLeafGroups(exploreGroups).find(g =>
       g.routes.some(r => r.directions.some(d => d.id === exploreSelectedLine.id && d.name === exploreSelectedLine.name)),
     );
     const color = group?.color || '#346DB3';
@@ -5841,6 +5885,12 @@ export default function App() {
             error={exploreError}
             capturedAt={exploreDataset?.capturedAt}
             groups={exploreGroups}
+            classifyMode={exploreClassifyMode}
+            onClassifyModeChange={mode => {
+              setExploreSelectedLine(null);
+              setExploreClassifyMode(mode);
+            }}
+            districtLoading={exploreDistrictLoading}
             totalRoutes={exploreTotalRoutes}
             totalDirections={exploreDataset?.lines.length ?? 0}
             totalStops={exploreTotalStops}
@@ -5854,20 +5904,22 @@ export default function App() {
             }}
             onClose={exitExplore}
             visibleGroupIds={exploreVisibleGroups}
-            onToggleGroup={id => {
+            onToggleGroupIds={ids => {
               setExploreVisibleGroups(prev => {
                 const next = new Set(prev);
-                if (next.has(id)) next.delete(id);
-                else next.add(id);
+                const anyVisible = ids.some(id => next.has(id));
+                if (anyVisible) ids.forEach(id => next.delete(id));
+                else ids.forEach(id => next.add(id));
                 return next;
               });
             }}
-            onSoloGroup={id => {
-              setExploreVisibleGroups(prev =>
-                prev.size === 1 && prev.has(id) ? new Set(exploreGroups.map(g => g.id)) : new Set([id]),
-              );
+            onSoloGroupIds={ids => {
+              setExploreVisibleGroups(prev => {
+                const isAlreadySolo = prev.size === ids.length && ids.every(id => prev.has(id));
+                return isAlreadySolo ? new Set(leafGroupIds(exploreGroups)) : new Set(ids);
+              });
             }}
-            onShowAllGroups={() => setExploreVisibleGroups(new Set(exploreGroups.map(g => g.id)))}
+            onShowAllGroups={() => setExploreVisibleGroups(new Set(leafGroupIds(exploreGroups)))}
             selectedLine={exploreSelectedLine}
             onSelectLine={setExploreSelectedLine}
             minute={exploreMinute}

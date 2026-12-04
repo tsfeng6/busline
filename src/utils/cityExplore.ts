@@ -1,14 +1,20 @@
 import type { BusLine } from '../types';
+import { contestDistricts } from '../data/contestDistricts';
+
+export type ExploreClassifyMode = 'prefix' | 'district';
+
+export interface ExploreRouteEntry {
+  baseName: string;
+  directions: BusLine[];
+}
 
 export interface ExploreRouteGroup {
   id: string;
   label: string;
   color: string;
-  routes: {
-    baseName: string;
-    directions: BusLine[];
-  }[];
+  routes: ExploreRouteEntry[];
   directionCount: number;
+  subgroups?: ExploreRouteGroup[];
 }
 
 export interface ExploreChangeRecord {
@@ -18,6 +24,31 @@ export interface ExploreChangeRecord {
   mode: string;
   count: number;
   summary: string;
+}
+
+export interface PolygonRing {
+  points: [number, number][];
+  minLng: number;
+  minLat: number;
+  maxLng: number;
+  maxLat: number;
+}
+
+export interface DistrictPolygon {
+  name: string;
+  level: string;
+  rings: PolygonRing[];
+  minLng: number;
+  minLat: number;
+  maxLng: number;
+  maxLat: number;
+}
+
+export interface CityBoundaryData {
+  city: string;
+  cityRings: PolygonRing[];
+  cityBounds: [number, number, number, number];
+  districts: DistrictPolygon[];
 }
 
 const ETHNIC_GROUPS = [
@@ -34,10 +65,6 @@ const ETHNIC_GROUPS = [
 
 const AUTONOMOUS_PATTERN = new RegExp(`(?:${ETHNIC_GROUPS.join('|')})*(?:自治州|自治县|自治旗)$`);
 
-/**
- * Strip administrative suffixes for compact UI pills:
- * 北京市 -> 北京, 神农架林区 -> 神农架, 海北藏族自治州 -> 海北, 阿克苏地区 -> 阿克苏.
- */
 export function shortCityName(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
@@ -53,7 +80,7 @@ export function routeBaseName(name: string): string {
 }
 
 export const EXPLORE_CATEGORY_COLORS = [
-  '#346DB3', // Morandi Blue (Primary)
+  '#346DB3', // Morandi Blue
   '#D97706', // Warm Amber
   '#0D9488', // Deep Teal
   '#DC2626', // Transit Red
@@ -71,30 +98,57 @@ export const EXPLORE_CATEGORY_COLORS = [
   '#475569', // Slate
 ];
 
+function extractNumericBand(baseName: string): { key: string; order: number } | null {
+  const m = /^(\d+)(?:路|线|号)?(?:快|慢|内|外|区间|支线|高峰|快车|大站快车|环线)?$/.exec(baseName.trim());
+  if (!m) return null;
+  const num = Number.parseInt(m[1], 10);
+  if (!Number.isFinite(num)) return null;
+  if (num >= 1 && num <= 9) return { key: '1～9', order: 0 };
+  if (num >= 10 && num <= 99) return { key: '10～99', order: 1 };
+  if (num >= 100 && num <= 999) {
+    const century = Math.floor(num / 100) * 100;
+    return { key: `${century}～${century + 99}`, order: 1 + century / 100 };
+  }
+  return { key: '1000+', order: 20 };
+}
+
 function extractPrefix(baseName: string): string {
   const clean = baseName.trim();
   if (!clean) return '其他线路';
-  // Pure numeric routes (e.g. 1路, 470路, 300, 999路快车 -> 数字常规线)
-  if (/^\d+(?:路|线|号)?(?:快|慢|内|外|区间|支线|高峰|快车|大站快车|环线)?$/.test(clean)) {
-    return '数字常规线';
-  }
-  // Leading letters followed by digits (e.g. K101, B1, M201, BRT1, T12, S5)
+  if (extractNumericBand(clean)) return '数字常规线';
   const alphaMatch = /^([A-Za-z]{1,4})\s*\d/.exec(clean);
-  if (alphaMatch) {
-    return `${alphaMatch[1].toUpperCase()} 字头线路`;
-  }
-  // Leading Chinese prefix followed by digits (e.g. 专12路, 夜30, 快速直达专线12, 兴15, 机场巴士1线)
+  if (alphaMatch) return `${alphaMatch[1].toUpperCase()} 字头线路`;
   const zhNumMatch = /^([\u4e00-\u9fa5]{1,8}?)\s*\d/.exec(clean);
   if (zhNumMatch) {
     const prefix = zhNumMatch[1];
     if (prefix === '第') return '数字常规线';
-    return prefix.length === 1 ? `${prefix}字头线路` : `${prefix}`;
+    return prefix.length === 1 ? `${prefix}字头线路` : prefix;
   }
-  // Named routes without digits (e.g. 机场大巴, 观光1线 handled above, 旅游专线, 环线, 地铁接驳)
   for (const keyword of ['快速公交', '快速直达', '机场', '旅游', '观光', '定制', '微循环', '通勤', '夜间', '夜班', '接驳', '环线', '专线', '快线']) {
     if (clean.includes(keyword)) return `${keyword}线路`;
   }
   return '特色命名线路';
+}
+
+export function leafGroupIds(groups: ExploreRouteGroup[]): string[] {
+  const ids: string[] = [];
+  for (const group of groups) {
+    if (group.subgroups?.length) {
+      for (const sub of group.subgroups) ids.push(sub.id);
+    } else {
+      ids.push(group.id);
+    }
+  }
+  return ids;
+}
+
+export function flattenLeafGroups(groups: ExploreRouteGroup[]): ExploreRouteGroup[] {
+  const leaves: ExploreRouteGroup[] = [];
+  for (const group of groups) {
+    if (group.subgroups?.length) leaves.push(...group.subgroups);
+    else leaves.push(group);
+  }
+  return leaves;
 }
 
 export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
@@ -113,7 +167,6 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
     routesMap.set(base, list);
   }
 
-  // Merge tiny single-route custom prefixes into 其他线路 so the menu stays crisp
   const merged = new Map<string, Map<string, BusLine[]>>();
   const other = new Map<string, BusLine[]>();
   for (const [category, routesMap] of byCategory) {
@@ -141,19 +194,334 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
     return bMap.size - aMap.size || aName.localeCompare(bName, 'zh-CN');
   });
 
+  let colorIdx = 0;
   return entries.map(([label, routesMap], index) => {
     const routes = [...routesMap.entries()]
       .sort(([a], [b]) => a.localeCompare(b, 'zh-CN', { numeric: true }))
       .map(([baseName, directions]) => ({ baseName, directions }));
     const directionCount = routes.reduce((sum, item) => sum + item.directions.length, 0);
+
+    if (label === '数字常规线') {
+      const byBand = new Map<string, { order: number; routes: ExploreRouteEntry[] }>();
+      for (const route of routes) {
+        const band = extractNumericBand(route.baseName) ?? { key: '其他数字', order: 99 };
+        let entry = byBand.get(band.key);
+        if (!entry) {
+          entry = { order: band.order, routes: [] };
+          byBand.set(band.key, entry);
+        }
+        entry.routes.push(route);
+      }
+      const subgroups: ExploreRouteGroup[] = [...byBand.entries()]
+        .sort(([, a], [, b]) => a.order - b.order)
+        .map(([bandLabel, entry]) => ({
+          id: `band-${bandLabel}`,
+          label: bandLabel,
+          color: EXPLORE_CATEGORY_COLORS[colorIdx++ % EXPLORE_CATEGORY_COLORS.length],
+          routes: entry.routes,
+          directionCount: entry.routes.reduce((sum, r) => sum + r.directions.length, 0),
+        }));
+      return {
+        id: `cat-${index}-${label}`,
+        label,
+        color: subgroups[0]?.color ?? EXPLORE_CATEGORY_COLORS[0],
+        routes,
+        directionCount,
+        subgroups,
+      };
+    }
+
     return {
       id: `cat-${index}-${label}`,
       label,
-      color: EXPLORE_CATEGORY_COLORS[index % EXPLORE_CATEGORY_COLORS.length],
+      color: EXPLORE_CATEGORY_COLORS[colorIdx++ % EXPLORE_CATEGORY_COLORS.length],
       routes,
       directionCount,
     };
   });
+}
+
+// --- Administrative district classification ---
+
+function toRing(rawRing: any[]): PolygonRing | null {
+  const points: [number, number][] = [];
+  let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
+  for (let i = 0; i < rawRing.length; i++) {
+    const pt = rawRing[i];
+    const lng = Array.isArray(pt) ? Number(pt[0]) : Number(pt?.lng ?? pt?.R);
+    const lat = Array.isArray(pt) ? Number(pt[1]) : Number(pt?.lat ?? pt?.Q);
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+    points.push([lng, lat]);
+    if (lng < minLng) minLng = lng;
+    if (lat < minLat) minLat = lat;
+    if (lng > maxLng) maxLng = lng;
+    if (lat > maxLat) maxLat = lat;
+  }
+  return points.length >= 3 ? { points, minLng, minLat, maxLng, maxLat } : null;
+}
+
+function pointInRing(lng: number, lat: number, ring: PolygonRing): boolean {
+  if (lng < ring.minLng || lng > ring.maxLng || lat < ring.minLat || lat > ring.maxLat) return false;
+  let inside = false;
+  const pts = ring.points;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0], yi = pts[i][1];
+    const xj = pts[j][0], yj = pts[j][1];
+    if (((yi > lat) !== (yj > lat)) && (lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi)) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function pointInRings(lng: number, lat: number, rings: PolygonRing[]): boolean {
+  for (let i = 0; i < rings.length; i++) {
+    if (pointInRing(lng, lat, rings[i])) return true;
+  }
+  return false;
+}
+
+function sampleLinePoints(line: BusLine): [number, number][] {
+  const samples: [number, number][] = [];
+  const stops = line.via_stops ?? [];
+  if (stops.length > 0) {
+    const step = Math.max(1, Math.floor(stops.length / 12));
+    for (let i = 0; i < stops.length; i += step) {
+      const loc = stops[i]?.location;
+      if (loc && Number.isFinite(loc.lng) && Number.isFinite(loc.lat)) {
+        samples.push([loc.lng, loc.lat]);
+      }
+    }
+    const last = stops[stops.length - 1]?.location;
+    if (last && Number.isFinite(last.lng) && Number.isFinite(last.lat)) {
+      samples.push([last.lng, last.lat]);
+    }
+  }
+  const path = line.path ?? [];
+  if (samples.length < 4 && path.length >= 2) {
+    const step = Math.max(1, Math.floor(path.length / 10));
+    for (let i = 0; i < path.length; i += step) {
+      const pt: any = path[i];
+      const lng = Array.isArray(pt) ? Number(pt[0]) : Number(pt?.lng);
+      const lat = Array.isArray(pt) ? Number(pt[1]) : Number(pt?.lat);
+      if (Number.isFinite(lng) && Number.isFinite(lat)) samples.push([lng, lat]);
+    }
+  }
+  return samples;
+}
+
+const boundaryCache = new Map<string, Promise<CityBoundaryData | null>>();
+
+function searchDistrict(AMap: any, keyword: string, level: string, subdistrict: number): Promise<any> {
+  return new Promise(resolve => {
+    try {
+      const ds = new AMap.DistrictSearch({ level, subdistrict, extensions: 'all' });
+      ds.search(keyword, (status: string, result: any) => {
+        if (status === 'complete' && result?.districtList?.length) resolve(result.districtList[0]);
+        else resolve(null);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export function loadCityDistrictBoundaries(AMap: any, city: string): Promise<CityBoundaryData | null> {
+  const cached = boundaryCache.get(city);
+  if (cached) return cached;
+
+  const task = new Promise<CityBoundaryData | null>(resolve => {
+    if (!AMap?.plugin) { resolve(null); return; }
+    AMap.plugin('AMap.DistrictSearch', async () => {
+      try {
+        // Municipalities (北京市/上海市/天津市/重庆市) sit at 'province' level in AMap
+        const isMunicipality = /^(?:北京|上海|天津|重庆)市?$/.test(city);
+        let root = await searchDistrict(AMap, city, isMunicipality ? 'province' : 'city', 1);
+        if (!root && !isMunicipality) root = await searchDistrict(AMap, city, 'province', 1);
+        if (!root) { resolve(null); return; }
+
+        const cityRings: PolygonRing[] = [];
+        for (const poly of root.boundaries ?? []) {
+          const ring = toRing(poly);
+          if (ring) cityRings.push(ring);
+        }
+        let cMinLng = Infinity, cMinLat = Infinity, cMaxLng = -Infinity, cMaxLat = -Infinity;
+        for (const r of cityRings) {
+          if (r.minLng < cMinLng) cMinLng = r.minLng;
+          if (r.minLat < cMinLat) cMinLat = r.minLat;
+          if (r.maxLng > cMaxLng) cMaxLng = r.maxLng;
+          if (r.maxLat > cMaxLat) cMaxLat = r.maxLat;
+        }
+
+        // Flatten district children (municipalities may nest under a city wrapper like 北京城区)
+        const rawChildren: any[] = [];
+        for (const child of root.districtList ?? []) {
+          if (child.level === 'district') rawChildren.push(child);
+          else if (child.level === 'city') {
+            const sub = await searchDistrict(AMap, child.adcode || child.name, 'city', 1);
+            for (const grand of sub?.districtList ?? []) {
+              if (grand.level === 'district') rawChildren.push(grand);
+            }
+          }
+        }
+
+        const districts: DistrictPolygon[] = [];
+        // Fetch district boundaries in modest parallel chunks
+        const chunkSize = 6;
+        for (let i = 0; i < rawChildren.length; i += chunkSize) {
+          const slice = rawChildren.slice(i, i + chunkSize);
+          const details = await Promise.all(
+            slice.map(child => searchDistrict(AMap, child.adcode || child.name, 'district', 0)),
+          );
+          for (let j = 0; j < details.length; j++) {
+            const detail = details[j];
+            if (!detail?.boundaries?.length) continue;
+            const rings: PolygonRing[] = [];
+            let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
+            for (const poly of detail.boundaries) {
+              const ring = toRing(poly);
+              if (!ring) continue;
+              rings.push(ring);
+              if (ring.minLng < minLng) minLng = ring.minLng;
+              if (ring.minLat < minLat) minLat = ring.minLat;
+              if (ring.maxLng > maxLng) maxLng = ring.maxLng;
+              if (ring.maxLat > maxLat) maxLat = ring.maxLat;
+            }
+            if (rings.length) {
+              districts.push({
+                name: String(detail.name || slice[j].name),
+                level: 'district',
+                rings,
+                minLng,
+                minLat,
+                maxLng,
+                maxLat,
+              });
+            }
+          }
+        }
+
+        resolve({
+          city,
+          cityRings,
+          cityBounds: [cMinLng, cMinLat, cMaxLng, cMaxLat],
+          districts,
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+  });
+
+  boundaryCache.set(city, task);
+  return task;
+}
+
+const URBAN_CORE_DISTRICTS: Record<string, Set<string>> = {
+  北京市: new Set(['东城区', '西城区', '朝阳区', '海淀区', '丰台区', '石景山区']),
+  上海市: new Set(['黄浦区', '徐汇区', '长宁区', '静安区', '普陀区', '虹口区', '杨浦区']),
+  天津市: new Set(['和平区', '河东区', '河西区', '南开区', '河北区', '红桥区']),
+  重庆市: new Set(['渝中区', '大渡口区', '江北区', '沙坪坝区', '九龙坡区', '南岸区', '北碚区', '渝北区', '巴南区']),
+};
+
+export function classifyCityLinesByDistrict(
+  city: string,
+  lines: BusLine[],
+  boundary: CityBoundaryData,
+): ExploreRouteGroup[] {
+  const urbanSet = URBAN_CORE_DISTRICTS[city] ?? URBAN_CORE_DISTRICTS[`${city}市`];
+  const contestPolys = contestDistricts[city] ?? contestDistricts[`${city}市`];
+  const contestRings: PolygonRing[] = [];
+  if (contestPolys) {
+    for (const poly of contestPolys) {
+      for (const rawRing of poly) {
+        const ring = toRing(rawRing);
+        if (ring) contestRings.push(ring);
+      }
+    }
+  }
+
+  const urbanRoutes = new Map<string, BusLine[]>();
+  const crossCityRoutes = new Map<string, BusLine[]>();
+  const districtRoutes = new Map<string, Map<string, BusLine[]>>();
+
+  const addRoute = (bucket: Map<string, BusLine[]>, base: string, line: BusLine) => {
+    const list = bucket.get(base) ?? [];
+    list.push(line);
+    bucket.set(base, list);
+  };
+
+  for (const line of lines) {
+    if (!line?.name) continue;
+    const base = routeBaseName(line.name);
+    const samples = sampleLinePoints(line);
+    if (!samples.length) continue;
+
+    let touchesUrban = false;
+    let outsideCount = 0;
+    const hitDistricts = new Set<string>();
+
+    for (const [lng, lat] of samples) {
+      if (boundary.cityRings.length > 0 && !pointInRings(lng, lat, boundary.cityRings)) {
+        outsideCount++;
+      }
+      if (contestRings.length > 0 && pointInRings(lng, lat, contestRings)) {
+        touchesUrban = true;
+      }
+      for (const dist of boundary.districts) {
+        if (lng < dist.minLng || lng > dist.maxLng || lat < dist.minLat || lat > dist.maxLat) continue;
+        if (pointInRings(lng, lat, dist.rings)) {
+          hitDistricts.add(dist.name);
+          if (urbanSet ? urbanSet.has(dist.name) : (!contestRings.length && dist.name.endsWith('区'))) {
+            touchesUrban = true;
+          }
+          break;
+        }
+      }
+    }
+
+    if (touchesUrban) addRoute(urbanRoutes, base, line);
+    if (outsideCount > 0) addRoute(crossCityRoutes, base, line);
+    for (const distName of hitDistricts) {
+      let bucket = districtRoutes.get(distName);
+      if (!bucket) {
+        bucket = new Map();
+        districtRoutes.set(distName, bucket);
+      }
+      addRoute(bucket, base, line);
+    }
+  }
+
+  const toGroup = (id: string, label: string, color: string, map: Map<string, BusLine[]>): ExploreRouteGroup => {
+    const routes = [...map.entries()]
+      .sort(([a], [b]) => a.localeCompare(b, 'zh-CN', { numeric: true }))
+      .map(([baseName, directions]) => ({ baseName, directions }));
+    return {
+      id,
+      label,
+      color,
+      routes,
+      directionCount: routes.reduce((s, r) => s + r.directions.length, 0),
+    };
+  };
+
+  const result: ExploreRouteGroup[] = [];
+  let colorIdx = 0;
+
+  if (urbanRoutes.size > 0) {
+    result.push(toGroup('dist-urban', '城区', EXPLORE_CATEGORY_COLORS[colorIdx++ % EXPLORE_CATEGORY_COLORS.length], urbanRoutes));
+  }
+  if (crossCityRoutes.size > 0) {
+    result.push(toGroup('dist-cross', '跨市', '#DC2626', crossCityRoutes));
+  }
+
+  const sortedDistricts = [...districtRoutes.entries()].sort(([, a], [, b]) => b.size - a.size);
+  for (const [name, map] of sortedDistricts) {
+    const color = EXPLORE_CATEGORY_COLORS[colorIdx++ % EXPLORE_CATEGORY_COLORS.length];
+    result.push(toGroup(`dist-${name}`, name, color === '#DC2626' ? '#7C3AED' : color, map));
+  }
+
+  return result;
 }
 
 export function countUniqueStops(lines: BusLine[]): number {

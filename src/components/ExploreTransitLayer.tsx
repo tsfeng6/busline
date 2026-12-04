@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { BusLine } from '../types';
 import { isLineOperating } from '../utils/timeline';
-import type { ExploreRouteGroup } from '../utils/cityExplore';
+import { flattenLeafGroups, type ExploreRouteGroup } from '../utils/cityExplore';
 import type { ExploreViewMode } from './CityExplorePanel';
 
 const WORLD_EXTENT = 65536;
@@ -117,12 +117,17 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
   const refMy1 = toMercatorY(refLat1);
 
   const overviewBatcher = new PathBatcher();
+  const leafGroups = flattenLeafGroups(groups);
   const groupBatchers = new Map<string, { id: string; color: string; batcher: PathBatcher }>();
-  const lineGroupId = new Map<BusLine, string>();
-  for (const group of groups) {
+  const lineGroupIds = new Map<BusLine, string[]>();
+  for (const group of leafGroups) {
     groupBatchers.set(group.id, { id: group.id, color: group.color, batcher: new PathBatcher() });
     for (const route of group.routes) {
-      for (const dir of route.directions) lineGroupId.set(dir, group.id);
+      for (const dir of route.directions) {
+        const list = lineGroupIds.get(dir);
+        if (list) list.push(group.id);
+        else lineGroupIds.set(dir, [group.id]);
+      }
     }
   }
 
@@ -133,10 +138,12 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
     const linePath = new Path2D();
     appendLineToPath(linePath, raw, refMx0, refMy0);
     overviewBatcher.addPath(linePath);
-    const gid = lineGroupId.get(line);
-    if (gid) {
-      const entry = groupBatchers.get(gid);
-      if (entry) entry.batcher.addPath(linePath);
+    const gids = lineGroupIds.get(line);
+    if (gids) {
+      for (const gid of gids) {
+        const entry = groupBatchers.get(gid);
+        if (entry) entry.batcher.addPath(linePath);
+      }
     }
     timelineLines.push({ line, path: linePath, hasSchedule: isLineOperating(line, 0) !== null });
   }
