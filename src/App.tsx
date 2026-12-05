@@ -57,7 +57,7 @@ import {
 import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings, Scissors, MousePointer2 } from 'lucide-react';
 import {
   canConnectNodes,
-  cutSpanAtEdge,
+  cutBetweenNodes,
   graphFromBusLine,
   nodeDegree,
   serializeDrawingGraph,
@@ -1535,6 +1535,12 @@ export default function App() {
     selectedPointIdxRef.current = selectedPointIdx;
   }, [selectedPointIdx]);
 
+  const [cutStartIdx, setCutStartIdx] = useState<number | null>(null);
+  const cutStartIdxRef = useRef<number | null>(cutStartIdx);
+  useEffect(() => {
+    cutStartIdxRef.current = cutStartIdx;
+  }, [cutStartIdx]);
+
   const [drawingHint, setDrawingHint] = useState('');
   const drawingHintTimerRef = useRef<number | null>(null);
   const showDrawingHint = useCallback((message: string) => {
@@ -1550,6 +1556,7 @@ export default function App() {
   const drawingSubModeRef = useRef(drawingSubMode);
   useEffect(() => {
     drawingSubModeRef.current = drawingSubMode;
+    if (drawingSubMode !== 'cut') setCutStartIdx(null);
   }, [drawingSubMode]);
 
   const [showDrawNotice, setShowDrawNotice] = useState(false);
@@ -3653,35 +3660,49 @@ export default function App() {
     [routeBetweenCoords, showDrawingHint],
   );
 
-  const handleCutEdge = useCallback(
-    (edgeId: string) => {
-      if (isRoutingRef.current) return;
-      const snapPoints = drawnPointsRef.current;
-      const snapEdges = drawnEdgesRef.current;
-      const currStart = selectedPointIdxRef.current !== null ? snapPoints[selectedPointIdxRef.current]?.id ?? null : null;
-      const { graph: nextGraph, freedEndId } = cutSpanAtEdge(
-        { nodes: snapPoints, edges: snapEdges, startNodeId: currStart },
-        edgeId,
-      );
-      if (nextGraph.edges.length === snapEdges.length) return;
-      setUndoStack(u => [...u, { points: snapPoints, edges: snapEdges, selectedIdx: selectedPointIdxRef.current }]);
-      setRedoStack([]);
-      setDrawnPoints(nextGraph.nodes);
-      setDrawnEdges(nextGraph.edges);
-      const nextIdx = freedEndId ? nextGraph.nodes.findIndex(n => n.id === freedEndId) : -1;
-      setSelectedPointIdx(nextIdx >= 0 ? nextIdx : (nextGraph.nodes.length > 0 ? 0 : null));
-    },
-    [],
-  );
-
   const handleDrawingNodeClick = useCallback(
     (idx: number) => {
       if (isRoutingRef.current || editorLineStatusRef.current === 'deleted') return;
-      if (drawingSubModeRef.current === 'cut') return;
       const points = drawnPointsRef.current;
       const edges = drawnEdgesRef.current;
       const targetNode = points[idx];
       if (!targetNode) return;
+
+      if (drawingSubModeRef.current === 'cut') {
+        const firstIdx = cutStartIdxRef.current;
+        if (firstIdx === null) {
+          setCutStartIdx(idx);
+          return;
+        }
+        if (firstIdx === idx) {
+          setCutStartIdx(null);
+          return;
+        }
+        const firstNode = points[firstIdx];
+        if (!firstNode) {
+          setCutStartIdx(idx);
+          return;
+        }
+        const currStart = selectedPointIdxRef.current !== null ? points[selectedPointIdxRef.current]?.id ?? null : null;
+        const { graph: nextGraph, cut } = cutBetweenNodes(
+          { nodes: points, edges, startNodeId: currStart },
+          firstNode.id,
+          targetNode.id,
+        );
+        setCutStartIdx(null);
+        if (!cut) {
+          showDrawingHint('这两个节点之间没有相连的线路');
+          return;
+        }
+        setUndoStack(u => [...u, { points, edges, selectedIdx: selectedPointIdxRef.current }]);
+        setRedoStack([]);
+        setDrawnPoints(nextGraph.nodes);
+        setDrawnEdges(nextGraph.edges);
+        const nextIdx = nextGraph.nodes.findIndex(n => n.id === firstNode.id);
+        setSelectedPointIdx(nextIdx >= 0 ? nextIdx : (nextGraph.nodes.length > 0 ? 0 : null));
+        return;
+      }
+
       const fromIdx = selectedPointIdxRef.current;
       if (fromIdx === idx) return;
 
@@ -4539,21 +4560,16 @@ export default function App() {
       if (!edge.path.length) return;
       const poly = new AMap.Polyline({
         path: edge.path.map(p => [p.lng, p.lat]),
-        strokeColor: isCutMode ? '#ef4444' : editorLineStatus === 'suspended' ? '#94a3b8' : '#3b82f6',
-        strokeWeight: isCutMode ? 6 : 4,
-        strokeOpacity: isCutMode ? 0.9 : 0.82,
-        strokeStyle: isCutMode ? 'dashed' : 'solid',
+        strokeColor: editorLineStatus === 'suspended' ? '#94a3b8' : '#3b82f6',
+        strokeWeight: 4,
+        strokeOpacity: 0.82,
         lineJoin: 'round',
         lineCap: 'round',
         isOutline: true,
         outlineColor: '#ffffff',
         borderWeight: 1,
-        cursor: isCutMode ? 'pointer' : 'default',
-        zIndex: isCutMode ? 88 : 80
+        zIndex: 80
       });
-      if (isCutMode) {
-        poly.on('click', () => handleCutEdge(edge.id));
-      }
       polylines.push(poly);
     });
 
@@ -4561,6 +4577,7 @@ export default function App() {
     const markers: any[] = [];
     drawnPoints.forEach((pt, idx) => {
       const isSelected = selectedPointIdx === idx;
+      const isCutPicked = isCutMode && cutStartIdx === idx;
       const connectable = !isCutMode && drawingSubMode !== 'select' && canConnectNodes({ nodes: drawnPoints, edges: drawnEdges, startNodeId: activeStartId }, activeStartId, pt.id);
 
       if (pt.isStop) {
@@ -4570,16 +4587,16 @@ export default function App() {
           anchor: 'center',
           offset: new AMap.Pixel(0, 0),
           content: `
-            <div class="relative flex items-center justify-center cursor-pointer" style="width: ${isSelected ? 15 : 12}px; height: ${isSelected ? 15 : 12}px;">
-              <div class="absolute bottom-full mb-1.5 left-1/2 transform -translate-x-1/2 px-2 py-0.5 ${isSelected ? 'bg-blue-600 border-blue-400' : 'bg-emerald-600 border-emerald-500'} text-white font-bold text-[9px] rounded-lg shadow-xl whitespace-nowrap border z-10">
+            <div class="relative flex items-center justify-center cursor-pointer" style="width: ${isCutPicked || isSelected ? 15 : 12}px; height: ${isCutPicked || isSelected ? 15 : 12}px;">
+              <div class="absolute bottom-full mb-1.5 left-1/2 transform -translate-x-1/2 px-2 py-0.5 ${isCutPicked ? 'bg-red-600 border-red-400' : isSelected ? 'bg-blue-600 border-blue-400' : 'bg-emerald-600 border-emerald-500'} text-white font-bold text-[9px] rounded-lg shadow-xl whitespace-nowrap border z-10">
                 ${nameLabel}
               </div>
-              <div class="w-full h-full rounded-full ${isSelected ? 'bg-blue-500 border-white ring-4 ring-blue-400/55' : connectable ? 'bg-emerald-500 border-white ring-3 ring-amber-400/70' : 'bg-emerald-500 border-white'} border-2 shadow-lg flex items-center justify-center">
+              <div class="w-full h-full rounded-full ${isCutPicked ? 'bg-red-500 border-white ring-4 ring-red-400/60' : isSelected ? 'bg-blue-500 border-white ring-4 ring-blue-400/55' : connectable ? 'bg-emerald-500 border-white ring-3 ring-amber-400/70' : 'bg-emerald-500 border-white'} border-2 shadow-lg flex items-center justify-center">
                 <div class="w-1.5 h-1.5 rounded-full bg-white"></div>
               </div>
             </div>
           `,
-          zIndex: isSelected ? 105 : 95
+          zIndex: isCutPicked || isSelected ? 105 : 95
         });
 
         marker.on('click', () => {
@@ -4593,11 +4610,11 @@ export default function App() {
           anchor: 'center',
           offset: new AMap.Pixel(0, 0),
           content: `
-            <div class="w-3.5 h-3.5 rounded-full ${isSelected ? 'bg-blue-600 ring-4 ring-blue-400/60 scale-115' : connectable ? 'bg-amber-500 ring-3 ring-amber-300/70' : 'bg-blue-500'} border-2 border-white shadow-md flex items-center justify-center cursor-pointer">
+            <div class="w-3.5 h-3.5 rounded-full ${isCutPicked ? 'bg-red-600 ring-4 ring-red-400/60 scale-115' : isSelected ? 'bg-blue-600 ring-4 ring-blue-400/60 scale-115' : connectable ? 'bg-amber-500 ring-3 ring-amber-300/70' : 'bg-blue-500'} border-2 border-white shadow-md flex items-center justify-center cursor-pointer">
               <div class="w-1 h-1 rounded-full bg-white"></div>
             </div>
           `,
-          zIndex: isSelected ? 102 : 90
+          zIndex: isCutPicked || isSelected ? 102 : 90
         });
 
         marker.on('click', () => {
@@ -4610,7 +4627,7 @@ export default function App() {
 
     drawingGroupRef.current.addOverlays([...polylines, ...markers]);
 
-  }, [drawnPoints, drawnEdges, isDrawingMode, selectedPointIdx, mapInstance, reviewing, editorLineStatus, drawingSubMode, handleCutEdge, handleDrawingNodeClick]);
+  }, [drawnPoints, drawnEdges, isDrawingMode, selectedPointIdx, cutStartIdx, mapInstance, reviewing, editorLineStatus, drawingSubMode, handleDrawingNodeClick]);
 
   const handleClearLineCache = async () => {
     await clearAllLineCache();

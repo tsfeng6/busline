@@ -174,6 +174,70 @@ export function cutSpanAtEdge(graph: DrawingGraph, edgeId: string): { graph: Dra
 }
 
 /**
+ * Cuts all edges and strictly intermediate nodes along the shortest path between `aId` and `bId`.
+ * Both `aId` and `bId` themselves remain in the graph as endpoints ready to be reconnected.
+ */
+export function cutBetweenNodes(
+  graph: DrawingGraph,
+  aId: string,
+  bId: string,
+): { graph: DrawingGraph; cut: boolean } {
+  if (!aId || !bId || aId === bId) return { graph, cut: false };
+
+  const adj = new Map<string, { edge: DrawnEdge; nextId: string }[]>();
+  for (const n of graph.nodes) adj.set(n.id, []);
+  for (const e of graph.edges) {
+    adj.get(e.fromId)?.push({ edge: e, nextId: e.toId });
+    adj.get(e.toId)?.push({ edge: e, nextId: e.fromId });
+  }
+
+  // BFS for shortest path (fewest edges) from aId to bId
+  const prev = new Map<string, { fromId: string; edgeId: string }>();
+  const visited = new Set<string>([aId]);
+  const queue: string[] = [aId];
+  let found = false;
+
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (curr === bId) {
+      found = true;
+      break;
+    }
+    for (const { edge, nextId } of adj.get(curr) ?? []) {
+      if (visited.has(nextId)) continue;
+      visited.add(nextId);
+      prev.set(nextId, { fromId: curr, edgeId: edge.id });
+      queue.push(nextId);
+    }
+  }
+
+  if (!found) return { graph, cut: false };
+
+  const edgesToRemove = new Set<string>();
+  const nodesToRemove = new Set<string>();
+  let cursor = bId;
+  while (cursor !== aId) {
+    const step = prev.get(cursor);
+    if (!step) break;
+    edgesToRemove.add(step.edgeId);
+    if (cursor !== bId) nodesToRemove.add(cursor);
+    cursor = step.fromId;
+  }
+
+  const nextEdges = graph.edges.filter(e => !edgesToRemove.has(e.id));
+  const nextNodes = graph.nodes.filter(n => !nodesToRemove.has(n.id));
+
+  return {
+    graph: {
+      nodes: nextNodes,
+      edges: nextEdges,
+      startNodeId: aId,
+    },
+    cut: true,
+  };
+}
+
+/**
  * Serializes a DrawingGraph into a single ordered polyline and ordered stop list.
  * Rejects disconnected graphs or branched graphs (degree > 2).
  */

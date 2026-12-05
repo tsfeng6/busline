@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   canConnectNodes,
+  cutBetweenNodes,
   cutSpanAtEdge,
   graphFromBusLine,
   nodeDegree,
@@ -78,4 +79,10 @@ test('graphFromBusLine, cutSpanAtEdge, reconnect, and serializeDrawingGraph work
   const ok = serializeDrawingGraph(reconnected);
   assert.ok(!('error' in ok));
   assert.deepEqual(ok.stops.map(s => s.name), ['甲', '乙', '新站', '丙']);
+
+  // cutBetweenNodes removes intermediate nodes & edges between two chosen nodes
+  const { graph: multiCut, cut } = cutBetweenNodes(reconnected, graph.nodes[0].id, graph.nodes[2].id);
+  assert.equal(cut, true);
+  assert.equal(multiCut.nodes.length, 2); // only 甲 and 丙 remain
+  assert.equal(multiCut.edges.length, 0);
 });
