@@ -247,14 +247,8 @@ export function serializeDrawingGraph(
     }
   }
 
-  if (visitedEdges.size !== edges.length) {
-    return { error: '线路存在未连接的断点，请先将断点重新连接后再提交。' };
-  }
-
-  // Also ensure no dangling isolated stops were left unconnected
-  const isolatedStops = nodes.filter(n => n.isStop && !visitedNodes.has(n.id));
-  if (isolatedStops.length > 0) {
-    return { error: `站点「${isolatedStops[0].name || '未命名站点'}」未接入线路，请连接后再提交。` };
+  if (visitedEdges.size !== edges.length || visitedNodes.size !== nodes.length) {
+    return { error: '线路不完整，存在未连接的断点或孤立节点，请先连接完整后再提交。' };
   }
 
   const stops = orderedNodes

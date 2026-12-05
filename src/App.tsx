@@ -4014,8 +4014,28 @@ export default function App() {
     mapInstance.setBounds(new AMap.Bounds([west, south], [east, north]), false, [58, 42, 38, 42]);
   }, [reviewing, reviewComparison, mapInstance]);
 
+  const drawingCompleteError = useMemo(() => {
+    if (editorLineStatus === 'deleted') return '';
+    const preserveGeometry = Boolean(
+      editorPage && editorTarget && editorTarget.originalPoints === drawnPoints && editorTarget.originalEdges === drawnEdges,
+    );
+    if (preserveGeometry && editorTarget) return '';
+    const res = serializeDrawingGraph({
+      nodes: drawnPoints,
+      edges: drawnEdges,
+      startNodeId: selectedPointIdx !== null ? drawnPoints[selectedPointIdx]?.id ?? null : null,
+    });
+    if ('error' in res) return res.error;
+    if (res.stops.length < 2) return '请至少设置两个站点后再提交。';
+    return '';
+  }, [editorLineStatus, editorPage, editorTarget, drawnPoints, drawnEdges, selectedPointIdx]);
+
   const handleOpenSubmitDialog = () => {
-    if (drawnPoints.length < 2) return;
+    if (drawingCompleteError) {
+      showDrawingHint(drawingCompleteError);
+      return;
+    }
+    if (drawnPoints.length < 2 && editorLineStatus !== 'deleted') return;
     if (editorPage && editorTarget) {
       setSubmitCity(editorTarget.line.city || editQuery.get('city') || currentCity);
       setShowSubmitModal(true);
@@ -5978,7 +5998,7 @@ export default function App() {
       <div className="ml-auto inline-flex items-center gap-1.5">
         <button type="button" className={groupIconBtn + ' bg-m3-surface-container/75 border border-m3-outline-variant/50'} onClick={openNoticeManually} disabled={isEditorDeleted} aria-label="绘制帮助" title="绘制帮助"><Info size={16}/></button>
         <button type="button" className="workspace-control rounded-xl bg-m3-primary px-3.5 py-2 text-xs font-bold text-m3-on-primary shadow-sm disabled:opacity-40"
-          onClick={handleOpenSubmitDialog} disabled={drawnPoints.length < 2}>加入待提交</button>
+          onClick={handleOpenSubmitDialog} disabled={Boolean(drawingCompleteError)} title={drawingCompleteError || '加入待提交'}>加入待提交</button>
         {showExitConfirm ? <>
           <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={endEditorDrawing}>放弃</button>
           <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={() => setShowExitConfirm(false)}>继续</button>
