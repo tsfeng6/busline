@@ -3637,7 +3637,28 @@ export default function App() {
       return;
     }
 
-    const clickedLngLat = { lng: e.lnglat.lng, lat: e.lnglat.lat };
+    let snappedStop: { name: string; lng: number; lat: number } | null = null;
+    const map = mapRef.current;
+    const layer = viewportSelectionRef.current;
+    if (map && layer && map.getZoom() >= CITY_DETAIL_ZOOM) {
+      const pixel = map.lngLatToContainer([e.lnglat.lng, e.lnglat.lat]);
+      let nearest = 14;
+      for (const stop of layer.stops()) {
+        const stopName = stop?.name?.trim?.();
+        if (!stopName) continue;
+        const [stopLng, stopLat] = getLatLng(stop.location);
+        const where = map.lngLatToContainer([stopLng, stopLat]);
+        const distance = Math.hypot(pixel.x - where.x, pixel.y - where.y);
+        if (distance < nearest) {
+          nearest = distance;
+          snappedStop = { name: stopName, lng: stopLng, lat: stopLat };
+        }
+      }
+    }
+
+    const clickedLngLat = snappedStop
+      ? { lng: snappedStop.lng, lat: snappedStop.lat }
+      : { lng: e.lnglat.lng, lat: e.lnglat.lat };
     const currentPoints = drawnPointsRef.current;
 
     // 1. First point
@@ -3646,7 +3667,7 @@ export default function App() {
         id: 'pt_' + Date.now(),
         lng: clickedLngLat.lng,
         lat: clickedLngLat.lat,
-        name: '站点1',
+        name: snappedStop ? snappedStop.name : '站点1',
         isStop: true,
         pathFromPrev: []
       };
@@ -3665,8 +3686,8 @@ export default function App() {
         id: 'pt_' + Date.now(),
         lng: clickedLngLat.lng,
         lat: clickedLngLat.lat,
-        name: '',
-        isStop: false,
+        name: snappedStop ? snappedStop.name : '',
+        isStop: Boolean(snappedStop),
         pathFromPrev: [
           { lng: lastPt.lng, lat: lastPt.lat },
           { lng: clickedLngLat.lng, lat: clickedLngLat.lat }
@@ -3707,25 +3728,34 @@ export default function App() {
         if (pathStepCoordinates.length > 0) {
           const snappedStart = pathStepCoordinates[0];
           const snappedEnd = pathStepCoordinates[pathStepCoordinates.length - 1];
-
           const currentSnapshot = drawnPointsRef.current;
+          const prevPoint = currentSnapshot[currentSnapshot.length - 1];
+
+          if (prevPoint?.isStop && (prevPoint.lng !== snappedStart.lng || prevPoint.lat !== snappedStart.lat)) {
+            pathStepCoordinates.unshift({ lng: prevPoint.lng, lat: prevPoint.lat });
+          }
+          if (snappedStop && (snappedStop.lng !== snappedEnd.lng || snappedStop.lat !== snappedEnd.lat)) {
+            pathStepCoordinates.push({ lng: snappedStop.lng, lat: snappedStop.lat });
+          }
+
+          const endCoord = snappedStop ? { lng: snappedStop.lng, lat: snappedStop.lat } : snappedEnd;
 
           const newPt = {
             id: 'pt_' + Date.now(),
-            lng: snappedEnd.lng,
-            lat: snappedEnd.lat,
-            name: '',
-            isStop: false,
+            lng: endCoord.lng,
+            lat: endCoord.lat,
+            name: snappedStop ? snappedStop.name : '',
+            isStop: Boolean(snappedStop),
             pathFromPrev: pathStepCoordinates
           };
 
           setUndoStack(u => [...u, currentSnapshot]);
           setRedoStack([]);
 
-          // Align previous point coordinate to snappedStart and Append newPt at snappedEnd
+          // Align previous non-stop waypoint coordinate to snappedStart and append newPt
           setDrawnPoints(curr => {
             const updated = [...curr];
-            if (updated.length > 0) {
+            if (updated.length > 0 && !updated[updated.length - 1].isStop) {
               updated[updated.length - 1] = {
                 ...updated[updated.length - 1],
                 lng: snappedStart.lng,
