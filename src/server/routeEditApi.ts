@@ -706,9 +706,10 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       }
       const city = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 40) : '';
       const scope = req.query.scope === 'all' ? 'all' : 'city';
+      const type = req.query.type === 'busstop' ? 'busstop' : undefined;
       const lng = req.query.lng !== undefined ? Number(req.query.lng) : undefined;
       const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
-      res.json(searchService.search({ q, city, scope, lng, lat }));
+      res.json(searchService.search({ q, city, scope, type, lng, lat }));
     } catch (error) { next(error); }
   });
 

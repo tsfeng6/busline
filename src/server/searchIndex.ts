@@ -398,6 +398,7 @@ export class NationalSearchService {
     q: string;
     city?: string;
     scope?: 'city' | 'all';
+    type?: 'busstop';
     lng?: number;
     lat?: number;
     limit?: number;
@@ -458,10 +459,11 @@ export class NationalSearchService {
     const baseQuery = normQuery.includes('(') ? '' : lineBaseIdentity(query);
     const hasRouteSuffix = normQuery.endsWith('路');
 
+    const stopsOnly = params.type === 'busstop';
     const results: ServerSearchResult[] = [];
 
-    // 2. City matches (when no explicit city+keyword split happened)
-    if (!explicitCity) {
+    // 2. City matches (when no explicit city+keyword split happened and not stops-only)
+    if (!explicitCity && !stopsOnly) {
       const rawNorm = normalize(raw);
       const cityHits = allCities
         .filter(c => {
@@ -596,12 +598,12 @@ export class NationalSearchService {
       return [...collected.values()];
     };
 
-    let lineCandidates = queryLines(activeCityKey, 40);
+    let lineCandidates = stopsOnly ? [] : queryLines(activeCityKey, 40);
     let stopCandidates = queryStops(activeCityKey, 40);
 
     // National fallback: if current city has very few hits and no explicit city was forced, supplement with national results!
     if (activeCityKey && !explicitCity && lineCandidates.length + stopCandidates.length < 6) {
-      const natLines = queryLines('', 30);
+      const natLines = stopsOnly ? [] : queryLines('', 30);
       const natStops = queryStops('', 30);
       const seenLineKeys = new Set(lineCandidates.map(l => `${l.city_key}:${l.line_id || l.name}`));
       for (const l of natLines) {
