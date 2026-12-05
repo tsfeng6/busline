@@ -54,7 +54,7 @@ import {
   getLineCacheStats,
   saveLinesToCache,
 } from './utils/lineCache';
-import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings, Scissors } from 'lucide-react';
+import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings, Scissors, MousePointer2 } from 'lucide-react';
 import {
   canConnectNodes,
   cutSpanAtEdge,
@@ -1546,7 +1546,7 @@ export default function App() {
   const [namingStopIdx, setNamingStopIdx] = useState<number | null>(null);
   const [namingValue, setNamingValue] = useState('');
 
-  const [drawingSubMode, setDrawingSubMode] = useState<'snap' | 'straight' | 'cut'>('snap');
+  const [drawingSubMode, setDrawingSubMode] = useState<'snap' | 'straight' | 'select' | 'cut'>('snap');
   const drawingSubModeRef = useRef(drawingSubMode);
   useEffect(() => {
     drawingSubModeRef.current = drawingSubMode;
@@ -3691,6 +3691,17 @@ export default function App() {
       if (fromIdx === idx) return;
       const fromNode = fromIdx !== null ? points[fromIdx] : null;
 
+      if (drawingSubModeRef.current === 'select') {
+        setSelectedPointIdx(idx);
+        const targetDeg = nodeDegree(edges, targetNode.id);
+        showDrawingHint(
+          targetDeg >= 2
+            ? `开始点已选定「${targetNode.name || '该节点'}」（已连两条线，不能产生支线）`
+            : `开始点已选定「${targetNode.name || '该节点'}」`,
+        );
+        return;
+      }
+
       if (fromNode && canConnectNodes({ nodes: points, edges, startNodeId: fromNode.id }, fromNode.id, targetNode.id)) {
         connectExistingNodes(fromIdx!, idx);
         return;
@@ -3730,6 +3741,11 @@ export default function App() {
 
     if (drawingSubModeRef.current === 'cut') {
       showDrawingHint('切断模式：请点击两站之间的红色虚线段进行切断');
+      return;
+    }
+
+    if (drawingSubModeRef.current === 'select') {
+      showDrawingHint('选择模式：请点击已有节点切换开始点');
       return;
     }
 
@@ -4538,7 +4554,7 @@ export default function App() {
     const markers: any[] = [];
     drawnPoints.forEach((pt, idx) => {
       const isSelected = selectedPointIdx === idx;
-      const connectable = !isCutMode && canConnectNodes({ nodes: drawnPoints, edges: drawnEdges, startNodeId: activeStartId }, activeStartId, pt.id);
+      const connectable = !isCutMode && drawingSubMode !== 'select' && canConnectNodes({ nodes: drawnPoints, edges: drawnEdges, startNodeId: activeStartId }, activeStartId, pt.id);
 
       if (pt.isStop) {
         const nameLabel = pt.name || `未命名站点`;
@@ -5911,12 +5927,26 @@ export default function App() {
   const groupIconBtn = 'workspace-control inline-flex h-8 w-8 items-center justify-center rounded-lg text-m3-on-surface hover:bg-m3-primary-container/80 disabled:opacity-35';
   const editorTools = isDrawingMode && <>
     <div className="editor-tool-row">
-      {/* Group 1: Draw / Cut Mode */}
+      {/* Group 1: Draw & Select Mode */}
       <div className={toolGroup} role="group" aria-label="绘制模式">
         <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'snap')} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'} title="智能吸附"><Magnet size={14}/><span>吸附</span></button>
         <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'straight')} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'} title="直线连接"><GitCommit size={14}/><span>直线</span></button>
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'cut', true)} onClick={() => setDrawingSubMode(m => m === 'cut' ? 'snap' : 'cut')} disabled={isEditorDeleted || !drawnEdges.length} aria-pressed={!isEditorDeleted && drawingSubMode === 'cut'} title="切断两站间线路"><Scissors size={14}/><span>切断</span></button>
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'select')} onClick={() => setDrawingSubMode('select')} disabled={isEditorDeleted || !drawnPoints.length} aria-pressed={!isEditorDeleted && drawingSubMode === 'select'} title="选择开始点"><MousePointer2 size={14}/><span>选择</span></button>
       </div>
+
+      {/* Standalone: Cut Segment */}
+      <button
+        type="button"
+        onClick={() => setDrawingSubMode(m => m === 'cut' ? 'snap' : 'cut')}
+        disabled={isEditorDeleted || !drawnEdges.length}
+        aria-pressed={!isEditorDeleted && drawingSubMode === 'cut'}
+        title="切断两站间线路"
+        className={`workspace-control inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-35 ${
+          !isEditorDeleted && drawingSubMode === 'cut'
+            ? 'border-red-600 bg-red-600 text-white shadow-sm'
+            : 'border-m3-outline-variant/50 bg-m3-surface-container/75 text-m3-on-surface hover:bg-red-50 hover:text-red-700'
+        }`}
+      ><Scissors size={14}/><span>切断</span></button>
 
       {/* Group 2: Node & Loop Tools */}
       <div className={toolGroup} role="group" aria-label="节点工具">
