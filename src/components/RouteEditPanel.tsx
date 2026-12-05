@@ -495,7 +495,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
       </div>
     </aside> : <section className="editor-dock" aria-label="绘制工具">
       <div className="editor-dock-heading">
-        <div className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto">
+        <div className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto sm:shrink-0">
           <span className="editor-dock-icon">{loading ? <Loader2 size={19} className="animate-spin"/> : signedIn ? <PencilLine size={19}/> : <LockKeyhole size={18}/>}</span>
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-bold sm:text-base">{editing ? editorName || '新线路' : linkedRouteName || '线路绘制'}</h1>

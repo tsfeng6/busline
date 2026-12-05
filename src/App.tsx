@@ -3959,10 +3959,10 @@ export default function App() {
   };
 
   const editQuery = useMemo(() => new URLSearchParams(editorSearch), [editorSearch]);
-  const openEditorLine = async () => {
+  const openEditorLineFor = async (params: { city: string; id: string; name: string }) => {
     try {
       const target = await routeEditRequest<EditableLine>('/line?' + new URLSearchParams({
-        city: editQuery.get('city') || '', id: editQuery.get('id') || '', name: editQuery.get('name') || '',
+        city: params.city || '', id: params.id || '', name: params.name || '',
       }));
       setEditorTab('draw');
       startEditorDrawing(target);
@@ -3974,6 +3974,14 @@ export default function App() {
         mapInstance.setBounds(new AMap.Bounds([west, south], [east, north]), false, [48, 48, 48, 48]);
       }
     } catch (error) { alert(error instanceof Error ? error.message : '无法读取线路。'); }
+  };
+
+  const openEditorLine = async () => {
+    await openEditorLineFor({
+      city: editQuery.get('city') || '',
+      id: editQuery.get('id') || '',
+      name: editQuery.get('name') || '',
+    });
   };
 
   useEffect(() => {
@@ -4856,8 +4864,51 @@ export default function App() {
     return searchBuslineData(query, city, shared ? [shared] : [], userLines, isLineNameBlockedRef, center);
   };
 
-  const selectBuslineSearchResult = (result: BuslineSearchResult) => {
+  const selectBuslineSearchResult = async (result: BuslineSearchResult) => {
     searchContainerRef.current?.querySelector('input')?.blur();
+    if (editorPageRef.current) {
+      dismissSearchSuggestions();
+      setSearchQuery(result.name);
+      const map = mapRef.current;
+      const AMap = (window as any).AMap;
+      if (!map) return;
+      if (result.type === 'city') {
+        setCurrentCity(result.city);
+        if (result.bounds && AMap?.Bounds) {
+          const [west, south, east, north] = result.bounds;
+          map.setBounds(new AMap.Bounds([west, south], [east, north]), false, [52, 36, 52, 36]);
+        } else {
+          map.setZoomAndCenter(12, result.center);
+        }
+        return;
+      }
+      if (result.type === 'busstop') {
+        map.setZoomAndCenter(17, result.location);
+        return;
+      }
+      if (result.type === 'busline') {
+        if (!isDrawingModeRef.current) {
+          await openEditorLineFor({ city: result.city || currentCity, id: result.id || result.line?.id || '', name: result.name });
+        } else {
+          try {
+            const qs = new URLSearchParams({ city: result.city || currentCity, id: result.id || '', name: result.name });
+            const res = await fetch(`/route-editor/search/line?${qs}`, { signal: AbortSignal.timeout(8000) });
+            if (res.ok) {
+              const data = await res.json();
+              const path = data?.line?.path as [number, number][] | undefined;
+              if (path && path.length > 1 && AMap?.Bounds) {
+                const [west, south, east, north] = path.reduce(
+                  ([w, s, e, n], [lng, lat]) => [Math.min(w, lng), Math.min(s, lat), Math.max(e, lng), Math.max(n, lat)],
+                  [Infinity, Infinity, -Infinity, -Infinity],
+                );
+                map.setBounds(new AMap.Bounds([west, south], [east, north]), false, [52, 36, 52, 36]);
+              }
+            }
+          } catch { /* ignore */ }
+        }
+      }
+      return;
+    }
     void handleManualSearch({ name: result.name, buslineSearchResult: result });
   };
 
@@ -6419,6 +6470,113 @@ export default function App() {
             thin={lineThickness === 'thin'}
           />
           <div ref={containerRef} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
+          {editorPage && !reviewing && (
+            <div
+              className="absolute top-3 left-3 z-25 w-[min(calc(100%-1.5rem),22rem)]"
+              onClick={e => e.stopPropagation()}
+              onMouseDown={e => e.stopPropagation()}
+            >
+              <div className="flex h-10 items-center gap-1.5 rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/96 px-3 shadow-md backdrop-blur-md">
+                <Search className="h-4 w-4 shrink-0 text-[#66768D]" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={e => onSearchInputChange(e.target.value)}
+                  onFocus={() => { searchActiveRef.current = true; if (searchQuery.trim()) onSearchInputChange(searchQuery); }}
+                  onCompositionStart={() => { searchComposingRef.current = true; searchIdRef.current++; if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current); }}
+                  onCompositionEnd={e => { searchComposingRef.current = false; onSearchInputChange(e.currentTarget.value); }}
+                  onKeyDown={e => {
+                    if (e.nativeEvent.isComposing || searchComposingRef.current || e.keyCode === 229) return;
+                    if (e.key === 'Escape') { dismissSearchSuggestions(); return; }
+                    if (e.key === 'Enter') {
+                      if (!suggestionsLoading && suggestions.length && showSuggestions) {
+                        void selectBuslineSearchResult(suggestions[0]);
+                      } else {
+                        onSearchInputChange(searchQuery, true);
+                      }
+                    }
+                  }}
+                  placeholder={isDrawingMode ? '搜索城市、站点或线路定位…' : '搜索城市、线路编辑或站点…'}
+                  aria-label="在编辑地图中搜索城市、线路或站点"
+                  className="h-full min-w-0 flex-1 border-none bg-transparent text-sm font-medium text-slate-800 outline-none placeholder:text-[#66768D]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onMouseDown={e => e.preventDefault()}
+                    onClick={() => { setSearchQuery(''); dismissSearchSuggestions(); }}
+                    className="shrink-0 p-1 text-[#66768D] hover:text-slate-800"
+                    title="清空搜索"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => {
+                    const nextScope = searchScope === 'city' ? 'all' : 'city';
+                    setSearchScope(nextScope);
+                    if (searchQuery.trim()) onSearchInputChange(searchQuery, false, nextScope);
+                  }}
+                  title={searchScope === 'all' ? '当前：全国搜索（点击切换为本城优先）' : '当前：本城优先（点击切换为全国搜索）'}
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold transition-colors ${
+                    searchScope === 'all'
+                      ? 'bg-m3-primary text-white'
+                      : 'bg-m3-surface-container-high text-slate-600 hover:bg-m3-primary-container hover:text-m3-on-primary-container'
+                  }`}
+                >
+                  {searchScope === 'all' ? '全国' : (currentCity && currentCity !== '全国' ? currentCity.replace(/(?:特别行政区|自治州|地区|盟|市)$/, '') : '全国')}
+                </button>
+              </div>
+              {showSuggestions && searchQuery.trim().length > 0 && (
+                <div
+                  role="listbox"
+                  aria-busy={suggestionsLoading}
+                  className="mt-1.5 max-h-[18rem] overflow-y-auto overscroll-contain rounded-2xl border border-m3-outline-variant/60 bg-m3-surface/98 py-1 shadow-xl backdrop-blur-xl"
+                >
+                  {suggestionsLoading && <p role="status" className="px-4 py-2.5 text-xs text-slate-500">正在查找…</p>}
+                  {!suggestionsLoading && suggestions.length === 0 && <p role="status" className="px-4 py-2.5 text-xs text-slate-500">{suggestionsError || '暂无匹配城市、线路或站点。'}</p>}
+                  {suggestions.map((tip, idx) => (
+                    <button
+                      key={'ed:' + tip.type + ':' + (tip.city || '') + ':' + tip.name + ':' + (tip.type === 'busline' ? (tip.id || tip.line?.id || idx) : tip.type === 'busstop' ? tip.location.join(',') : tip.city)}
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => void selectBuslineSearchResult(tip)}
+                      className="flex w-full flex-col gap-0.5 border-b border-m3-outline-variant/15 px-3.5 py-2 text-left transition-colors hover:bg-m3-primary/8 last:border-0"
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className={`truncate text-xs font-bold ${tip.type === 'busline' && (tip.suspended || tip.line?.suspended) ? 'text-slate-400' : 'text-slate-800'}`}>{tip.name}</span>
+                        {tip.type === 'city' ? (
+                          <span className="shrink-0 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800">城市</span>
+                        ) : tip.type === 'busstop' ? (
+                          <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">站点</span>
+                        ) : (tip.suspended || tip.line?.suspended) ? (
+                          <span className="shrink-0 rounded-full bg-slate-200 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">停运</span>
+                        ) : (
+                          <span className="shrink-0 rounded-full bg-m3-primary-container px-1.5 py-0.5 text-[9px] font-bold text-m3-on-primary-container">{isDrawingMode ? '线路' : '编辑'}</span>
+                        )}
+                        {tip.type !== 'city' && tip.city && (
+                          <span className="ml-auto shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {tip.city.replace(/(?:特别行政区|自治州|地区|盟|市)$/, '')}
+                          </span>
+                        )}
+                      </div>
+                      <span className="truncate text-[10px] font-medium text-slate-500">
+                        {tip.type === 'city'
+                          ? `${tip.lineCount.toLocaleString()} 条线路 · 点击跳转`
+                          : tip.type === 'busstop'
+                            ? (tip.sampleLines ? `途经 ${tip.sampleLines}` : tip.city)
+                            : [tip.startStop && tip.endStop ? `${tip.startStop} → ${tip.endStop}` : '', tip.stime && tip.etime ? `${tip.stime}–${tip.etime}` : ''].filter(Boolean).join(' · ') || tip.city}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {isDrawingMode && drawingHint && (
             <div role="status" className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 max-w-[90%] rounded-full bg-slate-900/88 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
               {drawingHint}
