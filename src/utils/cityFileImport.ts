@@ -3,6 +3,7 @@ import { unzipSync } from 'fflate';
 import Papa from 'papaparse';
 import readXlsxFile from 'read-excel-file/universal';
 import { gpsToMap, type Point } from './localTransit';
+import { getOperatingHours } from './operatingHours';
 
 import { makeCityImportDataset, type CityImportGeometry, type CityImportFormat, type ImportCrs } from './cityImportFormats';
 
@@ -265,18 +266,17 @@ export async function readCityImportGeometry(file: Blob, format: CityImportForma
     });
     const start_stop = via_stops[0].name, end_stop = via_stops.at(-1)!.name;
     const name = /[（(].+--.+[）)]$/.test(route.name) ? route.name : `${route.name}(${start_stop}--${end_stop})`;
-    const time = (raw: string | undefined) => {
-      const cleaned = (raw ?? '').trim();
-      if (/^\d{1,2}:[0-5]\d$/.test(cleaned)) return cleaned.padStart(5, '0');
-      if (/^\d{4}$/.test(cleaned)) {
-        const hh = cleaned.slice(0, 2), mm = cleaned.slice(2, 4);
-        if (Number(hh) <= 29 && Number(mm) <= 59) return `${hh}:${mm}`;
-      }
-      return undefined;
-    };
+    const hours = getOperatingHours({
+      stime: route.first,
+      etime: route.last,
+      timedesc: route.scheduleDescription,
+      scheduleDescription: route.scheduleDescription && !route.scheduleDescription.trim().startsWith('{') && !route.scheduleDescription.trim().startsWith('{%22')
+        ? route.scheduleDescription
+        : undefined,
+    });
     return { id: route.id, name, path: route.path.map(toMap), stops: [], via_stops,
-      start_stop, end_stop, stime: time(route.first), etime: time(route.last),
-      ...(route.scheduleDescription ? { scheduleDescription: route.scheduleDescription } : {}) };
+      start_stop, end_stop, stime: hours.stime, etime: hours.etime,
+      ...(hours.scheduleDescription ? { scheduleDescription: hours.scheduleDescription } : {}) };
   });
   const stops = new Map<string, CityImportGeometry['stops'][number]>();
   for (const line of lines) for (const stop of line.via_stops) {
