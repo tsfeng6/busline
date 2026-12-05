@@ -3816,7 +3816,7 @@ export default function App() {
       { line: reviewComparison.proposed, color: '#346DB3', visible: reviewView !== 'before', previous: false },
     ];
     const overlays = versions.flatMap(({ line, color, visible, previous }) => {
-      if (!line || !visible) return [];
+      if (!line || !visible || !line.path?.length) return [];
       const caption = previous ? '修改前' : '修改后';
       const path = new AMap.Polyline({ path: line.path, strokeColor: color, strokeWeight: previous ? 8 : 5,
         strokeStyle: previous ? 'dashed' : 'solid', zIndex: previous ? 130 : 131, bubble: true });
@@ -3836,9 +3836,14 @@ export default function App() {
     return () => { info.close(); mapInstance.remove(overlays); };
   }, [reviewing, reviewComparison, reviewView, mapInstance]);
   useEffect(() => {
+    if (reviewComparison && !reviewComparison.proposed && reviewView === 'after') {
+      setReviewView('both');
+    }
+  }, [reviewComparison, reviewView]);
+  useEffect(() => {
     const AMap = (window as any).AMap;
     if (!reviewing || !reviewComparison || !mapInstance || !AMap) return;
-    const points = (reviewComparison.old?.path ?? []).concat(reviewComparison.proposed.path);
+    const points = (reviewComparison.old?.path ?? []).concat(reviewComparison.proposed?.path ?? []);
     if (!points.length) return;
     const [west, south, east, north] = points.reduce(
       ([w, s, e, n], [lng, lat]) => [Math.min(w, lng), Math.min(s, lat), Math.max(e, lng), Math.max(n, lat)],
@@ -6012,13 +6017,15 @@ export default function App() {
           <div ref={containerRef} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
           {reviewing && <div className="editor-map-legend">
             {reviewComparison ? <>
-              <strong className="mr-2">{reviewComparison.proposed.name}</strong>
+              <strong className="mr-2">{reviewComparison.proposed?.name ?? reviewComparison.old?.name ?? '待删除线路'}</strong>
               {([['both', '叠加'], ['before', '修改前'], ['after', '修改后']] as const).map(([value, label]) =>
-                <button key={value} disabled={value === 'before' && !reviewComparison.old} aria-pressed={reviewView === value}
+                <button key={value} disabled={(value === 'before' && !reviewComparison.old) || (value === 'after' && !reviewComparison.proposed)} aria-pressed={reviewView === value}
                   className={'rounded-lg px-2 py-1.5 font-bold disabled:opacity-40 ' + (reviewView === value ? 'bg-m3-primary-container' : 'bg-m3-surface-container')}
                   onClick={() => setReviewView(value)}>{label}</button>)}
               {reviewComparison.old && <span className="ml-1 text-m3-error">红色虚线 · 修改前</span>}
-              <span className="ml-1 text-m3-primary">蓝色 · 修改后</span>
+              {reviewComparison.proposed
+                ? <span className="ml-1 text-m3-primary">蓝色 · 修改后</span>
+                : <span className="ml-1 font-semibold text-m3-error">将删除（不存在线路）</span>}
             </> : <span>从审核队列选择线路，查看变更前后的走向。</span>}
           </div>}
           {editorPage && mapInstance && <div className="editor-zoom" role="group" aria-label="地图缩放">

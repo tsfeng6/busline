@@ -221,7 +221,7 @@ function BatchImport({ onSent }: { onSent: () => void }) {
   </section>;
 }
 
-export type RouteComparison = { old: BusLine | null; proposed: BusLine; baselineChanged: boolean; options?: { target: string; name: string }[]; replacement?: string | null; revision?: string };
+export type RouteComparison = { old: BusLine | null; proposed: BusLine | null; kind?: EditDelta['kind']; baselineChanged: boolean; options?: { target: string; name: string }[]; replacement?: string | null; revision?: string };
 export type EditorTab = 'draw' | 'review';
 
 const primary = 'workspace-control editor-primary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold';
