@@ -2634,6 +2634,8 @@ export default function App() {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const editorSearchContainerRef = useRef<HTMLDivElement>(null);
+  const [editorSearchedStop, setEditorSearchedStop] = useState<{ name: string; location: Point } | null>(null);
+  const editorSearchedStopMarkerRef = useRef<any>(null);
   const mapDockRef = useRef<HTMLElement>(null);
   const searchActiveRef = useRef(false);
   const searchComposingRef = useRef(false);
@@ -4641,6 +4643,39 @@ export default function App() {
 
   }, [drawnPoints, drawnEdges, isDrawingMode, selectedPointIdx, cutStartIdx, mapInstance, reviewing, editorLineStatus, drawingSubMode, handleDrawingNodeClick]);
 
+  useEffect(() => {
+    const map = mapInstance;
+    const AMap = (window as any).AMap;
+    if (editorSearchedStopMarkerRef.current) {
+      try { map?.remove(editorSearchedStopMarkerRef.current); } catch {}
+      editorSearchedStopMarkerRef.current = null;
+    }
+    if (!map || !AMap || !editorPage || reviewing || !editorSearchedStop) return;
+    const safeName = editorSearchedStop.name.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]!));
+    const marker = new AMap.Marker({
+      position: editorSearchedStop.location,
+      anchor: 'center',
+      offset: new AMap.Pixel(0, 0),
+      bubble: true,
+      zIndex: 112,
+      content: `
+        <div class="pointer-events-none relative flex items-center justify-center" style="width: 24px; height: 24px;">
+          <div class="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-full bg-amber-600 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-lg whitespace-nowrap border border-amber-300">
+            <span>${safeName}</span>
+          </div>
+          <span class="absolute inset-0 rounded-full bg-amber-400/45 animate-ping"></span>
+          <span class="relative h-3.5 w-3.5 rounded-full bg-amber-500 border-2 border-white shadow-md"></span>
+        </div>
+      `,
+    });
+    map.add(marker);
+    editorSearchedStopMarkerRef.current = marker;
+    return () => {
+      try { map.remove(marker); } catch {}
+      if (editorSearchedStopMarkerRef.current === marker) editorSearchedStopMarkerRef.current = null;
+    };
+  }, [editorSearchedStop, editorPage, reviewing, mapInstance]);
+
   const handleClearLineCache = async () => {
     await clearAllLineCache();
     await refreshLineCacheStats();
@@ -4882,6 +4917,7 @@ export default function App() {
       const map = mapRef.current;
       if (!map) return;
       if (result.type === 'busstop') {
+        setEditorSearchedStop({ name: result.name, location: result.location });
         map.setZoomAndCenter(17, result.location);
       }
       return;
@@ -6482,7 +6518,7 @@ export default function App() {
                   <button
                     type="button"
                     onMouseDown={e => e.preventDefault()}
-                    onClick={() => { setSearchQuery(''); dismissSearchSuggestions(); }}
+                    onClick={() => { setSearchQuery(''); setEditorSearchedStop(null); dismissSearchSuggestions(); }}
                     className="shrink-0 p-1 text-[#66768D] hover:text-slate-800"
                     title="清空搜索"
                   >
