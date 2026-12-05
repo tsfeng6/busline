@@ -227,9 +227,9 @@ export type EditorTab = 'draw' | 'review';
 const primary = 'workspace-control editor-primary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold';
 const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
 
-export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine, version, tab, onTab, onComparison,
+export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, onOpenLine, version, tab, onTab, onComparison,
   tools, editing, editorName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft }: {
-  signedIn: boolean; loading: boolean; onSignIn: () => void; onDraw: () => void; onOpenLine?: () => void; version: number;
+  signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; onOpenLine?: () => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
   drafts: (RouteSubmissionItem & { localId: string; city: string })[];
   submitting: boolean; submitNotice: string; onSubmitDrafts: () => Promise<void>; onRemoveDraft: (id: string) => void;
@@ -437,7 +437,11 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onDraw, onOpenLine
   </div>;
   return <>
     <header className="editor-topbar">
-      <a className="workspace-control editor-navlink" href="/" aria-label="返回地图">
+      <a className="workspace-control editor-navlink" href="/" aria-label="返回地图" onClick={event => {
+        if (!onBack || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        event.preventDefault();
+        onBack();
+      }}>
         <ArrowLeft size={19}/><span className="hidden sm:inline">返回地图</span>
       </a>
       <nav aria-label="编辑版块" className="editor-tabs">

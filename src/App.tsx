@@ -262,13 +262,20 @@ function roadNetworkStyle(subdued: boolean, thin: boolean) {
 
 export default function App() {
   const routeEditorEnabled = import.meta.env.VITE_ROUTE_EDITOR_ENABLED === 'true';
-  const editorPage = /^\/edit(?:\/index\.html|\/)?$/.test(window.location.pathname);
+  const isEditPath = (pathname: string) => /^\/edit(?:\/index\.html|\/)?$/.test(pathname);
+  const [editorPage, setEditorPage] = useState(() => isEditPath(window.location.pathname));
+  const [editorSearch, setEditorSearch] = useState(() => window.location.search);
+  const editorPageRef = useRef(editorPage);
   const [editorTab, setEditorTab] = useState<EditorTab>(() =>
     new URLSearchParams(window.location.search).get('mode') === 'review' ? 'review' : 'draw');
   const [reviewComparison, setReviewComparison] = useState<RouteComparison | null>(null);
   const [reviewView, setReviewView] = useState<'both' | 'before' | 'after'>('both');
   const reviewing = editorPage && editorTab === 'review';
   const gamePage = /^\/game(?:\/index\.html|\/)?$/.test(window.location.pathname);
+  useEffect(() => {
+    editorPageRef.current = editorPage;
+    if (!gamePage) document.title = editorPage ? '绘制 · 巴士线路图' : '巴士线路图';
+  }, [editorPage, gamePage]);
   const [gameDivision, setGameDivision] = useState<'contest' | 'simulation'>('contest');
   const [contestRegion, setContestRegion] = useState<ContestRegionId | null>(null);
   const [contest, setContest] = useState<(typeof contests)[number]>(contests[0]);
@@ -2417,6 +2424,62 @@ export default function App() {
     return () => { cancelled = true; };
   }, [exploreCity]);
 
+  const enterEditor = useCallback((href = '/edit/') => {
+    const url = new URL(href, window.location.origin);
+    setNearbyPanel(null);
+    setSelectedStop(null);
+    setSelectedSegmentLines(null);
+    setActiveBusLine(null);
+    setShowTimeline(false);
+    setShowBusPlanner(false);
+    setExploreCity(null);
+    setReviewComparison(null);
+    setEditorTab(new URLSearchParams(url.search).get('mode') === 'review' ? 'review' : 'draw');
+    openedEditorLine.current = '';
+    window.history.pushState(null, '', url.pathname + url.search);
+    setEditorSearch(url.search);
+    setEditorPage(true);
+  }, []);
+
+  const exitEditor = useCallback(() => {
+    setReviewComparison(null);
+    setEditorTab('draw');
+    setEditorTarget(null);
+    setEditorLineStatus('normal');
+    setIsDrawingMode(false);
+    setDrawnPoints([]);
+    window.history.pushState(null, '', '/');
+    setEditorSearch('');
+    setEditorPage(false);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const nextEditor = isEditPath(window.location.pathname);
+      setEditorSearch(window.location.search);
+      setEditorTab(new URLSearchParams(window.location.search).get('mode') === 'review' ? 'review' : 'draw');
+      if (!nextEditor) {
+        setReviewComparison(null);
+        setEditorTarget(null);
+        setEditorLineStatus('normal');
+        setIsDrawingMode(false);
+        setDrawnPoints([]);
+      } else {
+        setNearbyPanel(null);
+        setSelectedStop(null);
+        setSelectedSegmentLines(null);
+        setActiveBusLine(null);
+        setShowTimeline(false);
+        setShowBusPlanner(false);
+        setExploreCity(null);
+        openedEditorLine.current = '';
+      }
+      setEditorPage(nextEditor);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   // Resize map smoothly throughout and after container shrink/expand animation
   useEffect(() => {
     const map = mapInstance;
@@ -2425,7 +2488,7 @@ export default function App() {
       window.setTimeout(() => { try { map.resize(); } catch {} }, delay),
     );
     return () => { timers.forEach(id => window.clearTimeout(id)); };
-  }, [exploreCity, mapInstance]);
+  }, [exploreCity, editorPage, editorTab, isDrawingMode, mapInstance]);
 
   // Timeline playback loop in explore mode
   useEffect(() => {
@@ -3773,7 +3836,7 @@ export default function App() {
     setShowExitConfirm(false); setIsBoxSelectMode(false); setBoxSelectedStops([]);
   };
 
-  const editQuery = new URLSearchParams(window.location.search);
+  const editQuery = useMemo(() => new URLSearchParams(editorSearch), [editorSearch]);
   const openEditorLine = async () => {
     try {
       const target = await routeEditRequest<EditableLine>('/line?' + new URLSearchParams({
@@ -3792,11 +3855,10 @@ export default function App() {
   };
 
   useEffect(() => {
-    const search = window.location.search;
-    if (!editorPage || !gameAccount || !mapInstance || !editQuery.has('name') || openedEditorLine.current === search) return;
-    openedEditorLine.current = search;
+    if (!editorPage || !gameAccount || !mapInstance || !editQuery.has('name') || openedEditorLine.current === editorSearch) return;
+    openedEditorLine.current = editorSearch;
     void openEditorLine();
-  }, [editorPage, gameAccount, mapInstance]);
+  }, [editorPage, gameAccount, mapInstance, editorSearch, editQuery]);
 
   useEffect(() => {
     const AMap = (window as any).AMap;
@@ -4727,7 +4789,7 @@ export default function App() {
           handleDrawingMapClick(e);
           return;
         }
-        if (editorPage) return;
+        if (editorPageRef.current) return;
         const version = ++mapPointVersionRef.current;
         if (!e?.lnglat) return;
         const [lng, lat] = getLatLng(e.lnglat);
@@ -5843,7 +5905,13 @@ export default function App() {
 
               {/* Custom Draw Mode Paintbrush FAB - hidden when showUserSubmittedData is disabled */}
               {routeEditorEnabled && !editorPage && <a aria-label="绘制" title="绘制"
-                className="workspace-control pointer-events-auto grid h-[38px] w-[38px] shrink-0 place-items-center rounded-full bg-m3-primary-container text-m3-on-primary-container hover:bg-[#c8dffd]" href="/edit/"><Edit3 size={18} /></a>}
+                className="workspace-control pointer-events-auto grid h-[38px] w-[38px] shrink-0 place-items-center rounded-full bg-m3-primary-container text-m3-on-primary-container hover:bg-[#c8dffd]"
+                href="/edit/"
+                onClick={event => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                  event.preventDefault();
+                  enterEditor('/edit/');
+                }}><Edit3 size={18} /></a>}
               {!routeEditorEnabled && showUserSubmittedData && (
                 <div className="pointer-events-auto shrink-0">
                   <button 
@@ -5975,7 +6043,7 @@ export default function App() {
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
       {editorPage && <RouteEditPanel signedIn={Boolean(gameAccount)} loading={gameAuthLoading}
-        onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onDraw={() => startEditorDrawing()}
+        onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onBack={exitEditor} onDraw={() => startEditorDrawing()}
         onOpenLine={editQuery.has('name') ? () => void openEditorLine() : undefined} version={editorVersion}
         tab={editorTab} onTab={setEditorTab} onComparison={pair => { setReviewComparison(pair); setReviewView('both'); }}
         tools={editorTools} editing={isDrawingMode} editorName={editorTarget?.line.name}
@@ -5987,13 +6055,13 @@ export default function App() {
         <button type="button" aria-label="关闭城市数据提示" onClick={() => setCityDataNotice(null)} className="text-slate-400"><X className="w-4 h-4" /></button>
       </div>}
 
-      <main className={editorPage
-        ? 'editor-map-frame'
-        : `fixed overflow-hidden bg-m3-surface transition-[top,right,bottom,left,border-radius,box-shadow] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            exploreCity
-              ? 'top-3 right-3 bottom-[calc(54dvh+0.75rem)] left-3 md:top-3.5 md:right-3.5 md:bottom-3.5 md:left-[380px] rounded-[22px] border border-m3-outline-variant/80 shadow-[0_14px_40px_-10px_rgba(22,39,67,0.20)]'
-              : 'top-0 right-0 bottom-0 left-0 rounded-none border-0 shadow-none'
-          }`}>
+      <main className={`fixed overflow-hidden bg-m3-surface transition-[top,right,bottom,left,border-radius,box-shadow] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        editorPage
+          ? 'editor-map-frame'
+          : exploreCity
+            ? 'top-3 right-3 bottom-[calc(54dvh+0.75rem)] left-3 md:top-3.5 md:right-3.5 md:bottom-3.5 md:left-[380px] rounded-[22px] border border-m3-outline-variant/80 shadow-[0_14px_40px_-10px_rgba(22,39,67,0.20)]'
+            : 'top-0 right-0 bottom-0 left-0 rounded-none border-0 shadow-none'
+      }`}>
         <div className="relative w-full h-full">
           <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showTimeline && !showMinigameModal && !exploreCity} detailReady={viewportDetailReady} subdued={foregroundTransit} />
           <ViewportTransitLayer map={mapInstance}
@@ -8033,7 +8101,12 @@ export default function App() {
                   )}
                   {routeEditorEnabled && !editorPage && <a aria-label="修改此线路" title="修改此线路"
                     className="absolute bottom-2 right-3 rounded-xl bg-m3-primary-container p-2 text-m3-on-primary-container"
-                    href={'/edit/?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name })}>
+                    href={'/edit/?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name })}
+                    onClick={event => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                      event.preventDefault();
+                      enterEditor('/edit/?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name }));
+                    }}>
                     <Edit3 size={16} /></a>}
                   <span className="text-[10px] md:text-xs text-slate-500 font-medium truncate">
                     {parseLineInfo(activeBusLine.name).start !== '-' ? `${parseLineInfo(activeBusLine.name).start} - ${parseLineInfo(activeBusLine.name).end}` : '环线 / 方向未知'}

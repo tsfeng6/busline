@@ -37,7 +37,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .workspace-control, .console-row { transition: none; }
-  .workspace-enter, .workspace-dialog[open] { animation: none; }
+  .workspace-enter, .workspace-dialog[open], .editor-topbar, .editor-dock, .editor-review { animation: none; }
   .console-stat:hover, .workspace-control:active:not(:disabled) { transform: none; }
 }
 
@@ -52,7 +52,7 @@
   color: var(--color-m3-on-surface);
 }
 .editor-workspace[data-editor-state="editing"] { --editor-dock: clamp(7.5rem, 17dvh, 10rem); }
-.editor-topbar, .editor-dock, .editor-review, .editor-map-frame {
+.editor-topbar, .editor-dock, .editor-review {
   position: absolute;
   inset-inline: var(--editor-inset);
   border: 1px solid var(--color-m3-outline-variant);
@@ -70,6 +70,7 @@
   background: color-mix(in srgb, var(--color-m3-surface) 94%, transparent);
   backdrop-filter: blur(14px);
   box-shadow: 0 4px 16px -6px rgb(22 39 67 / 10%), 0 1px 2px rgb(22 39 67 / 4%);
+  animation: editor-top-enter 320ms cubic-bezier(.22, 1, .36, 1) both;
 }
 .editor-navlink, .editor-tabs button {
   display: flex;
@@ -89,13 +90,27 @@
 .editor-tabs { display: flex; gap: .2rem; padding: .22rem; border-radius: 9999px; background: var(--color-m3-surface-container); border: 1px solid color-mix(in srgb, var(--color-m3-outline-variant) 65%, transparent); }
 .editor-tabs button[aria-pressed="true"] { background: var(--color-m3-primary); color: var(--color-m3-on-primary); box-shadow: 0 2px 8px -2px rgb(52 109 179 / 45%); }
 .editor-map-frame {
+  position: fixed;
   top: calc(var(--editor-inset) + var(--editor-bar) + var(--editor-gap));
+  right: var(--editor-inset);
   bottom: calc(var(--editor-inset) + var(--editor-dock) + var(--editor-gap));
+  left: var(--editor-inset);
+  border: 1px solid var(--color-m3-outline-variant);
+  border-radius: 1rem;
+  box-shadow: 0 14px 40px -10px rgb(22 39 67 / 14%);
   overflow: hidden;
   isolation: isolate;
   background: var(--color-m3-surface-container);
 }
-.editor-dock, .editor-review { z-index: 30; bottom: var(--editor-inset); overflow: auto; overscroll-behavior: contain; }
+.editor-dock, .editor-review { z-index: 30; bottom: var(--editor-inset); overflow: auto; overscroll-behavior: contain; animation: editor-bottom-enter 340ms cubic-bezier(.22, 1, .36, 1) both; }
+@keyframes editor-top-enter {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes editor-bottom-enter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 .editor-dock { height: var(--editor-dock); padding: .65rem .85rem; }
 .editor-dock-heading, .editor-dock-actions { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .editor-dock-icon { display: grid; place-items: center; flex: 0 0 2.45rem; height: 2.45rem; border-radius: .75rem; background: var(--color-m3-surface-container); color: var(--color-m3-primary); }
