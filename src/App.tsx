@@ -2483,6 +2483,8 @@ export default function App() {
     setDrawnPoints([]);
     setDrawnEdges([]);
     setDrawingHint('');
+    setEditorSearchedStop(null);
+    setViewportDetailReady(false);
     window.history.pushState(null, '', '/');
     setEditorSearch('');
     setEditorPage(false);

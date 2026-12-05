@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { overviewTileLookup, validTileIndex } from '../utils/cityOverview';
+import { CITY_DETAIL_ZOOM, overviewTileLookup, validTileIndex } from '../utils/cityOverview';
 
 import { loadPublishedOverview } from '../utils/publishedTransit';
 
@@ -17,9 +17,13 @@ export function CityOverviewLayer({ map, enabled, detailReady, subdued = false }
   useEffect(() => {
     const layer = layerRef.current;
     if (!layer) return;
-    if (!detailReady) {
+    const hideForDetail = detailReady && (map?.getZoom?.() ?? 0) >= CITY_DETAIL_ZOOM;
+    if (!hideForDetail) {
+      const wasHidden = opacity.current === 0;
       opacity.current = target;
+      layer.show?.();
       layer.setOpacity(opacity.current);
+      if (wasHidden) layer.reload?.();
       return;
     }
     const from = opacity.current;
@@ -40,11 +44,23 @@ export function CityOverviewLayer({ map, enabled, detailReady, subdued = false }
     if (!map || !enabled || !AMap?.TileLayer) return;
     let disposed = false;
     let layer: any;
+    const syncZoomVisibility = () => {
+      if (!layer || disposed) return;
+      if ((map.getZoom?.() ?? 0) < CITY_DETAIL_ZOOM && opacity.current === 0) {
+        opacity.current = overviewOpacity.current;
+        layer.show?.();
+        layer.setOpacity(opacity.current);
+        layer.reload?.();
+      }
+    };
+    map.on?.('zoomend', syncZoomVisibility);
+    map.on?.('resize', syncZoomVisibility);
     void loadPublishedOverview().then(data => {
       if (disposed || data.schemaVersion !== 3 || !validTileIndex(data.tiles)) return;
       const index = data.tiles;
       const version = overviewTileLookup(index);
-      opacity.current = detail.current ? 0 : overviewOpacity.current;
+      const hideForDetail = detail.current && (map.getZoom?.() ?? 0) >= CITY_DETAIL_ZOOM;
+      opacity.current = hideForDetail ? 0 : overviewOpacity.current;
       layer = new AMap.TileLayer({
         getTileUrl(x: number, y: number, z: number) {
           const key = `${z}/${x}/${y}`;
@@ -62,6 +78,8 @@ export function CityOverviewLayer({ map, enabled, detailReady, subdued = false }
     }).catch(() => {});
     return () => {
       disposed = true;
+      map.off?.('zoomend', syncZoomVisibility);
+      map.off?.('resize', syncZoomVisibility);
       if (layer) map.remove(layer);
       if (layerRef.current === layer) layerRef.current = null;
     };
