@@ -205,7 +205,7 @@ export async function syncSearchIndex(root: string, options?: { force?: boolean;
     `);
 
     for (const dirent of entries) {
-      if (!dirent.isDirectory()) continue;
+      if (!dirent.isDirectory() && !dirent.isSymbolicLink()) continue;
       const dirName = dirent.name;
       const cityDir = join(releaseDir, dirName);
       const latestPath = join(cityDir, 'latest.json');
