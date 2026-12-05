@@ -1,0 +1,265 @@
+import type { BusLine } from '../types';
+
+export type LatLngPoint = { lng: number; lat: number };
+
+export type DrawnNode = {
+  id: string;
+  lng: number;
+  lat: number;
+  name: string;
+  isStop: boolean;
+};
+
+export type DrawnEdge = {
+  id: string;
+  fromId: string;
+  toId: string;
+  path: LatLngPoint[];
+};
+
+export type DrawingGraph = {
+  nodes: DrawnNode[];
+  edges: DrawnEdge[];
+  startNodeId: string | null;
+};
+
+export const EMPTY_DRAWING_GRAPH: DrawingGraph = {
+  nodes: [],
+  edges: [],
+  startNodeId: null,
+};
+
+export function nodeDegree(edges: DrawnEdge[], nodeId: string): number {
+  let count = 0;
+  for (const edge of edges) {
+    if (edge.fromId === nodeId || edge.toId === nodeId) count++;
+  }
+  return count;
+}
+
+export function hasEdgeBetween(edges: DrawnEdge[], aId: string, bId: string): boolean {
+  return edges.some(
+    e => (e.fromId === aId && e.toId === bId) || (e.fromId === bId && e.toId === aId),
+  );
+}
+
+export function canConnectNodes(graph: DrawingGraph, aId: string | null, bId: string): boolean {
+  if (!aId || aId === bId) return false;
+  if (nodeDegree(graph.edges, aId) >= 2) return false;
+  if (nodeDegree(graph.edges, bId) >= 2) return false;
+  if (hasEdgeBetween(graph.edges, aId, bId)) return false;
+  return true;
+}
+
+/** Build a DrawingGraph from an existing BusLine (loading stops as nodes and path slices as edges). */
+export function graphFromBusLine(line: BusLine): DrawingGraph {
+  const path = line.path ?? [];
+  const stops = line.via_stops ?? [];
+  if (!path.length) return EMPTY_DRAWING_GRAPH;
+
+  const nodes: DrawnNode[] = [];
+  const edges: DrawnEdge[] = [];
+  let previous = 0;
+
+  const firstStop = stops[0];
+  const startsAtFirstStop = Boolean(
+    firstStop &&
+      Math.abs(path[0][0] - firstStop.location.lng) < 1e-4 &&
+      Math.abs(path[0][1] - firstStop.location.lat) < 1e-4,
+  );
+
+  if (!startsAtFirstStop) {
+    nodes.push({ id: 'start', lng: path[0][0], lat: path[0][1], isStop: false, name: '' });
+  }
+
+  for (const [i, stop] of stops.entries()) {
+    const { lng, lat } = stop.location;
+    let index = previous;
+    let bestDist = Infinity;
+    for (let j = previous; j < path.length; j++) {
+      const d = (path[j][0] - lng) ** 2 + (path[j][1] - lat) ** 2;
+      if (d < bestDist) {
+        index = j;
+        bestDist = d;
+      }
+      if (d === 0) break;
+    }
+    const id = `${String(stop.id || 'stop')}:${i}`;
+    const node: DrawnNode = { id, lng, lat, name: stop.name, isStop: true };
+    const prevNode = nodes[nodes.length - 1];
+    nodes.push(node);
+    if (prevNode) {
+      const slice = path.slice(previous, index + 1).map(([pLng, pLat]) => ({ lng: pLng, lat: pLat }));
+      edges.push({
+        id: `edge_${prevNode.id}_${id}`,
+        fromId: prevNode.id,
+        toId: id,
+        path: slice.length >= 2 ? slice : [{ lng: prevNode.lng, lat: prevNode.lat }, { lng, lat }],
+      });
+    }
+    previous = index;
+  }
+
+  const lastPath = path[path.length - 1];
+  const lastNode = nodes[nodes.length - 1];
+  const endsAtLastStop = Boolean(
+    lastNode &&
+      Math.abs(lastPath[0] - lastNode.lng) < 1e-4 &&
+      Math.abs(lastPath[1] - lastNode.lat) < 1e-4,
+  );
+  if (!endsAtLastStop && lastNode) {
+    const endNode: DrawnNode = { id: 'end', lng: lastPath[0], lat: lastPath[1], name: '', isStop: false };
+    nodes.push(endNode);
+    const slice = path.slice(previous).map(([pLng, pLat]) => ({ lng: pLng, lat: pLat }));
+    edges.push({
+      id: `edge_${lastNode.id}_end`,
+      fromId: lastNode.id,
+      toId: endNode.id,
+      path: slice.length >= 2 ? slice : [{ lng: lastNode.lng, lat: lastNode.lat }, { lng: endNode.lng, lat: endNode.lat }],
+    });
+  }
+
+  return {
+    nodes,
+    edges,
+    startNodeId: nodes.length > 0 ? nodes[nodes.length - 1].id : null,
+  };
+}
+
+/**
+ * Cuts the segment containing `edgeId` between its two bounding stops (or endpoints).
+ * Any intermediate non-stop degree-2 waypoints strictly inside that span are also removed
+ * so the two stops are cleanly disconnected and ready to be re-routed.
+ */
+export function cutSpanAtEdge(graph: DrawingGraph, edgeId: string): { graph: DrawingGraph; freedEndId: string | null } {
+  const targetEdge = graph.edges.find(e => e.id === edgeId);
+  if (!targetEdge) return { graph, freedEndId: graph.startNodeId };
+
+  const nodeById = new Map(graph.nodes.map(n => [n.id, n]));
+  const edgesToRemove = new Set<string>([targetEdge.id]);
+  const nodesToRemove = new Set<string>();
+
+  const walkSide = (startId: string, cameFromEdgeId: string): string => {
+    let currId = startId;
+    let prevEdgeId = cameFromEdgeId;
+    while (true) {
+      const node = nodeById.get(currId);
+      if (!node || node.isStop) return currId;
+      const incident = graph.edges.filter(e => e.fromId === currId || e.toId === currId);
+      if (incident.length !== 2) return currId;
+      const nextEdge = incident.find(e => e.id !== prevEdgeId);
+      if (!nextEdge || edgesToRemove.has(nextEdge.id)) return currId;
+      nodesToRemove.add(currId);
+      edgesToRemove.add(nextEdge.id);
+      currId = nextEdge.fromId === currId ? nextEdge.toId : nextEdge.fromId;
+      prevEdgeId = nextEdge.id;
+    }
+  };
+
+  const endA = walkSide(targetEdge.fromId, targetEdge.id);
+  walkSide(targetEdge.toId, targetEdge.id);
+
+  const nextEdges = graph.edges.filter(e => !edgesToRemove.has(e.id));
+  const nextNodes = graph.nodes.filter(n => !nodesToRemove.has(n.id));
+  const freedEndId = nextNodes.some(n => n.id === endA) ? endA : (nextNodes[0]?.id ?? null);
+
+  return {
+    graph: {
+      nodes: nextNodes,
+      edges: nextEdges,
+      startNodeId: freedEndId,
+    },
+    freedEndId,
+  };
+}
+
+/**
+ * Serializes a DrawingGraph into a single ordered polyline and ordered stop list.
+ * Rejects disconnected graphs or branched graphs (degree > 2).
+ */
+export function serializeDrawingGraph(
+  graph: DrawingGraph,
+): { polyline: LatLngPoint[]; stops: { name: string; location: LatLngPoint }[] } | { error: string } {
+  const { nodes, edges } = graph;
+  if (nodes.length < 2 || edges.length === 0) {
+    return { error: '请至少绘制两个相连的节点后再提交。' };
+  }
+
+  const adj = new Map<string, DrawnEdge[]>();
+  for (const n of nodes) adj.set(n.id, []);
+  for (const e of edges) {
+    adj.get(e.fromId)?.push(e);
+    adj.get(e.toId)?.push(e);
+  }
+
+  // Filter out completely isolated non-stop nodes? No, check connected nodes:
+  const activeNodes = nodes.filter(n => (adj.get(n.id)?.length ?? 0) > 0);
+  if (activeNodes.length < 2) {
+    return { error: '请至少绘制两个相连的节点后再提交。' };
+  }
+
+  for (const n of activeNodes) {
+    if ((adj.get(n.id)?.length ?? 0) > 2) {
+      return { error: '线路不能包含分叉支线，请先切断多余线段。' };
+    }
+  }
+
+  // Pick traversal start: prefer the earliest degree-1 endpoint in `nodes` order
+  const endpoints = activeNodes.filter(n => (adj.get(n.id)?.length ?? 0) === 1);
+  if (endpoints.length !== 0 && endpoints.length !== 2) {
+    return { error: '线路存在未连接的断点，请先将断点重新连接后再提交。' };
+  }
+
+  const startNode = endpoints[0] ?? activeNodes.find(n => n.isStop) ?? activeNodes[0];
+  const nodeById = new Map(nodes.map(n => [n.id, n]));
+  const visitedEdges = new Set<string>();
+  const visitedNodes = new Set<string>([startNode.id]);
+  const orderedNodes: DrawnNode[] = [startNode];
+  const polyline: LatLngPoint[] = [{ lng: startNode.lng, lat: startNode.lat }];
+
+  let curr = startNode;
+  while (true) {
+    const nextEdge = (adj.get(curr.id) ?? []).find(e => !visitedEdges.has(e.id));
+    if (!nextEdge) break;
+    visitedEdges.add(nextEdge.id);
+    const forward = nextEdge.fromId === curr.id;
+    const nextId = forward ? nextEdge.toId : nextEdge.fromId;
+    const segPoints = forward ? nextEdge.path : [...nextEdge.path].reverse();
+    for (const p of segPoints) {
+      const last = polyline[polyline.length - 1];
+      if (!last || last.lng !== p.lng || last.lat !== p.lat) {
+        polyline.push({ lng: p.lng, lat: p.lat });
+      }
+    }
+    const nextNode = nodeById.get(nextId);
+    if (!nextNode) break;
+    const last = polyline[polyline.length - 1];
+    if (!last || last.lng !== nextNode.lng || last.lat !== nextNode.lat) {
+      polyline.push({ lng: nextNode.lng, lat: nextNode.lat });
+    }
+    if (!visitedNodes.has(nextNode.id)) {
+      visitedNodes.add(nextNode.id);
+      orderedNodes.push(nextNode);
+      curr = nextNode;
+    } else {
+      // Closed loop returned to startNode
+      break;
+    }
+  }
+
+  if (visitedEdges.size !== edges.length) {
+    return { error: '线路存在未连接的断点，请先将断点重新连接后再提交。' };
+  }
+
+  // Also ensure no dangling isolated stops were left unconnected
+  const isolatedStops = nodes.filter(n => n.isStop && !visitedNodes.has(n.id));
+  if (isolatedStops.length > 0) {
+    return { error: `站点「${isolatedStops[0].name || '未命名站点'}」未接入线路，请连接后再提交。` };
+  }
+
+  const stops = orderedNodes
+    .filter(n => n.isStop)
+    .map(n => ({ name: n.name, location: { lng: n.lng, lat: n.lat } }));
+
+  return { polyline, stops };
+}

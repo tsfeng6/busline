@@ -54,7 +54,16 @@ import {
   getLineCacheStats,
   saveLinesToCache,
 } from './utils/lineCache';
-import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings } from 'lucide-react';
+import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings, Scissors } from 'lucide-react';
+import {
+  canConnectNodes,
+  cutSpanAtEdge,
+  graphFromBusLine,
+  nodeDegree,
+  serializeDrawingGraph,
+  type DrawnEdge,
+  type DrawnNode,
+} from './utils/routeDrawingGraph';
 import { motion, AnimatePresence } from 'motion/react';
 import html2canvas from 'html2canvas';
 import { getGameHint, isGameHintComplete } from './utils/gameHint';
@@ -1496,7 +1505,7 @@ export default function App() {
     for (const overlay of roadOverlaysRef.current) overlay.setOptions(paint);
     communityRoutesRef.current?.setOptions({ strokeOpacity: paint.strokeOpacity });
   }, [foregroundTransit, lineThickness]);
-  const [editorTarget, setEditorTarget] = useState<(EditableLine & { originalPoints: any[] }) | null>(null);
+  const [editorTarget, setEditorTarget] = useState<(EditableLine & { originalPoints: DrawnNode[]; originalEdges: DrawnEdge[] }) | null>(null);
   const [editorLineStatus, setEditorLineStatus] = useState<'normal' | 'suspended' | 'deleted'>('normal');
   const [applyToAllDirections, setApplyToAllDirections] = useState(true);
   const editorLineStatusRef = useRef(editorLineStatus);
@@ -1508,19 +1517,36 @@ export default function App() {
   const openedEditorLine = useRef('');
   const [editorFirst, setEditorFirst] = useState('');
   const [editorLast, setEditorLast] = useState('');
-  const drawnPointsRef = useRef(drawnPoints);
+  const [drawnEdges, setDrawnEdges] = useState<DrawnEdge[]>([]);
+  const drawnPointsRef = useRef<DrawnNode[]>(drawnPoints);
+  const drawnEdgesRef = useRef<DrawnEdge[]>(drawnEdges);
   useEffect(() => {
     drawnPointsRef.current = drawnPoints;
   }, [drawnPoints]);
+  useEffect(() => {
+    drawnEdgesRef.current = drawnEdges;
+  }, [drawnEdges]);
 
-  const [undoStack, setUndoStack] = useState<any[][]>([]);
-  const [redoStack, setRedoStack] = useState<any[][]>([]);
+  const [undoStack, setUndoStack] = useState<{ points: DrawnNode[]; edges: DrawnEdge[]; selectedIdx: number | null }[]>([]);
+  const [redoStack, setRedoStack] = useState<{ points: DrawnNode[]; edges: DrawnEdge[]; selectedIdx: number | null }[]>([]);
   const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null);
+  const selectedPointIdxRef = useRef<number | null>(selectedPointIdx);
+  useEffect(() => {
+    selectedPointIdxRef.current = selectedPointIdx;
+  }, [selectedPointIdx]);
+
+  const [drawingHint, setDrawingHint] = useState('');
+  const drawingHintTimerRef = useRef<number | null>(null);
+  const showDrawingHint = useCallback((message: string) => {
+    setDrawingHint(message);
+    if (drawingHintTimerRef.current) window.clearTimeout(drawingHintTimerRef.current);
+    drawingHintTimerRef.current = window.setTimeout(() => setDrawingHint(''), 3200);
+  }, []);
 
   const [namingStopIdx, setNamingStopIdx] = useState<number | null>(null);
   const [namingValue, setNamingValue] = useState('');
 
-  const [drawingSubMode, setDrawingSubMode] = useState<'snap' | 'straight'>('snap');
+  const [drawingSubMode, setDrawingSubMode] = useState<'snap' | 'straight' | 'cut'>('snap');
   const drawingSubModeRef = useRef(drawingSubMode);
   useEffect(() => {
     drawingSubModeRef.current = drawingSubMode;
@@ -2448,6 +2474,8 @@ export default function App() {
     setEditorLineStatus('normal');
     setIsDrawingMode(false);
     setDrawnPoints([]);
+    setDrawnEdges([]);
+    setDrawingHint('');
     window.history.pushState(null, '', '/');
     setEditorSearch('');
     setEditorPage(false);
@@ -2464,6 +2492,8 @@ export default function App() {
         setEditorLineStatus('normal');
         setIsDrawingMode(false);
         setDrawnPoints([]);
+        setDrawnEdges([]);
+        setDrawingHint('');
       } else {
         setNearbyPanel(null);
         setSelectedStop(null);
@@ -3527,111 +3557,181 @@ export default function App() {
   };
 
   // --- USER DRAWING OPERATIONS AND ROUTING HANDLERS ---
-  const handleCloseLoop = useCallback(() => {
-    if (drawnPoints.length < 2) return;
-    const AMap = (window as any).AMap;
-    if (!AMap) return;
-
-    if (isRoutingRef.current) {
-      console.log("路由搜索中，忽略重复点击");
-      return;
-    }
-
-    const firstPt = drawnPoints[0];
-    const lastPt = drawnPoints[drawnPoints.length - 1];
-
-    const p1 = new AMap.LngLat(lastPt.lng, lastPt.lat);
-    const p2 = new AMap.LngLat(firstPt.lng, firstPt.lat);
-    const dist = AMap.GeometryUtil.distance(p1, p2);
-    if (dist < 10) {
-      alert('线路已经是闭合的！');
-      return;
-    }
-
-    if (drawingSubModeRef.current === 'straight') {
-      const newPt = {
-        id: 'pt_' + Date.now(),
-        lng: firstPt.lng,
-        lat: firstPt.lat,
-        name: firstPt.name || '站点1',
-        isStop: true,
-        pathFromPrev: [
-          { lng: lastPt.lng, lat: lastPt.lat },
-          { lng: firstPt.lng, lat: firstPt.lat }
-        ]
-      };
-
-      const currentSnapshot = drawnPointsRef.current;
-      setUndoStack(u => [...u, currentSnapshot]);
-      setRedoStack([]);
-      setDrawnPoints(curr => [...curr, newPt]);
-      setSelectedPointIdx(currentSnapshot.length);
-      return;
-    }
-
-    isRoutingRef.current = true;
-    setLoading(true);
-    const driving = new AMap.Driving({
-      policy: AMap.DrivingPolicy.LEAST_TIME,
-      map: null
-    });
-
-    driving.search(p1, p2, (status: string, result: any) => {
-      isRoutingRef.current = false;
-      setLoading(false);
-      if (status === 'complete' && result.routes && result.routes[0]) {
-        const pathStepCoordinates: { lng: number, lat: number }[] = [];
-
-        result.routes[0].steps.forEach((step: any) => {
-          step.path.forEach((p: any) => {
-            const lastPathPt = pathStepCoordinates[pathStepCoordinates.length - 1];
-            if (!lastPathPt || lastPathPt.lng !== p.lng || lastPathPt.lat !== p.lat) {
-              pathStepCoordinates.push({ lng: p.lng, lat: p.lat });
-            }
-          });
-        });
-
-        if (pathStepCoordinates.length > 0) {
-          const snappedStart = pathStepCoordinates[0];
-          const snappedEnd = pathStepCoordinates[pathStepCoordinates.length - 1];
-
-          const newPt = {
-            id: 'pt_' + Date.now(),
-            lng: firstPt.lng,
-            lat: firstPt.lat,
-            name: firstPt.name || '站点1',
-            isStop: true,
-            pathFromPrev: pathStepCoordinates
-          };
-
-          const currentSnapshot = drawnPointsRef.current;
-          setUndoStack(u => [...u, currentSnapshot]);
-          setRedoStack([]);
-
-          setDrawnPoints(curr => {
-            const updated = [...curr];
-            if (updated.length > 0) {
-              updated[updated.length - 1] = {
-                ...updated[updated.length - 1],
-                lng: snappedStart.lng,
-                lat: snappedStart.lat
-              };
-            }
-            return [...updated, newPt];
-          });
-          setSelectedPointIdx(currentSnapshot.length);
-        } else {
-          alert('无法在此处闭合，未找到可行路线！');
-        }
-      } else {
-        alert('无法在此处闭合，未找到可行路线！');
+  const routeBetweenCoords = useCallback(
+    (
+      fromCoord: { lng: number; lat: number },
+      toCoord: { lng: number; lat: number },
+      mode: 'snap' | 'straight',
+      onDone: (path: { lng: number; lat: number }[] | null) => void,
+    ) => {
+      const AMap = (window as any).AMap;
+      if (!AMap) { onDone(null); return; }
+      if (mode === 'straight') {
+        onDone([
+          { lng: fromCoord.lng, lat: fromCoord.lat },
+          { lng: toCoord.lng, lat: toCoord.lat },
+        ]);
+        return;
       }
-    });
-  }, [drawnPoints, mapInstance]);
+      isRoutingRef.current = true;
+      setLoading(true);
+      const driving = new AMap.Driving({
+        policy: AMap.DrivingPolicy.LEAST_TIME,
+        map: null,
+      });
+      driving.search(
+        new AMap.LngLat(fromCoord.lng, fromCoord.lat),
+        new AMap.LngLat(toCoord.lng, toCoord.lat),
+        (status: string, result: any) => {
+          isRoutingRef.current = false;
+          setLoading(false);
+          if (status === 'complete' && result.routes && result.routes[0]) {
+            const coords: { lng: number; lat: number }[] = [];
+            result.routes[0].steps.forEach((step: any) => {
+              step.path.forEach((p: any) => {
+                const last = coords[coords.length - 1];
+                if (!last || last.lng !== p.lng || last.lat !== p.lat) {
+                  coords.push({ lng: p.lng, lat: p.lat });
+                }
+              });
+            });
+            onDone(coords.length > 0 ? coords : null);
+          } else {
+            onDone(null);
+          }
+        },
+      );
+    },
+    [],
+  );
+
+  const connectExistingNodes = useCallback(
+    (fromIdx: number, toIdx: number) => {
+      if (isRoutingRef.current) return;
+      const points = drawnPointsRef.current;
+      const edges = drawnEdgesRef.current;
+      const fromNode = points[fromIdx];
+      const toNode = points[toIdx];
+      if (!fromNode || !toNode) return;
+      if (!canConnectNodes({ nodes: points, edges, startNodeId: fromNode.id }, fromNode.id, toNode.id)) {
+        return;
+      }
+      const mode: 'snap' | 'straight' = drawingSubModeRef.current === 'straight' ? 'straight' : 'snap';
+      routeBetweenCoords(fromNode, toNode, mode, coords => {
+        if (!coords || !coords.length) {
+          showDrawingHint('该路段无法通行或未找到可行路线，可切换直线模式连接');
+          return;
+        }
+        const snapPoints = drawnPointsRef.current;
+        const snapEdges = drawnEdgesRef.current;
+        const currFrom = snapPoints[fromIdx];
+        const currTo = snapPoints[toIdx];
+        if (!currFrom || !currTo) return;
+        if (!canConnectNodes({ nodes: snapPoints, edges: snapEdges, startNodeId: currFrom.id }, currFrom.id, currTo.id)) {
+          return;
+        }
+        const path = [...coords];
+        if (path[0].lng !== currFrom.lng || path[0].lat !== currFrom.lat) {
+          path.unshift({ lng: currFrom.lng, lat: currFrom.lat });
+        }
+        const lastP = path[path.length - 1];
+        if (lastP.lng !== currTo.lng || lastP.lat !== currTo.lat) {
+          path.push({ lng: currTo.lng, lat: currTo.lat });
+        }
+        const newEdge: DrawnEdge = {
+          id: 'edge_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          fromId: currFrom.id,
+          toId: currTo.id,
+          path,
+        };
+        setUndoStack(u => [...u, { points: snapPoints, edges: snapEdges, selectedIdx: selectedPointIdxRef.current }]);
+        setRedoStack([]);
+        setDrawnEdges(curr => [...curr, newEdge]);
+        setSelectedPointIdx(toIdx);
+        showDrawingHint(`已连接至「${currTo.name || '节点'}」，开始点已切换`);
+      });
+    },
+    [routeBetweenCoords, showDrawingHint],
+  );
+
+  const handleCutEdge = useCallback(
+    (edgeId: string) => {
+      if (isRoutingRef.current) return;
+      const snapPoints = drawnPointsRef.current;
+      const snapEdges = drawnEdgesRef.current;
+      const currStart = selectedPointIdxRef.current !== null ? snapPoints[selectedPointIdxRef.current]?.id ?? null : null;
+      const { graph: nextGraph, freedEndId } = cutSpanAtEdge(
+        { nodes: snapPoints, edges: snapEdges, startNodeId: currStart },
+        edgeId,
+      );
+      if (nextGraph.edges.length === snapEdges.length) return;
+      setUndoStack(u => [...u, { points: snapPoints, edges: snapEdges, selectedIdx: selectedPointIdxRef.current }]);
+      setRedoStack([]);
+      setDrawnPoints(nextGraph.nodes);
+      setDrawnEdges(nextGraph.edges);
+      const nextIdx = freedEndId ? nextGraph.nodes.findIndex(n => n.id === freedEndId) : -1;
+      setSelectedPointIdx(nextIdx >= 0 ? nextIdx : (nextGraph.nodes.length > 0 ? 0 : null));
+      showDrawingHint('已切断两站间线路，可从断点重新绘制或连接');
+    },
+    [showDrawingHint],
+  );
+
+  const handleDrawingNodeClick = useCallback(
+    (idx: number) => {
+      if (isRoutingRef.current || editorLineStatusRef.current === 'deleted') return;
+      if (drawingSubModeRef.current === 'cut') {
+        showDrawingHint('切断模式：请直接点击两站之间的连线');
+        return;
+      }
+      const points = drawnPointsRef.current;
+      const edges = drawnEdgesRef.current;
+      const targetNode = points[idx];
+      if (!targetNode) return;
+      const fromIdx = selectedPointIdxRef.current;
+      if (fromIdx === idx) return;
+      const fromNode = fromIdx !== null ? points[fromIdx] : null;
+
+      if (fromNode && canConnectNodes({ nodes: points, edges, startNodeId: fromNode.id }, fromNode.id, targetNode.id)) {
+        connectExistingNodes(fromIdx!, idx);
+        return;
+      }
+
+      setSelectedPointIdx(idx);
+      const targetDeg = nodeDegree(edges, targetNode.id);
+      if (targetDeg >= 2) {
+        showDrawingHint(`开始点已移至「${targetNode.name || '该节点'}」（已连两条线，不能产生支线）`);
+      } else {
+        showDrawingHint(`开始点已切换至「${targetNode.name || '该节点'}」`);
+      }
+    },
+    [connectExistingNodes, showDrawingHint],
+  );
+
+  const handleCloseLoop = useCallback(() => {
+    const points = drawnPointsRef.current;
+    const edges = drawnEdgesRef.current;
+    if (points.length < 3) return;
+    const endpoints = points
+      .map((n, idx) => ({ n, idx, deg: nodeDegree(edges, n.id) }))
+      .filter(item => item.deg === 1);
+    if (endpoints.length !== 2) {
+      showDrawingHint(endpoints.length === 0 ? '线路已经是闭合的' : '请先确保线路仅有两个端点后再闭合');
+      return;
+    }
+    const startIdx = selectedPointIdxRef.current;
+    const fromItem = endpoints.find(e => e.idx === startIdx) ?? endpoints[1];
+    const toItem = endpoints.find(e => e.idx !== fromItem.idx)!;
+    connectExistingNodes(fromItem.idx, toItem.idx);
+  }, [connectExistingNodes, showDrawingHint]);
 
   const handleDrawingMapClick = useCallback((e: any) => {
     const AMap = (window as any).AMap;
     if (!AMap || editorLineStatusRef.current === 'deleted') return;
+
+    if (drawingSubModeRef.current === 'cut') {
+      showDrawingHint('切断模式：请点击两站之间的红色虚线段进行切断');
+      return;
+    }
 
     if (isRoutingRef.current) {
       console.log("路由搜索中，忽略重复点击");
@@ -3661,119 +3761,98 @@ export default function App() {
       ? { lng: snappedStop.lng, lat: snappedStop.lat }
       : { lng: e.lnglat.lng, lat: e.lnglat.lat };
     const currentPoints = drawnPointsRef.current;
+    const currentEdges = drawnEdgesRef.current;
 
     // 1. First point
     if (currentPoints.length === 0) {
-      const firstPt = {
+      const firstPt: DrawnNode = {
         id: 'pt_' + Date.now(),
         lng: clickedLngLat.lng,
         lat: clickedLngLat.lat,
         name: snappedStop ? snappedStop.name : '站点1',
         isStop: true,
-        pathFromPrev: []
       };
-      setUndoStack(u => [...u, currentPoints]);
+      setUndoStack(u => [...u, { points: currentPoints, edges: currentEdges, selectedIdx: selectedPointIdxRef.current }]);
       setRedoStack([]);
       setDrawnPoints([firstPt]);
+      setDrawnEdges([]);
       setSelectedPointIdx(0);
       return;
     }
 
-    // 2. Subsequent points (no distance limits)
-    const lastPt = currentPoints[currentPoints.length - 1];
-
-    if (drawingSubModeRef.current === 'straight') {
-      const newPt = {
-        id: 'pt_' + Date.now(),
-        lng: clickedLngLat.lng,
-        lat: clickedLngLat.lat,
-        name: snappedStop ? snappedStop.name : '',
-        isStop: Boolean(snappedStop),
-        pathFromPrev: [
-          { lng: lastPt.lng, lat: lastPt.lat },
-          { lng: clickedLngLat.lng, lat: clickedLngLat.lat }
-        ]
-      };
-      setUndoStack(u => [...u, currentPoints]);
-      setRedoStack([]);
-      setDrawnPoints(curr => [...curr, newPt]);
-      setSelectedPointIdx(currentPoints.length);
+    // 2. Subsequent points connect from the active start point (selectedPointIdx)
+    const fromIdx = selectedPointIdxRef.current;
+    const fromNode = fromIdx !== null ? currentPoints[fromIdx] : null;
+    if (!fromNode || fromIdx === null) {
+      showDrawingHint('请先点击一个端点作为开始点');
       return;
     }
 
-    const p1 = new AMap.LngLat(lastPt.lng, lastPt.lat);
-    const p2 = new AMap.LngLat(clickedLngLat.lng, clickedLngLat.lat);
+    if (nodeDegree(currentEdges, fromNode.id) >= 2) {
+      showDrawingHint('当前开始点已连接两条线段，不能产生支线；请先点击端点或切断线段');
+      return;
+    }
 
-    isRoutingRef.current = true;
-    setLoading(true);
-    const driving = new AMap.Driving({
-      policy: AMap.DrivingPolicy.LEAST_TIME,
-      map: null
-    });
-
-    driving.search(p1, p2, (status: string, result: any) => {
-      isRoutingRef.current = false;
-      setLoading(false);
-      if (status === 'complete' && result.routes && result.routes[0]) {
-        const pathStepCoordinates: { lng: number, lat: number }[] = [];
-
-        result.routes[0].steps.forEach((step: any) => {
-          step.path.forEach((p: any) => {
-            const lastPathPt = pathStepCoordinates[pathStepCoordinates.length - 1];
-            if (!lastPathPt || lastPathPt.lng !== p.lng || lastPathPt.lat !== p.lat) {
-              pathStepCoordinates.push({ lng: p.lng, lat: p.lat });
-            }
-          });
-        });
-
-        if (pathStepCoordinates.length > 0) {
-          const snappedStart = pathStepCoordinates[0];
-          const snappedEnd = pathStepCoordinates[pathStepCoordinates.length - 1];
-          const currentSnapshot = drawnPointsRef.current;
-          const prevPoint = currentSnapshot[currentSnapshot.length - 1];
-
-          if (prevPoint?.isStop && (prevPoint.lng !== snappedStart.lng || prevPoint.lat !== snappedStart.lat)) {
-            pathStepCoordinates.unshift({ lng: prevPoint.lng, lat: prevPoint.lat });
-          }
-          if (snappedStop && (snappedStop.lng !== snappedEnd.lng || snappedStop.lat !== snappedEnd.lat)) {
-            pathStepCoordinates.push({ lng: snappedStop.lng, lat: snappedStop.lat });
-          }
-
-          const endCoord = snappedStop ? { lng: snappedStop.lng, lat: snappedStop.lat } : snappedEnd;
-
-          const newPt = {
-            id: 'pt_' + Date.now(),
-            lng: endCoord.lng,
-            lat: endCoord.lat,
-            name: snappedStop ? snappedStop.name : '',
-            isStop: Boolean(snappedStop),
-            pathFromPrev: pathStepCoordinates
-          };
-
-          setUndoStack(u => [...u, currentSnapshot]);
-          setRedoStack([]);
-
-          // Align previous non-stop waypoint coordinate to snappedStart and append newPt
-          setDrawnPoints(curr => {
-            const updated = [...curr];
-            if (updated.length > 0 && !updated[updated.length - 1].isStop) {
-              updated[updated.length - 1] = {
-                ...updated[updated.length - 1],
-                lng: snappedStart.lng,
-                lat: snappedStart.lat
-              };
-            }
-            return [...updated, newPt];
-          });
-          setSelectedPointIdx(currentSnapshot.length);
-        } else {
-          alert('该路段无法通行或未找到可行路线，无法在此绘制线路！');
-        }
-      } else {
-        alert('该路段无法通行或未找到可行路线，无法在此绘制线路！');
+    const mode: 'snap' | 'straight' = drawingSubModeRef.current === 'straight' ? 'straight' : 'snap';
+    routeBetweenCoords(fromNode, clickedLngLat, mode, coords => {
+      if (!coords || !coords.length) {
+        showDrawingHint('该路段无法通行或未找到可行路线，可切换直线模式');
+        return;
       }
+      const snapPoints = drawnPointsRef.current;
+      const snapEdges = drawnEdgesRef.current;
+      const currFrom = snapPoints[fromIdx];
+      if (!currFrom || nodeDegree(snapEdges, currFrom.id) >= 2) {
+        showDrawingHint('当前开始点已连接两条线段，不能产生支线');
+        return;
+      }
+
+      const path = [...coords];
+      const snappedStart = path[0];
+      const snappedEnd = path[path.length - 1];
+
+      if (currFrom.isStop && (currFrom.lng !== snappedStart.lng || currFrom.lat !== snappedStart.lat)) {
+        path.unshift({ lng: currFrom.lng, lat: currFrom.lat });
+      }
+      if (snappedStop && (snappedStop.lng !== snappedEnd.lng || snappedStop.lat !== snappedEnd.lat)) {
+        path.push({ lng: snappedStop.lng, lat: snappedStop.lat });
+      }
+
+      const endCoord = snappedStop || mode === 'straight'
+        ? clickedLngLat
+        : snappedEnd;
+
+      const newNode: DrawnNode = {
+        id: 'pt_' + Date.now(),
+        lng: endCoord.lng,
+        lat: endCoord.lat,
+        name: snappedStop ? snappedStop.name : '',
+        isStop: Boolean(snappedStop),
+      };
+      const newEdge: DrawnEdge = {
+        id: 'edge_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        fromId: currFrom.id,
+        toId: newNode.id,
+        path,
+      };
+
+      setUndoStack(u => [...u, { points: snapPoints, edges: snapEdges, selectedIdx: selectedPointIdxRef.current }]);
+      setRedoStack([]);
+      setDrawnPoints(curr => {
+        const updated = [...curr];
+        if (updated[fromIdx] && !updated[fromIdx].isStop && mode === 'snap') {
+          updated[fromIdx] = {
+            ...updated[fromIdx],
+            lng: snappedStart.lng,
+            lat: snappedStart.lat,
+          };
+        }
+        return [...updated, newNode];
+      });
+      setDrawnEdges(curr => [...curr, newEdge]);
+      setSelectedPointIdx(snapPoints.length);
     });
-  }, []);
+  }, [routeBetweenCoords, showDrawingHint]);
 
   const handleAddStopAtSelected = () => {
     if (selectedPointIdx === null) return;
@@ -3796,7 +3875,7 @@ export default function App() {
       return;
     }
 
-    setUndoStack(u => [...u, drawnPoints]);
+    setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
     setRedoStack([]);
 
     setDrawnPoints(prev => prev.map((pt, idx) => {
@@ -3818,44 +3897,26 @@ export default function App() {
     if (undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
     setUndoStack(u => u.slice(0, -1));
-    setRedoStack(r => [...r, drawnPoints]);
-    setDrawnPoints(prev);
-    setSelectedPointIdx(prev.length > 0 ? prev.length - 1 : null);
+    setRedoStack(r => [...r, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+    setDrawnPoints(prev.points);
+    setDrawnEdges(prev.edges);
+    setSelectedPointIdx(prev.selectedIdx);
   };
 
   const handleRedo = () => {
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
     setRedoStack(r => r.slice(0, -1));
-    setUndoStack(u => [...u, drawnPoints]);
-    setDrawnPoints(next);
-    setSelectedPointIdx(next.length > 0 ? next.length - 1 : null);
+    setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+    setDrawnPoints(next.points);
+    setDrawnEdges(next.edges);
+    setSelectedPointIdx(next.selectedIdx);
   };
 
   const startEditorDrawing = (target?: EditableLine) => {
     if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
-    const points: any[] = [];
-    if (target) {
-      const { path, via_stops: stops = [] } = target.line;
-      let previous = 0;
-      points.push({ id: 'start', lng: path[0][0], lat: path[0][1], isStop: false, name: '' });
-      for (const [i, stop] of stops.entries()) {
-        const { lng, lat } = stop.location;
-        let index = previous, distance = Infinity;
-        for (let j = previous; j < path.length; j++) {
-          const nearby = (path[j][0] - lng) ** 2 + (path[j][1] - lat) ** 2;
-          if (nearby < distance) { index = j; distance = nearby; }
-          if (nearby === 0) break;
-        }
-        points.push({ id: String(stop.id || 'stop') + ':' + i, lng, lat, name: stop.name, isStop: true,
-          pathFromPrev: path.slice(previous, index + 1).map(([lng, lat]) => ({ lng, lat })) });
-        previous = index;
-      }
-      const [lng, lat] = path.at(-1)!;
-      points.push({ id: 'end', lng, lat, name: '', isStop: false,
-        pathFromPrev: path.slice(previous).map(([lng, lat]) => ({ lng, lat })) });
-    }
-    setEditorTarget(target ? { ...target, originalPoints: points } : null);
+    const initialGraph = target ? graphFromBusLine(target.line) : { nodes: [], edges: [], startNodeId: null };
+    setEditorTarget(target ? { ...target, originalPoints: initialGraph.nodes, originalEdges: initialGraph.edges } : null);
     setEditorLineStatus(target?.line.suspended ? 'suspended' : 'normal');
     setApplyToAllDirections(true);
     setSubmitLineName(target?.line.name || '');
@@ -3863,7 +3924,13 @@ export default function App() {
     setSubmitDataSourceImages([]);
     setEditorFirst(target?.line.stime || ''); setEditorLast(target?.line.etime || '');
     setIsDrawingMode(true);
-    setDrawnPoints(points); setUndoStack([]); setRedoStack([]); setSelectedPointIdx(null);
+    setDrawingSubMode('snap');
+    setDrawingHint('');
+    setDrawnPoints(initialGraph.nodes);
+    setDrawnEdges(initialGraph.edges);
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedPointIdx(initialGraph.nodes.length > 0 ? initialGraph.nodes.length - 1 : null);
     setShowExitConfirm(false); setIsBoxSelectMode(false); setBoxSelectedStops([]);
   };
 
@@ -3984,30 +4051,27 @@ export default function App() {
       return;
     }
 
-    // Connect sequential nodes to form the full path
-    const fullPolyline: { lng: number, lat: number }[] = [];
-    drawnPoints.forEach((pt, idx) => {
-      if (idx === 0) {
-        fullPolyline.push({ lng: pt.lng, lat: pt.lat });
-      } else {
-        if (pt.pathFromPrev && pt.pathFromPrev.length > 0) {
-          pt.pathFromPrev.forEach((p: any) => {
-            const last = fullPolyline[fullPolyline.length - 1];
-            if (!last || last.lng !== p.lng || last.lat !== p.lat) {
-              fullPolyline.push({ lng: p.lng, lat: p.lat });
-            }
-          });
+    const preserveGeometry = Boolean(
+      editorPage && editorTarget && editorTarget.originalPoints === drawnPoints && editorTarget.originalEdges === drawnEdges,
+    );
+    const serialized = preserveGeometry && editorTarget
+      ? {
+          polyline: editorTarget.line.path.map(([lng, lat]) => ({ lng, lat })),
+          stops: editorTarget.line.via_stops.map(s => ({ name: s.name, location: s.location })),
         }
-        fullPolyline.push({ lng: pt.lng, lat: pt.lat });
-      }
-    });
+      : serializeDrawingGraph({
+          nodes: drawnPoints,
+          edges: drawnEdges,
+          startNodeId: selectedPointIdx !== null ? drawnPoints[selectedPointIdx]?.id ?? null : null,
+        });
 
-    const stops = drawnPoints
-      .filter(pt => pt.isStop)
-      .map(pt => ({
-        name: pt.name,
-        location: { lng: pt.lng, lat: pt.lat }
-      }));
+    if ('error' in serialized) {
+      alert(serialized.error);
+      return;
+    }
+
+    const fullPolyline = serialized.polyline;
+    const stops = serialized.stops;
 
     const submissionId = 'line_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
 
@@ -4028,7 +4092,6 @@ export default function App() {
     if (editorPage) {
       if (!gameAccount) { alert('请先登录。'); return; }
       const original = editorTarget?.line;
-      const preserveGeometry = editorTarget?.originalPoints === drawnPoints;
       const city = original?.city || submitCity;
       const line: BusLine = {
         ...original, id: original?.id || crypto.randomUUID(), name: lineName, city, stops: [],
@@ -4447,28 +4510,35 @@ export default function App() {
       return;
     }
 
+    const isCutMode = drawingSubMode === 'cut';
     const polylines: any[] = [];
-    drawnPoints.forEach((pt, idx) => {
-      if (idx > 0 && pt.pathFromPrev && pt.pathFromPrev.length > 0) {
-        const poly = new AMap.Polyline({
-          path: pt.pathFromPrev.map((p: any) => [p.lng, p.lat]),
-          strokeColor: editorLineStatus === 'suspended' ? '#94a3b8' : '#3b82f6',
-          strokeWeight: 4,
-          strokeOpacity: 0.82,
-          lineJoin: 'round',
-          lineCap: 'round',
-          isOutline: true,
-          outlineColor: '#ffffff',
-          borderWeight: 1,
-          zIndex: 80
-        });
-        polylines.push(poly);
+    drawnEdges.forEach(edge => {
+      if (!edge.path.length) return;
+      const poly = new AMap.Polyline({
+        path: edge.path.map(p => [p.lng, p.lat]),
+        strokeColor: isCutMode ? '#ef4444' : editorLineStatus === 'suspended' ? '#94a3b8' : '#3b82f6',
+        strokeWeight: isCutMode ? 6 : 4,
+        strokeOpacity: isCutMode ? 0.9 : 0.82,
+        strokeStyle: isCutMode ? 'dashed' : 'solid',
+        lineJoin: 'round',
+        lineCap: 'round',
+        isOutline: true,
+        outlineColor: '#ffffff',
+        borderWeight: 1,
+        cursor: isCutMode ? 'pointer' : 'default',
+        zIndex: isCutMode ? 88 : 80
+      });
+      if (isCutMode) {
+        poly.on('click', () => handleCutEdge(edge.id));
       }
+      polylines.push(poly);
     });
 
+    const activeStartId = selectedPointIdx !== null ? drawnPoints[selectedPointIdx]?.id ?? null : null;
     const markers: any[] = [];
     drawnPoints.forEach((pt, idx) => {
       const isSelected = selectedPointIdx === idx;
+      const connectable = !isCutMode && canConnectNodes({ nodes: drawnPoints, edges: drawnEdges, startNodeId: activeStartId }, activeStartId, pt.id);
 
       if (pt.isStop) {
         const nameLabel = pt.name || `未命名站点`;
@@ -4477,22 +4547,20 @@ export default function App() {
           anchor: 'center',
           offset: new AMap.Pixel(0, 0),
           content: `
-            <div class="relative flex items-center justify-center" style="width: 11px; height: 11px;">
-              <!-- Absolute centered text label positioned above the station node -->
-              <div class="absolute bottom-full mb-1.5 left-1/2 transform -translate-x-1/2 px-2 py-0.5 bg-emerald-600 text-white font-bold text-[9px] rounded-lg shadow-xl whitespace-nowrap border border-emerald-500 z-10">
+            <div class="relative flex items-center justify-center cursor-pointer" style="width: ${isSelected ? 15 : 12}px; height: ${isSelected ? 15 : 12}px;">
+              <div class="absolute bottom-full mb-1.5 left-1/2 transform -translate-x-1/2 px-2 py-0.5 ${isSelected ? 'bg-blue-600 border-blue-400' : 'bg-emerald-600 border-emerald-500'} text-white font-bold text-[9px] rounded-lg shadow-xl whitespace-nowrap border z-10">
                 ${nameLabel}
               </div>
-              <!-- Station Node Circle -->
-              <div class="w-full h-full rounded-full bg-emerald-500 border-2 shadow-lg flex items-center justify-center ${isSelected ? 'border-blue-700' : 'border-white'}">
+              <div class="w-full h-full rounded-full ${isSelected ? 'bg-blue-500 border-white ring-4 ring-blue-400/55' : connectable ? 'bg-emerald-500 border-white ring-3 ring-amber-400/70' : 'bg-emerald-500 border-white'} border-2 shadow-lg flex items-center justify-center">
                 <div class="w-1.5 h-1.5 rounded-full bg-white"></div>
               </div>
             </div>
           `,
-          zIndex: 95
+          zIndex: isSelected ? 105 : 95
         });
 
         marker.on('click', () => {
-          setSelectedPointIdx(idx);
+          handleDrawingNodeClick(idx);
         });
 
         markers.push(marker);
@@ -4502,15 +4570,15 @@ export default function App() {
           anchor: 'center',
           offset: new AMap.Pixel(0, 0),
           content: `
-            <div class="w-3.5 h-3.5 rounded-full bg-blue-500 border-2 border-white shadow-md flex items-center justify-center cursor-pointer ${isSelected ? 'ring-4 ring-blue-400' : ''}">
+            <div class="w-3.5 h-3.5 rounded-full ${isSelected ? 'bg-blue-600 ring-4 ring-blue-400/60 scale-115' : connectable ? 'bg-amber-500 ring-3 ring-amber-300/70' : 'bg-blue-500'} border-2 border-white shadow-md flex items-center justify-center cursor-pointer">
               <div class="w-1 h-1 rounded-full bg-white"></div>
             </div>
           `,
-          zIndex: 90
+          zIndex: isSelected ? 102 : 90
         });
 
         marker.on('click', () => {
-          setSelectedPointIdx(idx);
+          handleDrawingNodeClick(idx);
         });
 
         markers.push(marker);
@@ -4519,7 +4587,7 @@ export default function App() {
 
     drawingGroupRef.current.addOverlays([...polylines, ...markers]);
 
-  }, [drawnPoints, isDrawingMode, selectedPointIdx, mapInstance, reviewing, editorLineStatus]);
+  }, [drawnPoints, drawnEdges, isDrawingMode, selectedPointIdx, mapInstance, reviewing, editorLineStatus, drawingSubMode, handleCutEdge, handleDrawingNodeClick]);
 
   const handleClearLineCache = async () => {
     await clearAllLineCache();
@@ -5799,8 +5867,8 @@ export default function App() {
   const editorControl = 'workspace-control rounded-xl bg-m3-surface-container px-3 py-2 text-sm font-bold text-m3-on-surface hover:bg-m3-primary-container disabled:opacity-40';
   const editorIcon = editorControl + ' workspace-icon';
   const endEditorDrawing = () => {
-    setIsDrawingMode(false); setDrawnPoints([]); setUndoStack([]); setRedoStack([]);
-    setSelectedPointIdx(null); setEditorTarget(null); setEditorLineStatus('normal'); setShowExitConfirm(false);
+    setIsDrawingMode(false); setDrawnPoints([]); setDrawnEdges([]); setUndoStack([]); setRedoStack([]);
+    setSelectedPointIdx(null); setEditorTarget(null); setEditorLineStatus('normal'); setDrawingSubMode('snap'); setDrawingHint(''); setShowExitConfirm(false);
   };
   const sendEditorDrafts = async () => {
     if (editorSubmitting || !editorDrafts.length || !gameAccount) return;
@@ -5831,44 +5899,74 @@ export default function App() {
     } finally { setEditorSubmitting(false); }
   };
   const isEditorDeleted = editorLineStatus === 'deleted';
+  const toolGroup = 'inline-flex items-center gap-1 rounded-xl bg-m3-surface-container/75 p-1 border border-m3-outline-variant/50';
+  const segBtn = (active: boolean, danger = false) =>
+    `workspace-control inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition disabled:opacity-35 ${
+      active
+        ? danger
+          ? 'bg-red-600 text-white shadow-sm'
+          : 'bg-m3-primary text-m3-on-primary shadow-sm'
+        : 'text-m3-on-surface hover:bg-m3-primary-container/70'
+    }`;
+  const groupIconBtn = 'workspace-control inline-flex h-8 w-8 items-center justify-center rounded-lg text-m3-on-surface hover:bg-m3-primary-container/80 disabled:opacity-35';
   const editorTools = isDrawingMode && <>
     <div className="editor-tool-row">
-      <button className={editorIcon} onClick={openNoticeManually} disabled={isEditorDeleted} aria-label="绘制帮助" title="绘制帮助"><Info size={17}/></button>
-      <button className={editorControl + ' disabled:opacity-40'} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'}>智能吸附</button>
-      <button className={editorControl + ' disabled:opacity-40'} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'}>直线</button>
-      <button className={editorIcon} onClick={handleUndo} disabled={isEditorDeleted || !undoStack.length} aria-label="撤销" title="撤销"><Undo size={17}/></button>
-      <button className={editorIcon} onClick={handleRedo} disabled={isEditorDeleted || !redoStack.length} aria-label="重做" title="重做"><Redo size={17}/></button>
-      <button className={editorIcon} onClick={handleAddStopAtSelected} disabled={isEditorDeleted || selectedPointIdx === null} aria-label="设置站点" title="设置站点"><MapPin size={17}/></button>
-      <button className={editorIcon} onClick={handleCloseLoop} disabled={isEditorDeleted || drawnPoints.length < 2} aria-label="闭合环线" title="闭合环线"><RotateCcw size={17}/></button>
-      {editorTarget && <>
-        <button
-          type="button"
-          disabled={isEditorDeleted}
-          aria-pressed={editorLineStatus === 'suspended'}
-          onClick={() => setEditorLineStatus(s => s === 'suspended' ? 'normal' : 'suspended')}
-          className={`workspace-control rounded-xl px-3 py-2 text-sm font-bold transition disabled:opacity-35 ${
-            editorLineStatus === 'suspended'
-              ? 'bg-slate-700 text-white shadow-sm ring-2 ring-slate-400/60'
-              : 'bg-slate-200/85 text-slate-700 hover:bg-slate-300/80'
-          }`}
-        >停运线路</button>
-        <button
-          type="button"
-          aria-pressed={isEditorDeleted}
-          onClick={() => setEditorLineStatus(s => s === 'deleted' ? (editorTarget?.line.suspended ? 'suspended' : 'normal') : 'deleted')}
-          className={`workspace-control rounded-xl px-3 py-2 text-sm font-bold transition ${
-            isEditorDeleted
-              ? 'bg-red-600 text-white shadow-sm ring-2 ring-red-400/60'
-              : 'bg-red-100/90 text-red-700 hover:bg-red-200/80'
-          }`}
-        >不存在线路</button>
-      </>}
-      <button className="workspace-control rounded-xl bg-m3-primary px-3 py-2 text-sm font-bold text-m3-on-primary disabled:opacity-40"
-        onClick={handleOpenSubmitDialog} disabled={drawnPoints.length < 2}>加入待提交</button>
-      {showExitConfirm ? <>
-        <button className={editorControl} onClick={endEditorDrawing}>放弃绘制</button>
-        <button className={editorControl} onClick={() => setShowExitConfirm(false)}>继续绘制</button>
-      </> : <button className={editorIcon} onClick={() => drawnPoints.length ? setShowExitConfirm(true) : endEditorDrawing()} aria-label="退出编辑" title="退出编辑"><X size={17}/></button>}
+      {/* Group 1: Draw / Cut Mode */}
+      <div className={toolGroup} role="group" aria-label="绘制模式">
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'snap')} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'} title="智能吸附"><Magnet size={14}/><span>吸附</span></button>
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'straight')} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'} title="直线连接"><GitCommit size={14}/><span>直线</span></button>
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'cut', true)} onClick={() => setDrawingSubMode(m => m === 'cut' ? 'snap' : 'cut')} disabled={isEditorDeleted || !drawnEdges.length} aria-pressed={!isEditorDeleted && drawingSubMode === 'cut'} title="切断两站间线路"><Scissors size={14}/><span>切断</span></button>
+      </div>
+
+      {/* Group 2: Node & Loop Tools */}
+      <div className={toolGroup} role="group" aria-label="节点工具">
+        <button type="button" className={groupIconBtn} onClick={handleAddStopAtSelected} disabled={isEditorDeleted || selectedPointIdx === null} aria-label="设置站点" title="设置/命名站点"><MapPin size={16}/></button>
+        <button type="button" className={groupIconBtn} onClick={handleCloseLoop} disabled={isEditorDeleted || drawnPoints.length < 3} aria-label="闭合环线" title="闭合环线"><RotateCcw size={16}/></button>
+      </div>
+
+      {/* Group 3: History */}
+      <div className={toolGroup} role="group" aria-label="撤销重做">
+        <button type="button" className={groupIconBtn} onClick={handleUndo} disabled={isEditorDeleted || !undoStack.length} aria-label="撤销" title="撤销"><Undo size={16}/></button>
+        <button type="button" className={groupIconBtn} onClick={handleRedo} disabled={isEditorDeleted || !redoStack.length} aria-label="重做" title="重做"><Redo size={16}/></button>
+      </div>
+
+      {/* Group 4: Route Status (existing route only) */}
+      {editorTarget && (
+        <div className={toolGroup} role="group" aria-label="线路状态">
+          <button
+            type="button"
+            disabled={isEditorDeleted}
+            aria-pressed={editorLineStatus === 'suspended'}
+            onClick={() => setEditorLineStatus(s => s === 'suspended' ? 'normal' : 'suspended')}
+            className={`workspace-control rounded-lg px-2.5 py-1.5 text-xs font-bold transition disabled:opacity-35 ${
+              editorLineStatus === 'suspended'
+                ? 'bg-slate-700 text-white shadow-sm'
+                : 'text-slate-700 hover:bg-slate-200/80'
+            }`}
+          >停运线路</button>
+          <button
+            type="button"
+            aria-pressed={isEditorDeleted}
+            onClick={() => setEditorLineStatus(s => s === 'deleted' ? (editorTarget?.line.suspended ? 'suspended' : 'normal') : 'deleted')}
+            className={`workspace-control rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+              isEditorDeleted
+                ? 'bg-red-600 text-white shadow-sm'
+                : 'text-red-700 hover:bg-red-100/80'
+            }`}
+          >不存在线路</button>
+        </div>
+      )}
+
+      {/* Group 5: Actions */}
+      <div className="ml-auto inline-flex items-center gap-1.5">
+        <button type="button" className={groupIconBtn + ' bg-m3-surface-container/75 border border-m3-outline-variant/50'} onClick={openNoticeManually} disabled={isEditorDeleted} aria-label="绘制帮助" title="绘制帮助"><Info size={16}/></button>
+        <button type="button" className="workspace-control rounded-xl bg-m3-primary px-3.5 py-2 text-xs font-bold text-m3-on-primary shadow-sm disabled:opacity-40"
+          onClick={handleOpenSubmitDialog} disabled={drawnPoints.length < 2}>加入待提交</button>
+        {showExitConfirm ? <>
+          <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={endEditorDrawing}>放弃</button>
+          <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={() => setShowExitConfirm(false)}>继续</button>
+        </> : <button type="button" className={groupIconBtn + ' bg-m3-surface-container/75 border border-m3-outline-variant/50'} onClick={() => drawnPoints.length ? setShowExitConfirm(true) : endEditorDrawing()} aria-label="退出编辑" title="退出编辑"><X size={16}/></button>}
+      </div>
     </div>
     {!isEditorDeleted && drawnPoints.some(point => point.isStop) ? <details className="text-sm"><summary className="cursor-pointer font-bold">
       站点 · {drawnPoints.filter(point => point.isStop).length}</summary>
@@ -6267,6 +6365,11 @@ export default function App() {
             thin={lineThickness === 'thin'}
           />
           <div ref={containerRef} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
+          {isDrawingMode && drawingHint && (
+            <div role="status" className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 max-w-[90%] rounded-full bg-slate-900/88 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
+              {drawingHint}
+            </div>
+          )}
           {reviewing && <div className="editor-map-legend">
             {reviewComparison ? <>
               <strong className="mr-2">{reviewComparison.proposed?.name ?? reviewComparison.old?.name ?? '待删除线路'}</strong>
