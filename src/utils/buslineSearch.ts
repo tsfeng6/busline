@@ -4,8 +4,37 @@ import { lineBaseIdentity } from './lineIdentity';
 import { distanceMeters, type Point } from './localTransit';
 
 export type BuslineSearchResult =
-  | { type: 'busline'; name: string; city?: string; line: BusLine }
-  | { type: 'busstop'; name: string; city: string; location: Point; lines: Map<string, BusLine> };
+  | {
+      type: 'city';
+      name: string;
+      city: string;
+      shortName: string;
+      lineCount: number;
+      stopCount: number;
+      center: Point;
+      bounds?: [number, number, number, number];
+    }
+  | {
+      type: 'busline';
+      name: string;
+      city?: string;
+      line?: BusLine;
+      id?: string;
+      startStop?: string;
+      endStop?: string;
+      stime?: string;
+      etime?: string;
+      suspended?: boolean;
+    }
+  | {
+      type: 'busstop';
+      name: string;
+      city: string;
+      location: Point;
+      lines?: Map<string, BusLine>;
+      lineCount?: number;
+      sampleLines?: string;
+    };
 
 const normalize = (name: string) => name.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 const stationName = (name: string) => normalize(name).replace(/公交(?:车)?站$/, '');

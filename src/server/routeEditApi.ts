@@ -7,6 +7,7 @@ import { lineBaseIdentity } from '../utils/lineIdentity';
 import { accountBackendUrl } from '../utils/accountBackend';
 import { cityDataKey } from '../utils/cityDataset';
 import { RouteEditBaseline, normalizeProposedRoute } from './routeEditBaseline';
+import { NationalSearchService } from './searchIndex';
 
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const fail = (status: number, message: string) => Object.assign(Error(message), { status });
@@ -185,6 +186,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   readPublicationStatus?: () => Promise<PublicationStatus>) {
   const router = express.Router();
   const baseline = new RouteEditBaseline(root);
+  const searchService = new NationalSearchService(root);
   const evidenceRoot = join(root, 'route-edit-evidence');
   const origin = new URL(env.BUSLINE_PUBLIC_ORIGIN || 'https://busline.cc').origin;
   const owners = new Set((env.ROUTE_ADMIN_OWNERS || '').split(',').map(id => id.trim().toLowerCase()).filter(id => idPattern.test(id)));
@@ -693,6 +695,35 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     } catch (error) { db.exec('ROLLBACK'); throw error; }
     res.json({ status });
   }));
+
+  router.get('/search', (req, res, next) => {
+    res.set('Cache-Control', 'public, max-age=30');
+    try {
+      const q = String(req.query.q ?? '').trim().slice(0, 80);
+      if (!q) {
+        res.json({ results: [], scope: req.query.scope === 'all' ? 'all' : 'city' });
+        return;
+      }
+      const city = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 40) : '';
+      const scope = req.query.scope === 'all' ? 'all' : 'city';
+      const lng = req.query.lng !== undefined ? Number(req.query.lng) : undefined;
+      const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+      res.json(searchService.search({ q, city, scope, lng, lat }));
+    } catch (error) { next(error); }
+  });
+
+  router.get('/search/line', async (req, res, next) => {
+    res.set('Cache-Control', 'public, max-age=60');
+    try {
+      const city = cityKey(req.query.city);
+      const id = String(req.query.id ?? '').trim().slice(0, 120);
+      const name = String(req.query.name ?? '').trim().slice(0, 200);
+      if (!id && !name) throw fail(400, '缺少线路标识。');
+      const line = await searchService.getLineDetail(city, id, name);
+      if (!line) throw fail(404, '未找到该线路。');
+      res.json({ line });
+    } catch (error) { next(error); }
+  });
 
   router.get('/public-history', (req, res, next) => {
     res.set('Cache-Control', 'public, max-age=60');

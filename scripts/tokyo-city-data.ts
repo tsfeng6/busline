@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { mirrorCitySnapshots } from './publish-city-static';
 import { validateProvinceOverrides, writeCityProvinceIndex } from './city-province-index';
+import { syncSearchIndex } from '../src/server/searchIndex';
 
 const dataPath = 'city-data/v1';
 export const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
@@ -146,6 +147,14 @@ export async function publishTokyoData(root: string) {
     if (!provinces.length || provinces.reduce((sum, province) => sum + province.count, 0) !== manifest.cities) {
       throw Error('Province index count does not match the publication manifest');
     }
+    try {
+      const stats = await syncSearchIndex(root);
+      if (stats.updatedCities || stats.removedCities) {
+        console.log(`Search index synced: ${stats.updatedCities} updated, ${stats.removedCities} removed (${stats.totalCities} cities)`);
+      }
+    } catch (error) {
+      console.error('Search index sync warning:', error);
+    }
     return;
   }
   await mirrorCitySnapshots(head, output, repo, join(root, 'layers'), join(root, 'cache'), { siteLimit: Infinity, resume: true });
@@ -158,6 +167,12 @@ export async function publishTokyoData(root: string) {
     }
   });
   await rm(output, { recursive: true, force: true });
+  try {
+    const stats = await syncSearchIndex(root);
+    console.log(`Search index synced: ${stats.updatedCities} updated, ${stats.removedCities} removed (${stats.totalCities} cities)`);
+  } catch (error) {
+    console.error('Search index sync warning:', error);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -166,6 +181,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (process.argv[2] === 'seed' && process.argv[3]) await seedTokyoData(root, resolve(process.argv[3]));
     else if (process.argv[2] === 'publish') await publishTokyoData(root);
     else if (process.argv[2] === 'reorganize') await reorganizeTokyoData(root);
-    else throw Error('Usage: tokyo-city-data.ts seed EXISTING_WEB_ROOT | publish | reorganize');
+    else if (process.argv[2] === 'sync-search') {
+      const stats = await syncSearchIndex(root, { force: process.argv.includes('--force'), log: msg => console.log(msg) });
+      console.log(`Done: ${stats.totalCities} cities (${stats.updatedCities} updated, ${stats.removedCities} removed)`);
+    }
+    else throw Error('Usage: tokyo-city-data.ts seed EXISTING_WEB_ROOT | publish | reorganize | sync-search [--force]');
   } catch (error) { console.error(error); process.exitCode = 1; }
 }

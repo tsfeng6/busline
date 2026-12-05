@@ -2592,6 +2592,7 @@ export default function App() {
     return clearSelected;
   }, [exploreCity, exploreView, exploreSelectedLine, exploreGroups, mapInstance]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchScope, setSearchScope] = useState<'city' | 'all'>('city');
   const [suggestions, setSuggestions] = useState<BuslineSearchResult[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
@@ -4558,14 +4559,60 @@ export default function App() {
     setSearchQuery(item.name);
     const local = item.buslineSearchResult as BuslineSearchResult | undefined;
     if (local) {
+      if (local.type === 'city') {
+        setCurrentCity(local.city);
+        setActiveBusLine(null);
+        setSelectedStop(null);
+        setSelectedSegmentLines(null);
+        if (local.bounds && AMap?.Bounds) {
+          const [west, south, east, north] = local.bounds;
+          map.setBounds(new AMap.Bounds([west, south], [east, north]), false, [60, 40, 60, 40]);
+        } else {
+          map.setZoomAndCenter(12, local.center);
+        }
+        return;
+      }
       if (local.type === 'busline') {
-        renderBusLine({ ...local.line, buslineOnly: true }, AMap, map);
+        if (local.line) {
+          renderBusLine({ ...local.line, buslineOnly: true }, AMap, map);
+          return;
+        }
+        const targetCity = local.city || currentCity;
+        setLoading(true);
+        try {
+          const qs = new URLSearchParams({ city: targetCity, id: local.id || '', name: local.name });
+          const res = await fetch(`/route-editor/search/line?${qs}`, { signal: AbortSignal.timeout(8000) });
+          if (res.ok) {
+            const data = await res.json();
+            if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current) return;
+            if (data?.line) {
+              renderBusLine({ ...data.line, buslineOnly: true }, AMap, map);
+              return;
+            }
+          }
+        } catch {
+          /* fall back to cityDataCache below */
+        } finally {
+          setLoading(false);
+        }
+        const dataset = await cityDataCache.get(targetCity).catch(() => null);
+        if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current) return;
+        const saved = dataset?.lines.find(line => local.id && line.id === local.id && line.name === local.name)
+          || dataset?.lines.find(line => line.name === local.name)
+          || dataset?.lines.find(line => local.id && line.id === local.id);
+        if (saved) renderBusLine({ ...saved, buslineOnly: true }, AMap, map);
+        else setApiErrorNotification('暂时无法读取所选线路。');
       } else {
+        const lineMap = local.lines ?? new Map<string, BusLine>();
         const publishedRoutes = new Map<string, ViewportRoute>();
-        for (const [name, line] of local.lines) publishedRoutes.set(name, {
+        for (const [name, line] of lineMap) publishedRoutes.set(name, {
           city: line.city || local.city, id: line.id, name,
           stime: line.stime, etime: line.etime, scheduleDescription: line.scheduleDescription,
         });
+        const stopKey = `tile:search:${local.city}:${local.location.join(',')}`;
+        const initialLines = lineMap.size > 0
+          ? [...lineMap.keys()]
+          : (local.sampleLines ? local.sampleLines.split('、').filter(Boolean) : []);
         selectedViewportRoutesRef.current = [];
         setSelectedSegmentLines(null);
         setSelectedSegmentName(null);
@@ -4573,11 +4620,24 @@ export default function App() {
         setTopCard('stop');
         setSelectedStop({
           name: local.name, location: { lng: local.location[0], lat: local.location[1] },
-          city: local.city, isBusStop: true, lines: [...local.lines.keys()], publishedRoutes,
-          buslineSearchLines: local.lines, key: `tile:search:${local.city}:${local.location.join(',')}`,
+          city: local.city, isBusStop: true, lines: initialLines, publishedRoutes,
+          buslineSearchLines: lineMap.size > 0 ? lineMap : undefined, key: stopKey,
         });
         setSelectionPos(local.location);
         map.setZoomAndCenter(17, local.location);
+        if (lineMap.size === 0) {
+          void fetchStopDetails(local.name, local.location, local.city, true).then(details => {
+            if (!details) return;
+            setSelectedStop((previous: any) => {
+              if (!previous || previous.key !== stopKey) return previous;
+              return {
+                ...previous,
+                lines: Array.from(new Set([...(details.lines || []), ...(previous.lines || [])])),
+                publishedRoutes: details.publishedRoutes,
+              };
+            });
+          });
+        }
       }
       return;
     }
@@ -4603,10 +4663,70 @@ export default function App() {
     else setApiErrorNotification('暂时无法读取所选线路。');
   };
 
-  const lookupBuslineSearch = async (value: string) => {
+  const lookupBuslineSearch = async (value: string, scopeOverride?: 'city' | 'all') => {
     const center = mapRef.current ? getLatLng(mapRef.current.getCenter()) : [116.4, 39.9] as Point;
-    let query = value.trim();
-    let city = currentCity === '全国' ? '' : currentCity;
+    const rawQuery = value.trim();
+    const activeScope = scopeOverride ?? searchScope;
+    const cityHint = currentCity === '全国' ? '' : currentCity;
+
+    // 1. Primary path: lightweight server-side national SQLite index (no multi-MB city download)
+    try {
+      const qs = new URLSearchParams({
+        q: rawQuery,
+        scope: activeScope,
+        lng: center[0].toFixed(4),
+        lat: center[1].toFixed(4),
+      });
+      if (cityHint) qs.set('city', cityHint);
+      const res = await fetch(`/route-editor/search?${qs}`, { signal: AbortSignal.timeout(6000) });
+      if (res.ok) {
+        const data = (await res.json()) as { results?: any[] };
+        if (Array.isArray(data.results)) {
+          const mapped: BuslineSearchResult[] = data.results.map(item => {
+            if (item.type === 'city') {
+              return {
+                type: 'city',
+                name: item.city,
+                city: item.city,
+                shortName: item.shortName || item.city,
+                lineCount: Number(item.lineCount) || 0,
+                stopCount: Number(item.stopCount) || 0,
+                center: item.center as Point,
+                bounds: item.bounds,
+              };
+            }
+            if (item.type === 'busstop') {
+              return {
+                type: 'busstop',
+                name: item.name,
+                city: item.city,
+                location: item.location as Point,
+                lineCount: Number(item.lineCount) || 0,
+                sampleLines: item.sampleLines || '',
+              };
+            }
+            return {
+              type: 'busline',
+              name: item.name,
+              city: item.city,
+              id: item.id,
+              startStop: item.startStop || '',
+              endStop: item.endStop || '',
+              stime: item.stime || '',
+              etime: item.etime || '',
+              suspended: Boolean(item.suspended),
+            };
+          });
+          return mapped;
+        }
+      }
+    } catch {
+      /* fall through to local cache search when offline or index unavailable */
+    }
+
+    // 2. Fallback path: local city cache search
+    let query = rawQuery;
+    let city = cityHint;
     const qualified = query.match(/^([^\s:：]+)[\s:：]+(.+)$/);
     if (qualified || !city) {
       const catalog = await loadPublishedCities().catch(() => []);
@@ -4633,9 +4753,9 @@ export default function App() {
     void handleManualSearch({ name: result.name, buslineSearchResult: result });
   };
 
-  const runBuslineSearch = async (query: string, requestId: number, selectFirst: boolean) => {
+  const runBuslineSearch = async (query: string, requestId: number, selectFirst: boolean, scopeOverride?: 'city' | 'all') => {
     try {
-      const results = await lookupBuslineSearch(query);
+      const results = await lookupBuslineSearch(query, scopeOverride);
       if (requestId !== searchIdRef.current || !searchActiveRef.current) return;
       if (selectFirst && results[0]) selectBuslineSearchResult(results[0]);
       else setSuggestions(results);
@@ -4646,7 +4766,7 @@ export default function App() {
     }
   };
 
-  const onSearchInputChange = (value: string, selectFirst = false) => {
+  const onSearchInputChange = (value: string, selectFirst = false, scopeOverride?: 'city' | 'all') => {
     const requestId = ++searchIdRef.current;
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
     setSearchQuery(value);
@@ -4658,8 +4778,8 @@ export default function App() {
     setSuggestions([]);
     setSuggestionsError('');
     if (!query) return;
-    if (selectFirst) void runBuslineSearch(query, requestId, true);
-    else searchDebounceRef.current = setTimeout(() => void runBuslineSearch(query, requestId, false), 180);
+    if (selectFirst) void runBuslineSearch(query, requestId, true, scopeOverride);
+    else searchDebounceRef.current = setTimeout(() => void runBuslineSearch(query, requestId, false, scopeOverride), 160);
   };
 
   const [containerPos, setContainerPos] = useState<{ x: number, y: number } | null>(null);
@@ -5835,15 +5955,15 @@ export default function App() {
               </div>
 
               {/* Input Field Area */}
-              <div className="flex-1 flex items-center overflow-hidden h-full pl-1 pr-2">
+              <div className="flex-1 flex items-center overflow-hidden h-full pl-1 pr-1.5 gap-1">
                 <input 
                   type="text" 
-                  placeholder="搜索已收录的公交站、线路…"
-                  className="h-full w-full border-none bg-transparent text-base font-medium text-slate-800 outline-none placeholder:text-[#66768D] md:text-sm"
+                  placeholder="搜索全国城市、线路、站点…"
+                  className="h-full min-w-0 flex-1 border-none bg-transparent text-base font-medium text-slate-800 outline-none placeholder:text-[#66768D] md:text-sm"
                   value={searchQuery}
                   onChange={(e) => onSearchInputChange(e.target.value)}
                   role="combobox"
-                  aria-label="搜索已收录的公交线路或站点"
+                  aria-label="搜索全国已收录的城市、公交线路或站点"
                   enterKeyHint="search"
                   aria-autocomplete="list"
                   aria-expanded={showSuggestions}
@@ -5868,12 +5988,29 @@ export default function App() {
                     type="button"
                     onMouseDown={e => e.preventDefault()}
                     onClick={() => handleClear()}
-                    className="px-1.5 shrink-0 h-full flex items-center text-[#66768D] hover:text-slate-800"
+                    className="px-1 shrink-0 h-full flex items-center text-[#66768D] hover:text-slate-800"
                     title="清空搜索"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 )}
+                <button
+                  type="button"
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => {
+                    const nextScope = searchScope === 'city' ? 'all' : 'city';
+                    setSearchScope(nextScope);
+                    if (searchQuery.trim()) onSearchInputChange(searchQuery, false, nextScope);
+                  }}
+                  title={searchScope === 'all' ? '当前：全国搜索（点击切换为本城优先）' : '当前：本城优先（点击切换为全国搜索）'}
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold transition-colors ${
+                    searchScope === 'all'
+                      ? 'bg-m3-primary text-white'
+                      : 'bg-m3-surface-container-high text-slate-600 hover:bg-m3-primary-container hover:text-m3-on-primary-container'
+                  }`}
+                >
+                  {searchScope === 'all' ? '全国' : (currentCity && currentCity !== '全国' ? currentCity.replace(/(?:特别行政区|自治州|地区|盟|市)$/, '') : '全国')}
+                </button>
               </div>
 
               {!showMinigameModal && <button type="button" aria-label="公交线路规划 Beta" title="公交线路规划 Beta" aria-pressed={showBusPlanner && !showTimeline}
@@ -5901,28 +6038,45 @@ export default function App() {
                   >
                     {suggestionsLoading && <p role="status" className="px-5 py-3 text-xs text-slate-500">正在查找…</p>}
                     {!suggestionsLoading && suggestions.length === 0 && <p role="status" className="px-5 py-3 text-xs text-slate-500">{suggestionsError || '已收录数据中暂无匹配线路或站点。'}</p>}
-                    {suggestions.map(tip => (
+                    {suggestions.map((tip, idx) => (
                       <button
-                        key={tip.type + ':' + tip.name + ':' + (tip.type === 'busline' ? tip.line.id : tip.location.join(','))}
+                        key={tip.type + ':' + (tip.city || '') + ':' + tip.name + ':' + (tip.type === 'busline' ? (tip.id || tip.line?.id || idx) : tip.type === 'busstop' ? tip.location.join(',') : tip.city)}
                         type="button"
                         role="option"
                         aria-selected={false}
                         onMouseDown={e => e.preventDefault()}
                         onClick={() => selectBuslineSearchResult(tip)}
-                        className="w-full px-5 py-3.5 text-left hover:bg-m3-primary/8 transition-colors flex flex-col gap-0.5 relative border-b border-m3-outline-variant/15 last:border-0"
+                        className="w-full px-4 py-2.5 text-left hover:bg-m3-primary/8 transition-colors flex flex-col gap-0.5 relative border-b border-m3-outline-variant/15 last:border-0"
                       >
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-slate-800">{tip.name}</span>
-                          <span className="shrink-0 rounded-full bg-m3-primary-container px-2 py-0.5 text-[9px] font-bold text-m3-on-primary-container">
-                            {tip.type === 'busstop' ? '站点' : '线路'}
-                          </span>
-                          {tip.type === 'busline' && tip.line.isUserSubmitted && (
-                            <span className="px-2 py-0.5 rounded-full bg-m3-tertiary-container text-[8px] font-bold text-m3-on-tertiary-container border border-m3-outline/10 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`truncate text-xs font-bold ${tip.type === 'busline' && (tip.suspended || tip.line?.suspended) ? 'text-slate-400' : 'text-slate-800'}`}>{tip.name}</span>
+                          {tip.type === 'city' ? (
+                            <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-bold text-emerald-800">城市</span>
+                          ) : tip.type === 'busstop' ? (
+                            <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-bold text-amber-800">站点</span>
+                          ) : (tip.suspended || tip.line?.suspended) ? (
+                            <span className="shrink-0 rounded-full bg-slate-200 px-2 py-0.5 text-[9px] font-bold text-slate-600">停运</span>
+                          ) : (
+                            <span className="shrink-0 rounded-full bg-m3-primary-container px-2 py-0.5 text-[9px] font-bold text-m3-on-primary-container">线路</span>
+                          )}
+                          {tip.type !== 'city' && tip.city && (
+                            <span className="ml-auto shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                              {tip.city.replace(/(?:特别行政区|自治州|地区|盟|市)$/, '')}
+                            </span>
+                          )}
+                          {tip.type === 'busline' && tip.line?.isUserSubmitted && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-m3-tertiary-container text-[8px] font-bold text-m3-on-tertiary-container border border-m3-outline/10 whitespace-nowrap">
                               用户
                             </span>
                           )}
                         </div>
-                        <span className="text-[10px] font-medium text-slate-500">{tip.city}</span>
+                        <span className="truncate text-[10px] font-medium text-slate-500">
+                          {tip.type === 'city'
+                            ? `${tip.lineCount.toLocaleString()} 条线路 · ${tip.stopCount.toLocaleString()} 个站点 · 点击跳转`
+                            : tip.type === 'busstop'
+                              ? (tip.sampleLines ? `途经 ${tip.sampleLines}${tip.lineCount && tip.lineCount > 5 ? ` 等 ${tip.lineCount} 条线路` : ''}` : tip.city)
+                              : [tip.startStop && tip.endStop ? `${tip.startStop} → ${tip.endStop}` : '', tip.stime && tip.etime ? `${tip.stime}–${tip.etime}` : ''].filter(Boolean).join(' · ') || tip.city}
+                        </span>
                       </button>
                     ))}
                   </motion.div>
