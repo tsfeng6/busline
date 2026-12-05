@@ -234,3 +234,60 @@ test('editing requires login, and review requires both role and matching city pe
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('batch updates ignore already-suspended routes even when incoming bundle changes them', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'route-edit-suspended-batch-'));
+  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  await mkdir(city, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  const suspendedLine: BusLine = { ...baseLine, id: 'suspended-route-1', name: '停运1路(甲--乙)', suspended: true };
+  await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine, suspendedLine] }));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => ({ id: ids.author, nickname: '测试用户' })));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const ip = server.address();
+  assert.ok(ip && typeof ip !== 'string');
+  const request = (path: string, method = 'GET', body?: unknown) =>
+    fetch(`http://127.0.0.1:${ip.port}/route-editor${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    const incomingChangedNormal: BusLine = { ...baseLine, stime: '05:30' };
+    const incomingChangedSuspended: BusLine = { ...suspendedLine, stime: '05:30', suspended: false };
+    const incomingRenamedSuspended: BusLine = { ...suspendedLine, name: '停运1路改名(甲--乙)', suspended: false };
+    const previewRes = await request('/preview', 'POST', {
+      city: '上海市',
+      lines: [incomingChangedNormal, incomingChangedSuspended, incomingRenamedSuspended],
+    });
+    assert.equal(previewRes.status, 200);
+    const { revision, changes } = await previewRes.json();
+    assert.equal(changes[0].kind, 'modified');
+    assert.equal(changes[1].kind, 'unchanged');
+    assert.equal(changes[2].kind, 'unchanged');
+
+    // Direct batch write for the suspended line must also be rejected as unchanged
+    const batchOrder = await request('/orders', 'POST', { city: '上海市', mode: 'batch', revision }).then(r => r.json());
+    const batchWrite = await request(`/orders/${batchOrder.id}/items/${randomUUID()}`, 'PUT', {
+      line: incomingChangedSuspended,
+      reason: '批量导入',
+    });
+    assert.equal(batchWrite.status, 400);
+
+    // Explicit single-route edit (with target) can still restore/modify the suspended route
+    const routeInfo = await request('/line?city=上海市&id=suspended-route-1&name=' + encodeURIComponent(suspendedLine.name)).then(r => r.json());
+    const editOrder = await request('/orders', 'POST', { city: '上海市', mode: 'edit', revision }).then(r => r.json());
+    const editWrite = await request(`/orders/${editOrder.id}/items/${randomUUID()}`, 'PUT', {
+      line: incomingChangedSuspended,
+      target: routeInfo.target,
+      reason: '恢复运营',
+    });
+    assert.equal(editWrite.status, 200);
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -335,7 +335,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const lines = req.body?.lines;
     if (!Array.isArray(lines) || !lines.length || lines.length > 32) throw fail(400, '每组比对可包含 1 到 32 个方向。');
     const catalog = await baseline.get(city);
-    res.json({ revision: catalog.revision, changes: lines.map(line => baseline.compare(catalog, proposed(city, line))) });
+    res.json({ revision: catalog.revision, changes: lines.map(line => baseline.compare(catalog, proposed(city, line), undefined, undefined, { skipSuspended: true })) });
   }));
 
   router.post('/orders', route(async (req, res, user) => {
@@ -378,7 +378,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
           throw fail(400, '仅支持对已有线路提交不存在删除。');
         const delta = order.mode === 'draw' || (order.mode === 'mixed' && !target)
           ? { kind: 'new' as const, name: line.name, fields: [], target: undefined, before: undefined }
-          : baseline.compare(catalog, line, target, action);
+          : baseline.compare(catalog, line, target, action, { skipSuspended: order.mode === 'batch' });
         if (delta.kind === 'new') {
           const key = nameKey(line.name);
           if (newNames.has(key) && newNames.get(key) !== item) throw fail(409, '同一方向不能重复提交。');

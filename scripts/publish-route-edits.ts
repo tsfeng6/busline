@@ -60,6 +60,7 @@ function merge(base: CityDataset | null, approval: Approval, items: Change[]): C
         throw new MergeConflict(`线路基准已变化或方向不明确（${line.name}），请重新打开线路后提交。`);
       changed.add(index);
       const previous = lines[index];
+      if (approval.mode === 'batch' && previous.suspended) continue;
       for (const stop of previous.via_stops ?? []) affectedStops.add(stopKey(stop));
       lines[index] = { ...updated, id: previous.id, communityAdded: previous.communityAdded };
     }

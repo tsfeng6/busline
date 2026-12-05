@@ -12,7 +12,7 @@ import type { BusLine } from '../types';
 export type ChangeField = 'name' | 'geometry' | 'stops' | 'schedule' | 'status';
 const fields: ChangeField[] = ['name', 'geometry', 'stops', 'schedule', 'status'];
 type Fingerprints = Record<ChangeField, string>;
-type IndexedLine = { id: string; name: string; hashes: Fingerprints; part: number; index: number; target: string };
+type IndexedLine = { id: string; name: string; suspended: boolean; hashes: Fingerprints; part: number; index: number; target: string };
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const coordinate = (value: number) => Math.round(value * 1e6);
 const time = (value?: string) => formatOperatingTime(value) || (value || '').trim();
@@ -138,7 +138,7 @@ export class RouteEditBaseline {
     for (let part = 0; part < (manifest?.parts.length ?? legacy?.parts.length ?? 1); part++) {
       const { lines } = await readPart(part);
       lines.forEach((line, index) => {
-        const entry: IndexedLine = { part, index, id: line.id, name: line.name, hashes: fingerprints(line),
+        const entry: IndexedLine = { part, index, id: line.id, name: line.name, suspended: line.suspended === true, hashes: fingerprints(line),
           target: hash([line.id, line.name, part, index]) };
         if (line.id) add(byId, line.id, entry);
         add(byName, key(line.name), entry);
@@ -149,12 +149,16 @@ export class RouteEditBaseline {
     return { city, revision: manifest?.snapshotId ?? hash(active), byId, byName, byTarget, byBaseName, readPart };
   }
 
-  compare(catalog: Catalog, line: BusLine, target?: string, action?: 'delete'): RouteDelta {
+  compare(catalog: Catalog, line: BusLine, target?: string, action?: 'delete', options?: { skipSuspended?: boolean }): RouteDelta {
     const named = catalog.byName.get(key(line.name)) ?? [];
     const identified = line.id ? catalog.byId.get(line.id) ?? [] : [];
     const same = identified.filter(value => key(value.name) === key(line.name));
     const candidates = target ? [catalog.byTarget.get(target)].filter(Boolean) as IndexedLine[]
       : same.length ? same : named;
+    if (options?.skipSuspended && !target && !candidates.length && identified.length === 1 && identified[0].suspended) {
+      const suspendedMatch = identified[0];
+      return { kind: 'unchanged', name: suspendedMatch.name, fields: [], target: suspendedMatch.target, before: hash(suspendedMatch.hashes) };
+    }
     if ((target && !candidates.length) || candidates.length > 1 || (!candidates.length && identified.length)) {
       return { kind: 'ambiguous', name: line.name, fields: [] };
     }
@@ -164,6 +168,9 @@ export class RouteEditBaseline {
       return { kind: 'deleted', name: match.name, fields: ['status'], target: match.target, before: hash(match.hashes) };
     }
     if (!match) return { kind: 'new', name: line.name, fields: [] };
+    if (options?.skipSuspended && match.suspended) {
+      return { kind: 'unchanged', name: match.name, fields: [], target: match.target, before: hash(match.hashes) };
+    }
     const next = fingerprints(line);
     const changed = fields.filter(field => next[field] !== match.hashes[field]);
     return { kind: changed.length ? 'modified' : 'unchanged', name: line.name, fields: changed,
