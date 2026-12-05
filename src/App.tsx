@@ -4104,8 +4104,17 @@ export default function App() {
     const lineName = submitLineName.trim();
     const nickname = editorPage ? gameAccount?.displayName || gameAccount?.id || '' : submitUserNickname.trim();
 
-    if (!lineName || !nickname) {
-      alert(editorPage ? '请先登录并填写线路名称。' : '全部文本字段（线路名称、绘图者昵称）均为必填项！');
+    if (editorPage) {
+      if (!nickname) {
+        alert('请先登录后再提交。');
+        return;
+      }
+      if (!lineName) {
+        alert('请填写线路名称。');
+        return;
+      }
+    } else if (!lineName || !nickname) {
+      alert('全部文本字段（线路名称、绘图者昵称）均为必填项！');
       return;
     }
 
