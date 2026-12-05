@@ -7,7 +7,7 @@ import { gpsToMap, type Point } from './localTransit';
 import { makeCityImportDataset, type CityImportGeometry, type CityImportFormat, type ImportCrs } from './cityImportFormats';
 
 type Row = Record<string, string>;
-type Route = { id: string; name: string; path: Point[]; stops: { id?: string; name: string; point: Point }[]; first?: string; last?: string };
+type Route = { id: string; name: string; path: Point[]; stops: { id?: string; name: string; point: Point }[]; first?: string; last?: string; scheduleDescription?: string };
 const maxBytes = 64 * 1024 * 1024;
 const maxBundleBytes = 512 * 1024 * 1024;
 const value = (data: unknown) => String(data ?? '').trim();
@@ -115,9 +115,15 @@ function readBundle(text: string): Route[] {
       return [point(x, line.y[i])];
     });
     if (stops.text.length !== stops.x.length) throw Error(`线路 ${id} 缺少部分站名。`);
+    const first = value(literal(data.get('start_time')) ?? literal(data.get('stime')) ?? literal(data.get('first_time')));
+    const last = value(literal(data.get('end_time')) ?? literal(data.get('etime')) ?? literal(data.get('last_time')));
+    const scheduleDescription = value(literal(data.get('timedesc')) ?? literal(data.get('scheduleDescription')));
     return [{
       id, name: value(literal(data.get('name')) ?? literal(meta.get('label'))), path,
       stops: stops.x.map((x: unknown, i: number) => ({ name: value(stops.text[i]), point: point(x, stops.y[i]) })),
+      ...(first ? { first } : {}),
+      ...(last ? { last } : {}),
+      ...(scheduleDescription ? { scheduleDescription } : {}),
     }];
   });
 }
@@ -259,9 +265,18 @@ export async function readCityImportGeometry(file: Blob, format: CityImportForma
     });
     const start_stop = via_stops[0].name, end_stop = via_stops.at(-1)!.name;
     const name = /[（(].+--.+[）)]$/.test(route.name) ? route.name : `${route.name}(${start_stop}--${end_stop})`;
-    const time = (raw: string | undefined) => /^\d{1,2}:[0-5]\d$/.test(raw ?? '') ? raw : undefined;
+    const time = (raw: string | undefined) => {
+      const cleaned = (raw ?? '').trim();
+      if (/^\d{1,2}:[0-5]\d$/.test(cleaned)) return cleaned.padStart(5, '0');
+      if (/^\d{4}$/.test(cleaned)) {
+        const hh = cleaned.slice(0, 2), mm = cleaned.slice(2, 4);
+        if (Number(hh) <= 29 && Number(mm) <= 59) return `${hh}:${mm}`;
+      }
+      return undefined;
+    };
     return { id: route.id, name, path: route.path.map(toMap), stops: [], via_stops,
-      start_stop, end_stop, stime: time(route.first), etime: time(route.last) };
+      start_stop, end_stop, stime: time(route.first), etime: time(route.last),
+      ...(route.scheduleDescription ? { scheduleDescription: route.scheduleDescription } : {}) };
   });
   const stops = new Map<string, CityImportGeometry['stops'][number]>();
   for (const line of lines) for (const stop of line.via_stops) {
