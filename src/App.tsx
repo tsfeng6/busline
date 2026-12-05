@@ -3648,7 +3648,6 @@ export default function App() {
         setRedoStack([]);
         setDrawnEdges(curr => [...curr, newEdge]);
         setSelectedPointIdx(toIdx);
-        showDrawingHint(`已连接至「${currTo.name || '节点'}」，开始点已切换`);
       });
     },
     [routeBetweenCoords, showDrawingHint],
@@ -3671,48 +3670,42 @@ export default function App() {
       setDrawnEdges(nextGraph.edges);
       const nextIdx = freedEndId ? nextGraph.nodes.findIndex(n => n.id === freedEndId) : -1;
       setSelectedPointIdx(nextIdx >= 0 ? nextIdx : (nextGraph.nodes.length > 0 ? 0 : null));
-      showDrawingHint('已切断两站间线路，可从断点重新绘制或连接');
     },
-    [showDrawingHint],
+    [],
   );
 
   const handleDrawingNodeClick = useCallback(
     (idx: number) => {
       if (isRoutingRef.current || editorLineStatusRef.current === 'deleted') return;
-      if (drawingSubModeRef.current === 'cut') {
-        showDrawingHint('切断模式：请直接点击两站之间的连线');
-        return;
-      }
+      if (drawingSubModeRef.current === 'cut') return;
       const points = drawnPointsRef.current;
       const edges = drawnEdgesRef.current;
       const targetNode = points[idx];
       if (!targetNode) return;
       const fromIdx = selectedPointIdxRef.current;
       if (fromIdx === idx) return;
-      const fromNode = fromIdx !== null ? points[fromIdx] : null;
 
       if (drawingSubModeRef.current === 'select') {
         setSelectedPointIdx(idx);
-        const targetDeg = nodeDegree(edges, targetNode.id);
-        showDrawingHint(
-          targetDeg >= 2
-            ? `开始点已选定「${targetNode.name || '该节点'}」（已连两条线，不能产生支线）`
-            : `开始点已选定「${targetNode.name || '该节点'}」`,
-        );
         return;
       }
 
-      if (fromNode && canConnectNodes({ nodes: points, edges, startNodeId: fromNode.id }, fromNode.id, targetNode.id)) {
+      // Snap / Straight mode: do NOT switch start point on click; only auto-connect if valid
+      const fromNode = fromIdx !== null ? points[fromIdx] : null;
+      if (!fromNode) {
+        showDrawingHint('请先通过「选择」选定一个端点作为开始点');
+        return;
+      }
+      if (nodeDegree(edges, fromNode.id) >= 2) {
+        showDrawingHint('当前开始点已连接两条线段，不能产生支线');
+        return;
+      }
+      if (nodeDegree(edges, targetNode.id) >= 2) {
+        showDrawingHint('该节点已连接两条线段，不能产生支线');
+        return;
+      }
+      if (canConnectNodes({ nodes: points, edges, startNodeId: fromNode.id }, fromNode.id, targetNode.id)) {
         connectExistingNodes(fromIdx!, idx);
-        return;
-      }
-
-      setSelectedPointIdx(idx);
-      const targetDeg = nodeDegree(edges, targetNode.id);
-      if (targetDeg >= 2) {
-        showDrawingHint(`开始点已移至「${targetNode.name || '该节点'}」（已连两条线，不能产生支线）`);
-      } else {
-        showDrawingHint(`开始点已切换至「${targetNode.name || '该节点'}」`);
       }
     },
     [connectExistingNodes, showDrawingHint],
@@ -3739,13 +3732,7 @@ export default function App() {
     const AMap = (window as any).AMap;
     if (!AMap || editorLineStatusRef.current === 'deleted') return;
 
-    if (drawingSubModeRef.current === 'cut') {
-      showDrawingHint('切断模式：请点击两站之间的红色虚线段进行切断');
-      return;
-    }
-
-    if (drawingSubModeRef.current === 'select') {
-      showDrawingHint('选择模式：请点击已有节点切换开始点');
+    if (drawingSubModeRef.current === 'cut' || drawingSubModeRef.current === 'select') {
       return;
     }
 
