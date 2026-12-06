@@ -3304,13 +3304,10 @@ export default function App() {
   };
 
   const fetchStopDetails = async (name: string, location: [number, number], city: string, publishedOnly: boolean | BusLine = false): Promise<any> => {
-    const getDistSq = (p1: [number, number], p2: [number, number]) => {
-      return Math.pow(p1[0] - p2[0], 2) + Math.pow(p1[1] - p2[1], 2);
-    };
     const normalized = (value: string) => value.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').replace(/\s*-\s*\d+$/, '').trim();
     const cleanStopName = normalized(name);
     const matchesStop = (stop: any) => normalized(stop?.name || '') === cleanStopName
-      && getDistSq(getLatLng(stop.location), location) < 0.0000005;
+      && distanceMeters(getLatLng(stop.location), location) <= 500;
 
     // A viewport tile can contain only the routes available in its currently
     // loaded area. Always consult the complete saved city snapshot as well,
@@ -3371,23 +3368,37 @@ export default function App() {
       if (distance < nearest) { nearest = distance; selected = stop; }
     }
     if (selected) {
+      const selectedLocation = getLatLng(selected.location);
+      const normalizeStopName = (value: string) => value.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').replace(/\s*-\s*\d+$/, '').trim();
+      const targetName = normalizeStopName(selected.name || '');
+      const mergedTileLines = new Set<string>(selected.lines || []);
+      for (const candidate of layer.stops()) {
+        if (normalizeStopName(candidate.name || '') !== targetName) continue;
+        if (distanceMeters(getLatLng(candidate.location), selectedLocation) > 500) continue;
+        for (const routeName of candidate.lines || []) mergedTileLines.add(routeName);
+      }
       selectedViewportRoutesRef.current = [];
       setSelectedSegmentLines(null);
       setSelectedSegmentName(null);
       setSelectedSegmentAddress(null);
-      setSelectionPos(getLatLng(selected.location));
+      setSelectionPos(selectedLocation);
       setTopCard('stop');
-      setSelectedStop(selected);
+      setSelectedStop({
+        ...selected,
+        address: '',
+        lines: [...mergedTileLines],
+      });
       // Keep tile routes visible while merging the full published snapshot.
       // A map click on published data must not fan out into live SDK searches.
       const selectedKey = selected.key;
-      void fetchStopDetails(selected.name, getLatLng(selected.location), selected.city || currentCity, true)
+      void fetchStopDetails(selected.name, selectedLocation, selected.city || currentCity, true)
         .then(details => {
           if (!details) return;
           setSelectedStop((previous: any) => {
             if (!previous || previous.key !== selectedKey) return previous;
             return {
               ...previous,
+              address: '',
               lines: Array.from(new Set([...(previous.lines || []), ...(details.lines || [])])),
               publishedRoutes: details.publishedRoutes,
             };
@@ -8538,7 +8549,7 @@ export default function App() {
                             )}
                           </div>
                         </div>
-                        <div className="shrink-0"><OperatingHours first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} /></div>
+                        <div className="shrink-0"><OperatingHours compact first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} /></div>
                       </div>
                     );
                   })}
