@@ -285,6 +285,14 @@ export default function App() {
     editorPageRef.current = editorPage;
     if (!gamePage) document.title = editorPage ? '绘制 · 巴士线路图' : '巴士线路图';
   }, [editorPage, gamePage]);
+
+  const visitPingedRef = useRef(false);
+  useEffect(() => {
+    if (visitPingedRef.current) return;
+    visitPingedRef.current = true;
+    if (/^\/admin(?:\/|$)/.test(window.location.pathname)) return;
+    void fetch('/route-editor/visit', { method: 'POST', keepalive: true }).catch(() => {});
+  }, []);
   const [gameDivision, setGameDivision] = useState<'contest' | 'simulation'>('contest');
   const [contestRegion, setContestRegion] = useState<ContestRegionId | null>(null);
   const [contest, setContest] = useState<(typeof contests)[number]>(contests[0]);

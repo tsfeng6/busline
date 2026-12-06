@@ -24,6 +24,78 @@ function currentSection() {
 const sectionTitles: Record<string, string> = { overview: '概览', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-replacement': '整城覆盖' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
 
+type VisitorAnalytics = {
+  today: { day: string; uv: number; pv: number };
+  yesterday: { day: string; uv: number; pv: number };
+  last7d: { uv: number; pv: number };
+  last30d: { uv: number; pv: number };
+  total: { uv: number; pv: number };
+  daily: { day: string; uv: number; pv: number }[];
+};
+
+function AdminVisitorStats({ revision }: { revision: number }) {
+  const [stats, setStats] = useState<VisitorAnalytics>();
+  useEffect(() => {
+    const controller = new AbortController();
+    routeEditRequest<VisitorAnalytics>('/admin/analytics', undefined, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setStats(data); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [revision]);
+
+  const maxUv = Math.max(1, ...(stats?.daily.map(d => d.uv) ?? [1]));
+  const cards = [
+    { label: '今日访客', uv: stats?.today.uv, pv: stats?.today.pv },
+    { label: '昨日访客', uv: stats?.yesterday.uv, pv: stats?.yesterday.pv },
+    { label: '近 7 日访客', uv: stats?.last7d.uv, pv: stats?.last7d.pv },
+    { label: '累计访客', uv: stats?.total.uv, pv: stats?.total.pv },
+  ];
+
+  return (
+    <section className={panel + ' p-4 sm:p-5 space-y-4'}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-bold text-[#162743]">
+          <Activity size={16} className="text-[#346DB3]" />
+          网站访问统计
+        </h2>
+        {stats && <span className="text-xs text-[#506785]">近 30 日 {stats.last30d.uv.toLocaleString()} 人 / {stats.last30d.pv.toLocaleString()} 次</span>}
+      </div>
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        {cards.map(card => (
+          <div key={card.label} className="rounded-xl border border-[#ece7da] bg-[#fbf9f2] px-3.5 py-3">
+            <span className="block text-xs font-medium text-[#506785]">{card.label}</span>
+            <strong className="mt-1 block text-2xl font-bold tabular-nums text-[#162743]">{card.uv !== undefined ? card.uv.toLocaleString() : '—'}</strong>
+            <span className="mt-0.5 block text-[11px] tabular-nums text-[#6d7f96]">{card.pv !== undefined ? `${card.pv.toLocaleString()} 次访问` : '—'}</span>
+          </div>
+        ))}
+      </div>
+      {stats && stats.daily.length > 0 && (
+        <div className="pt-1">
+          <div className="flex h-16 items-end gap-1.5" aria-label="近 14 日每日访客趋势">
+            {stats.daily.map(d => {
+              const pct = d.uv > 0 ? Math.max(10, Math.round((d.uv / maxUv) * 100)) : 4;
+              const isToday = d.day === stats.today.day;
+              return (
+                <div key={d.day} className="group relative flex h-full flex-1 flex-col items-center justify-end" title={`${d.day}：${d.uv} 人 / ${d.pv} 次`}>
+                  <div
+                    className={`w-full rounded-t-md transition-all ${isToday ? 'bg-[#346DB3]' : d.uv > 0 ? 'bg-[#9abde8] group-hover:bg-[#346DB3]' : 'bg-[#e5e0d3]'}`}
+                    style={{ height: `${pct}%` }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-1.5 flex justify-between text-[10px] tabular-nums text-[#6d7f96]">
+            <span>{stats.daily[0]?.day.slice(5)}</span>
+            <span>近 14 日独立访客（UV）</span>
+            <span>{stats.daily[stats.daily.length - 1]?.day.slice(5)}</span>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 type ReviewerApplication = { id: string; nickname: string; city: string; email: string; reason: string };
 function AdminApplications({ revision, onChange }: { revision: number; onChange: () => void }) {
   const [applications, setApplications] = useState<ReviewerApplication[]>([]);
@@ -392,9 +464,46 @@ export function RouteAdminPage() {
     finally { setBusy(false); }
   }
 
+  useEffect(() => {
+    document.title = account?.adminUnlocked ? '后台管理 · 巴士线路图' : '巴士线路图';
+  }, [account?.adminUnlocked]);
+
   const totals = listing?.summary;
   const navClass = (active: boolean) => 'workspace-control flex min-w-0 items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-xs font-semibold md:justify-start md:gap-2.5 md:px-3 md:text-sm ' +
     (active ? 'bg-[#dceaff] text-[#193b69] shadow-[0_1px_2px_rgba(22,39,67,0.06)]' : 'text-[#506785] hover:bg-[#f4efde] hover:text-[#162743]');
+
+  if (accountLoading) {
+    return <div className="h-dvh bg-[#f6f4ec]" />;
+  }
+
+  if (!account || !account.canManage) {
+    return (
+      <main className="grid h-dvh place-items-center bg-[#f6f4ec] px-6 text-center text-[#162743]">
+        <div className="space-y-3">
+          <p className="text-5xl font-black tracking-tight text-[#162743]/25">404</p>
+          <p className="text-sm font-semibold text-[#506785]">页面不存在</p>
+          <a href="/" className="inline-block text-xs font-semibold text-[#346DB3] hover:underline">返回首页</a>
+        </div>
+      </main>
+    );
+  }
+
+  if (!account.adminUnlocked) {
+    return (
+      <main className="grid h-dvh place-items-center bg-[#f6f4ec] px-4 text-[#162743]">
+        <section className={panel + ' w-full max-w-sm p-7 text-center'}>
+          <div className="mx-auto mb-4 grid h-11 w-11 place-items-center rounded-2xl bg-[#dceaff] text-[#346DB3]"><LockKeyhole size={20}/></div>
+          {error && <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{error}</p>}
+          <form className="space-y-3 text-left" onSubmit={event => { event.preventDefault(); void unlock(); }}>
+            <input id="route-admin-key" type="password" autoComplete="current-password" value={key} onChange={event => setKey(event.target.value)}
+              maxLength={256} placeholder="请输入密钥" aria-label="密钥" className={input + ' block w-full'} required/>
+            <button className={primary + ' w-full'} disabled={busy || !key}>进入</button>
+          </form>
+        </section>
+      </main>
+    );
+  }
+
   return <div className="admin-console h-dvh overflow-y-auto bg-[#f6f4ec] text-[#162743]">
     <header className="console-header sticky top-0 z-20 flex h-14 items-center justify-between gap-3 bg-[#162743] px-4 text-white sm:px-7">
       <a href="/admin/" className="flex items-center gap-2.5 font-bold tracking-tight"><Route size={21} className="text-[#9abde8]" />Busline <span className="ml-1 hidden border-l border-white/20 pl-3 text-sm font-medium text-white/75 sm:inline">管理台</span></a>
@@ -416,29 +525,15 @@ export function RouteAdminPage() {
       <main key={section} className="workspace-enter mx-auto w-full min-w-0 max-w-[1250px] space-y-5 px-3 py-6 sm:px-7 sm:py-8 xl:px-10">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-black tracking-tight text-[#162743] md:text-[1.75rem]">{sectionTitles[section]}</h1>
-          {account?.adminUnlocked && <button className={button + " workspace-icon"} aria-label="刷新" title="刷新" onClick={() => setRevision(value => value + 1)} disabled={loading}><RefreshCw size={17} className={loading ? 'animate-spin' : ''}/></button>}
+          <button className={button + " workspace-icon"} aria-label="刷新" title="刷新" onClick={() => setRevision(value => value + 1)} disabled={loading}><RefreshCw size={17} className={loading ? 'animate-spin' : ''}/></button>
         </div>
-        {error && !editing && (account || error !== '请先登录。') && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
+        {error && !editing && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
         {message && <p role="status" className="workspace-enter fixed right-4 bottom-4 z-30 flex items-center gap-2 rounded-xl border border-[#c3dafa] bg-white px-4 py-3 text-sm font-semibold text-[#193b69] shadow-lg sm:right-8"><CheckCircle2 size={17} className="text-[#346DB3]"/>{message}</p>}
-        {!account?.adminUnlocked ? <section className={panel + ' mx-auto mt-10 max-w-md p-8 text-center sm:mt-16'}>
-          <div className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-[#dceaff] text-[#346DB3]"><LockKeyhole size={22}/></div>
-          <h2 className="text-lg font-extrabold text-[#162743]">后台验证</h2>
-          {accountLoading ? <p className="mt-2 text-sm text-[#506785]">正在确认登录状态…</p>
-            : !account ? <>
-                <p className="mt-2 text-sm leading-6 text-[#506785]">请先登录 Busline 管理员账号，再输入密钥解锁后台。</p>
-                <a href="/edit" className={primary + ' mt-5'}>前往登录 <ArrowRight size={16}/></a>
-              </>
-              : !account.canManage ? <p className="mt-2 text-sm leading-6 text-[#506785]">当前账号没有后台管理权限。</p>
-                : <form className="mt-5 space-y-3 text-left" onSubmit={event => { event.preventDefault(); void unlock(); }}>
-                  <label htmlFor="route-admin-key" className="text-xs font-bold text-[#506785]">管理员密钥</label>
-                  <input id="route-admin-key" type="password" autoComplete="current-password" value={key} onChange={event => setKey(event.target.value)}
-                    maxLength={256} placeholder="请输入管理员密钥" className={input + ' block w-full'} required/>
-                  <button className={primary + ' w-full'} disabled={busy || !key}>进入后台</button>
-                </form>}
-        </section> : <>
+        <>
           {listing && !listing.directory && <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">注册账号目录尚未接入，当前仅显示已有编辑记录的账号。</p>}
           {section === 'overview' && <>
             <AdminServerStatus revision={revision}/>
+            <AdminVisitorStats revision={revision}/>
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{[
               { label: listing?.directory ? '注册账号' : '账号', value: totals?.total, icon: Users, href: '/admin/users/' },
               { label: '可审核账号', value: totals?.reviewers, icon: ShieldCheck, href: '/admin/users/?filter=reviewers' },
@@ -500,7 +595,7 @@ export function RouteAdminPage() {
                   onClick={() => setCriteria(current => ({ ...current, page: listing.page + 1 }))}><ChevronRight size={15}/></button></div>
             </footer>}
           </section>}
-        </>}
+        </>
       </main>
     </div>
     {editing && <EditPermissions user={editing} busy={busy} error={error} onClose={() => { setEditing(undefined); setError(''); }} onSave={updated => void save(updated)} />}

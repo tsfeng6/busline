@@ -89,6 +89,18 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('reviewer', '/admin/server-status')).status, 403);
     assert.deepEqual(await request('owner', '/admin/server-status').then(response => response.json()),
       { phase: 'publishing', cities: ['石家庄'], startedAt: 123, queued: 0 });
+    assert.equal((await request('reviewer', '/admin/analytics')).status, 403);
+    const visitA1 = await fetch(`http://127.0.0.1:${ip.port}/route-editor/visit`, { method: 'POST', headers: { 'User-Agent': 'Mozilla/5.0 TestBrowserA' } });
+    const visitA2 = await fetch(`http://127.0.0.1:${ip.port}/route-editor/visit`, { method: 'POST', headers: { 'User-Agent': 'Mozilla/5.0 TestBrowserA' } });
+    const visitB1 = await fetch(`http://127.0.0.1:${ip.port}/route-editor/visit`, { method: 'POST', headers: { 'User-Agent': 'Mozilla/5.0 TestBrowserB' } });
+    assert.equal(visitA1.status, 204);
+    assert.equal(visitA2.status, 204);
+    assert.equal(visitB1.status, 204);
+    const analytics = await request('owner', '/admin/analytics').then(r => r.json());
+    assert.equal(analytics.today.uv, 2);
+    assert.equal(analytics.today.pv, 3);
+    assert.equal(analytics.total.uv, 2);
+    assert.equal(analytics.daily.length, 14);
     const inactive = await request('owner', '/admin/users?q=' + inactiveId).then(r => r.json());
     assert.equal(inactive.summary.total, 5);
     assert.equal(inactive.users[0].id, inactiveId);

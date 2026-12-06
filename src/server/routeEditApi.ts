@@ -218,6 +218,17 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     CREATE UNIQUE INDEX IF NOT EXISTS reviewer_pending_city ON reviewer_applications(author,city) WHERE status='pending';
     CREATE INDEX IF NOT EXISTS reviewer_pending ON reviewer_applications(status,created);
     CREATE INDEX IF NOT EXISTS edit_orders_scope ON edit_orders(city,state,updated);
+    CREATE TABLE IF NOT EXISTS site_daily_stats (
+      day TEXT PRIMARY KEY,
+      pv INTEGER NOT NULL DEFAULT 0,
+      uv INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS site_daily_visitors (
+      day TEXT NOT NULL,
+      visitor_hash TEXT NOT NULL,
+      PRIMARY KEY (day, visitor_hash)
+    );
+    CREATE INDEX IF NOT EXISTS site_daily_visitors_hash ON site_daily_visitors(visitor_hash);
     CREATE INDEX IF NOT EXISTS edit_orders_author ON edit_orders(author,updated);
     CREATE TABLE IF NOT EXISTS edit_items (
       order_id TEXT NOT NULL REFERENCES edit_orders(id) ON DELETE CASCADE, item_id TEXT NOT NULL,
@@ -694,6 +705,73 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
     res.json({ status });
+  }));
+
+  const beijingDay = (offsetDays = 0) => {
+    const ms = Date.now() + (8 * 3600 + offsetDays * 86400) * 1000;
+    return new Date(ms).toISOString().slice(0, 10);
+  };
+  const visitSalt = env.RATE_LIMIT_SALT || env.ROUTE_ADMIN_SESSION_SECRET || 'busline-visit-v1';
+  const botPattern = /bot|spider|crawl|headless|slurp|mediapartners|facebookexternalhit|curl|wget|python|go-http-client/i;
+
+  router.post('/visit', (req, res) => {
+    try {
+      const ua = String(req.headers['user-agent'] || '').slice(0, 200);
+      if (!ua || botPattern.test(ua)) {
+        res.status(204).end();
+        return;
+      }
+      const forwarded = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'].split(',')[0].trim() : '';
+      const ip = forwarded || req.ip || 'unknown';
+      const day = beijingDay(0);
+      const visitorHash = createHash('sha256').update(`${visitSalt}:${ip}:${ua}`).digest('hex').slice(0, 24);
+      const inserted = db.prepare('INSERT OR IGNORE INTO site_daily_visitors(day, visitor_hash) VALUES(?, ?)').run(day, visitorHash);
+      const uvDelta = Number(inserted.changes) > 0 ? 1 : 0;
+      db.prepare(`
+        INSERT INTO site_daily_stats(day, pv, uv) VALUES(?, 1, ?)
+        ON CONFLICT(day) DO UPDATE SET pv = pv + 1, uv = uv + excluded.uv
+      `).run(day, uvDelta);
+    } catch { /* analytics must never fail page loads */ }
+    res.status(204).end();
+  });
+
+  router.get('/admin/analytics', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const todayDay = beijingDay(0);
+    const yesterdayDay = beijingDay(-1);
+    const day7 = beijingDay(-6);
+    const day30 = beijingDay(-29);
+    const day14 = beijingDay(-13);
+
+    const dayRow = (day: string) => {
+      const row = one('SELECT pv, uv FROM site_daily_stats WHERE day = ?', day);
+      return { day, pv: Number(row?.pv ?? 0), uv: Number(row?.uv ?? 0) };
+    };
+    const rangeStats = (sinceDay?: string) => {
+      if (sinceDay) {
+        const pv = Number(one('SELECT coalesce(sum(pv), 0) AS pv FROM site_daily_stats WHERE day >= ?', sinceDay)?.pv ?? 0);
+        const uv = Number(one('SELECT count(DISTINCT visitor_hash) AS uv FROM site_daily_visitors WHERE day >= ?', sinceDay)?.uv ?? 0);
+        return { pv, uv };
+      }
+      const pv = Number(one('SELECT coalesce(sum(pv), 0) AS pv FROM site_daily_stats')?.pv ?? 0);
+      const uv = Number(one('SELECT count(DISTINCT visitor_hash) AS uv FROM site_daily_visitors')?.uv ?? 0);
+      return { pv, uv };
+    };
+    const rawDaily = db.prepare('SELECT day, pv, uv FROM site_daily_stats WHERE day >= ? ORDER BY day ASC').all(day14) as { day: string; pv: number; uv: number }[];
+    const dailyMap = new Map(rawDaily.map(r => [r.day, { day: r.day, pv: Number(r.pv), uv: Number(r.uv) }]));
+    const daily = Array.from({ length: 14 }, (_, i) => {
+      const d = beijingDay(i - 13);
+      return dailyMap.get(d) ?? { day: d, pv: 0, uv: 0 };
+    });
+
+    res.json({
+      today: dayRow(todayDay),
+      yesterday: dayRow(yesterdayDay),
+      last7d: rangeStats(day7),
+      last30d: rangeStats(day30),
+      total: rangeStats(),
+      daily,
+    });
   }));
 
   router.get('/search', (req, res, next) => {
