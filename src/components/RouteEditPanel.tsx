@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ClipboardList, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
 import { importFormats, makeCityImportDataset, type CityImportFormat, type CityImportGeometry, type ImportCrs } from '../utils/cityImportFormats';
-import { detectImportCity } from '../utils/cityImportDetection';
+import { detectImportCity, makeImportCityLookup } from '../utils/cityImportDetection';
 import { loadPublishedCities } from '../utils/publishedTransit';
 import { routeEditChunks, routeEditFields, routeEditRequest, routeEditStates, submitRouteEdit, type EditDelta, type EditItem, type EditOrder, type RouteEditUser, type RouteSubmissionItem } from '../utils/routeEditClient';
 import type { BusLine } from '../types';
@@ -10,7 +10,7 @@ const button = 'workspace-control rounded-xl px-3 py-2 text-sm font-bold bg-m3-p
 const input = 'w-full rounded-xl border border-m3-outline-variant bg-m3-surface px-3 py-2 text-sm';
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : '操作失败，请稍后重试。';
 
-type Candidate = { file: File; city: string; format: CityImportFormat; geometry?: CityImportGeometry; error?: string };
+type Candidate = { file: File; city: string; candidates?: string[]; mixed?: boolean; format: CityImportFormat; geometry?: CityImportGeometry; error?: string };
 type ReviewData = { canReview?: boolean; order: EditOrder; items: EditItem[]; evidence: string[]; total: number };
 type Draft = { city: string; revision: string; rows: (RouteSubmissionItem & { delta: EditDelta })[]; ambiguous: number };
 
@@ -117,6 +117,7 @@ function BatchImport({ onSent }: { onSent: () => void }) {
     setBusy(true); setMessage('正在识别文件。'); setDraft(null); setSelected(0);
     try {
       const cities = await loadPublishedCities().catch(() => []);
+      const lookup = makeImportCityLookup();
       const next: Candidate[] = [];
       for (const file of list) {
         const ext = '.' + file.name.split('.').at(-1)?.toLowerCase();
@@ -124,8 +125,13 @@ function BatchImport({ onSent }: { onSent: () => void }) {
         if (!format) continue;
         try {
           const geometry = await parseFile(file, format, crs);
-          const result = await detectImportCity(geometry, cities);
-          next.push({ file, format, geometry, city: result.kind === 'matched' ? result.city : '' });
+          const result = await detectImportCity(geometry, cities, lookup, file.name);
+          next.push({
+            file, format, geometry,
+            city: result.kind === 'matched' ? result.city : '',
+            candidates: result.kind === 'matched' ? undefined : result.candidates,
+            mixed: result.kind === 'mixed',
+          });
         } catch (error) { next.push({ file, format, city: '', error: errorMessage(error) }); }
       }
       setFiles(next); setMessage(next.length ? '' : '请选择支持的线路文件。');
@@ -184,10 +190,20 @@ function BatchImport({ onSent }: { onSent: () => void }) {
       onChange={event => { setSelected(Number(event.target.value)); setDraft(null); setMessage(''); }}>
       {files.map((value, i) => <option value={i} key={i}>{value.file.name}</option>)}
     </select>}
-    {file && <div className="flex gap-2">
-      <input className={input} aria-label="城市" placeholder="确认这个文件的城市" value={file.city} disabled={busy}
-        onChange={event => { setFiles(values => values.map((value, i) => i === selected ? { ...value, city: event.target.value } : value)); setDraft(null); }} />
-      <button className={button} disabled={busy || !file.geometry || !file.city.trim()} onClick={() => void preview()}>比对</button>
+    {file && <div className="space-y-1.5">
+      <div className="flex gap-2">
+        <input className={input} aria-label="城市" placeholder="确认这个文件的城市" value={file.city} disabled={busy}
+          onChange={event => { setFiles(values => values.map((value, i) => i === selected ? { ...value, city: event.target.value } : value)); setDraft(null); }} />
+        <button className={button + ' shrink-0 whitespace-nowrap'} disabled={busy || !file.geometry || !file.city.trim()} onClick={() => void preview()}>比对</button>
+      </div>
+      {!file.city.trim() && !!file.candidates?.length && <div className="flex flex-wrap items-center gap-1.5 text-xs text-m3-on-surface-variant">
+        <span>{file.mixed ? '检测到多个城市，请确认：' : '疑似城市：'}</span>
+        {file.candidates.map(candidate => <button key={candidate} type="button" disabled={busy}
+          className="rounded-lg border border-m3-outline-variant bg-m3-surface-container px-2 py-0.5 font-medium text-m3-on-surface hover:bg-m3-surface-container-high"
+          onClick={() => { setFiles(values => values.map((value, i) => i === selected ? { ...value, city: candidate } : value)); setDraft(null); }}>
+          {candidate}
+        </button>)}
+      </div>}
     </div>}
     {file?.error && <p role="alert" className="text-sm text-m3-error">{file.error}</p>}
     {message && <p role="status" className="text-sm">{message}</p>}

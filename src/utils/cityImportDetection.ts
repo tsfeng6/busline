@@ -42,7 +42,7 @@ function classify(votes: string[]): ImportCityMatch {
   return { kind: second ? 'mixed' : 'unknown', candidates: ranked.map(item => item.city) };
 }
 
-function cityNameHints(geometry: CityImportGeometry, catalog: PublishedCity[]) {
+function cityNameHints(geometry: CityImportGeometry, catalog: PublishedCity[], fileName?: string) {
   const explicitNames = [
     ...geometry.agencyNames,
     ...geometry.lines.map(line => line.name),
@@ -54,20 +54,37 @@ function cityNameHints(geometry: CityImportGeometry, catalog: PublishedCity[]) {
   const full = candidates.filter(city => city !== cityKey(city)).map(escape).join('|');
   const short = candidates.map(city => escape(cityKey(city))).join('|');
   const pattern = new RegExp(`${full}|(?:${short})(?=公交|公共交通|汽车站|客运站|火车站|高铁站|机场)`, 'gu');
-  return [...new Set([...explicitNames.join('\n').matchAll(pattern)].map(match => cities.get(cityKey(match[0]))!))];
+  const matched = [...explicitNames.join('\n').matchAll(pattern)].map(match => cities.get(cityKey(match[0]))!);
+  if (fileName) {
+    const stem = fileName.replace(/\.[^.]+$/, '');
+    const filePattern = new RegExp(`${full}|${short}`, 'gu');
+    for (const match of stem.matchAll(filePattern)) {
+      const resolved = cities.get(cityKey(match[0]));
+      if (resolved) matched.push(resolved);
+    }
+  }
+  return [...new Set(matched)];
+}
+
+function nearestCityPointDistance(city: PublishedCity, point: Point) {
+  let best = distanceMeters(city.center, point);
+  for (const seat of city.countySeats ?? []) {
+    const distance = distanceMeters(seat.center, point);
+    if (distance < best) best = distance;
+  }
+  return best;
 }
 
 export async function detectImportCity(
   geometry: CityImportGeometry,
   catalog: PublishedCity[],
   lookup?: (point: Point) => Promise<string>,
+  fileName?: string,
 ): Promise<ImportCityMatch> {
   const samples = sampleRouteLocations(geometry);
-  const hints = cityNameHints(geometry, catalog);
-  const spatial = classify(samples.map(point => {
-    const candidates = catalog.filter(city => cityTouchesRadius(city, point, 2000));
-    return candidates.length === 1 ? candidates[0].city : '';
-  }));
+  const hints = cityNameHints(geometry, catalog, fileName);
+  const touching = samples.map(point => catalog.filter(city => cityTouchesRadius(city, point, 2000)));
+  const spatial = classify(touching.map(candidates => (candidates.length === 1 ? candidates[0].city : '')));
   if (spatial.kind === 'matched' && hints.some(city => cityKey(city) === cityKey(spatial.city))
     && samples.length >= 2) return spatial;
 
@@ -81,6 +98,28 @@ export async function detectImportCity(
   }
 
   if (spatial.kind === 'mixed' || (spatial.kind === 'matched' && samples.length >= 2)) return spatial;
+  if (hints.length) {
+    const hintKeys = new Set(hints.map(cityKey));
+    const hintedSpatial = classify(touching.map(candidates => {
+      const narrowed = candidates.filter(city => hintKeys.has(cityKey(city.city)));
+      return narrowed.length === 1 ? narrowed[0].city : '';
+    }));
+    if (hintedSpatial.kind === 'matched') return hintedSpatial;
+  }
+  if (samples.length >= 2) {
+    const nearestSpatial = classify(samples.map((point, index) => {
+      const candidates = touching[index];
+      if (!candidates.length) return '';
+      if (candidates.length === 1) return candidates[0].city;
+      let best = candidates[0], bestDist = nearestCityPointDistance(best, point);
+      for (let i = 1; i < candidates.length; i++) {
+        const dist = nearestCityPointDistance(candidates[i], point);
+        if (dist < bestDist) { best = candidates[i]; bestDist = dist; }
+      }
+      return best.city;
+    }));
+    if (nearestSpatial.kind === 'matched') return nearestSpatial;
+  }
   if (spatial.kind === 'matched') return { kind: 'unknown', candidates: [spatial.city] };
   return { kind: 'unknown', candidates: [...new Set([...spatial.candidates, ...hints])].slice(0, 3) };
 }

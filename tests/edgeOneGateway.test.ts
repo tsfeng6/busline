@@ -388,6 +388,13 @@ test('file preview suggests the dominant city and flags conflicting city cluster
  assert.equal(split.kind, 'mixed');
  if (split.kind === 'mixed') assert.deepEqual(new Set(split.candidates), new Set(['濮阳市','郑州市']));
  assert.deepEqual(await detectImportCity(local, []), {kind:'unknown',candidates:['濮阳市']});
+ const yangquan = city('阳泉市', [113.58, 37.86], [113.34, 37.68, 114.69, 38.28]);
+ const shijiazhuang = city('石家庄市', [114.51, 38.04], [113.50, 37.45, 115.48, 38.75]);
+ const overlappingLocal = geometry([
+   route('1','1路',[113.56,37.85]), route('2','2路',[113.58,37.86]), route('3','3路',[113.60,37.87]),
+ ]);
+ assert.deepEqual(await detectImportCity(overlappingLocal, [yangquan, shijiazhuang]), {kind:'matched',city:'阳泉市'});
+ assert.deepEqual(await detectImportCity(overlappingLocal, [yangquan, shijiazhuang], undefined, '阳泉公交.geojson'), {kind:'matched',city:'阳泉市'});
  assert.equal(makeCityImportDataset(local,'濮阳市').lines[0].city, '濮阳市');
 });
 
