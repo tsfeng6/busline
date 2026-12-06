@@ -8649,8 +8649,7 @@ export default function App() {
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
-                <div className="relative p-2.5 px-4 pr-28 md:p-4 md:pr-28 md:py-4 border-b border-m3-outline-variant/20 shrink-0 flex flex-col items-start gap-1">
-                  <div className="absolute right-11 top-2.5 md:right-12 md:top-3"><OperatingHours first={activeBusLine.stime} last={activeBusLine.etime} description={activeBusLine.scheduleDescription} /></div>
+                <div className="relative p-2.5 px-4 pr-12 md:p-4 md:pr-12 md:py-3.5 border-b border-m3-outline-variant/20 shrink-0 flex flex-col items-start gap-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="font-black text-slate-800 text-sm md:text-lg whitespace-nowrap">
                       {parseLineInfo(activeBusLine.name).name.replace('路','')}
@@ -8672,7 +8671,7 @@ export default function App() {
                     </span>
                   )}
                   {routeEditorEnabled && !editorPage && <a aria-label="修改此线路" title="修改此线路"
-                    className="absolute bottom-2 right-3 rounded-xl bg-m3-primary-container p-2 text-m3-on-primary-container"
+                    className="absolute bottom-2.5 right-2.5 md:right-3 rounded-xl bg-m3-primary-container p-2 text-m3-on-primary-container"
                     href={'/edit/?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name })}
                     onClick={event => {
                       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -8680,9 +8679,10 @@ export default function App() {
                       enterEditor('/edit/?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name }));
                     }}>
                     <Edit3 size={16} /></a>}
-                  <span className="text-[10px] md:text-xs text-slate-500 font-medium truncate">
+                  <span className="w-full text-[10px] md:text-xs text-slate-500 font-medium truncate">
                     {parseLineInfo(activeBusLine.name).start !== '-' ? `${parseLineInfo(activeBusLine.name).start} - ${parseLineInfo(activeBusLine.name).end}` : '环线 / 方向未知'}
                   </span>
+                  <OperatingHours align="left" first={activeBusLine.stime} last={activeBusLine.etime} description={activeBusLine.scheduleDescription} />
                 </div>
                 <div className="flex-1 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto custom-scrollbar p-0 md:p-4 md:pr-2 flex flex-row md:flex-col items-center md:items-stretch snap-x snap-mandatory mt-1 md:mt-0">
                   <div className="relative flex flex-row md:flex-col items-center md:items-stretch md:pl-1 h-full md:h-auto w-max md:w-auto px-4 md:px-0">
