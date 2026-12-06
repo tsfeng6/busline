@@ -98,8 +98,14 @@ export const EXPLORE_CATEGORY_COLORS = [
   '#475569', // Slate
 ];
 
-const FUNCTIONAL_PREFIX_RE =
-  /^(?:快速公交|快速直达|快速|机场|旅游|观光|定制|微循环|微巴|快巴|通勤|夜间|夜班|接驳|环线|专线|快线|公交|城乡|城际|客运|支线|高峰|直达|摆渡|免费|社区|便民|校园|学生|助学|地铁|高铁|火车|有轨|电车|巴士|干线|区间|假日|节假日|微公交|环城|城巴|村村通|镇村|拥军|敬老|惠民|文旅|景区)/;
+const FUNCTIONAL_KEYWORD_RE =
+  /(?:铁路|轨道|地铁|有轨|电车|公交|专线|快线|支线|干线|环线|快车|大站|观光|旅游|文旅|定制|通勤|通学|通医|通游|巡游|接驳|微循环|微巴|快巴|摆渡|免费|夜间|夜班|高峰|直达|出行|客运|城乡|城际|机场|高铁|火车|校园|学生|助学|社区|便民|假日|节假日|拥军|敬老|惠民|村村通|镇村|城巴|区间|快速|摆渡|环城)/;
+
+const NON_REGIONAL_SINGLE_CHARS = new Set([
+  '专', '夜', '快', '游', '郊', '微', '高', '特', '临', '定', '支', '环', '接',
+  '城', '乡', '村', '农', '早', '晚', '观', '旅', '学', '医', '摆', '免', '内', '外',
+  '新', '老', '大', '小', '副', '附', '主', '干', '商', '东', '西', '南', '北',
+]);
 
 function extractNumericBand(baseName: string): { key: string; order: number } | null {
   const m = /^(\d+)(?:路|线|号)?(?:[A-Za-z](?:线)?|支(?:线|\d+)?|快(?:车|线)?|慢|内环?|外环?|环(?:线)?|区间|高峰|大站快车|副(?:线)?|附(?:线)?|东线|西线|南线|北线|延伸(?:线)?|直达|专(?:线)?|夜(?:班)?)?$/.exec(baseName.trim());
@@ -121,8 +127,47 @@ function isRegionalCategory(category: string): boolean {
     return false;
   }
   if (category.endsWith('线路')) return false;
-  if (FUNCTIONAL_PREFIX_RE.test(category)) return false;
+  if (FUNCTIONAL_KEYWORD_RE.test(category)) return false;
   return /^[\u4e00-\u9fa5]{2,6}$/.test(category);
+}
+
+function lineMidpoint(line: BusLine): [number, number] | null {
+  const stops = line.via_stops;
+  if (stops && stops.length > 0) {
+    const mid = stops[Math.floor(stops.length / 2)]?.location;
+    if (mid && Number.isFinite(mid.lng) && Number.isFinite(mid.lat)) return [mid.lng, mid.lat];
+  }
+  const path = line.path;
+  if (path && path.length > 0) {
+    const pt: any = path[Math.floor(path.length / 2)];
+    const lng = Array.isArray(pt) ? Number(pt[0]) : Number(pt?.lng);
+    const lat = Array.isArray(pt) ? Number(pt[1]) : Number(pt?.lat);
+    if (Number.isFinite(lng) && Number.isFinite(lat)) return [lng, lat];
+  }
+  return null;
+}
+
+function isSpatiallyLocalized(
+  routesMap: Map<string, BusLine[]>,
+  citySpan: { lng: number; lat: number },
+): boolean {
+  if (citySpan.lng < 0.05 || citySpan.lat < 0.05) return false;
+  let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
+  let count = 0;
+  for (const dirs of routesMap.values()) {
+    const pt = lineMidpoint(dirs[0]);
+    if (!pt) continue;
+    count++;
+    if (pt[0] < minLng) minLng = pt[0];
+    if (pt[1] < minLat) minLat = pt[1];
+    if (pt[0] > maxLng) maxLng = pt[0];
+    if (pt[1] > maxLat) maxLat = pt[1];
+  }
+  if (count < 2) return false;
+  const gLng = maxLng - minLng;
+  const gLat = maxLat - minLat;
+  const areaRatio = (gLng * gLat) / (citySpan.lng * citySpan.lat);
+  return areaRatio < 0.35 || (gLng < citySpan.lng * 0.52 && gLat < citySpan.lat * 0.52);
 }
 
 function extractPrefix(baseName: string): string {
@@ -165,15 +210,26 @@ export function flattenLeafGroups(groups: ExploreRouteGroup[]): ExploreRouteGrou
 }
 
 export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
-  // Pass 1: group by baseName and compute initial prefix category
+  // Pass 1: group by baseName and compute city coordinate span for spatial localization checks
   const byBase = new Map<string, BusLine[]>();
+  let cMinLng = Infinity, cMinLat = Infinity, cMaxLng = -Infinity, cMaxLat = -Infinity;
   for (const line of lines) {
     if (!line?.name) continue;
     const base = routeBaseName(line.name);
     const list = byBase.get(base) ?? [];
     list.push(line);
     byBase.set(base, list);
+    const pt = lineMidpoint(line);
+    if (pt) {
+      if (pt[0] < cMinLng) cMinLng = pt[0];
+      if (pt[1] < cMinLat) cMinLat = pt[1];
+      if (pt[0] > cMaxLng) cMaxLng = pt[0];
+      if (pt[1] > cMaxLat) cMaxLat = pt[1];
+    }
   }
+  const citySpan = Number.isFinite(cMinLng)
+    ? { lng: cMaxLng - cMinLng, lat: cMaxLat - cMinLat }
+    : { lng: 0, lat: 0 };
 
   const initialCat = new Map<string, string>();
   const knownRegions = new Set<string>();
@@ -186,7 +242,7 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
       knownRegions.add(cat);
     } else if (cat === '特色命名线路') {
       const dash = /^([\u4e00-\u9fa5]{2,4})[-—–至到][\u4e00-\u9fa5]{2,}/.exec(base.trim());
-      if (dash && !FUNCTIONAL_PREFIX_RE.test(dash[1])) {
+      if (dash && !FUNCTIONAL_KEYWORD_RE.test(dash[1])) {
         dashHeadCount.set(dash[1], (dashHeadCount.get(dash[1]) ?? 0) + 1);
       }
     }
@@ -219,11 +275,20 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
     routesMap.set(base, dirs);
   }
 
-  // Separate suspected regional categories into a single unified '区域线路' parent group
+  // Separate suspected regional categories into a single unified '区域线路' parent group:
+  // 1) Multi-char non-functional Chinese prefixes (e.g. 荥阳, 中牟, 登封, 兴航城)
+  // 2) Single-char Chinese prefixes (e.g. 兴字头线路, 密字头线路, 昌字头线路, 顺字头线路, 平字头线路)
+  //    that are NOT functional single chars AND are spatially localized to a sub-region of the city.
   const regionalEntries: [string, Map<string, BusLine[]>][] = [];
   const normalEntries = new Map<string, Map<string, BusLine[]>>();
   for (const [category, routesMap] of byCategory) {
-    if (isRegionalCategory(category)) {
+    const singleCharMatch = /^([\u4e00-\u9fa5])字头线路$/.exec(category);
+    const isLocalizedSingleCharRegional = Boolean(
+      singleCharMatch &&
+        !NON_REGIONAL_SINGLE_CHARS.has(singleCharMatch[1]) &&
+        isSpatiallyLocalized(routesMap, citySpan),
+    );
+    if (isRegionalCategory(category) || isLocalizedSingleCharRegional) {
       regionalEntries.push([category, routesMap]);
     } else {
       normalEntries.set(category, routesMap);

@@ -152,3 +152,42 @@ test('classifyCityLines classifies suffixed numeric routes and groups regional r
   // None of these should fall into 特色命名线路
   assert.equal(groups.find(g => g.label === '特色命名线路'), undefined);
 });
+
+test('classifyCityLines excludes Beijing functional lines from 区域线路 and includes localized district single-char prefixes', () => {
+  const mk = (id: string, name: string, lng: number, lat: number): BusLine => ({
+    id,
+    name,
+    path: [[lng, lat], [lng + 0.02, lat + 0.02]],
+    via_stops: [
+      { name: '甲', location: { lng, lat } },
+      { name: '乙', location: { lng: lng + 0.02, lat: lat + 0.02 } },
+    ],
+  });
+  const lines = [
+    // Wide Beijing extent (Daxing south 39.6 to Miyun north 40.5, Mentougou west 115.8 to Pinggu east 117.2)
+    mk('1', '兴1路(甲--乙)', 116.33, 39.72),
+    mk('2', '兴2路(甲--乙)', 116.35, 39.74),
+    mk('3', '密1路(甲--乙)', 116.84, 40.37),
+    mk('4', '密2路(甲--乙)', 116.86, 40.39),
+    mk('5', '平1路(甲--乙)', 117.11, 40.14),
+    mk('6', '平2路(甲--乙)', 117.13, 40.15),
+    mk('7', '夜1路(甲--乙)', 116.20, 39.90),
+    mk('8', '夜2路(甲--乙)', 116.50, 39.95),
+    mk('9', '市郊铁路1号线(甲--乙)', 116.10, 40.00),
+    mk('10', '巡游公交1路(甲--乙)', 116.30, 39.90),
+    mk('11', '通游专线1路(甲--乙)', 116.65, 39.90),
+    mk('12', '轨道交通1号线(甲--乙)', 115.90, 39.90),
+  ];
+  const groups = classifyCityLines(lines);
+  const regional = groups.find(g => g.label === '区域线路');
+  assert.ok(regional?.subgroups);
+  const regLabels = regional.subgroups.map(s => s.label);
+  assert.ok(regLabels.includes('兴字头线路'));
+  assert.ok(regLabels.includes('密字头线路'));
+  assert.ok(regLabels.includes('平字头线路'));
+  assert.ok(!regLabels.includes('夜字头线路'));
+  assert.ok(!regLabels.includes('市郊铁路'));
+  assert.ok(!regLabels.includes('巡游公交'));
+  assert.ok(!regLabels.includes('通游专线'));
+  assert.ok(!regLabels.includes('轨道交通'));
+});
