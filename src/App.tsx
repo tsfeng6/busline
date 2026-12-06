@@ -329,6 +329,7 @@ export default function App() {
   const searchVersionRef = useRef<number>(0);
   const aggregateVersionRef = useRef(0);
   const roadLookupVersionRef = useRef(0);
+  const selectionAddressVersionRef = useRef(0);
   const isClearedRef = useRef<boolean>(false);
 
   const getStopColor = useCallback((count: number, defaultColor: string) => {
@@ -3360,11 +3361,15 @@ export default function App() {
   };
 
   const lookupSelectionLocation = (point: Point, onResult: (roadName: string, address: string) => void) => {
+    if (!geocoderRef.current && (window as any).AMap) {
+      const GeocoderCtor = amapSearch((window as any).AMap)?.Geocoder;
+      if (GeocoderCtor) geocoderRef.current = new GeocoderCtor({ radius: 200, extensions: 'all' });
+    }
     const geocoder = geocoderRef.current;
     if (!geocoder) return;
-    const reqVersion = ++roadLookupVersionRef.current;
+    const reqVersion = ++selectionAddressVersionRef.current;
     geocoder.getAddress(point, (status: string, result: any) => {
-      if (reqVersion !== roadLookupVersionRef.current) return;
+      if (reqVersion !== selectionAddressVersionRef.current) return;
       if (status !== 'complete' || !result?.regeocode) return;
       const comp = result.regeocode.addressComponent || {};
       const preciseLocation = [
