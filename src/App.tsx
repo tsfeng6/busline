@@ -4750,10 +4750,25 @@ export default function App() {
       }
       if (local.type === 'busline') {
         if (local.line) {
+          fetchedLinesCache.current.set(local.line.name, local.line);
           renderBusLine({ ...local.line, buslineOnly: true }, AMap, map);
           return;
         }
         const targetCity = local.city || currentCity;
+        const cachedLocal = fetchedLinesCache.current.get(local.name);
+        if (cachedLocal && (!targetCity || targetCity === '全国' || cachedLocal.city?.replace(/市$/, '') === targetCity.replace(/市$/, ''))) {
+          renderBusLine({ ...cachedLocal, buslineOnly: true }, AMap, map);
+          return;
+        }
+        const peekedLocal = cityDataCache.peek(targetCity);
+        const peekedSaved = peekedLocal?.lines.find(line => local.id && line.id === local.id && line.name === local.name)
+          || peekedLocal?.lines.find(line => line.name === local.name)
+          || peekedLocal?.lines.find(line => local.id && line.id === local.id);
+        if (peekedSaved) {
+          fetchedLinesCache.current.set(peekedSaved.name, peekedSaved);
+          renderBusLine({ ...peekedSaved, buslineOnly: true }, AMap, map);
+          return;
+        }
         setLoading(true);
         try {
           const qs = new URLSearchParams({ city: targetCity, id: local.id || '', name: local.name });
@@ -4762,6 +4777,7 @@ export default function App() {
             const data = await res.json();
             if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current) return;
             if (data?.line) {
+              fetchedLinesCache.current.set(data.line.name, data.line);
               renderBusLine({ ...data.line, buslineOnly: true }, AMap, map);
               return;
             }
@@ -4827,16 +4843,50 @@ export default function App() {
     }
 
     const city = item.sourceCity || currentCity;
-    const dataset = await cityDataCache.get(city).catch(() => null);
-    if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current) return;
-    const saved = dataset?.lines.find(line => item.routeId && line.id === item.routeId && line.name === item.name)
+    const findLineInDataset = (dataset: { lines: BusLine[] } | null | undefined) =>
+      dataset?.lines.find(line => item.routeId && line.id === item.routeId && line.name === item.name)
       || dataset?.lines.find(line => line.name === item.name)
       || dataset?.lines.find(line => item.routeId && line.id === item.routeId)
       || dataset?.lines.find(line => matchesReturnedLine(item.name, line));
+
     const cached = fetchedLinesCache.current.get(item.name);
-    const line = saved || item.lineData || (cached?.city?.replace(/市$/, '') === city.replace(/市$/, '') ? cached : undefined);
-    if (line) renderBusLine({ ...line, buslineOnly: true }, AMap, map);
-    else setApiErrorNotification('暂时无法读取所选线路。');
+    const instantLine = item.lineData
+      || (cached && (!city || city === '全国' || cached.city?.replace(/市$/, '') === city.replace(/市$/, '')) ? cached : undefined)
+      || findLineInDataset(cityDataCache.peek(city));
+    if (instantLine) {
+      fetchedLinesCache.current.set(instantLine.name, instantLine);
+      renderBusLine({ ...instantLine, buslineOnly: true }, AMap, map);
+      return;
+    }
+
+    if (city && city !== '全国') {
+      setLoading(true);
+      try {
+        const qs = new URLSearchParams({ city, id: item.routeId || '', name: item.name });
+        const res = await fetch(`/route-editor/search/line?${qs}`, { signal: AbortSignal.timeout(8000) });
+        if (res.ok) {
+          const data = await res.json();
+          if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current) return;
+          if (data?.line) {
+            fetchedLinesCache.current.set(data.line.name, data.line);
+            renderBusLine({ ...data.line, buslineOnly: true }, AMap, map);
+            return;
+          }
+        }
+      } catch {
+        /* fall back to whole-city dataset below */
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    const dataset = await cityDataCache.get(city).catch(() => null);
+    if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current) return;
+    const saved = findLineInDataset(dataset);
+    if (saved) {
+      fetchedLinesCache.current.set(saved.name, saved);
+      renderBusLine({ ...saved, buslineOnly: true }, AMap, map);
+    } else setApiErrorNotification('暂时无法读取所选线路。');
   };
 
   const lookupBuslineSearch = async (value: string, scopeOverride?: 'city' | 'all') => {
