@@ -112,6 +112,8 @@ test('classifyCityLines classifies suffixed numeric routes and groups regional r
   const lines = [
     mk('1', '8路C线(交通路公交场站--南山口)'),
     mk('2', '723路支(南阳路北三环--忆江南秦淮里)'),
+    mk('2b', '1601路(甲--乙)'),
+    mk('2c', '2508路(甲--乙)'),
     mk('3', '中牟K18路(地铁8号线鲁庙站--郑开大道迎宾大道)'),
     mk('4', '中牟Y6路(汽车站--地铁8号线绿博园站)'),
     mk('5', '中牟-付李庄(付李庄--中牟汽车站)'),
@@ -119,11 +121,23 @@ test('classifyCityLines classifies suffixed numeric routes and groups regional r
     mk('7', '登封-汝州(汝州长途汽车站--登封客运总站)'),
     mk('8', '荥阳1路(甲--乙)'),
     mk('9', 'S101路(甲--乙)'),
+    mk('10', 'K12路(甲--乙)'),
+    mk('11', '旅游1号线(甲--乙)'),
   ];
   const groups = classifyCityLines(lines);
   const numeric = groups.find(g => g.label === '数字常规线');
   assert.ok(numeric);
-  assert.deepEqual(numeric.routes.map(r => r.baseName).sort(), ['723路支', '8路C线']);
+  assert.deepEqual(numeric.routes.map(r => r.baseName).sort(), ['1601路', '2508路', '723路支', '8路C线']);
+  assert.deepEqual(numeric.subgroups?.map(s => s.label), ['1～9', '700～799', '1000～1999', '2000～2999']);
+
+  // Order: 数字常规线 -> 区域线路 -> 字母字头线路 grouped together -> 功能线路
+  assert.equal(groups[0].label, '数字常规线');
+  assert.equal(groups[1].label, '区域线路');
+  const kIdx = groups.findIndex(g => g.label === 'K 字头线路');
+  const sIdx = groups.findIndex(g => g.label === 'S 字头线路');
+  const tourIdx = groups.findIndex(g => g.label === '旅游');
+  assert.ok(kIdx > 1 && sIdx > 1 && Math.abs(kIdx - sIdx) === 1);
+  assert.ok(tourIdx > Math.max(kIdx, sIdx));
 
   const regional = groups.find(g => g.label === '区域线路');
   assert.ok(regional?.subgroups);

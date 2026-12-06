@@ -112,7 +112,8 @@ function extractNumericBand(baseName: string): { key: string; order: number } | 
     const century = Math.floor(num / 100) * 100;
     return { key: `${century}～${century + 99}`, order: 1 + century / 100 };
   }
-  return { key: '1000+', order: 20 };
+  const thousand = Math.floor(num / 1000) * 1000;
+  return { key: `${thousand}～${thousand + 999}`, order: 10 + thousand / 1000 };
 }
 
 function isRegionalCategory(category: string): boolean {
@@ -248,13 +249,19 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
     merged.set('其他线路', existing);
   }
 
+  const categoryTier = (name: string): number => {
+    if (name === '数字常规线') return 0;
+    if (name === '区域线路') return 1;
+    if (/^[A-Za-z]{1,4}\s字头线路$/.test(name)) return 2;
+    if (/^[\u4e00-\u9fa5]字头线路$/.test(name)) return 3;
+    if (name === '特色命名线路') return 5;
+    if (name === '其他线路') return 6;
+    return 4;
+  };
+
   const entries = [...merged.entries()].sort(([aName, aMap], [bName, bMap]) => {
-    if (aName === '数字常规线') return -1;
-    if (bName === '数字常规线') return 1;
-    if (aName === '其他线路') return 1;
-    if (bName === '其他线路') return -1;
-    if (aName === '特色命名线路') return 1;
-    if (bName === '特色命名线路') return -1;
+    const tierDiff = categoryTier(aName) - categoryTier(bName);
+    if (tierDiff !== 0) return tierDiff;
     return bMap.size - aMap.size || aName.localeCompare(bName, 'zh-CN');
   });
 
@@ -327,10 +334,10 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
       directionCount: subgroups.reduce((sum, s) => sum + s.directionCount, 0),
       subgroups,
     };
-    // Insert before '特色命名线路' / '其他线路'
-    const insertIdx = groups.findIndex(g => g.label === '特色命名线路' || g.label === '其他线路');
-    if (insertIdx >= 0) groups.splice(insertIdx, 0, regionalGroup);
-    else groups.push(regionalGroup);
+    // Place '区域线路' right below '数字常规线'
+    const numericIdx = groups.findIndex(g => g.label === '数字常规线');
+    if (numericIdx >= 0) groups.splice(numericIdx + 1, 0, regionalGroup);
+    else groups.unshift(regionalGroup);
   }
 
   return groups;
