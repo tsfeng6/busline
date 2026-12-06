@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, History, LayoutDashboard, LockKeyhole, RefreshCw, Route, Search, ShieldCheck, SlidersHorizontal, UserRound, Upload, Users, X } from 'lucide-react';
+import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Globe, History, LayoutDashboard, LockKeyhole, RefreshCw, Route, Search, ShieldCheck, SlidersHorizontal, UserRound, Upload, Users, X } from 'lucide-react';
 import { routeEditFields, routeEditRequest, routeEditStates, type EditItem, type EditOrder, type RouteEditUser } from '../utils/routeEditClient';
 
 import type { PublicationStatus } from '../server/routeEditApi';
@@ -18,10 +18,10 @@ const primary = 'workspace-control inline-flex items-center justify-center gap-2
 const input = 'rounded-xl border border-[#ddd9cb] bg-white px-3 py-2 text-sm text-[#162743] outline-none focus-visible:border-[#346DB3] focus-visible:ring-3 focus-visible:ring-[#346DB3]/15';
 const panel = 'console-panel rounded-2xl border border-[#e5e0d3] bg-[#fffdf8]';
 function currentSection() {
-  const match = /^\/admin\/(users|orders|history|applications|city-replacement)(?:\/|$)/.exec(window.location.pathname);
+  const match = /^\/admin\/(users|orders|history|applications|city-replacement|visits)(?:\/|$)/.exec(window.location.pathname);
   return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
 }
-const sectionTitles: Record<string, string> = { overview: '概览', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-replacement': '整城覆盖' };
+const sectionTitles: Record<string, string> = { overview: '概览', visits: '访问记录', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-replacement': '整城覆盖' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
 
 type VisitorAnalytics = {
@@ -58,7 +58,12 @@ function AdminVisitorStats({ revision }: { revision: number }) {
           <Activity size={16} className="text-[#346DB3]" />
           网站访问统计
         </h2>
-        {stats && <span className="text-xs text-[#506785]">近 30 日 {stats.last30d.uv.toLocaleString()} 人 / {stats.last30d.pv.toLocaleString()} 次</span>}
+        <div className="flex flex-wrap items-center gap-3 text-xs text-[#506785]">
+          {stats && <span>近 30 日 {stats.last30d.uv.toLocaleString()} 人 / {stats.last30d.pv.toLocaleString()} 次</span>}
+          <a href="/admin/visits/" className="inline-flex items-center gap-1 font-semibold text-[#346DB3] hover:underline">
+            今日访问记录 <ArrowRight size={13} />
+          </a>
+        </div>
       </div>
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         {cards.map(card => (
@@ -89,6 +94,128 @@ function AdminVisitorStats({ revision }: { revision: number }) {
             <span>{stats.daily[0]?.day.slice(5)}</span>
             <span>近 14 日独立访客（UV）</span>
             <span>{stats.daily[stats.daily.length - 1]?.day.slice(5)}</span>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+type VisitRecord = { id: number; visitedAt: number; ip: string; location: string; path: string };
+type VisitLogResponse = { day: string; total: number; uniqueIps: number; page: number; lastPage: number; records: VisitRecord[] };
+
+function AdminVisitLogs({ revision }: { revision: number }) {
+  const [data, setData] = useState<VisitLogResponse>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    const params = new URLSearchParams({ page: String(page), limit: '100' });
+    if (appliedQuery) params.set('q', appliedQuery);
+    routeEditRequest<VisitLogResponse>(`/admin/visits?${params}`, undefined, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setData(result); })
+      .catch(err => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : '无法读取访问记录。'); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [revision, page, appliedQuery]);
+
+  const formatTime = (ms: number) => {
+    const d = new Date(ms);
+    return d.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  };
+
+  return (
+    <section className={panel + ' overflow-hidden'}>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#ece7da] p-4 sm:px-5">
+        <div className="space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-bold text-[#162743]">
+              今日访问明细{data?.day ? `（${data.day}）` : ''}
+            </h2>
+            <span className="rounded-full bg-[#eef4fc] px-2 py-0.5 text-[11px] font-medium text-[#346DB3]">
+              每日 00:00 自动清除
+            </span>
+          </div>
+          <p className="text-xs text-[#506785]">
+            {data ? `共 ${data.total.toLocaleString()} 条访问 · ${data.uniqueIps.toLocaleString()} 个独立 IP` : (loading ? '正在读取今日访问记录…' : '暂无记录')}
+          </p>
+        </div>
+        <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
+          event.preventDefault();
+          setPage(1);
+          setAppliedQuery(query.trim());
+        }}>
+          <label className="relative">
+            <Search className="pointer-events-none absolute left-3 top-2.5 text-slate-400" size={15} />
+            <input
+              aria-label="筛选 IP 或地理位置"
+              className={input + ' w-56 pl-8 py-1.5 text-xs'}
+              placeholder="搜索 IP 或地理位置"
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+            />
+          </label>
+          <button type="submit" className={button + ' py-1.5 text-xs'}>筛选</button>
+          {appliedQuery && (
+            <button type="button" className={button + ' py-1.5 text-xs'} onClick={() => { setQuery(''); setAppliedQuery(''); setPage(1); }}>
+              清除
+            </button>
+          )}
+        </form>
+      </div>
+
+      {error && <p role="alert" className="p-4 text-sm text-red-700">{error}</p>}
+      {!error && !loading && (!data || !data.records.length) && (
+        <p className="p-6 text-center text-sm text-[#6d7f96]">{appliedQuery ? '没有匹配的今日访问记录。' : '今日暂无访问记录。'}</p>
+      )}
+      {!error && !!data?.records.length && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-[#ece7da] bg-[#fbf9f2] text-xs font-semibold text-[#506785]">
+              <tr>
+                <th className="px-4 py-2.5 sm:px-5">访问时间</th>
+                <th className="px-4 py-2.5">IP 地址</th>
+                <th className="px-4 py-2.5">地理位置</th>
+                <th className="px-4 py-2.5 sm:px-5">访问页面</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#f1ede1]">
+              {data.records.map(row => (
+                <tr key={row.id} className="hover:bg-[#fbf9f2]/70">
+                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs tabular-nums text-[#506785] sm:px-5">
+                    {formatTime(row.visitedAt)}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs font-medium tabular-nums text-[#162743]">
+                    {row.ip}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-[#162743]">
+                    {row.location || <span className="text-[#8a99ad]">未知地区</span>}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-[#6d7f96] sm:px-5">
+                    {row.path || '/'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {data && data.lastPage > 1 && (
+        <div className="flex items-center justify-between border-t border-[#ece7da] px-4 py-3 text-xs text-[#506785] sm:px-5">
+          <span>第 {data.page} / {data.lastPage} 页</span>
+          <div className="flex gap-2">
+            <button type="button" className={button + ' py-1 text-xs'} disabled={page <= 1 || loading} onClick={() => setPage(p => Math.max(1, p - 1))}>
+              <ChevronLeft size={14} /> 上一页
+            </button>
+            <button type="button" className={button + ' py-1 text-xs'} disabled={page >= data.lastPage || loading} onClick={() => setPage(p => p + 1)}>
+              下一页 <ChevronRight size={14} />
+            </button>
           </div>
         </div>
       )}
@@ -512,8 +639,9 @@ export function RouteAdminPage() {
     </header>
     <div className="min-h-[calc(100dvh-3.5rem)] md:grid md:grid-cols-[12.5rem_minmax(0,1fr)]">
       <aside className="console-sidebar sticky top-14 z-10 self-start border-b border-[#e5e0d3] bg-[#fffdf6] px-3 py-2.5 md:h-[calc(100dvh-3.5rem)] md:border-r md:border-b-0 md:p-4">
-        <nav aria-label="管理菜单" className="grid grid-cols-3 gap-1 sm:grid-cols-6 md:block md:space-y-1">
+        <nav aria-label="管理菜单" className="grid grid-cols-3 gap-1 sm:grid-cols-4 md:block md:space-y-1">
           <a className={navClass(section === 'overview')} aria-current={section === 'overview' ? 'page' : undefined} href="/admin/"><LayoutDashboard size={17}/>概览</a>
+          <a className={navClass(section === 'visits')} aria-current={section === 'visits' ? 'page' : undefined} href="/admin/visits/"><Globe size={17}/>访问记录</a>
           <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="/admin/users/"><Users size={17}/>用户管理</a>
           <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={17}/>审核队列</a>
           <a className={navClass(section === 'applications')} aria-current={section === 'applications' ? 'page' : undefined} href="/admin/applications/"><ShieldCheck size={17}/>审核员申请</a>
@@ -552,6 +680,7 @@ export function RouteAdminPage() {
               <a href="/admin/history/" className={button}>查看变更记录 <ArrowRight size={15}/></a>
             </section>
           </>}
+          {section === 'visits' && <AdminVisitLogs revision={revision}/>}
           {section === 'city-replacement' && <AdminCityReplacement/>}
           {section === 'applications' && <AdminApplications revision={revision} onChange={() => setRevision(value => value + 1)}/> }
           {(section === 'orders' || section === 'history') && <AdminOrders history={section === 'history'} revision={revision} />}

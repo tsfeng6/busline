@@ -64,7 +64,8 @@ test('editing requires login, and review requires both role and matching city pe
   }, async () => [
     ...Object.values(ids).map(id => ({ id, nickname: '测试用户' })),
     { id: inactiveId, nickname: '尚未访问的用户' },
-  ], async () => ({ phase: 'publishing', cities: ['石家庄'], startedAt: 123 })));
+  ], async () => ({ phase: 'publishing', cities: ['石家庄'], startedAt: 123 }),
+    async addr => addr === '114.114.114.114' ? '中国 山东 济南市' : ''));
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const ip = server.address();
@@ -90,17 +91,28 @@ test('editing requires login, and review requires both role and matching city pe
     assert.deepEqual(await request('owner', '/admin/server-status').then(response => response.json()),
       { phase: 'publishing', cities: ['石家庄'], startedAt: 123, queued: 0 });
     assert.equal((await request('reviewer', '/admin/analytics')).status, 403);
+    assert.equal((await request('reviewer', '/admin/visits')).status, 403);
     const visitA1 = await fetch(`http://127.0.0.1:${ip.port}/route-editor/visit`, { method: 'POST', headers: { 'User-Agent': 'Mozilla/5.0 TestBrowserA' } });
-    const visitA2 = await fetch(`http://127.0.0.1:${ip.port}/route-editor/visit`, { method: 'POST', headers: { 'User-Agent': 'Mozilla/5.0 TestBrowserA' } });
+    const visitA2 = await fetch(`http://127.0.0.1:${ip.port}/route-editor/visit`, { method: 'POST', headers: { 'User-Agent': 'Mozilla/5.0 TestBrowserA', 'X-Forwarded-For': '114.114.114.114', Referer: 'https://busline.cc/edit/' } });
     const visitB1 = await fetch(`http://127.0.0.1:${ip.port}/route-editor/visit`, { method: 'POST', headers: { 'User-Agent': 'Mozilla/5.0 TestBrowserB' } });
     assert.equal(visitA1.status, 204);
     assert.equal(visitA2.status, 204);
     assert.equal(visitB1.status, 204);
     const analytics = await request('owner', '/admin/analytics').then(r => r.json());
-    assert.equal(analytics.today.uv, 2);
+    assert.equal(analytics.today.uv, 3);
     assert.equal(analytics.today.pv, 3);
-    assert.equal(analytics.total.uv, 2);
+    assert.equal(analytics.total.uv, 3);
     assert.equal(analytics.daily.length, 14);
+    const visits = await request('owner', '/admin/visits').then(r => r.json());
+    assert.equal(visits.total, 3);
+    assert.equal(visits.uniqueIps, 2);
+    assert.equal(visits.records.length, 3);
+    const pubRecord = visits.records.find((row: { ip: string }) => row.ip === '114.114.114.114');
+    assert.equal(pubRecord?.location, '中国 山东 济南市');
+    assert.equal(pubRecord?.path, '/edit/');
+    const filteredVisits = await request('owner', '/admin/visits?q=济南').then(r => r.json());
+    assert.equal(filteredVisits.total, 1);
+    assert.equal(filteredVisits.records[0].ip, '114.114.114.114');
     const inactive = await request('owner', '/admin/users?q=' + inactiveId).then(r => r.json());
     assert.equal(inactive.summary.total, 5);
     assert.equal(inactive.users[0].id, inactiveId);

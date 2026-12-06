@@ -183,7 +183,8 @@ export type PublicationStatus = {
 export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   identify: (req: Request, res?: Response) => Promise<User> = (req, res) => authenticate(req, env, res),
   readDirectory = supabaseDirectory(env),
-  readPublicationStatus?: () => Promise<PublicationStatus>) {
+  readPublicationStatus?: () => Promise<PublicationStatus>,
+  resolveIpGeo?: (ip: string) => Promise<string>) {
   const router = express.Router();
   const baseline = new RouteEditBaseline(root);
   const searchService = new NationalSearchService(root);
@@ -228,6 +229,15 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       visitor_hash TEXT NOT NULL,
       PRIMARY KEY (day, visitor_hash)
     );
+    CREATE TABLE IF NOT EXISTS site_visit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      day TEXT NOT NULL,
+      visited_at INTEGER NOT NULL,
+      ip TEXT NOT NULL,
+      location TEXT NOT NULL DEFAULT '',
+      path TEXT NOT NULL DEFAULT '/'
+    );
+    CREATE INDEX IF NOT EXISTS site_visit_logs_day_time ON site_visit_logs(day, visited_at DESC);
     CREATE INDEX IF NOT EXISTS site_daily_visitors_hash ON site_daily_visitors(visitor_hash);
     CREATE INDEX IF NOT EXISTS edit_orders_author ON edit_orders(author,updated);
     CREATE TABLE IF NOT EXISTS edit_items (
@@ -713,6 +723,86 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   };
   const visitSalt = env.RATE_LIMIT_SALT || env.ROUTE_ADMIN_SESSION_SECRET || 'busline-visit-v1';
   const botPattern = /bot|spider|crawl|headless|slurp|mediapartners|facebookexternalhit|curl|wget|python|go-http-client/i;
+  const isPrivateIp = (ip: string) =>
+    !ip || ip === 'unknown' || ip === '::1' || ip === 'localhost'
+    || /^127\./.test(ip) || /^10\./.test(ip) || /^192\.168\./.test(ip)
+    || /^172\.(1[6-9]|2\d|3[01])\./.test(ip) || /^fc|^fd|^fe80:/i.test(ip);
+  const formatGeoParts = (parts: (string | undefined)[]) => {
+    const deduped: string[] = [];
+    for (const raw of parts) {
+      const text = String(raw || '').trim();
+      if (!text) continue;
+      const key = text.replace(/[省市]$/, '');
+      if (deduped.some(existing => existing.replace(/[省市]$/, '') === key)) continue;
+      deduped.push(text);
+    }
+    return deduped.join(' ');
+  };
+  const ipGeoCache = new Map<string, string>();
+  const ipGeoInflight = new Map<string, Promise<string>>();
+  let lastVisitLogPurgeDay = '';
+  const purgeOldVisitLogs = (today: string) => {
+    if (lastVisitLogPurgeDay === today) return;
+    try {
+      db.prepare('DELETE FROM site_visit_logs WHERE day < ?').run(today);
+    } catch { /* ignore cleanup error */ }
+    ipGeoCache.clear();
+    lastVisitLogPurgeDay = today;
+  };
+  purgeOldVisitLogs(beijingDay(0));
+  const purgeTimer = setInterval(() => purgeOldVisitLogs(beijingDay(0)), 30 * 60 * 1000);
+  purgeTimer.unref?.();
+
+  const defaultResolveIpGeo = async (ip: string): Promise<string> => {
+    try {
+      const res = await fetch(`http://ip-api.com/json/${encodeURIComponent(ip)}?lang=zh-CN&fields=status,country,regionName,city,isp`, {
+        signal: AbortSignal.timeout(3000),
+      });
+      if (res.ok) {
+        const data = await res.json() as { status?: string; country?: string; regionName?: string; city?: string };
+        if (data.status === 'success') {
+          const text = formatGeoParts([data.country, data.regionName, data.city]);
+          if (text) return text;
+        }
+      }
+    } catch { /* fallback below */ }
+    try {
+      const res = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, {
+        signal: AbortSignal.timeout(3000),
+      });
+      if (res.ok) {
+        const data = await res.json() as { success?: boolean; country?: string; region?: string; city?: string };
+        if (data.success) {
+          const text = formatGeoParts([data.country, data.region, data.city]);
+          if (text) return text;
+        }
+      }
+    } catch { /* give up */ }
+    return '';
+  };
+
+  const lookupIpLocation = (ip: string, day: string): Promise<string> => {
+    if (isPrivateIp(ip)) return Promise.resolve('本地 / 内网');
+    const cached = ipGeoCache.get(ip);
+    if (cached !== undefined) return Promise.resolve(cached);
+    const existing = ipGeoInflight.get(ip);
+    if (existing) return existing;
+    const task = (resolveIpGeo ?? defaultResolveIpGeo)(ip)
+      .then(loc => {
+        const normalized = String(loc || '').trim().slice(0, 120);
+        if (normalized) {
+          ipGeoCache.set(ip, normalized);
+          try {
+            db.prepare('UPDATE site_visit_logs SET location = ? WHERE day = ? AND ip = ? AND location = \'\'').run(normalized, day, ip);
+          } catch { /* ignore */ }
+        }
+        return normalized;
+      })
+      .catch(() => '')
+      .finally(() => { ipGeoInflight.delete(ip); });
+    ipGeoInflight.set(ip, task);
+    return task;
+  };
 
   router.post('/visit', (req, res) => {
     try {
@@ -722,8 +812,9 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         return;
       }
       const forwarded = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'].split(',')[0].trim() : '';
-      const ip = forwarded || req.ip || 'unknown';
+      const ip = (forwarded || req.ip || 'unknown').replace(/^::ffff:/, '').slice(0, 64);
       const day = beijingDay(0);
+      purgeOldVisitLogs(day);
       const visitorHash = createHash('sha256').update(`${visitSalt}:${ip}:${ua}`).digest('hex').slice(0, 24);
       const inserted = db.prepare('INSERT OR IGNORE INTO site_daily_visitors(day, visitor_hash) VALUES(?, ?)').run(day, visitorHash);
       const uvDelta = Number(inserted.changes) > 0 ? 1 : 0;
@@ -731,9 +822,48 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         INSERT INTO site_daily_stats(day, pv, uv) VALUES(?, 1, ?)
         ON CONFLICT(day) DO UPDATE SET pv = pv + 1, uv = uv + excluded.uv
       `).run(day, uvDelta);
+      let visitPath = '/';
+      try {
+        const ref = typeof req.headers.referer === 'string' ? req.headers.referer : '';
+        if (ref) visitPath = new URL(ref).pathname.slice(0, 80) || '/';
+      } catch { /* ignore invalid referer */ }
+      const knownLocation = isPrivateIp(ip) ? '本地 / 内网' : (ipGeoCache.get(ip) ?? '');
+      db.prepare('INSERT INTO site_visit_logs(day, visited_at, ip, location, path) VALUES(?, ?, ?, ?, ?)')
+        .run(day, Date.now(), ip, knownLocation, visitPath);
+      if (!knownLocation) void lookupIpLocation(ip, day);
     } catch { /* analytics must never fail page loads */ }
     res.status(204).end();
   });
+
+  router.get('/admin/visits', route(async (req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const day = beijingDay(0);
+    purgeOldVisitLogs(day);
+    const limit = Math.max(10, Math.min(200, Number(req.query.limit) || 100));
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const q = String(req.query.q ?? '').trim().slice(0, 80);
+    const where = q ? 'WHERE day = ? AND (ip LIKE ? OR location LIKE ? OR path LIKE ?)' : 'WHERE day = ?';
+    const params = q ? [day, `%${q}%`, `%${q}%`, `%${q}%`] : [day];
+    const total = Number(one(`SELECT count(*) AS count FROM site_visit_logs ${where}`, ...params)?.count ?? 0);
+    const uniqueIps = Number(one('SELECT count(DISTINCT ip) AS count FROM site_visit_logs WHERE day = ?', day)?.count ?? 0);
+    const lastPage = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(page, lastPage);
+    const rows = db.prepare(
+      `SELECT id, visited_at AS visitedAt, ip, location, path FROM site_visit_logs ${where} ORDER BY visited_at DESC, id DESC LIMIT ? OFFSET ?`
+    ).all(...params, limit, (safePage - 1) * limit) as { id: number; visitedAt: number; ip: string; location: string; path: string }[];
+    const missingIps = [...new Set(rows.filter(r => !r.location && !isPrivateIp(r.ip)).map(r => r.ip))].slice(0, 10);
+    if (missingIps.length) {
+      const resolved = new Map<string, string>();
+      await Promise.all(missingIps.map(async ip => {
+        const loc = await lookupIpLocation(ip, day);
+        if (loc) resolved.set(ip, loc);
+      }));
+      for (const row of rows) {
+        if (!row.location && resolved.has(row.ip)) row.location = resolved.get(row.ip)!;
+      }
+    }
+    res.json({ day, total, uniqueIps, page: safePage, lastPage, records: rows });
+  }));
 
   router.get('/admin/analytics', route((req, res, user) => {
     if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
