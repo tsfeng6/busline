@@ -645,7 +645,9 @@ export function CityExplorePanel({
             </motion.div>
           )}
 
-          {view === 'timeline' && (
+          {view === 'timeline' && (() => {
+            const timelineUnsupported = !loading && scheduledTimelineDirections === 0;
+            return (
             <motion.div
               key="timeline"
               initial={{ opacity: 0, x: 14 }}
@@ -654,6 +656,14 @@ export function CityExplorePanel({
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               className="flex h-full flex-col overflow-hidden rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 p-4 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.12)]"
             >
+              {timelineUnsupported && (
+                <div role="status" className="mb-3 flex shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-100 px-3 py-2.5 text-xs font-bold text-slate-600">
+                  <Clock size={14} className="shrink-0 text-slate-500" />
+                  <span>该城市暂不支持时间轴</span>
+                </div>
+              )}
+
+              <div className={timelineUnsupported ? 'flex flex-1 flex-col overflow-hidden opacity-45 grayscale pointer-events-none select-none' : 'flex flex-1 flex-col overflow-hidden'}>
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-m3-outline-variant/50 pb-3">
                 <div>
                   <div className="text-3xl font-black tabular-nums tracking-tight text-m3-primary">
@@ -665,9 +675,10 @@ export function CityExplorePanel({
                 </div>
                 <button
                   type="button"
+                  disabled={timelineUnsupported}
                   onClick={onTogglePlaying}
                   aria-label={playing ? '暂停' : '播放'}
-                  className="workspace-control inline-flex items-center gap-1.5 rounded-full bg-m3-primary px-4 py-2 text-xs font-bold text-white shadow-[0_6px_14px_-6px_rgba(52,109,179,0.5)] hover:bg-[#285489]"
+                  className="workspace-control inline-flex items-center gap-1.5 rounded-full bg-m3-primary px-4 py-2 text-xs font-bold text-white shadow-[0_6px_14px_-6px_rgba(52,109,179,0.5)] hover:bg-[#285489] disabled:opacity-50"
                 >
                   {playing ? <><Pause size={14} />暂停</> : <><Play size={14} />播放</>}
                 </button>
@@ -678,6 +689,7 @@ export function CityExplorePanel({
                   <button
                     key={slot.label}
                     type="button"
+                    disabled={timelineUnsupported}
                     onClick={() => onMinuteChange(slot.minute)}
                     className={`workspace-control flex-1 rounded-lg py-1.5 text-[11px] font-bold ${
                       Math.abs(minute - slot.minute) <= 15
@@ -696,6 +708,7 @@ export function CityExplorePanel({
                     <button
                       key={mark}
                       type="button"
+                      disabled={timelineUnsupported}
                       onClick={() => onMinuteChange(mark)}
                       className="leading-none transition hover:text-m3-primary"
                     >
@@ -707,18 +720,20 @@ export function CityExplorePanel({
                 <div
                   ref={trackRef}
                   role="slider"
-                  tabIndex={0}
+                  tabIndex={timelineUnsupported ? -1 : 0}
+                  aria-disabled={timelineUnsupported}
                   aria-label="运营时间轴"
                   aria-orientation="vertical"
                   aria-valuemin={0}
                   aria-valuemax={1439}
                   aria-valuenow={Math.round(minute)}
                   aria-valuetext={formatTimelineMinute(minute)}
-                  onPointerDown={handleTrackPointerDown}
-                  onPointerMove={handleTrackPointerMove}
-                  onPointerUp={handleTrackPointerUp}
-                  onPointerCancel={handleTrackPointerUp}
+                  onPointerDown={timelineUnsupported ? undefined : handleTrackPointerDown}
+                  onPointerMove={timelineUnsupported ? undefined : handleTrackPointerMove}
+                  onPointerUp={timelineUnsupported ? undefined : handleTrackPointerUp}
+                  onPointerCancel={timelineUnsupported ? undefined : handleTrackPointerUp}
                   onKeyDown={e => {
+                    if (timelineUnsupported) return;
                     if (e.key === 'ArrowDown') { e.preventDefault(); onMinuteChange(Math.min(1439, minute + 15)); }
                     else if (e.key === 'ArrowUp') { e.preventDefault(); onMinuteChange(Math.max(0, minute - 15)); }
                   }}
@@ -755,8 +770,10 @@ export function CityExplorePanel({
                   </div>
                 </div>
               </div>
+              </div>
             </motion.div>
-          )}
+            );
+          })()}
         </AnimatePresence>
       </div>
     </motion.aside>
