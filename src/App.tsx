@@ -2361,11 +2361,13 @@ export default function App() {
 
   const matchedExploreCity = useMemo(() => {
     if (!currentCity || currentCity === '全国' || !publishedCities.length) return null;
-    const normalized = currentCity.replace(/市$/, '');
+    const strip = (value: string) =>
+      value.trim().replace(/(?:特别行政区|自治州|林区|地区|盟|自治县|市|县)$/, '');
+    const normalized = strip(currentCity);
     const shortTarget = shortCityName(currentCity);
     const hit = publishedCities.find(item =>
       item.city === currentCity ||
-      item.city.replace(/市$/, '') === normalized ||
+      strip(item.city) === normalized ||
       shortCityName(item.city) === shortTarget,
     );
     return hit?.city ?? null;
