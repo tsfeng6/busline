@@ -98,8 +98,11 @@ export const EXPLORE_CATEGORY_COLORS = [
   '#475569', // Slate
 ];
 
+const FUNCTIONAL_PREFIX_RE =
+  /^(?:快速公交|快速直达|快速|机场|旅游|观光|定制|微循环|微巴|快巴|通勤|夜间|夜班|接驳|环线|专线|快线|公交|城乡|城际|客运|支线|高峰|直达|摆渡|免费|社区|便民|校园|学生|助学|地铁|高铁|火车|有轨|电车|巴士|干线|区间|假日|节假日|微公交|环城|城巴|村村通|镇村|拥军|敬老|惠民|文旅|景区)/;
+
 function extractNumericBand(baseName: string): { key: string; order: number } | null {
-  const m = /^(\d+)(?:路|线|号)?(?:快|慢|内|外|区间|支线|高峰|快车|大站快车|环线)?$/.exec(baseName.trim());
+  const m = /^(\d+)(?:路|线|号)?(?:[A-Za-z](?:线)?|支(?:线|\d+)?|快(?:车|线)?|慢|内环?|外环?|环(?:线)?|区间|高峰|大站快车|副(?:线)?|附(?:线)?|东线|西线|南线|北线|延伸(?:线)?|直达|专(?:线)?|夜(?:班)?)?$/.exec(baseName.trim());
   if (!m) return null;
   const num = Number.parseInt(m[1], 10);
   if (!Number.isFinite(num)) return null;
@@ -112,13 +115,22 @@ function extractNumericBand(baseName: string): { key: string; order: number } | 
   return { key: '1000+', order: 20 };
 }
 
+function isRegionalCategory(category: string): boolean {
+  if (!category || category === '数字常规线' || category === '特色命名线路' || category === '其他线路' || category === '区域线路') {
+    return false;
+  }
+  if (category.endsWith('线路')) return false;
+  if (FUNCTIONAL_PREFIX_RE.test(category)) return false;
+  return /^[\u4e00-\u9fa5]{2,6}$/.test(category);
+}
+
 function extractPrefix(baseName: string): string {
   const clean = baseName.trim();
   if (!clean) return '其他线路';
   if (extractNumericBand(clean)) return '数字常规线';
   const alphaMatch = /^([A-Za-z]{1,4})\s*\d/.exec(clean);
   if (alphaMatch) return `${alphaMatch[1].toUpperCase()} 字头线路`;
-  const zhNumMatch = /^([\u4e00-\u9fa5]{1,8}?)\s*\d/.exec(clean);
+  const zhNumMatch = /^([\u4e00-\u9fa5]{1,8}?)\s*(?:[A-Za-z]{1,2}\s*)?\d/.exec(clean);
   if (zhNumMatch) {
     const prefix = zhNumMatch[1];
     if (prefix === '第') return '数字常规线';
@@ -152,25 +164,75 @@ export function flattenLeafGroups(groups: ExploreRouteGroup[]): ExploreRouteGrou
 }
 
 export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
-  const byCategory = new Map<string, Map<string, BusLine[]>>();
+  // Pass 1: group by baseName and compute initial prefix category
+  const byBase = new Map<string, BusLine[]>();
   for (const line of lines) {
     if (!line?.name) continue;
     const base = routeBaseName(line.name);
-    const category = extractPrefix(base);
+    const list = byBase.get(base) ?? [];
+    list.push(line);
+    byBase.set(base, list);
+  }
+
+  const initialCat = new Map<string, string>();
+  const knownRegions = new Set<string>();
+  const dashHeadCount = new Map<string, number>();
+
+  for (const base of byBase.keys()) {
+    const cat = extractPrefix(base);
+    initialCat.set(base, cat);
+    if (isRegionalCategory(cat)) {
+      knownRegions.add(cat);
+    } else if (cat === '特色命名线路') {
+      const dash = /^([\u4e00-\u9fa5]{2,4})[-—–至到][\u4e00-\u9fa5]{2,}/.exec(base.trim());
+      if (dash && !FUNCTIONAL_PREFIX_RE.test(dash[1])) {
+        dashHeadCount.set(dash[1], (dashHeadCount.get(dash[1]) ?? 0) + 1);
+      }
+    }
+  }
+
+  // Promote recurring dash-prefix places (e.g. 登封-开封, 登封-汝州, 中牟-付李庄) into known regions
+  for (const [head, count] of dashHeadCount) {
+    if (count >= 2) knownRegions.add(head);
+  }
+  const sortedRegions = [...knownRegions].sort((a, b) => b.length - a.length);
+
+  const byCategory = new Map<string, Map<string, BusLine[]>>();
+  for (const [base, dirs] of byBase) {
+    let category = initialCat.get(base) ?? '特色命名线路';
+    if (category === '特色命名线路') {
+      const clean = base.trim();
+      const dash = /^([\u4e00-\u9fa5]{2,4})[-—–至到][\u4e00-\u9fa5]{2,}/.exec(clean);
+      if (dash && knownRegions.has(dash[1])) {
+        category = dash[1];
+      } else {
+        const matchedRegion = sortedRegions.find(r => clean.startsWith(r) && clean.length > r.length);
+        if (matchedRegion) category = matchedRegion;
+      }
+    }
     let routesMap = byCategory.get(category);
     if (!routesMap) {
       routesMap = new Map();
       byCategory.set(category, routesMap);
     }
-    const list = routesMap.get(base) ?? [];
-    list.push(line);
-    routesMap.set(base, list);
+    routesMap.set(base, dirs);
+  }
+
+  // Separate suspected regional categories into a single unified '区域线路' parent group
+  const regionalEntries: [string, Map<string, BusLine[]>][] = [];
+  const normalEntries = new Map<string, Map<string, BusLine[]>>();
+  for (const [category, routesMap] of byCategory) {
+    if (isRegionalCategory(category)) {
+      regionalEntries.push([category, routesMap]);
+    } else {
+      normalEntries.set(category, routesMap);
+    }
   }
 
   const merged = new Map<string, Map<string, BusLine[]>>();
   const other = new Map<string, BusLine[]>();
-  for (const [category, routesMap] of byCategory) {
-    if (category !== '数字常规线' && routesMap.size === 1 && byCategory.size > 10) {
+  for (const [category, routesMap] of normalEntries) {
+    if (category !== '数字常规线' && category !== '特色命名线路' && routesMap.size === 1 && normalEntries.size > 10) {
       for (const [base, dirs] of routesMap) {
         const list = other.get(base) ?? [];
         list.push(...dirs);
@@ -191,11 +253,13 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
     if (bName === '数字常规线') return 1;
     if (aName === '其他线路') return 1;
     if (bName === '其他线路') return -1;
+    if (aName === '特色命名线路') return 1;
+    if (bName === '特色命名线路') return -1;
     return bMap.size - aMap.size || aName.localeCompare(bName, 'zh-CN');
   });
 
   let colorIdx = 0;
-  return entries.map(([label, routesMap], index) => {
+  const groups: ExploreRouteGroup[] = entries.map(([label, routesMap], index) => {
     const routes = [...routesMap.entries()]
       .sort(([a], [b]) => a.localeCompare(b, 'zh-CN', { numeric: true }))
       .map(([baseName, directions]) => ({ baseName, directions }));
@@ -239,6 +303,37 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
       directionCount,
     };
   });
+
+  if (regionalEntries.length > 0) {
+    regionalEntries.sort(([aName, aMap], [bName, bMap]) => bMap.size - aMap.size || aName.localeCompare(bName, 'zh-CN'));
+    const subgroups: ExploreRouteGroup[] = regionalEntries.map(([regionLabel, routesMap]) => {
+      const routes = [...routesMap.entries()]
+        .sort(([a], [b]) => a.localeCompare(b, 'zh-CN', { numeric: true }))
+        .map(([baseName, directions]) => ({ baseName, directions }));
+      return {
+        id: `region-${regionLabel}`,
+        label: regionLabel,
+        color: EXPLORE_CATEGORY_COLORS[colorIdx++ % EXPLORE_CATEGORY_COLORS.length],
+        routes,
+        directionCount: routes.reduce((sum, r) => sum + r.directions.length, 0),
+      };
+    });
+    const allRegionalRoutes = subgroups.flatMap(s => s.routes);
+    const regionalGroup: ExploreRouteGroup = {
+      id: 'cat-regional',
+      label: '区域线路',
+      color: subgroups[0]?.color ?? EXPLORE_CATEGORY_COLORS[0],
+      routes: allRegionalRoutes,
+      directionCount: subgroups.reduce((sum, s) => sum + s.directionCount, 0),
+      subgroups,
+    };
+    // Insert before '特色命名线路' / '其他线路'
+    const insertIdx = groups.findIndex(g => g.label === '特色命名线路' || g.label === '其他线路');
+    if (insertIdx >= 0) groups.splice(insertIdx, 0, regionalGroup);
+    else groups.push(regionalGroup);
+  }
+
+  return groups;
 }
 
 // --- Administrative district classification ---

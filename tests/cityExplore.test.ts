@@ -98,3 +98,43 @@ test('classifyCityLinesByDistrict classifies urban, cross-city, and district rou
   assert.deepEqual(byLabel.get('远郊县'), ['801路', '郊1路']);
   assert.ok(!groups.some(g => g.routes.some(r => r.baseName === '外市1路')));
 });
+
+test('classifyCityLines classifies suffixed numeric routes and groups regional routes under 区域线路', () => {
+  const mk = (id: string, name: string): BusLine => ({
+    id,
+    name,
+    path: [[113.6, 34.7], [113.7, 34.75]],
+    via_stops: [
+      { name: '甲', location: { lng: 113.6, lat: 34.7 } },
+      { name: '乙', location: { lng: 113.7, lat: 34.75 } },
+    ],
+  });
+  const lines = [
+    mk('1', '8路C线(交通路公交场站--南山口)'),
+    mk('2', '723路支(南阳路北三环--忆江南秦淮里)'),
+    mk('3', '中牟K18路(地铁8号线鲁庙站--郑开大道迎宾大道)'),
+    mk('4', '中牟Y6路(汽车站--地铁8号线绿博园站)'),
+    mk('5', '中牟-付李庄(付李庄--中牟汽车站)'),
+    mk('6', '登封-开封(登封汽车客运总站--开封中心站)'),
+    mk('7', '登封-汝州(汝州长途汽车站--登封客运总站)'),
+    mk('8', '荥阳1路(甲--乙)'),
+    mk('9', 'S101路(甲--乙)'),
+  ];
+  const groups = classifyCityLines(lines);
+  const numeric = groups.find(g => g.label === '数字常规线');
+  assert.ok(numeric);
+  assert.deepEqual(numeric.routes.map(r => r.baseName).sort(), ['723路支', '8路C线']);
+
+  const regional = groups.find(g => g.label === '区域线路');
+  assert.ok(regional?.subgroups);
+  const subLabels = regional.subgroups.map(s => s.label);
+  assert.ok(subLabels.includes('中牟'));
+  assert.ok(subLabels.includes('登封'));
+  assert.ok(subLabels.includes('荥阳'));
+
+  const zhongmu = regional.subgroups.find(s => s.label === '中牟');
+  assert.deepEqual(zhongmu?.routes.map(r => r.baseName).sort(), ['中牟-付李庄', '中牟K18路', '中牟Y6路']);
+
+  // None of these should fall into 特色命名线路
+  assert.equal(groups.find(g => g.label === '特色命名线路'), undefined);
+});
