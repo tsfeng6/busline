@@ -211,11 +211,28 @@ git(repo, 'clean', '-fd', '--', 'city-data/v1');
 await mkdir(queue, { recursive: true, mode: 0o700 });
 await mkdir(storage, { recursive: true, mode: 0o700 });
 
+async function triggerSnapshotPublish(city: string) {
+  if (working) throw Object.assign(Error('服务器正在发布其他城市，请稍后再试。'), { status: 409 });
+  if ((await optionalRead(paused)) !== null) throw Object.assign(Error('当前已暂停发布。'), { status: 409 });
+  working = true;
+  setActivity('publishing', [city]);
+  void publishInChild()
+    .catch(error => {
+      console.error(`Snapshot restore publish failed for ${city}`, error);
+      retryAt = Date.now() + retryDelay;
+      retryDelay = Math.min(15 * 60000, retryDelay * 2);
+    })
+    .finally(() => {
+      working = false;
+      activity = undefined;
+    });
+}
+
 const app = express();
 app.set('trust proxy', 'loopback');
 const editorEnabled = env.ROUTE_EDITOR_ENABLED === 'true';
 const redirectUploadsToReview = editorEnabled && env.ROUTE_REVIEW_UPLOADS_REQUIRED === 'true';
-if (editorEnabled) app.use('/route-editor', createRouteEditApi(root, env, undefined, undefined, readPublicationStatus));
+if (editorEnabled) app.use('/route-editor', createRouteEditApi(root, env, undefined, undefined, readPublicationStatus, undefined, triggerSnapshotPublish));
 app.use(express.raw({ type: () => true, limit: CITY_CHUNK_BYTES }));
 app.use(async (req, res, next) => {
   try {

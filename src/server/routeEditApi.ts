@@ -8,6 +8,7 @@ import { accountBackendUrl } from '../utils/accountBackend';
 import { cityDataKey } from '../utils/cityDataset';
 import { RouteEditBaseline, normalizeProposedRoute } from './routeEditBaseline';
 import { NationalSearchService } from './searchIndex';
+import { clearCityHistorySnapshots, deleteCitySnapshot, getCitySnapshotDetail, listCitySnapshots, restoreCitySnapshot } from './citySnapshots';
 
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const fail = (status: number, message: string) => Object.assign(Error(message), { status });
@@ -184,7 +185,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   identify: (req: Request, res?: Response) => Promise<User> = (req, res) => authenticate(req, env, res),
   readDirectory = supabaseDirectory(env),
   readPublicationStatus?: () => Promise<PublicationStatus>,
-  resolveIpGeo?: (ip: string) => Promise<string>) {
+  resolveIpGeo?: (ip: string) => Promise<string>,
+  triggerSnapshotPublish?: (city: string) => Promise<void>) {
   const router = express.Router();
   const baseline = new RouteEditBaseline(root);
   const searchService = new NationalSearchService(root);
@@ -863,6 +865,57 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       }
     }
     res.json({ day, total, uniqueIps, page: safePage, lastPage, records: rows });
+  }));
+
+  const snapshotsRepo = join(root, 'snapshots');
+  const assertNotPublishing = async () => {
+    if (!readPublicationStatus) return;
+    const status = await readPublicationStatus().catch(() => null);
+    if (status && (status.phase === 'preparing' || status.phase === 'publishing')) {
+      throw fail(409, `服务器正在发布 ${status.cities.join('、') || '城市数据'}，请稍后再试。`);
+    }
+  };
+
+  router.get('/admin/snapshots', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const q = String(req.query.q ?? '').trim().slice(0, 80);
+    const onlyHistory = req.query.onlyHistory === '1' || req.query.onlyHistory === 'true';
+    const cities = listCitySnapshots(snapshotsRepo, q, onlyHistory);
+    res.json({ cities });
+  }));
+
+  router.get('/admin/snapshots/:city', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const detail = getCitySnapshotDetail(snapshotsRepo, String(req.params.city || ''));
+    if (!detail) throw fail(404, '找不到该城市快照目录。');
+    res.json(detail);
+  }));
+
+  router.post('/admin/snapshots/:city/restore', route(async (req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    await assertNotPublishing();
+    const snapshotId = String(req.body?.snapshotId ?? '').trim();
+    if (!snapshotId) throw fail(400, '缺少快照 ID。');
+    const restored = restoreCitySnapshot(snapshotsRepo, String(req.params.city || ''), snapshotId);
+    if (triggerSnapshotPublish) await triggerSnapshotPublish(restored.city);
+    const detail = getCitySnapshotDetail(snapshotsRepo, restored.cityKey);
+    res.json({ restored, publishing: Boolean(triggerSnapshotPublish), detail });
+  }));
+
+  router.delete('/admin/snapshots/:city/:snapshotId', route(async (req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    await assertNotPublishing();
+    const result = deleteCitySnapshot(snapshotsRepo, String(req.params.city || ''), String(req.params.snapshotId || ''));
+    const detail = getCitySnapshotDetail(snapshotsRepo, result.cityKey);
+    res.json({ ...result, detail });
+  }));
+
+  router.delete('/admin/snapshots/:city', route(async (req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    await assertNotPublishing();
+    const result = clearCityHistorySnapshots(snapshotsRepo, String(req.params.city || ''));
+    const detail = getCitySnapshotDetail(snapshotsRepo, result.cityKey);
+    res.json({ ...result, detail });
   }));
 
   router.get('/admin/analytics', route((req, res, user) => {
