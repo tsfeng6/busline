@@ -103,25 +103,39 @@ export class ServerBusPlanner {
         parentSignal.addEventListener('abort', onParentAbort, { once: true });
         const microTimer = setTimeout(() => microController.abort(), 1_800);
         try {
-          const walkBudget = Math.min(Math.max(800, gap - 200), 1_800);
-          const bridge = await searchPlannerTiles(
+          const microOpts = {
+            readJson: <T,>(path: string) => this.readPlannerJson<T>(path),
+            maxPacks: 140,
+            maxExpansions: 2_000,
+            maxLabels: 48_000,
+            batchSize: 20,
+            heuristicWeight: 0.34,
+            allowLongBridge: false,
+          };
+          const tightBudget = Math.min(500, Math.max(250, Math.round(gap * 0.4)));
+          let bridge = await searchPlannerTiles(
             'http://local-planner/',
             { city: '', name: '换乘起点', location: a },
             { city: '', name: '换乘终点', location: b },
-            walkBudget,
+            tightBudget,
             excluded,
             microController.signal,
             undefined,
-            {
-              readJson: <T,>(path: string) => this.readPlannerJson<T>(path),
-              maxPacks: 140,
-              maxExpansions: 2_000,
-              maxLabels: 48_000,
-              batchSize: 20,
-              heuristicWeight: 0.34,
-              allowLongBridge: false,
-            },
+            microOpts,
           );
+          if ((!bridge || !bridge.length) && gap > 1_200 && !microController.signal.aborted) {
+            const relaxedBudget = Math.min(Math.round(gap * 0.65), 1_600);
+            bridge = await searchPlannerTiles(
+              'http://local-planner/',
+              { city: '', name: '换乘起点', location: a },
+              { city: '', name: '换乘终点', location: b },
+              relaxedBudget,
+              excluded,
+              microController.signal,
+              undefined,
+              microOpts,
+            );
+          }
           if (bridge && bridge.length > 0 && bridge.length <= 4) {
             // Confirm the stitched micro-plan actually reduces walking significantly
             let newWalk = distanceMeters(a, [bridge[0].board[0], bridge[0].board[1]]);
@@ -172,6 +186,17 @@ export class ServerBusPlanner {
             changed = true;
             break;
           }
+        }
+      }
+    }
+    // Trim redundant trailing rides if an earlier ride already alights right at the destination
+    if (result.length > 1) {
+      const endWalk = distanceMeters([result[result.length - 1].alight[0], result[result.length - 1].alight[1]], to.location);
+      for (let i = Math.max(0, result.length - 5); i < result.length - 1; i++) {
+        const d = distanceMeters([result[i].alight[0], result[i].alight[1]], to.location);
+        if (d <= 300 && d <= endWalk + 100) {
+          result.length = i + 1;
+          break;
         }
       }
     }
