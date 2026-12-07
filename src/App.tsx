@@ -933,6 +933,7 @@ export default function App() {
   const coverageLayersRef = useRef<BusLine[][]>([]);
   const coverageOriginRef = useRef<{ name: string; city: string; location: Point } | null>(null);
   const coverageStopsMassRef = useRef<any>(null);
+  const coverageStopsRef = useRef<CoverageReachableStop[]>([]);
   const coverageBubbleRef = useRef<any>(null);
   const coveragePathGroupRef = useRef<any>(null);
   const coverageVersionRef = useRef(0);
@@ -964,6 +965,7 @@ export default function App() {
     priorityCoverageRef.current?.clearOverlays();
     coveragePolylinesRef.current = [];
     coverageLayersRef.current = [];
+    coverageStopsRef.current = [];
     coverageOriginRef.current = null;
     if (coverageStopsMassRef.current) {
       try { coverageStopsMassRef.current.setMap(null); } catch {}
@@ -3406,8 +3408,34 @@ export default function App() {
     coverageBubbleRef.current = infoWindow;
   };
 
+  const pickCoverageStopAt = (point: Point): boolean => {
+    const map = mapRef.current;
+    const stops = coverageStopsRef.current;
+    if (!map || !stops.length) return false;
+    const clickPx = map.lngLatToContainer(point);
+    const zoom = map.getZoom?.() ?? 14;
+    // Rough degree pre-filter (~50px radius at current zoom) so 16k stops scan in <0.3ms
+    const degPad = Math.min(0.15, 22 / Math.pow(2, zoom));
+    let best: CoverageReachableStop | null = null;
+    let bestDist = 18;
+    for (let i = 0; i < stops.length; i++) {
+      const stop = stops[i];
+      if (Math.abs(stop.location[0] - point[0]) > degPad || Math.abs(stop.location[1] - point[1]) > degPad) continue;
+      const px = map.lngLatToContainer(stop.location);
+      const d = Math.hypot(px.x - clickPx.x, px.y - clickPx.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = stop;
+      }
+    }
+    if (!best) return false;
+    openCoverageStopBubble(best);
+    return true;
+  };
+
   const renderCoverageStops = (stops: CoverageReachableStop[], AMap: any) => {
     const map = mapRef.current;
+    coverageStopsRef.current = stops;
     if (!map || !AMap || !stops.length) return;
     if (coverageStopsMassRef.current) {
       try { coverageStopsMassRef.current.setMap(null); } catch {}
@@ -5447,7 +5475,10 @@ export default function App() {
           return;
         }
         if (editorPageRef.current) return;
-        if (coverageActiveRef.current) return;
+        if (coverageActiveRef.current) {
+          if (e?.lnglat) pickCoverageStopAt(getLatLng(e.lnglat));
+          return;
+        }
         const version = ++mapPointVersionRef.current;
         if (!e?.lnglat) return;
         const [lng, lat] = getLatLng(e.lnglat);
@@ -5837,7 +5868,10 @@ export default function App() {
 
     const onMapClick = (e: any) => {
       if (isMinigameActiveRef.current) return;
-      if (coverageActiveRef.current) return;
+      if (coverageActiveRef.current) {
+        if (e?.lnglat) pickCoverageStopAt(getLatLng(e.lnglat));
+        return;
+      }
       if (isDrawingModeRef.current) {
         handleDrawingMapClick(e);
         return;
