@@ -9,6 +9,7 @@ import { cityDataKey } from '../utils/cityDataset';
 import { RouteEditBaseline, normalizeProposedRoute } from './routeEditBaseline';
 import { NationalSearchService } from './searchIndex';
 import { clearCityHistorySnapshots, deleteCitySnapshot, getCitySnapshotDetail, listCitySnapshots, restoreCitySnapshot } from './citySnapshots';
+import { ServerBusPlanner } from './serverBusPlanner';
 
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const fail = (status: number, message: string) => Object.assign(Error(message), { status });
@@ -426,6 +427,44 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const commentCount = Number(one('SELECT count(*) AS count FROM route_comments WHERE city = ? AND route_key = ?', city, routeKey)?.count ?? 0);
     return { city, routeKey, count, overall, punctuality, headway, comfort, speed, mine, commentCount };
   };
+
+  const serverPlanner = new ServerBusPlanner(root);
+  const plannerRateMap = new Map<string, { count: number; resetAt: number }>();
+  router.post('/planner/route', async (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim() || 'unknown';
+      const now = Date.now();
+      const bucket = plannerRateMap.get(ip);
+      if (!bucket || now >= bucket.resetAt) {
+        plannerRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+        if (plannerRateMap.size > 2000) plannerRateMap.clear();
+      } else {
+        bucket.count += 1;
+        if (bucket.count > 20) throw fail(429, '路径规划请求过于频繁，请稍后再试。');
+      }
+      const parsePoint = (raw: any, label: string) => {
+        const lng = Number(raw?.location?.[0]), lat = Number(raw?.location?.[1]);
+        if (!Number.isFinite(lng) || !Number.isFinite(lat) || lng < 70 || lng > 140 || lat < 0 || lat > 60) {
+          throw fail(400, `${label}坐标无效。`);
+        }
+        return {
+          city: String(raw?.city ?? '').trim().slice(0, 60),
+          name: String(raw?.name ?? '').trim().slice(0, 80) || label,
+          location: [lng, lat] as [number, number],
+        };
+      };
+      const from = parsePoint(req.body?.from, '起点');
+      const to = parsePoint(req.body?.to, '终点');
+      const rawWalk = Number(req.body?.walkingLimit);
+      const walkingLimit = Number.isFinite(rawWalk) ? Math.max(500, Math.min(100_000, Math.round(rawWalk))) : 2_000;
+      const excluded = Array.isArray(req.body?.excluded)
+        ? req.body.excluded.filter((item: unknown): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, 20)
+        : [];
+      const result = await serverPlanner.plan(from, to, walkingLimit, excluded);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
 
   router.get('/ratings', async (req, res, next) => {
     res.set('Cache-Control', 'no-store');

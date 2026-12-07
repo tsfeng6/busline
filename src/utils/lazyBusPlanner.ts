@@ -6,11 +6,21 @@ import { gunzipSync } from 'fflate';
 
 const transferRadius = 800;
 const endpointRadius = 2_000;
-const maxPacks = 640;
-const maxFetchedBytes = 32 * 1024 * 1024;
-const maxDecodedBytes = 96 * 1024 * 1024;
-const maxExpansions = 12_000;
+const defaultMaxPacks = 800;
+const defaultMaxFetchedBytes = 40 * 1024 * 1024;
+const defaultMaxDecodedBytes = 128 * 1024 * 1024;
+const defaultMaxExpansions = 16_000;
+const defaultMaxLabels = 240_000;
 const bucketSize = .01;
+
+export interface PlannerSearchOptions {
+  readJson?: <T>(path: string) => Promise<T>;
+  maxPacks?: number;
+  maxExpansions?: number;
+  maxLabels?: number;
+  batchSize?: number;
+  heuristicWeight?: number;
+}
 
 type Label = { point: Point; walking: number; cost: number; priority: number; previous?: Label; ride?: PlannerTileRide };
 type Frontier = { goal: Point; reverse: boolean; labels: Map<string, Label[]>; queued: Label[];
@@ -69,25 +79,39 @@ function visits(label: Label) {
 export async function searchPlannerTiles(
   base: string, from: PlannerPoint, to: PlannerPoint, walkingLimit: number, excluded: readonly string[],
   signal: AbortSignal, transport: typeof fetch = (url, init) => globalThis.fetch(url, init),
+  options: PlannerSearchOptions = {},
 ): Promise<PlannerTileRide[] | null> {
-  const root = new URL(PLANNER_TILES_BASE + '/', base);
+  const maxPacks = options.maxPacks ?? defaultMaxPacks;
+  const maxExpansions = options.maxExpansions ?? defaultMaxExpansions;
+  const maxLabels = options.maxLabels ?? defaultMaxLabels;
+  const batchSize = options.batchSize ?? 16;
+  const straightMeters = distanceMeters(from.location, to.location);
+  const heuristicWeight = options.heuristicWeight ?? (
+    straightMeters > 300_000 ? 0.42 : straightMeters > 120_000 ? 0.37 : 0.32
+  );
+  const root = options.readJson ? null : new URL(PLANNER_TILES_BASE + '/', base);
   let packsRead = 0, bytesRead = 0, decodedBytes = 0, active = 0;
   const waiting: (() => void)[] = [];
   const read = async <T,>(path: string): Promise<T> => {
-    if (active < 8) active++;
+    if (options.readJson) {
+      if (signal.aborted) throw signal.reason;
+      if (++packsRead > maxPacks) throw Error('规划瓦片搜索已达到预载预算。');
+      return options.readJson<T>(path);
+    }
+    if (active < 12) active++;
     else await new Promise<void>(resolve => waiting.push(resolve));
     try {
       if (signal.aborted) throw signal.reason;
       if (++packsRead > maxPacks) throw Error('规划瓦片搜索已达到预载预算。');
-      const response = await transport(new URL(path, root), { signal, cache: path.endsWith('.gz') ? 'force-cache' : 'no-cache', redirect: 'error' });
+      const response = await transport(new URL(path, root!), { signal, cache: path.endsWith('.gz') ? 'force-cache' : 'no-cache', redirect: 'error' });
       if (!response.ok || Number(response.headers.get('Content-Length')) > MAX_PLANNER_PACK_BYTES) throw Error('规划索引暂不可用。');
       if (!path.endsWith('.gz')) return await response.json();
       const bytes = new Uint8Array(await response.arrayBuffer());
       bytesRead += bytes.byteLength;
-      if (bytesRead > maxFetchedBytes || bytes.length < 18) throw Error('规划瓦片超出预载预算或无效。');
+      if (bytesRead > defaultMaxFetchedBytes || bytes.length < 18) throw Error('规划瓦片超出预载预算或无效。');
       const size = new DataView(bytes.buffer).getUint32(bytes.length - 4, true);
       decodedBytes += size;
-      if (size > MAX_PLANNER_PACK_BYTES || decodedBytes > maxDecodedBytes) throw Error('规划瓦片解码超出预算。');
+      if (size > MAX_PLANNER_PACK_BYTES || decodedBytes > defaultMaxDecodedBytes) throw Error('规划瓦片解码超出预算。');
       return JSON.parse(new TextDecoder().decode(gunzipSync(bytes, { out: new Uint8Array(size) })));
     } finally {
       const resume = waiting.shift();
@@ -195,11 +219,11 @@ export async function searchPlannerTiles(
         const ride = side.reverse
           ? { city, route, from: at, to: sequence, line, id, board: stop, alight: boarding, geometry }
           : { city, route, from: sequence, to: at, line, id, board: boarding, alight: stop, geometry };
-        const next = { point, walking: label.walking, cost, priority: cost + distanceMeters(point, side.goal) * .32,
+        const next = { point, walking: label.walking, cost, priority: cost + distanceMeters(point, side.goal) * heuristicWeight,
           ride, previous: label };
         const key = plannerTilePoint(point);
         if (keepLabel(side.labels, key, next)) {
-          if (++labelsAdded > 200_000) throw Error('规划换乘候选超出预载预算。');
+          if (++labelsAdded > maxLabels) throw Error('规划换乘候选超出预载预算。');
           pushLabel(side.queued, next);
           for (const match of other.labels.get(key) ?? []) meet(side, next, match, 0);
           const endpoints = other.labels.get(plannerTilePoint(side.goal)) ?? [];
@@ -210,7 +234,7 @@ export async function searchPlannerTiles(
   };
 
   for (let expanded = 0; expanded < maxExpansions && !signal.aborted;) {
-    const a = popLabels(forward, 12), b = popLabels(reverse, 12);
+    const a = popLabels(forward, batchSize), b = popLabels(reverse, batchSize);
     if (!a.length && !b.length) break;
     await Promise.all([expand(forward, reverse, a), expand(reverse, forward, b)]);
     if (best && !signal.aborted) return [...visits(best.leader).reverse(), ...visits(best.follower)];
