@@ -185,6 +185,24 @@ export class ServerBusPlanner {
     let changed = true;
     while (changed && result.length > 1) {
       changed = false;
+      // Merge consecutive rides on the exact same directed route (eliminates loop-route extra laps
+      // such as riding [5->9] then [0->8] when [5->8] reaches the transfer stop directly).
+      for (let i = 0; i < result.length - 1; i++) {
+        const a = result[i], b = result[i + 1];
+        if (a.city === b.city && a.route === b.route) {
+          if (a.from < b.to) {
+            result[i] = { ...a, to: b.to, alight: b.alight };
+            result.splice(i + 1, 1);
+            changed = true;
+            break;
+          } else if (a.from === b.to) {
+            result.splice(i, 2);
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed) continue;
       for (let i = 0; i < result.length; i++) {
         const prevPt: Point = i === 0 ? from.location : [result[i - 1].alight[0], result[i - 1].alight[1]];
         const nextPt: Point = i === result.length - 1 ? to.location : [result[i + 1].board[0], result[i + 1].board[1]];
