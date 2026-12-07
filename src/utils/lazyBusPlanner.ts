@@ -277,6 +277,7 @@ export async function searchPlannerTiles(
       side.queued.length = 0;
       for (const item of kept) pushLabel(side.queued, item);
     }
+    const topPriority = side.queued.length ? side.queued[0].priority : anchor.priority;
     for (const s of stops) {
       const bKey = bucket(s.point[0], s.point[1]);
       if (seenBuckets.has(bKey)) continue;
@@ -286,7 +287,7 @@ export async function searchPlannerTiles(
         point: s.point,
         walking: anchor.walking + s.gap,
         cost: bridgeCost,
-        priority: bridgeCost + s.goalDist * heuristicWeight,
+        priority: Math.min(bridgeCost + s.goalDist * heuristicWeight, topPriority - 1 + injected * 0.01),
         previous: anchor,
       };
       if (keepLabel(side.labels, plannerTilePoint(s.point), bridgeNode, true)) {
