@@ -54,7 +54,7 @@ import {
   getLineCacheStats,
   saveLinesToCache,
 } from './utils/lineCache';
-import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings, Scissors, MousePointer2 } from 'lucide-react';
+import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings, Scissors, MousePointer2, Layers } from 'lucide-react';
 import {
   canConnectNodes,
   cutBetweenNodes,
@@ -1102,8 +1102,18 @@ export default function App() {
   const timelineActiveCount = timelineSchedules.reduce((count, schedule) =>
     count + (isLineOperating(schedule.line, timelineMinute) === true ? schedule.count : 0), 0);
 
-  const [settingsTab, setSettingsTab] = useState<'profile' | 'general' | 'about'>('profile');
-  const appSettingsVisible = showSettings && settingsTab === 'general';
+  const [settingsTab, setSettingsTab] = useState<'profile' | 'about'>('profile');
+  const [mapOrbMenu, setMapOrbMenu] = useState<'station' | 'basemap' | null>(null);
+  const mapOrbRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!mapOrbMenu) return;
+    const closeOnOutside = (event: PointerEvent) => {
+      if (mapOrbRef.current && !mapOrbRef.current.contains(event.target as Node)) setMapOrbMenu(null);
+    };
+    window.addEventListener('pointerdown', closeOnOutside, true);
+    return () => window.removeEventListener('pointerdown', closeOnOutside, true);
+  }, [mapOrbMenu]);
+  const appSettingsVisible = false;
 
   // WeChat Group QR Code management
   const [showWeChatQR, setShowWeChatQR] = useState(false);
@@ -1707,7 +1717,7 @@ export default function App() {
     return localStorage.getItem('app_use_custom_api_key') === 'true';
   });
   useEffect(() => {
-    if (!showSettings || settingsTab !== 'general' || !focusCustomApiRef.current) return;
+    if (!showSettings || !focusCustomApiRef.current) return;
     const frame = requestAnimationFrame(() => {
       customApiSectionRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       customApiSectionRef.current?.querySelector('input')?.focus({ preventScroll: true });
@@ -6253,7 +6263,7 @@ export default function App() {
                   focusCustomApiRef.current = true;
                   setUseCustomApiKey(true);
                   setShowSettings(true);
-                  setSettingsTab('general');
+                  setSettingsTab('profile');
                   setApiErrorNotification(null);
                 }}
                 className="px-2.5 py-1 bg-white/20 hover:bg-white/30 rounded-lg text-xs font-black transition-all cursor-pointer"
@@ -6501,7 +6511,7 @@ export default function App() {
                 <Gamepad2 className="h-4 w-4" aria-hidden="true" />
                 巴士猜线
               </a>
-              <button type="button" onClick={() => { setSettingsTab('general'); setShowSettings(true); }}
+              <button type="button" onClick={() => { setSettingsTab('profile'); setShowSettings(true); }}
                 className="flex min-h-[42px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold text-m3-primary md:hidden">
                 <Settings className="h-4.5 w-4.5" aria-hidden="true" /> 设置
               </button>
@@ -7962,251 +7972,6 @@ export default function App() {
             setGameAuthLoading(false);
           }}
         >
-                    {settingsTab === 'general' && <div className="mb-6"><CityDataPanel summary={publishedCitySummary} /></div>}
-
-                    {settingsTab === 'general' ? (
-                      <div className="space-y-5">
-                        <div className="space-y-3.5">
-                          {/* 站点显示模式 3-State Control */}
-                          <div className="flex flex-col gap-2 p-1 border-b border-m3-outline-variant/20 pb-3">
-                            <div className="flex justify-between items-center">
-                              <span className="text-xs font-bold text-slate-700">站点显示模式</span>
-                              <span className="text-[10px] text-slate-400 font-medium">
-                                {stationMode === 'all' ? '全部站点' : stationMode === 'terminal' ? '仅终点站' : '隐藏站点'}
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-3 gap-1.5 bg-m3-surface-container-highest p-1 rounded-xl">
-                              <button
-                                type="button"
-                                onClick={() => setStationMode('all')}
-                                className={`py-1.5 px-2 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                                  stationMode === 'all'
-                                    ? 'bg-m3-primary text-m3-on-primary shadow-xs'
-                                    : 'text-slate-600 hover:text-slate-800'
-                                }`}
-                              >
-                                全部站点
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setStationMode('terminal')}
-                                className={`py-1.5 px-2 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                                  stationMode === 'terminal'
-                                    ? 'bg-slate-700 text-white shadow-xs'
-                                    : 'text-slate-600 hover:text-slate-800'
-                                }`}
-                              >
-                                仅终点站
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setStationMode('none')}
-                                className={`py-1.5 px-2 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                                  stationMode === 'none'
-                                    ? 'bg-m3-outline text-white shadow-xs'
-                                    : 'text-slate-600 hover:text-slate-800'
-                                }`}
-                              >
-                                不显示
-                              </button>
-                            </div>
-                            <span className="text-[10px] text-slate-400 leading-tight">
-                              仅终点站模式下，每个终点站均以明显的灰色圆圈突出显示。
-                            </span>
-                          </div>
-
-                          {/* 底图样式 3-State Control */}
-                          <div className="flex flex-col gap-2 p-1 border-b border-m3-outline-variant/20 pb-3">
-                            <div className="flex justify-between items-center">
-                              <span className="text-xs font-bold text-slate-700">底图样式</span>
-                              <span className="text-[10px] text-slate-400 font-medium">
-                                {mapMode === 'normal' ? '正常底图' : mapMode === 'satellite' ? '卫星底图' : '空白底图'}
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-3 gap-1.5 bg-m3-surface-container-highest p-1 rounded-xl">
-                              <button
-                                type="button"
-                                onClick={() => setMapMode('normal')}
-                                className={`py-1.5 px-2 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                                  mapMode === 'normal'
-                                    ? 'bg-m3-primary text-m3-on-primary shadow-xs'
-                                    : 'text-slate-600 hover:text-slate-800'
-                                }`}
-                              >
-                                正常底图
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setMapMode('satellite')}
-                                className={`py-1.5 px-2 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                                  mapMode === 'satellite'
-                                    ? 'bg-m3-primary text-m3-on-primary shadow-xs'
-                                    : 'text-slate-600 hover:text-slate-800'
-                                }`}
-                              >
-                                卫星底图
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setMapMode('blank')}
-                                className={`py-1.5 px-2 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                                  mapMode === 'blank'
-                                    ? 'bg-m3-outline text-white shadow-xs'
-                                    : 'text-slate-600 hover:text-slate-800'
-                                }`}
-                              >
-                                空白底图
-                              </button>
-                            </div>
-                            <span className="text-[10px] text-slate-400 leading-tight">
-                              支持标准矢量底图、高清晰度遥感卫星影像或极简白板。
-                            </span>
-                          </div>
-
-                        </div>
-
-                          <div className="flex flex-col p-1 gap-1">
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-bold text-slate-500 select-none">{t('showUserSubmittedData')}</span>
-                              <button 
-                                type="button"
-                                disabled={true}
-                                className="w-12 h-6.5 rounded-full relative flex items-center px-1 border-2 bg-slate-200/80 border-slate-300 cursor-not-allowed opacity-60 transition-none"
-                                title={t('customDrawingDisabledHint')}
-                              >
-                                <div 
-                                  className="rounded-full shadow-sm w-3.5 h-3.5 bg-slate-400"
-                                />
-                              </button>
-                            </div>
-                            <span className="text-[10px] font-medium text-slate-400 select-none">
-                              {t('customDrawingDisabledHint')}
-                            </span>
-                        </div>
-
-                      <div className="h-[1px] bg-m3-outline-variant/20 w-full" />
-
-                      {/* Custom API Key & Security Code Toggle & Input (Always at the very bottom of General) */}
-                      <div ref={customApiSectionRef} className="flex flex-col gap-3 p-1">
-                        <div className="flex items-center justify-between">
-                          <div className="flex flex-col">
-                            <span className="text-xs font-bold text-slate-700">使用自有地图 API</span>
-                            <span className="text-[10px] text-slate-400 mt-1 max-w-[200px] leading-tight font-medium">支持高德 Web 端和可可地图</span>
-                          </div>
-                          <button 
-                            type="button"
-                            onClick={() => {
-                              const next = !useCustomApiKey;
-                              setUseCustomApiKey(next);
-                              localStorage.setItem('app_use_custom_api_key', String(next));
-                              if (!next) window.location.reload();
-                            }}
-                            className={`w-12 h-6.5 rounded-full transition-colors duration-200 relative flex items-center px-1 border-2 ${useCustomApiKey ? 'bg-m3-primary border-m3-primary' : 'bg-m3-surface-container-highest border-m3-outline'}`}
-                          >
-                            <motion.div 
-                              animate={{ x: useCustomApiKey ? 22 : 0 }}
-                              transition={{ type: 'spring', damping: 20, stiffness: 300 }}
-                              className={`rounded-full shadow-sm transition-colors duration-200 ${useCustomApiKey ? 'w-4.5 h-4.5 bg-m3-on-primary' : 'w-3.5 h-3.5 bg-m3-outline'}`}
-                            />
-                          </button>
-                        </div>
-                        <p className="text-[11px] leading-relaxed text-slate-500">
-                          {useCustomApiKey && amapApiProvider === 'cocomap'
-                            ? '地点与步行路径请求由本站转发给可可地图。地图显示使用公共高德 JS 服务。'
-                            : AMAP_API_PRIVACY_NOTICE}
-                        </p>
-                        {useCustomApiKey && (
-                          <div className="flex flex-col gap-2.5 pt-1">
-                            <label className="text-[10px] font-bold text-slate-500">
-                              API 提供方
-                              <select value={amapApiProvider} onChange={e => setAmapApiProvider(e.target.value === 'cocomap' ? 'cocomap' : 'official')}
-                                className="mt-1 w-full rounded-xl border border-m3-outline-variant bg-m3-surface-container px-3 py-2 text-xs text-slate-800">
-                                <option value="official">高德 Web 端（JS API）</option>
-                                <option value="cocomap">可可地图（高德 Web 服务）</option>
-                              </select>
-                            </label>
-                            {amapApiProvider === 'cocomap' ? <label className="text-[10px] font-bold text-slate-500">
-                              可可地图 API Key
-                              <input type="password" autoComplete="off" value={cocomapKey} onChange={e => setCocomapKey(e.target.value)}
-                                placeholder="sk_coco_…"
-                                className="mt-1 w-full rounded-xl border border-m3-outline-variant bg-m3-surface-container px-3 py-2 text-xs text-slate-800" />
-                            </label> : <>
-                              <div>
-                                <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                                  高德 Web端 API Key (VITE_AMAP_KEY)
-                                </label>
-                                <input
-                                  type="text"
-                                  value={customApiKey}
-                                  onChange={(e) => setCustomApiKey(e.target.value)}
-                                  placeholder="请输入高德API Key"
-                                  className="px-3 py-2 bg-m3-surface-container border border-m3-outline-variant text-slate-800 rounded-xl outline-none text-xs font-bold focus:border-m3-primary transition-all w-full"
-                                />
-                              </div>
-                              <div>
-                                <label className="text-[10px] font-bold text-slate-500 block mb-1">
-                                  高德安全密钥 Security Code (VITE_AMAP_SECURITY_CODE)
-                                </label>
-                                <input
-                                  type="text"
-                                  value={customApiSecurityCode}
-                                  onChange={(e) => setCustomApiSecurityCode(e.target.value)}
-                                  placeholder="请输入高德API Security Code"
-                                  className="px-3 py-2 bg-m3-surface-container border border-m3-outline-variant text-slate-800 rounded-xl outline-none text-xs font-bold focus:border-m3-primary transition-all w-full"
-                                />
-                              </div>
-                            </>}
-                            <div className="flex items-center justify-between text-[10px] text-slate-400 mt-1">
-                              <span>保存后刷新页面并应用配置。</span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (amapApiProvider === 'cocomap' && (!cocomapGateway || !isCocomapKey(cocomapKey))) {
-                                    setApiErrorNotification(cocomapGateway ? '请填写以 sk_coco_ 开头的可可地图 Key。' : '可可地图转发服务尚未配置。');
-                                    return;
-                                  }
-                                  if (amapApiProvider === 'official' && citySearchApiStatus(true, customApiKey, customApiSecurityCode) === 'missing') {
-                                    setApiErrorNotification('请先输入有效的高德API Key与安全密钥');
-                                    return;
-                                  }
-                                  localStorage.setItem('app_use_custom_api_key', String(useCustomApiKey));
-                                  localStorage.setItem('app_custom_api_key', customApiKey.trim());
-                                  localStorage.setItem('app_custom_api_security_code', customApiSecurityCode.trim());
-                                  localStorage.setItem(AMAP_PROVIDER_STORAGE, amapApiProvider);
-                                  localStorage.setItem(COCOMAP_KEY_STORAGE, cocomapKey.trim());
-                                  setShowSettings(false);
-                                  window.location.reload();
-                                }}
-                                className="px-2.5 py-1 bg-m3-primary/10 hover:bg-m3-primary/20 text-m3-primary font-bold rounded-lg transition-all cursor-pointer"
-                              >
-                                保存配置
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="h-[1px] bg-m3-outline-variant/20 w-full" />
-
-                      {/* Reset App Button */}
-                      <div className="flex items-center justify-between gap-3 p-1">
-                        <div className="flex flex-col">
-                          <span className="text-xs font-bold text-slate-700">重置</span>
-                          <span className="text-[10px] text-slate-400 mt-1 max-w-[200px] leading-tight font-medium">
-                            清除本网站缓存与本次访问数据后重新加载；不删除已保存的个人线路与 API 配置
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleResetApp}
-                          className="px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200/80 text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer shrink-0 active:scale-95"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          重置
-                        </button>
-                      </div>
-                    </div>
-                    ) : (
                       <div className="flex flex-col items-center justify-center min-h-full py-2 gap-4 bg-m3-surface select-none">
                         <div className="w-18 h-18 bg-m3-surface-container border border-m3-outline-variant/35 rounded-3xl flex items-center justify-center shadow-lg mb-1 transition-all hover:scale-105 hover:rotate-2 duration-300">
                            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -8246,7 +8011,6 @@ export default function App() {
                            </div>
                         </div>
                       </div>
-                    )}
         </WechatAccountLink>
 
         {/* WeChat Group QR Code Modal */}
@@ -8802,14 +8566,113 @@ export default function App() {
         </AnimatePresence>
 
         {!editorPage && !exploreCity && !isAnswering && !isDrawingMode && (
-          <button 
-            type="button"
-            onClick={handleLocate}
-            className="fixed bottom-[calc(var(--busline-dock-clearance)+1.75rem)] md:bottom-6 right-4 md:right-6 z-30 backdrop-blur-xl border border-m3-outline-variant/40 bg-m3-surface/95 text-slate-700 hover:text-m3-primary hover:bg-m3-surface-container-high w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 group pointer-events-auto"
-            title="定位当前位置"
-          >
-            <Navigation className="w-5 h-5 transition-transform group-hover:scale-110 text-m3-primary fill-current" />
-          </button>
+          <div ref={mapOrbRef} className="fixed bottom-[calc(var(--busline-dock-clearance)+1.75rem)] md:bottom-6 right-4 md:right-6 z-30 flex flex-col items-end gap-2.5 pointer-events-auto">
+            {/* 底图样式切换圆球 */}
+            <div className="relative flex items-center">
+              <AnimatePresence>
+                {mapOrbMenu === 'basemap' && (
+                  <motion.div
+                    initial={{ opacity: 0, x: 8, scale: 0.94 }}
+                    animate={{ opacity: 1, x: 0, scale: 1 }}
+                    exit={{ opacity: 0, x: 8, scale: 0.94 }}
+                    transition={{ duration: 0.14 }}
+                    className="mr-2.5 flex items-center gap-1 rounded-full border border-m3-outline-variant/45 bg-m3-surface/96 p-1 shadow-[0_10px_28px_rgba(22,39,67,0.16)] backdrop-blur-xl"
+                  >
+                    {([
+                      { id: 'normal' as const, label: '正常底图' },
+                      { id: 'satellite' as const, label: '卫星底图' },
+                      { id: 'blank' as const, label: '空白底图' },
+                    ]).map(option => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => { setMapMode(option.id); setMapOrbMenu(null); }}
+                        className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                          mapMode === option.id
+                            ? 'bg-m3-primary text-m3-on-primary shadow-xs'
+                            : 'text-slate-600 hover:bg-m3-surface-container-high hover:text-slate-900'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              <button
+                type="button"
+                aria-label="切换底图样式"
+                aria-expanded={mapOrbMenu === 'basemap'}
+                onClick={() => setMapOrbMenu(prev => prev === 'basemap' ? null : 'basemap')}
+                className={`backdrop-blur-xl border w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer ${
+                  mapOrbMenu === 'basemap' || mapMode !== 'normal'
+                    ? 'border-m3-primary/50 bg-m3-primary-container text-m3-primary'
+                    : 'border-m3-outline-variant/40 bg-m3-surface/95 text-slate-700 hover:text-m3-primary hover:bg-m3-surface-container-high'
+                }`}
+                title={`底图样式：${mapMode === 'normal' ? '正常底图' : mapMode === 'satellite' ? '卫星底图' : '空白底图'}`}
+              >
+                <Layers className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* 站点显示切换圆球 */}
+            <div className="relative flex items-center">
+              <AnimatePresence>
+                {mapOrbMenu === 'station' && (
+                  <motion.div
+                    initial={{ opacity: 0, x: 8, scale: 0.94 }}
+                    animate={{ opacity: 1, x: 0, scale: 1 }}
+                    exit={{ opacity: 0, x: 8, scale: 0.94 }}
+                    transition={{ duration: 0.14 }}
+                    className="mr-2.5 flex items-center gap-1 rounded-full border border-m3-outline-variant/45 bg-m3-surface/96 p-1 shadow-[0_10px_28px_rgba(22,39,67,0.16)] backdrop-blur-xl"
+                  >
+                    {([
+                      { id: 'all' as const, label: '全部站点' },
+                      { id: 'terminal' as const, label: '仅终点站' },
+                      { id: 'none' as const, label: '不显示' },
+                    ]).map(option => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => { setStationMode(option.id); setMapOrbMenu(null); }}
+                        className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                          stationMode === option.id
+                            ? 'bg-m3-primary text-m3-on-primary shadow-xs'
+                            : 'text-slate-600 hover:bg-m3-surface-container-high hover:text-slate-900'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              <button
+                type="button"
+                aria-label="切换站点显示"
+                aria-expanded={mapOrbMenu === 'station'}
+                onClick={() => setMapOrbMenu(prev => prev === 'station' ? null : 'station')}
+                className={`backdrop-blur-xl border w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer ${
+                  mapOrbMenu === 'station' || stationMode !== 'all'
+                    ? 'border-m3-primary/50 bg-m3-primary-container text-m3-primary'
+                    : 'border-m3-outline-variant/40 bg-m3-surface/95 text-slate-700 hover:text-m3-primary hover:bg-m3-surface-container-high'
+                }`}
+                title={`站点显示：${stationMode === 'all' ? '全部站点' : stationMode === 'terminal' ? '仅终点站' : '不显示'}`}
+              >
+                <MapPin className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* 定位当前位置圆球 */}
+            <button
+              type="button"
+              onClick={handleLocate}
+              className="backdrop-blur-xl border border-m3-outline-variant/40 bg-m3-surface/95 text-slate-700 hover:text-m3-primary hover:bg-m3-surface-container-high w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 group cursor-pointer"
+              title="定位当前位置"
+            >
+              <Navigation className="w-5 h-5 transition-transform group-hover:scale-110 text-m3-primary fill-current" />
+            </button>
+          </div>
         )}
 
         <AnimatePresence>

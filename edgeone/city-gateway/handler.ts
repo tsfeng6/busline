@@ -37,6 +37,9 @@ const wechatSignature=(token:string,timestamp:string,nonce:string)=>createHash('
 const xmlCdata=(value:string)=>value.replace(/]]>/g,']]]]><![CDATA[>');
 const wechatReply=(to:string,from:string,content:string)=>`<xml><ToUserName><![CDATA[${xmlCdata(to)}]]></ToUserName><FromUserName><![CDATA[${xmlCdata(from)}]]></FromUserName><CreateTime>${Math.floor(Date.now()/1000)}</CreateTime><MsgType><![CDATA[text]]></MsgType><Content><![CDATA[${xmlCdata(content)}]]></Content></xml>`;
 const publicUrl=(value:string|undefined)=>{try{const url=new URL(value||'');return url.protocol==='https:'?url.toString().replace(/\/$/,''):null;}catch{return null;}};
+const WECHAT_DELETE_CONFIRM_TEXT='我确认注销巴士线路图的账号';
+const pendingWechatDeletions=new Map<string,{userId:string;expiresAt:number}>();
+const prunePendingWechatDeletions=()=>{const now=Date.now();for(const [openid,entry] of pendingWechatDeletions){if(entry.expiresAt<=now)pendingWechatDeletions.delete(openid);}};
 async function handleWechatGateway(request:Request,env:Env,json:(data:unknown,status?:number)=>Response,transport:typeof fetch){
   const url=new URL(request.url),path=url.pathname;
   if(path!=='/wechat/callback'&&path!=='/wechat/login'&&path!=='/wechat/web-login'&&path!=='/wechat/qr-login'&&path!=='/wechat/registration')return null;
@@ -152,7 +155,7 @@ async function handleWechatGateway(request:Request,env:Env,json:(data:unknown,st
     return xml(wechatReply(from,to,`欢迎使用巴士线路图。请在 15 分钟内打开链接完成注册：${appUrl}/?wechat=register&token=${encodeURIComponent(token)}\n请勿转发给他人。`));
   }
   const registrationLink=async()=>{const profile=await wechatProfile(from),token=randomBytes(32).toString('base64url'),expires=new Date(Date.now()+15*60_000).toISOString();await admin('/rest/v1/rpc/create_wechat_link_token',{method:'POST',body:JSON.stringify({p_openid:from,p_purpose:'register',p_token_hash:hash(token),p_expires_at:expires})});await admin('/rest/v1/wechat_link_tokens?token_hash=eq.'+hash(token),{method:'PATCH',headers:{Prefer:'return-minimal'},body:JSON.stringify({nickname:profile.nickname,avatar_url:profile.avatarUrl||null})});return `${appUrl}/?wechat=register&token=${encodeURIComponent(token)}`;};
-  let purpose:'bind'|'login'|null=null,message='可发送“账户登录”、“账户注册”、“账号状态”或“上传密钥”。';
+  let purpose:'bind'|'login'|null=null,message='可发送“账户登录”、“账户注册”、“账号状态”、“账号注销”或“上传密钥”。';
   const desktop=/^(?:登录|login)([A-Z0-9]{8})$/i.exec(content);
   if(desktop){if(!userId)message='尚未注册。请先发送“注册账号”，再重新输入登录码。';else {const approved=await admin('/rest/v1/rpc/approve_wechat_web_login',{method:'POST',body:JSON.stringify({p_code_hash:hash(desktop[1].toUpperCase()),p_user_id:userId})});message=approved===true?'登录已确认，请回网页继续。':'登录码无效或已过期，请在网页重新获取。';}}
   else if(content==='账户登录'||content==='登录'){
@@ -166,6 +169,28 @@ async function handleWechatGateway(request:Request,env:Env,json:(data:unknown,st
   else if(content==='绑定账号'){purpose=userId?null:'bind';message=userId?'该微信已绑定 Busline 账号，无需重复绑定。':'';}
   else if(content==='免密登录'){purpose=userId?'login':null;message=userId?'':'该微信尚未绑定账号，请先发送“注册账号”或“绑定账号”。';}
   else if(content==='账号状态')message=userId?'此微信已绑定 Busline 账号。为保护隐私，不在消息中展示账号信息。':'此微信尚未绑定 Busline 账号。可发送“账户登录”或“账户注册”。';
+  else if(content==='账号注销'){
+    prunePendingWechatDeletions();
+    if(!userId)message='此微信尚未绑定巴士线路图账号，无需注销。';
+    else {
+      pendingWechatDeletions.set(from,{userId,expiresAt:Date.now()+10*60_000});
+      message=`您正在申请注销巴士线路图账号。注销后，账号资料、绑定关系与游戏成绩将永久删除且无法恢复。\n如确认注销，请在 10 分钟内回复：\n${WECHAT_DELETE_CONFIRM_TEXT}`;
+    }
+  }
+  else if(content===WECHAT_DELETE_CONFIRM_TEXT){
+    prunePendingWechatDeletions();
+    const pending=pendingWechatDeletions.get(from);
+    if(!userId){pendingWechatDeletions.delete(from);message='此微信尚未绑定巴士线路图账号。';}
+    else if(!pending||pending.userId!==userId){pendingWechatDeletions.delete(from);message='请先发送“账号注销”发起申请，再在 10 分钟内回复确认语。';}
+    else {
+      await admin('/storage/v1/object/game-avatars/'+encodeURIComponent(userId)+'/avatar.webp',{method:'DELETE'}).catch(()=>{});
+      await admin('/storage/v1/object/game-avatars/'+encodeURIComponent(userId)+'/avatar.jpeg',{method:'DELETE'}).catch(()=>{});
+      await admin('/rest/v1/wechat_link_tokens?openid=eq.'+encodeURIComponent(from),{method:'DELETE'}).catch(()=>{});
+      await admin('/auth/v1/admin/users/'+encodeURIComponent(userId),{method:'DELETE'});
+      pendingWechatDeletions.delete(from);
+      message='您的巴士线路图账号已完成注销。如需再次使用，可随时发送“账户登录”重新注册。';
+    }
+  }
   if(purpose){const token=randomBytes(32).toString('base64url'),expires=new Date(Date.now()+15*60_000).toISOString();await admin('/rest/v1/rpc/create_wechat_link_token',{method:'POST',body:JSON.stringify({p_openid:from,p_purpose:purpose,p_token_hash:hash(token),p_expires_at:expires})});
     const link=purpose==='login'?`${gatewayUrl}/wechat/login?token=${encodeURIComponent(token)}`:`${appUrl}/?wechat=${purpose}&token=${encodeURIComponent(token)}`;
     message=purpose==='login'?`请在 15 分钟内打开此免密登录链接：${link}\n请勿转发给他人。`:`请在 15 分钟内打开链接${purpose==='bind'?'验证现有账号后完成绑定':'注册或验证账号后完成绑定'}：${link}\n请勿转发给他人。`;}
@@ -179,7 +204,7 @@ const inFlightGatewayRefresh = new Map<string, Promise<RefreshedSession | null>>
 async function handleGameGateway(request:Request,env:Env,rawJson:(data:unknown,status?:number)=>Response,transport:typeof fetch){
   const url=new URL(request.url),path=url.pathname;
   const configured=!!env.SUPABASE_URL&&!!env.SUPABASE_ANON_KEY;
-  if(!path.startsWith('/game-auth/')&&!path.startsWith('/game-runs')&&!path.startsWith('/ranked-game-runs')&&path!=='/contest-leaderboards'&&path!=='/contest-results'&&path!=='/game-profile'&&path!=='/wechat/complete')return null;
+  if(!path.startsWith('/game-auth/')&&!path.startsWith('/game-runs')&&!path.startsWith('/ranked-game-runs')&&path!=='/contest-leaderboards'&&path!=='/contest-results'&&path!=='/game-profile'&&path!=='/game-profile/best-rank'&&path!=='/wechat/complete')return null;
   if(!configured)throw fail(503,'账号与排行榜服务尚未配置。');
   const base = accountBackendUrl(env.SUPABASE_URL, env.BUSLINE_LOCAL_ACCOUNTS === 'true');
   if (!base) throw fail(503, '账号服务配置无效。');
@@ -395,6 +420,35 @@ async function handleGameGateway(request:Request,env:Env,rawJson:(data:unknown,s
     if(!/^[A-Za-z0-9_-]{40,128}$/.test(token))throw fail(400,'注册链接无效或已过期。');
     await supabase('/rest/v1/rpc/complete_wechat_link_token',{method:'POST',body:JSON.stringify({p_token_hash:hash(token)})},true);
     return json({bound:true});
+  }
+  if (path === '/game-profile/best-rank' && request.method === 'GET') {
+    await authenticatedProfile(bearer);
+    let bestRank: number | null = null;
+    let bestScore: number | null = null;
+    const boards = await Promise.all(contests.map(async contest => {
+      try {
+        const data = await supabase('/rest/v1/rpc/get_game_contest_board', {
+          method: 'POST',
+          body: JSON.stringify({ p_game: contest.game, p_scope: contest.scope }),
+        }, true);
+        return Array.isArray(data) ? data : [];
+      } catch {
+        return [];
+      }
+    }));
+    for (const entries of boards) {
+      for (const item of entries) {
+        if (item?.is_current_user === true) {
+          const rank = Number(item.rank);
+          const score = Number(item.score);
+          if (Number.isFinite(rank) && rank > 0 && (bestRank === null || rank < bestRank)) {
+            bestRank = rank;
+            bestScore = Number.isFinite(score) ? score : null;
+          }
+        }
+      }
+    }
+    return json({ bestRank, bestScore });
   }
   if (path === '/contest-leaderboards' && request.method === 'GET') {
     const game = url.searchParams.get('game');

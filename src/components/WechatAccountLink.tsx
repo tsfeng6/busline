@@ -1,13 +1,126 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { Info, LogOut, SlidersHorizontal, UserRound, X } from 'lucide-react';
-import { compressAvatar, deleteGameAccount, endGameSession, gameAccountGateway as gateway, passwordLogin, updateGameProfile, type GameAccount } from '../utils/gameAccount';
-type AccountTab = 'profile' | 'general' | 'about';
-const avatarInitials = (name: string) => { const value = name.trim() || '人'; return /^[A-Za-z]/.test(value) ? (value.match(/[A-Za-z]/g)?.join('').slice(0, 2).toUpperCase() || '人') : value.slice(0, 1); };
+import { Camera, ChevronRight, GitCommitHorizontal, Info, LogOut, ShieldAlert, Trophy, UserRound, X } from 'lucide-react';
+import { compressAvatar, endGameSession, gameAccountGateway as gateway, getBestGameRank, passwordLogin, updateGameProfile, type GameAccount } from '../utils/gameAccount';
+
+type AccountTab = 'profile' | 'about';
+type UserSummaryStats = {
+  bestRank: number | null;
+  submissionCount: number;
+  approvedCount: number;
+  daily: Record<string, number>;
+  loaded: boolean;
+};
+
+const avatarInitials = (name: string) => {
+  const value = name.trim() || '人';
+  return /^[A-Za-z]/.test(value) ? (value.match(/[A-Za-z]/g)?.join('').slice(0, 2).toUpperCase() || '人') : value.slice(0, 1);
+};
 
 function Avatar({ name, image, className = '' }: { name: string; image?: string; className?: string }) {
-  return <div className={`overflow-hidden rounded-full bg-m3-primary text-white shadow-sm ${className}`}>{image ? <img src={image} alt="用户头像" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center font-black">{avatarInitials(name)}</span>}</div>;
+  return (
+    <div className={`overflow-hidden rounded-full bg-m3-primary text-white shadow-sm ${className}`}>
+      {image
+        ? <img src={image} alt="用户头像" className="h-full w-full object-cover" />
+        : <span className="flex h-full w-full items-center justify-center font-black">{avatarInitials(name)}</span>}
+    </div>
+  );
+}
+
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function ContributionHeatmap({ daily, weeks = 18 }: { daily: Record<string, number>; weeks?: number }) {
+  const { columns, monthHeaders, totalRecent } = useMemo(() => {
+    const nowUtc = Date.now() + 8 * 3600 * 1000;
+    const today = new Date(nowUtc);
+    const todayDow = today.getUTCDay(); // 0=Sun..6=Sat
+    const totalDays = (weeks - 1) * 7 + todayDow + 1;
+    const startMs = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - (totalDays - 1) * 86400_000;
+
+    const cols: { date: string; count: number; future?: boolean }[][] = [];
+    const months: { col: number; label: string }[] = [];
+    let lastMonth = -1;
+    let sum = 0;
+
+    for (let w = 0; w < weeks; w++) {
+      const col: { date: string; count: number; future?: boolean }[] = [];
+      for (let d = 0; d < 7; d++) {
+        const idx = w * 7 + d;
+        if (idx >= totalDays) {
+          col.push({ date: '', count: 0, future: true });
+          continue;
+        }
+        const dt = new Date(startMs + idx * 86400_000);
+        const iso = dt.toISOString().slice(0, 10);
+        const count = daily[iso] ?? 0;
+        sum += count;
+        if (d === 0 && dt.getUTCMonth() !== lastMonth) {
+          lastMonth = dt.getUTCMonth();
+          months.push({ col: w, label: MONTH_LABELS[lastMonth] });
+        }
+        col.push({ date: iso, count });
+      }
+      cols.push(col);
+    }
+    return { columns: cols, monthHeaders: months, totalRecent: sum };
+  }, [daily, weeks]);
+
+  const cellColor = (count: number) => {
+    if (count <= 0) return 'bg-[#ebedf0]';
+    if (count === 1) return 'bg-[#9be9a8]';
+    if (count === 2) return 'bg-[#40c463]';
+    if (count <= 4) return 'bg-[#30a14e]';
+    return 'bg-[#216e39]';
+  };
+
+  return (
+    <div className="rounded-xl border border-m3-outline-variant/45 bg-[#faf8f2] p-3">
+      <div className="mb-2 flex items-center justify-between text-[11px]">
+        <span className="font-bold text-slate-700">近 {weeks} 周提交记录（{totalRecent} 次）</span>
+        <div className="flex items-center gap-1 text-[10px] text-slate-400">
+          <span>Less</span>
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-[#ebedf0]" />
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-[#9be9a8]" />
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-[#40c463]" />
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-[#30a14e]" />
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-[#216e39]" />
+          <span>More</span>
+        </div>
+      </div>
+      <div className="flex gap-1.5">
+        <div className="flex flex-col justify-between pb-0.5 pt-4 text-[9px] leading-none text-slate-400 select-none">
+          <span>Mon</span>
+          <span>Wed</span>
+          <span>Fri</span>
+        </div>
+        <div className="min-w-0 flex-1 overflow-x-auto">
+          <div className="relative mb-1 h-3 text-[9px] text-slate-400 select-none" style={{ minWidth: `${weeks * 13}px` }}>
+            {monthHeaders.map(item => (
+              <span key={`${item.col}-${item.label}`} className="absolute top-0" style={{ left: `${item.col * 13}px` }}>
+                {item.label}
+              </span>
+            ))}
+          </div>
+          <div className="flex gap-[3px]" style={{ minWidth: `${weeks * 13}px` }}>
+            {columns.map((col, wIdx) => (
+              <div key={wIdx} className="flex flex-col gap-[3px]">
+                {col.map((cell, dIdx) => (
+                  cell.future
+                    ? <span key={dIdx} className="h-[10px] w-[10px]" />
+                    : <span
+                      key={dIdx}
+                      title={`${cell.date}：${cell.count} 次提交`}
+                      className={`h-[10px] w-[10px] rounded-[2px] ${cellColor(cell.count)}`}
+                    />
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function getWechatRegistrationToken() {
@@ -42,19 +155,86 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
   const [mode, setMode] = useState<'qr' | 'password' | 'register'>(registrationToken ? 'register' : 'qr');
   const [message, setMessage] = useState(''), [name, setName] = useState(''), [avatar, setAvatar] = useState<File | null>(null), [avatarPreview, setAvatarPreview] = useState('');
   const [accountName, setAccountName] = useState(''), [password, setPassword] = useState(''), [confirmPassword, setConfirmPassword] = useState(''), [loginCode, setLoginCode] = useState('');
-  const [busy, setBusy] = useState<'save' | 'register' | 'login' | 'logout' | 'delete' | null>(null), [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [busy, setBusy] = useState<'save' | 'register' | 'login' | 'logout' | null>(null);
+  const [showDeleteGuide, setShowDeleteGuide] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const [stats, setStats] = useState<UserSummaryStats>({ bestRank: null, submissionCount: 0, approvedCount: 0, daily: {}, loaded: false });
   const avatarInput = useRef<HTMLInputElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
   const close = () => {
     if (busy) return;
     onClose();
     setMessage('');
-    setDeleteConfirm(false);
+    setShowDeleteGuide(false);
   };
   const chooseAvatar = (file?: File | null) => { if (!file) return; if (!file.type.startsWith('image/')) { setMessage('请选择图片文件。'); return; } setAvatar(file); setAvatarPreview(URL.createObjectURL(file)); setMessage(''); };
   useEffect(() => () => { if (avatarPreview) URL.revokeObjectURL(avatarPreview); }, [avatarPreview]);
   useEffect(() => { if (!registrationToken) return; void fetch(`${gateway}/wechat/registration?token=${encodeURIComponent(registrationToken)}`, { credentials: 'include' }).then(async response => { const body = await response.json(); if (!response.ok) throw Error(body.error); setName(body.nickname || '巴士玩家'); }).catch((error: any) => setMessage(error.message || '注册链接无效或已过期。')); }, [registrationToken]);
 
-  const save = async () => { try { setBusy('save'); setMessage(avatar ? '正在上传头像并保存资料…' : '正在保存资料…'); const result = await updateGameProfile(name || account!.displayName, avatar || undefined, accessToken); onSignedIn(result.account, accessToken); setAvatar(null); setAvatarPreview(''); setMessage('资料已保存。'); } catch (error: any) { setMessage(error.message || '保存失败。'); } finally { setBusy(null); } };
+  useEffect(() => {
+    if (!account) {
+      setPopoverOpen(false);
+      setStats({ bestRank: null, submissionCount: 0, approvedCount: 0, daily: {}, loaded: false });
+      return;
+    }
+    setName(account.displayName);
+  }, [account]);
+
+  useEffect(() => {
+    if (!account || (!popoverOpen && !open)) return;
+    let cancelled = false;
+    const loadStats = async () => {
+      const [rankRes, editRes] = await Promise.all([
+        getBestGameRank(accessToken).catch(() => ({ bestRank: null, bestScore: null })),
+        fetch('/route-editor/me/stats', { credentials: 'include' })
+          .then(res => (res.ok ? res.json() : null))
+          .catch(() => null),
+      ]);
+      if (cancelled) return;
+      setStats({
+        bestRank: rankRes.bestRank,
+        submissionCount: Number(editRes?.submissionCount ?? 0),
+        approvedCount: Number(editRes?.approvedCount ?? 0),
+        daily: (editRes?.daily && typeof editRes.daily === 'object') ? editRes.daily : {},
+        loaded: true,
+      });
+    };
+    void loadStats();
+    return () => { cancelled = true; };
+  }, [account, accessToken, popoverOpen, open]);
+
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(event.target as Node)) setPopoverOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPopoverOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [popoverOpen]);
+
+  const save = async () => {
+    try {
+      setBusy('save');
+      setMessage(avatar ? '正在上传头像并保存资料…' : '正在保存资料…');
+      const result = await updateGameProfile(name || account!.displayName, avatar || undefined, accessToken);
+      onSignedIn(result.account, accessToken);
+      setAvatar(null);
+      setAvatarPreview('');
+      setMessage('资料已保存。');
+    } catch (error: any) {
+      setMessage(error.message || '保存失败。');
+    } finally {
+      setBusy(null);
+    }
+  };
   const loginWithPassword = async () => {
     setBusy('login');
     setMessage('正在登录…');
@@ -77,13 +257,14 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
     try {
       await endGameSession();
       onLogout();
+      setPopoverOpen(false);
       setPassword('');
       setLoginCode('');
       setAvatar(null);
       setAvatarPreview('');
       setMode('qr');
       setMessage('');
-      setDeleteConfirm(false);
+      setShowDeleteGuide(false);
       onTabChange('profile');
     } catch (error: any) {
       setMessage(error.message || '退出登录失败，请重试。');
@@ -91,7 +272,6 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
       setBusy(null);
     }
   };
-  const destroy = async () => { try { setBusy('delete'); setMessage('正在注销账号并删除资料…'); await deleteGameAccount(accessToken); onLogout(); onClose(); setDeleteConfirm(false); setMessage(''); } catch (error: any) { setMessage(error.message || '注销账号失败。'); } finally { setBusy(null); } };
   const busyLabel = (label: string, current: typeof busy) => busy === current ? '处理中…' : label;
   const fileInput = <input ref={avatarInput} type="file" accept="image/*" className="hidden" onChange={event => chooseAvatar(event.target.files?.[0])} />;
 
@@ -148,49 +328,140 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
     </div>
   );
 
+  // Redesigned mainstream personal center layout
   const profileContent = account && (
-    <section className="mx-auto max-w-lg space-y-5">
-      <h2 className="text-xl font-black">个人资料</h2>
-      <div className="flex items-center gap-4">
-        <button type="button" disabled={!!busy} onClick={() => avatarInput.current?.click()} className="shrink-0 text-center text-xs font-bold text-m3-primary">
-          <Avatar name={name || account.displayName} image={avatarPreview || account.avatarUrl} className="mx-auto mb-1 h-16 w-16 text-2xl" />
-          更换头像
-        </button>
-        {fileInput}
-        <label className="min-w-0 flex-1 space-y-1 text-sm font-bold">
-          <span>昵称</span>
-          <input value={name} onChange={event => setName(event.target.value)} placeholder={account.displayName}
-            className="w-full rounded-xl border border-m3-outline-variant bg-m3-surface px-3 py-2.5" />
-        </label>
-      </div>
-      <button type="button" disabled={!!busy} onClick={() => void save()} className="w-full rounded-xl bg-m3-primary py-3 font-bold text-white disabled:opacity-60">{busyLabel('保存资料', 'save')}</button>
-      <section className="border-t border-m3-outline-variant/30 pt-4">
-        <h3 className="text-sm font-black">游戏数据</h3>
-        <p className="mt-1 text-sm text-slate-600">已建立排行榜会话的对局会提交成绩。</p>
-      </section>
-      <section className="border-t border-m3-outline-variant/30 pt-4">
-        {deleteConfirm ? <>
-          <p className="mb-3 text-sm text-slate-600">注销后，账号资料、绑定关系与游戏成绩无法恢复。</p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={!!busy} onClick={() => void destroy()} className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">{busyLabel('确认永久注销', 'delete')}</button>
-            <button type="button" disabled={!!busy} onClick={() => setDeleteConfirm(false)} className="rounded-xl border px-4 py-2 text-sm font-bold">取消</button>
+    <div className="mx-auto max-w-xl space-y-5">
+      {/* Header banner card */}
+      <section className="overflow-hidden rounded-2xl border border-m3-outline-variant/50 bg-gradient-to-br from-[#eef5ff] via-[#f8fbff] to-[#fffdf8] p-5">
+        <div className="flex flex-wrap items-center gap-4">
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() => avatarInput.current?.click()}
+            className="group relative h-18 w-18 shrink-0 rounded-full ring-4 ring-white shadow-sm transition hover:scale-[1.03]"
+            title="点击更换头像"
+          >
+            <Avatar name={name || account.displayName} image={avatarPreview || account.avatarUrl} className="h-full w-full text-2xl shadow-none" />
+            <span className="absolute bottom-0 right-0 flex h-6 w-6 items-center justify-center rounded-full bg-[#162743] text-white shadow-sm ring-2 ring-white transition group-hover:bg-m3-primary">
+              <Camera className="h-3.5 w-3.5" />
+            </span>
+          </button>
+          {fileInput}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="truncate text-xl font-black tracking-tight text-[#162743]">{account.displayName}</h2>
+              <span className="rounded-full bg-[#dceaff] px-2.5 py-0.5 text-[11px] font-bold text-[#285489]">微信已绑定</span>
+            </div>
+            <p className="mt-1 font-mono text-[11px] text-slate-400">ID: {account.id.slice(0, 8)}…</p>
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              <span className="inline-flex items-center gap-1 rounded-lg bg-white/90 px-2.5 py-1 text-xs font-bold text-slate-700 ring-1 ring-m3-outline-variant/40">
+                <Trophy className="h-3.5 w-3.5 text-amber-500" />
+                最佳排名：{stats.bestRank ? `#${stats.bestRank}` : '暂无'}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-lg bg-white/90 px-2.5 py-1 text-xs font-bold text-slate-700 ring-1 ring-m3-outline-variant/40">
+                <GitCommitHorizontal className="h-3.5 w-3.5 text-m3-primary" />
+                累计提交：{stats.submissionCount} 次
+              </span>
+            </div>
           </div>
-        </> : <button type="button" disabled={!!busy} onClick={() => setDeleteConfirm(true)} className="rounded-xl border border-red-200 px-4 py-2 text-sm font-bold text-red-600">注销账号</button>}
+        </div>
       </section>
-    </section>
+
+      {/* Basic profile card */}
+      <section className="rounded-2xl border border-m3-outline-variant/50 bg-white/85 p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-black text-[#162743]">基础资料</h3>
+          {avatar && <span className="text-[11px] font-semibold text-m3-primary">已选择新头像，点击保存生效</span>}
+        </div>
+        <div className="space-y-3">
+          <label className="block space-y-1.5">
+            <span className="text-xs font-bold text-slate-600">展示昵称</span>
+            <input
+              value={name}
+              onChange={event => setName(event.target.value)}
+              placeholder={account.displayName}
+              maxLength={24}
+              className={fieldClass}
+            />
+          </label>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => void save()}
+              className="workspace-control rounded-xl bg-m3-primary px-5 py-2.5 text-sm font-bold text-white shadow-[0_6px_16px_-6px_rgba(52,109,179,0.55)] hover:bg-[#285489] disabled:opacity-55"
+            >
+              {busyLabel('保存修改', 'save')}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Contribution heatmap inside personal center too */}
+      <section className="rounded-2xl border border-m3-outline-variant/50 bg-white/85 p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-black text-[#162743]">贡献热力图</h3>
+          <span className="text-xs text-slate-400">已通过 {stats.approvedCount} 次</span>
+        </div>
+        <ContributionHeatmap daily={stats.daily} weeks={24} />
+      </section>
+
+      {/* Account security & WeChat-only deletion */}
+      <section className="rounded-2xl border border-red-200/70 bg-red-50/35 p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-black text-red-700">
+              <ShieldAlert className="h-4 w-4" />
+              账号注销
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">为保障账号安全，注销操作需在微信公众号中完成身份确认。</p>
+          </div>
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() => setShowDeleteGuide(prev => !prev)}
+            className="rounded-xl border border-red-200 bg-white px-3.5 py-2 text-xs font-bold text-red-600 transition hover:bg-red-50"
+          >
+            {showDeleteGuide ? '收起指引' : '注销账号'}
+          </button>
+        </div>
+
+        {showDeleteGuide && (
+          <div className="flex flex-col gap-3 rounded-xl border border-red-200/80 bg-white p-4 sm:flex-row sm:items-center">
+            <img src="/wechat-official-account-qr.jpg" alt="巴士线路图公众号二维码" className="h-28 w-28 shrink-0 rounded-xl border border-slate-200 p-1" />
+            <div className="space-y-2 text-xs leading-relaxed text-slate-600">
+              <p className="font-bold text-slate-800">请按以下步骤在微信公众号「巴士线路图」完成注销：</p>
+              <ol className="list-decimal space-y-1 pl-4">
+                <li>打开微信进入公众号「巴士线路图」，发送：<span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-bold text-slate-800">账号注销</span></li>
+                <li>收到确认提示后，在 10 分钟内回复：<span className="rounded bg-red-50 px-1.5 py-0.5 font-mono font-bold text-red-700">我确认注销巴士线路图的账号</span></li>
+              </ol>
+              <p className="text-[11px] text-slate-400">注销后账号资料、微信绑定关系与游戏成绩将永久删除且无法恢复。</p>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
   );
 
   const openAccount = () => {
     if (open) return;
+    setPopoverOpen(false);
     setMode(registrationToken ? 'register' : 'qr');
     if (account) setName(account.displayName);
     setMessage('');
     onOpen();
   };
 
+  const handleTriggerClick = () => {
+    if (account && !profileOnly) {
+      setPopoverOpen(prev => !prev);
+      return;
+    }
+    openAccount();
+  };
+
   const navItems = [
-    { id: 'profile' as const, label: '个人主页', Icon: UserRound },
-    { id: 'general' as const, label: '应用设置', Icon: SlidersHorizontal },
+    { id: 'profile' as const, label: '个人中心', Icon: UserRound },
     { id: 'about' as const, label: '关于', Icon: Info },
   ].filter(item => !profileOnly || item.id === 'profile');
 
@@ -198,12 +469,12 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
     <AnimatePresence>
       {open && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}
         className="fixed inset-0 z-[220] flex items-center justify-center bg-[#162743]/34 p-3 backdrop-blur-md pointer-events-auto sm:p-6" onClick={close}>
-        <motion.div role="dialog" aria-modal="true" aria-label="个人主页"
+        <motion.div role="dialog" aria-modal="true" aria-label="个人中心"
           initial={{ opacity: 0, scale: .96, y: 12 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .97, y: 8 }}
           transition={{ type: 'spring', damping: 28, stiffness: 320 }}
           onClick={event => event.stopPropagation()}
           className="profile-workspace relative flex h-[660px] max-h-[86dvh] w-full max-w-[880px] flex-col overflow-hidden rounded-[24px] border border-m3-outline-variant/75 bg-m3-surface shadow-[0_28px_72px_-16px_rgba(22,39,67,0.28)] md:flex-row">
-          <nav aria-label="个人主页导航" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-m3-outline-variant/50 bg-m3-surface-container/85 p-3 pr-14 md:w-[224px] md:flex-col md:items-stretch md:border-b-0 md:border-r md:p-4">
+          <nav aria-label="个人中心导航" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-m3-outline-variant/50 bg-m3-surface-container/85 p-3 pr-14 md:w-[210px] md:flex-col md:items-stretch md:border-b-0 md:border-r md:p-4">
             <div className="hidden items-center gap-2.5 px-2 pb-3 pt-1 md:flex">
               <Avatar name={account?.displayName || '人'} image={account?.avatarUrl} className="h-9 w-9 shrink-0 text-sm ring-2 ring-white" />
               <div className="min-w-0">
@@ -235,8 +506,8 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
               className="workspace-control absolute right-3.5 top-3.5 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-m3-outline-variant/60 bg-m3-surface/95 text-m3-secondary shadow-xs hover:bg-m3-surface-container hover:text-m3-on-surface disabled:opacity-50 sm:right-4 sm:top-4">
               <X className="h-4 w-4" />
             </button>
-            <div key={tab} className="custom-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto px-5 pb-6 pt-14 sm:px-8 md:pb-8 md:pt-12">
-              {tab !== 'profile' ? children : <div className="flex min-h-full flex-col justify-center">
+            <div key={tab} className="custom-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto px-5 pb-6 pt-14 sm:px-8 md:pb-8 md:pt-10">
+              {tab !== 'profile' ? children : <div className={account ? '' : 'flex min-h-full flex-col justify-center'}>
                 {authLoading ? <div role="status" className="flex min-h-[280px] flex-col items-center justify-center gap-4">
                   <span className="h-9 w-9 animate-spin rounded-full border-3 border-m3-primary/20 border-t-m3-primary" />
                   <p className="text-sm font-bold text-m3-secondary">正在确认登录状态…</p>
@@ -252,11 +523,93 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
     </AnimatePresence>
   );
 
-  return <>
-    {!open && !hideTrigger && <button type="button" aria-label="打开个人主页" onClick={openAccount}
-      className={`workspace-control pointer-events-auto fixed right-4 top-5 z-[60] h-[46px] w-[46px] rounded-full border-2 border-m3-surface/95 bg-m3-primary shadow-[0_6px_20px_-6px_rgba(22,39,67,0.28)] hover:scale-105 active:scale-95 ${triggerClassName}`}>
-      <Avatar name={account?.displayName || '人'} image={account?.avatarUrl} className="h-full w-full text-base shadow-none" />
-    </button>}
-    {typeof document !== 'undefined' ? createPortal(modal, document.body) : modal}
-  </>;
+  // Baidu-style floating popover card under the top-right avatar (A/B/C + D heatmap + E personal center)
+  const avatarPopover = (
+    <AnimatePresence>
+      {popoverOpen && account && !open && !hideTrigger && (
+        <motion.div
+          initial={{ opacity: 0, y: -8, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -6, scale: 0.96 }}
+          transition={{ duration: 0.16 }}
+          className="pointer-events-auto fixed right-4 top-[74px] z-[75] w-[348px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-m3-outline-variant/65 bg-white shadow-[0_20px_50px_-14px_rgba(22,39,67,0.28)]"
+        >
+          {/* Top blue header banner (Baidu Map style) */}
+          <div className="bg-gradient-to-r from-[#2c63a8] to-[#3c7bc7] px-4 py-4 text-white">
+            <div className="flex items-center gap-3">
+              <Avatar name={account.displayName} image={account.avatarUrl} className="h-12 w-12 shrink-0 text-lg ring-2 ring-white/85" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-base font-black tracking-tight">{account.displayName}</p>
+                <p className="mt-0.5 text-[11px] text-white/80">巴士线路图 · 已登录</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3 p-3.5">
+            {/* A / B / C 3-column metrics */}
+            <div className="grid grid-cols-3 gap-2">
+              {/* A: Best game rank */}
+              <div className="rounded-xl border border-m3-outline-variant/45 bg-[#fbf9f2] px-2.5 py-2.5 text-center">
+                <div className="text-lg font-black tabular-nums text-[#162743]">
+                  {stats.loaded ? (stats.bestRank ? `#${stats.bestRank}` : '—') : '…'}
+                </div>
+                <div className="mt-0.5 text-[10px] font-semibold text-slate-500">最佳排名</div>
+              </div>
+              {/* B: Submission count */}
+              <div className="rounded-xl border border-m3-outline-variant/45 bg-[#fbf9f2] px-2.5 py-2.5 text-center">
+                <div className="text-lg font-black tabular-nums text-[#162743]">
+                  {stats.loaded ? stats.submissionCount : '…'}
+                </div>
+                <div className="mt-0.5 text-[10px] font-semibold text-slate-500">提交数量</div>
+              </div>
+              {/* C: Reserved empty slot */}
+              <div className="rounded-xl border border-dashed border-m3-outline-variant/50 bg-[#fbf9f2]/50 px-2.5 py-2.5 text-center" aria-hidden="true" />
+            </div>
+
+            {/* D: GitHub-style contribution heatmap */}
+            <ContributionHeatmap daily={stats.daily} weeks={18} />
+          </div>
+
+          {/* E: Personal center entry + logout */}
+          <div className="flex items-center justify-between border-t border-m3-outline-variant/40 bg-[#faf8f2] px-3.5 py-2.5">
+            <button
+              type="button"
+              onClick={openAccount}
+              className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-bold text-[#162743] transition hover:bg-m3-primary-container/60 hover:text-m3-primary cursor-pointer"
+            >
+              <UserRound className="h-4 w-4 text-m3-primary" />
+              <span>个人中心</span>
+              <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+            </button>
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => void logout()}
+              className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 transition hover:bg-red-50 hover:text-red-600 cursor-pointer disabled:opacity-50"
+            >
+              {busyLabel('退出账号', 'logout')}
+            </button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  return (
+    <div ref={popoverRef} className="contents">
+      {!open && !hideTrigger && (
+        <button
+          type="button"
+          aria-label={account ? '打开账号菜单' : '登录账号'}
+          aria-expanded={popoverOpen}
+          onClick={handleTriggerClick}
+          className={`workspace-control pointer-events-auto fixed right-4 top-5 z-[60] h-[46px] w-[46px] rounded-full border-2 border-m3-surface/95 bg-m3-primary shadow-[0_6px_20px_-6px_rgba(22,39,67,0.28)] hover:scale-105 active:scale-95 ${triggerClassName}`}
+        >
+          <Avatar name={account?.displayName || '人'} image={account?.avatarUrl} className="h-full w-full text-base shadow-none" />
+        </button>
+      )}
+      {avatarPopover}
+      {typeof document !== 'undefined' ? createPortal(modal, document.body) : modal}
+    </div>
+  );
 }

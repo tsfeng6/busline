@@ -67,6 +67,13 @@ export async function getGameAccount() {
   const result = await request<{ account: GameAccount }>('/game-auth/me');
   return requireAccount(result?.account);
 }
+export async function getBestGameRank(accessToken?: string): Promise<{ bestRank: number | null; bestScore: number | null }> {
+  const result = await request<{ bestRank?: number | null; bestScore?: number | null }>('/game-profile/best-rank', {}, accessToken);
+  return {
+    bestRank: typeof result?.bestRank === 'number' ? result.bestRank : null,
+    bestScore: typeof result?.bestScore === 'number' ? result.bestScore : null,
+  };
+}
 export async function updateGameProfile(displayName: string, avatar?: File, accessToken?: string) {
   let avatarData: string | undefined;
   if (avatar) avatarData = await compressAvatar(avatar);

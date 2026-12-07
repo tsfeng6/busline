@@ -343,6 +343,25 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ id: user.id, nickname: user.nickname, reviewerCities: role.admin ? role.cities : [],
       canManage: owners.has(user.id), adminUnlocked: isManager(req, user) })));
 
+  router.get('/me/stats', route((_req, res, user) => {
+    const totalRow = one(
+      'SELECT count(*) AS total, coalesce(sum(CASE WHEN state IN (\'approved\', \'published\') THEN 1 ELSE 0 END), 0) AS approved FROM edit_orders WHERE author = ?',
+      user.id,
+    );
+    const cutoff = Date.now() - 180 * 86400 * 1000;
+    const rows = db.prepare('SELECT created FROM edit_orders WHERE author = ? AND created >= ?').all(user.id, cutoff) as { created: number }[];
+    const daily: Record<string, number> = {};
+    for (const row of rows) {
+      const day = new Date(Number(row.created) + 8 * 3600 * 1000).toISOString().slice(0, 10);
+      daily[day] = (daily[day] ?? 0) + 1;
+    }
+    res.json({
+      submissionCount: Number(totalRow?.total ?? 0),
+      approvedCount: Number(totalRow?.approved ?? 0),
+      daily,
+    });
+  }));
+
   router.get('/line', route(async (req, res) => {
     const city = cityKey(req.query.city);
     const catalog = await baseline.get(city);
