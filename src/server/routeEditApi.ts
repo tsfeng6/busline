@@ -981,6 +981,91 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ day, total, uniqueIps, page: safePage, lastPage, records: rows });
   }));
 
+  router.get('/admin/ratings', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const limit = Math.max(10, Math.min(200, Number(req.query.limit) || 50));
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const q = String(req.query.q ?? '').trim().slice(0, 80);
+    const cityFilter = String(req.query.city ?? '').trim().slice(0, 40);
+    const clauses: string[] = [];
+    const params: (string | number)[] = [];
+    if (cityFilter) {
+      clauses.push('r.city = ?');
+      params.push(cityFilter);
+    }
+    if (q) {
+      clauses.push('(r.city LIKE ? OR r.route_key LIKE ? OR r.user_id LIKE ? OR coalesce(u.nickname, \'\') LIKE ?)');
+      params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const total = Number(one(
+      `SELECT count(*) AS count FROM route_ratings r LEFT JOIN edit_users u ON u.id = r.user_id ${where}`,
+      ...params,
+    )?.count ?? 0);
+    const summaryRow = one(
+      'SELECT count(*) AS totalAll, count(DISTINCT city || char(31) || route_key) AS routeCount, count(DISTINCT user_id) AS userCount FROM route_ratings',
+    );
+    const lastPage = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(page, lastPage);
+    const rows = db.prepare(`
+      SELECT r.city, r.route_key AS routeKey, r.user_id AS userId, coalesce(u.nickname, '') AS nickname,
+             r.punctuality, r.headway, r.comfort, r.speed, r.updated_at AS updatedAt
+      FROM route_ratings r
+      LEFT JOIN edit_users u ON u.id = r.user_id
+      ${where}
+      ORDER BY r.updated_at DESC, r.city ASC, r.route_key ASC
+      LIMIT ? OFFSET ?
+    `).all(...params, limit, (safePage - 1) * limit) as {
+      city: string;
+      routeKey: string;
+      userId: string;
+      nickname: string;
+      punctuality: number;
+      headway: number | null;
+      comfort: number;
+      speed: number;
+      updatedAt: number;
+    }[];
+    const records = rows.map(row => {
+      const dims = [row.punctuality, row.headway, row.comfort, row.speed].filter((v): v is number => v != null);
+      const overall = dims.length > 0 ? round1((dims.reduce((sum, v) => sum + v, 0) / dims.length) * 2) : 0;
+      return {
+        ...row,
+        overall,
+        punctualityScore: round1(row.punctuality * 2),
+        headwayScore: row.headway != null ? round1(row.headway * 2) : null,
+        comfortScore: round1(row.comfort * 2),
+        speedScore: round1(row.speed * 2),
+      };
+    });
+    res.json({
+      total,
+      totalAll: Number(summaryRow?.totalAll ?? 0),
+      routeCount: Number(summaryRow?.routeCount ?? 0),
+      userCount: Number(summaryRow?.userCount ?? 0),
+      page: safePage,
+      lastPage,
+      records,
+    });
+  }));
+
+  router.delete('/admin/ratings', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const city = cityKey(req.body?.city ?? req.query.city);
+    const routeKey = ratingRouteKey(req.body?.routeKey ?? req.body?.route ?? req.query.routeKey ?? req.query.route);
+    const userId = String(req.body?.userId ?? req.query.userId ?? '').trim().toLowerCase();
+    const allForRoute = req.body?.allForRoute === true || req.query.allForRoute === '1' || req.query.allForRoute === 'true';
+    if (userId) {
+      const result = db.prepare('DELETE FROM route_ratings WHERE city = ? AND route_key = ? AND user_id = ?').run(city, routeKey, userId);
+      return res.json({ deleted: Number(result.changes ?? 0), city, routeKey, userId });
+    }
+    if (allForRoute) {
+      const result = db.prepare('DELETE FROM route_ratings WHERE city = ? AND route_key = ?').run(city, routeKey);
+      return res.json({ deleted: Number(result.changes ?? 0), city, routeKey, allForRoute: true });
+    }
+    throw fail(400, '缺少要删除的用户 ID 或清空线路标识。');
+  }));
+
   const snapshotsRepo = join(root, 'snapshots');
   const assertNotPublishing = async () => {
     if (!readPublicationStatus) return;

@@ -137,6 +137,27 @@ test('editing requires login, and review requires both role and matching city pe
     const intervalRating = await request('', '/ratings?city=%E4%B8%8A%E6%B5%B7&route=1%E8%B7%AF%E5%8C%BA%E9%97%B4(%E7%94%B2--%E4%B8%99)').then(r => r.json());
     assert.equal(intervalRating.count, 0);
     assert.equal(intervalRating.overall, null);
+    // Admin can list and delete individual ratings or clear a route's ratings
+    const adminRatings1 = await request('owner', '/admin/ratings?q=1').then(r => r.json());
+    assert.equal(adminRatings1.total, 2);
+    assert.equal(adminRatings1.routeCount, 1);
+    const delOne = await request('owner', '/admin/ratings', 'DELETE', {
+      city: '上海',
+      routeKey: '1',
+      userId: adminRatings1.records[0].userId,
+    }).then(r => r.json());
+    assert.equal(delOne.deleted, 1);
+    const afterDelOne = await request('', '/ratings?city=%E4%B8%8A%E6%B5%B7&route=1%E8%B7%AF').then(r => r.json());
+    assert.equal(afterDelOne.count, 1);
+    const delRoute = await request('owner', '/admin/ratings', 'DELETE', {
+      city: '上海',
+      routeKey: '1',
+      allForRoute: true,
+    }).then(r => r.json());
+    assert.equal(delRoute.deleted, 1);
+    const afterDelRoute = await request('', '/ratings?city=%E4%B8%8A%E6%B5%B7&route=1%E8%B7%AF').then(r => r.json());
+    assert.equal(afterDelRoute.count, 0);
+    assert.equal(afterDelRoute.overall, null);
     const inactive = await request('owner', '/admin/users?q=' + inactiveId).then(r => r.json());
     assert.equal(inactive.summary.total, 5);
     assert.equal(inactive.users[0].id, inactiveId);
