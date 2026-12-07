@@ -264,19 +264,27 @@ export async function searchPlannerTiles(
     stops.sort((a, b) => (a.gap * 1.25 + a.goalDist * 0.6) - (b.gap * 1.25 + b.goalDist * 0.6));
     let injected = 0;
     const seenBuckets = new Set<string>();
+    const topPriority = side.queued.length ? side.queued[0].priority : anchor.priority;
     for (const s of stops) {
       const bKey = bucket(s.point[0], s.point[1]);
       if (seenBuckets.has(bKey)) continue;
       seenBuckets.add(bKey);
+      const bridgeCost = anchor.cost + s.gap * 1.3 + 450;
       const bridgeNode: Label = {
         point: s.point,
         walking: anchor.walking + s.gap,
-        cost: anchor.cost + s.gap * 1.3 + 450,
-        priority: anchor.cost + s.gap * 1.3 + 450 + s.goalDist * heuristicWeight,
+        cost: bridgeCost,
+        // Ensure the newly bridged city is expanded immediately instead of sitting behind stale city queues
+        priority: Math.min(bridgeCost + s.goalDist * heuristicWeight, topPriority - 1 + injected * 0.01),
         previous: anchor,
       };
       if (keepLabel(side.labels, plannerTilePoint(s.point), bridgeNode, true)) {
         pushLabel(side.queued, bridgeNode);
+        if (side.reverse) {
+          if (s.goalDist < minReverseDist) { minReverseDist = s.goalDist; closestReverse = bridgeNode; }
+        } else {
+          if (s.goalDist < minForwardDist) { minForwardDist = s.goalDist; closestForward = bridgeNode; }
+        }
         injected++;
         if (injected >= 8) break;
       }
