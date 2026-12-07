@@ -20,10 +20,13 @@ const ADJACENT_WALK_WEIGHT = 6.0;
 const SPARSE_BRIDGE_WEIGHT = 10.0;
 const MAX_ADJACENT_WALK_METERS = 4_500;
 
+const FILTERABLE_HINT = /城际|快线|定制|旅游|专线|摆渡|班线|高速|商务|机场|观光|接驳|通勤/;
+
 interface CompactBackboneData {
-  version: 3;
+  version: 4;
   indexMtimeMs: number;
   cities: string[];
+  routeNames: string[];
   cellLng: number[];
   cellLat: number[];
   cellGx: number[];
@@ -33,6 +36,7 @@ interface CompactBackboneData {
   edgeTo: number[];
   edgeCity: number[];
   edgeRoute: number[];
+  edgeName: number[];
   edgeFrom: number[];
   edgeToStop: number[];
   edgeDist: number[];
@@ -45,6 +49,7 @@ interface CompactBackboneData {
 interface LoadedBackbone {
   indexMtimeMs: number;
   cities: string[];
+  routeNames: string[];
   numCells: number;
   cellLng: Float32Array;
   cellLat: Float32Array;
@@ -55,6 +60,7 @@ interface LoadedBackbone {
   edgeTo: Int32Array;
   edgeCity: Uint16Array;
   edgeRoute: Uint16Array;
+  edgeName: Int32Array;
   edgeFrom: Uint16Array;
   edgeToStop: Uint16Array;
   edgeDist: Int32Array;
@@ -78,6 +84,7 @@ function hydrateBackbone(raw: CompactBackboneData): LoadedBackbone {
   return {
     indexMtimeMs: raw.indexMtimeMs,
     cities: raw.cities,
+    routeNames: raw.routeNames,
     numCells,
     cellLng,
     cellLat,
@@ -88,6 +95,7 @@ function hydrateBackbone(raw: CompactBackboneData): LoadedBackbone {
     edgeTo: Int32Array.from(raw.edgeTo),
     edgeCity: Uint16Array.from(raw.edgeCity),
     edgeRoute: Uint16Array.from(raw.edgeRoute),
+    edgeName: Int32Array.from(raw.edgeName),
     edgeFrom: Uint16Array.from(raw.edgeFrom),
     edgeToStop: Uint16Array.from(raw.edgeToStop),
     edgeDist: Int32Array.from(raw.edgeDist),
@@ -147,7 +155,7 @@ export class NationalBackboneGraph {
 
   constructor(private readonly dataRoot: string) {
     this.plannerDir = resolve(join(dataRoot, 'current', PLANNER_TILES_BASE));
-    this.cachePath = resolve(join(dataRoot, 'cache', 'national-backbone-v3.json.gz'));
+    this.cachePath = resolve(join(dataRoot, 'cache', 'national-backbone-v4.json.gz'));
   }
 
   warmUp() {
@@ -165,7 +173,7 @@ export class NationalBackboneGraph {
         try {
           const cachedBuf = await readFile(this.cachePath);
           const parsed = JSON.parse(gunzipSync(cachedBuf).toString('utf8')) as CompactBackboneData;
-          if (parsed?.version === 3 && parsed.indexMtimeMs === idxStat.mtimeMs && Array.isArray(parsed.cellLng)) {
+          if (parsed?.version === 4 && parsed.indexMtimeMs === idxStat.mtimeMs && Array.isArray(parsed.cellLng)) {
             this.graph = hydrateBackbone(parsed);
             return this.graph;
           }
@@ -218,16 +226,42 @@ export class NationalBackboneGraph {
       return id;
     };
 
-    // Map from (fromCell * 1_000_000 + toCell) -> best bus edge
-    type RawEdge = { to: number; city: number; route: number; from: number; toStop: number; dist: number };
-    const adjMaps: Map<number, RawEdge>[] = [];
-    const addBusEdge = (u: number, v: number, city: number, route: number, from: number, toStop: number, dist: number) => {
+    // Intern base route names (before parenthesis) for fast keyword filtering in Dijkstra
+    const routeNameIds = new Map<string, number>();
+    const routeNames: string[] = [];
+    const internName = (fullName: string) => {
+      const base = fullName.split(/[（(]/, 1)[0].trim();
+      let id = routeNameIds.get(base);
+      if (id === undefined) {
+        id = routeNames.length;
+        routeNameIds.set(base, id);
+        routeNames.push(base);
+      }
+      return id;
+    };
+
+    // Keep best regular bus edge AND (if shorter) best filterable/special bus edge per (u -> v)
+    type RawEdge = { to: number; city: number; route: number; nameId: number; from: number; toStop: number; dist: number };
+    type EdgeSlot = { regular?: RawEdge; special?: RawEdge };
+    const adjMaps: Map<number, EdgeSlot>[] = [];
+    const addBusEdge = (u: number, v: number, city: number, route: number, nameId: number, isSpecial: boolean, from: number, toStop: number, dist: number) => {
       if (u === v || from >= toStop || dist <= 0) return;
       while (adjMaps.length <= u) adjMaps.push(new Map());
       const map = adjMaps[u];
-      const existing = map.get(v);
-      if (!existing || dist < existing.dist) {
-        map.set(v, { to: v, city, route, from, toStop, dist: Math.round(dist) });
+      let slot = map.get(v);
+      if (!slot) {
+        slot = {};
+        map.set(v, slot);
+      }
+      const rounded = Math.round(dist);
+      if (isSpecial) {
+        if (!slot.special || rounded < slot.special.dist) {
+          slot.special = { to: v, city, route, nameId, from, toStop, dist: rounded };
+        }
+      } else {
+        if (!slot.regular || rounded < slot.regular.dist) {
+          slot.regular = { to: v, city, route, nameId, from, toStop, dist: rounded };
+        }
       }
     };
 
@@ -251,6 +285,8 @@ export class NationalBackboneGraph {
           if (!row || !Array.isArray(row[2]) || row[2].length < 2) continue;
           const stops = row[2];
           const routeIdx = packNum * PLANNER_ROUTES_PER_PACK + i;
+          const nameId = internName(row[0]);
+          const isSpecial = FILTERABLE_HINT.test(routeNames[nameId]);
 
           // Compute cumulative distance along route
           const cumDist = new Float64Array(stops.length);
@@ -273,18 +309,18 @@ export class NationalBackboneGraph {
           // Add consecutive cell transitions
           for (let k = 0; k < seq.length - 1; k++) {
             const a = seq[k], b = seq[k + 1];
-            addBusEdge(a.cell, b.cell, cityIdx, routeIdx, a.lastStop, b.firstStop, cumDist[b.firstStop] - cumDist[a.lastStop]);
+            addBusEdge(a.cell, b.cell, cityIdx, routeIdx, nameId, isSpecial, a.lastStop, b.firstStop, cumDist[b.firstStop] - cumDist[a.lastStop]);
           }
           // Add route-level long-hop shortcuts so express/intercity/suburban buses jump across
           // multiple cells in a single edge instead of paying repeated transfer penalties
           if (seq.length >= 3) {
             const first = seq[0], last = seq[seq.length - 1];
-            addBusEdge(first.cell, last.cell, cityIdx, routeIdx, first.firstStop, last.lastStop, cumDist[last.lastStop] - cumDist[first.firstStop]);
+            addBusEdge(first.cell, last.cell, cityIdx, routeIdx, nameId, isSpecial, first.firstStop, last.lastStop, cumDist[last.lastStop] - cumDist[first.firstStop]);
             for (let k = 0; k < seq.length - 2; k += 2) {
               const a = seq[k];
-              if (k > 0) addBusEdge(a.cell, last.cell, cityIdx, routeIdx, a.firstStop, last.lastStop, cumDist[last.lastStop] - cumDist[a.firstStop]);
+              if (k > 0) addBusEdge(a.cell, last.cell, cityIdx, routeIdx, nameId, isSpecial, a.firstStop, last.lastStop, cumDist[last.lastStop] - cumDist[a.firstStop]);
               const b = seq[Math.min(seq.length - 1, k + 3)];
-              addBusEdge(a.cell, b.cell, cityIdx, routeIdx, a.firstStop, b.lastStop, cumDist[b.lastStop] - cumDist[a.firstStop]);
+              addBusEdge(a.cell, b.cell, cityIdx, routeIdx, nameId, isSpecial, a.firstStop, b.lastStop, cumDist[b.lastStop] - cumDist[a.firstStop]);
             }
           }
         }
@@ -304,20 +340,26 @@ export class NationalBackboneGraph {
     const edgeTo: number[] = [];
     const edgeCity: number[] = [];
     const edgeRoute: number[] = [];
+    const edgeName: number[] = [];
     const edgeFrom: number[] = [];
     const edgeToStop: number[] = [];
     const edgeDist: number[] = [];
+    const pushEdge = (e: RawEdge) => {
+      edgeTo.push(e.to);
+      edgeCity.push(e.city);
+      edgeRoute.push(e.route);
+      edgeName.push(e.nameId);
+      edgeFrom.push(e.from);
+      edgeToStop.push(e.toStop);
+      edgeDist.push(e.dist);
+    };
     for (let u = 0; u < numCells; u++) {
       head[u] = edgeTo.length;
       const map = adjMaps[u];
       if (!map) continue;
-      for (const e of map.values()) {
-        edgeTo.push(e.to);
-        edgeCity.push(e.city);
-        edgeRoute.push(e.route);
-        edgeFrom.push(e.from);
-        edgeToStop.push(e.toStop);
-        edgeDist.push(e.dist);
+      for (const slot of map.values()) {
+        if (slot.regular) pushEdge(slot.regular);
+        if (slot.special && (!slot.regular || slot.special.dist < slot.regular.dist)) pushEdge(slot.special);
       }
     }
     head[numCells] = edgeTo.length;
@@ -417,9 +459,10 @@ export class NationalBackboneGraph {
     bridgeHead[numCells] = bridgeTo.length;
 
     return {
-      version: 3,
+      version: 4,
       indexMtimeMs,
       cities,
+      routeNames,
       cellLng,
       cellLat,
       cellGx,
@@ -428,6 +471,7 @@ export class NationalBackboneGraph {
       edgeTo,
       edgeCity,
       edgeRoute,
+      edgeName,
       edgeFrom,
       edgeToStop,
       edgeDist,
@@ -471,6 +515,15 @@ export class NationalBackboneGraph {
     const endDistByCell = new Map<number, number>();
     for (const e of endCells) endDistByCell.set(e.cell, e.d);
 
+    // Precompute excluded route-name bitmask BEFORE Dijkstra so excluded routes are never selected
+    let excludedNameFlags: Uint8Array | null = null;
+    if (excluded.length > 0) {
+      excludedNameFlags = new Uint8Array(g.routeNames.length);
+      for (let i = 0; i < g.routeNames.length; i++) {
+        if (plannerLineExcluded(g.routeNames[i], excluded)) excludedNameFlags[i] = 1;
+      }
+    }
+
     // Global optimal Dijkstra on the compact nationwide backbone graph!
     const dist = new Float64Array(numCells).fill(Infinity);
     const walkUsed = new Float64Array(numCells).fill(Infinity);
@@ -507,6 +560,7 @@ export class NationalBackboneGraph {
       // 1. Bus edges
       const eStart = g.head[u], eEnd = g.head[u + 1];
       for (let e = eStart; e < eEnd; e++) {
+        if (excludedNameFlags && excludedNameFlags[g.edgeName[e]]) continue;
         const v = g.edgeTo[e];
         const nc = du + g.edgeDist[e] * BUS_DIST_WEIGHT + TRANSFER_PENALTY;
         if (nc < dist[v]) {
@@ -598,7 +652,7 @@ export class NationalBackboneGraph {
       const fromStop = g.edgeFrom[e];
       const toStop = g.edgeToStop[e];
       const row = await loadRouteRow(city, route);
-      if (!row || plannerLineExcluded(row[0], excluded)) continue;
+      if (!row) continue;
       // Merge consecutive legs on the same directed route
       const prev = legs[legs.length - 1];
       if (prev && prev.city === city && prev.route === route && toStop > prev.from) {
