@@ -182,6 +182,9 @@ export async function searchPlannerTiles(
   const forward = makeFrontier(from.location, to.location, false), reverse = makeFrontier(to.location, from.location, true);
   let best: { cost: number; leader: Label; follower: Label } | undefined;
   let labelsAdded = 0;
+  let minForwardDist = straightMeters;
+  let minReverseDist = straightMeters;
+  let stagnantExpansions = 0;
   const meet = (side: Frontier, label: Label, other: Label, gap: number) => {
     if ((!label.ride && !other.ride) || gap > (label.ride && other.ride ? transferRadius : endpointRadius)
       || label.walking + other.walking + gap > walkingLimit) return;
@@ -230,7 +233,13 @@ export async function searchPlannerTiles(
         const ride = side.reverse
           ? { city, route, from: at, to: sequence, line, id, board: stop, alight: boarding, geometry }
           : { city, route, from: sequence, to: at, line, id, board: boarding, alight: stop, geometry };
-        const next = { point, walking: label.walking, cost, priority: cost + distanceMeters(point, side.goal) * heuristicWeight,
+        const distToGoal = distanceMeters(point, side.goal);
+        if (side.reverse) {
+          if (distToGoal + 1_000 < minReverseDist) { minReverseDist = distToGoal; stagnantExpansions = 0; }
+        } else {
+          if (distToGoal + 1_000 < minForwardDist) { minForwardDist = distToGoal; stagnantExpansions = 0; }
+        }
+        const next = { point, walking: label.walking, cost, priority: cost + distToGoal * heuristicWeight,
           ride, previous: label };
         const key = plannerTilePoint(point);
         if (keepLabel(side.labels, key, next, singleObjective)) {
@@ -249,7 +258,12 @@ export async function searchPlannerTiles(
     if (!a.length && !b.length) break;
     await Promise.all([expand(forward, reverse, a), expand(reverse, forward, b)]);
     if (best && !signal.aborted) return [...visits(best.leader).reverse(), ...visits(best.follower)];
-    expanded += a.length + b.length;
+    const stepCount = a.length + b.length;
+    expanded += stepCount;
+    if (singleObjective) {
+      stagnantExpansions += stepCount;
+      if (stagnantExpansions > 2_500) break;
+    }
   }
   return null;
 }

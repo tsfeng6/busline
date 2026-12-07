@@ -12,8 +12,8 @@ async function queryServerPlanner(
   walkingLimit: number,
   excluded: string[],
   signal: AbortSignal,
-): Promise<PlannerTileRide[] | null> {
-  if (signal.aborted || typeof fetch === 'undefined') return null;
+): Promise<{ ok: true; rides: PlannerTileRide[] | null } | { ok: false }> {
+  if (signal.aborted || typeof fetch === 'undefined') return { ok: false };
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   signal.addEventListener('abort', onAbort, { once: true });
@@ -25,11 +25,15 @@ async function queryServerPlanner(
       body: JSON.stringify({ from, to, walkingLimit, excluded }),
       signal: controller.signal,
     });
-    if (!response.ok) return null;
+    if (!response.ok) return { ok: false };
     const data = await response.json().catch(() => null);
-    return Array.isArray(data?.rides) && data.rides.length > 0 ? (data.rides as PlannerTileRide[]) : null;
+    if (!data || !('rides' in data)) return { ok: false };
+    return {
+      ok: true,
+      rides: Array.isArray(data.rides) && data.rides.length > 0 ? (data.rides as PlannerTileRide[]) : null,
+    };
   } catch {
-    return null;
+    return { ok: false };
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', onAbort);
@@ -41,8 +45,8 @@ export async function queryPlannerTiles(base: string, from: PlannerPoint, to: Pl
   if (signal.aborted) return null;
   const isLongDistance = from.city !== to.city || distanceMeters(from.location, to.location) > 30_000;
   if (isLongDistance) {
-    const serverRides = await queryServerPlanner(from, to, walkingLimit, excluded, signal);
-    if (serverRides || signal.aborted) return serverRides;
+    const server = await queryServerPlanner(from, to, walkingLimit, excluded, signal);
+    if (server.ok || signal.aborted) return server.ok ? server.rides : null;
   }
   return new Promise<PlannerTileRide[] | null>((resolve) => {
     if (signal.aborted || typeof Worker === 'undefined') { resolve(null); return; }
