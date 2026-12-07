@@ -721,7 +721,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.get('/line', route(async (req, res) => {
     const city = cityKey(req.query.city);
-    const catalog = await baseline.get(city);
+    const catalog = await baseline.get(city, { needHashes: false });
     const result = await baseline.route(catalog, String(req.query.id ?? ''), String(req.query.name ?? ''));
     if (!result) throw fail(404, '无法确定要编辑的线路方向。');
     return res.json({ ...result, revision: catalog.revision });

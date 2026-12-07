@@ -12,7 +12,7 @@ import type { BusLine } from '../types';
 export type ChangeField = 'name' | 'geometry' | 'stops' | 'schedule' | 'status';
 const fields: ChangeField[] = ['name', 'geometry', 'stops', 'schedule', 'status'];
 type Fingerprints = Record<ChangeField, string>;
-type IndexedLine = { id: string; name: string; suspended: boolean; hashes: Fingerprints; part: number; index: number; target: string };
+type IndexedLine = { id: string; name: string; suspended: boolean; hashes?: Fingerprints; part: number; index: number; target: string };
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const coordinate = (value: number) => Math.round(value * 1e6);
 const time = (value?: string) => formatOperatingTime(value) || (value || '').trim();
@@ -41,6 +41,7 @@ export function normalizeProposedRoute(city: string, value: unknown) {
 type Catalog = {
   city: string;
   revision: string;
+  hasHashes: boolean;
   byId: Map<string, IndexedLine[]>;
   byName: Map<string, IndexedLine[]>;
   byTarget: Map<string, IndexedLine>;
@@ -76,10 +77,25 @@ function boundsOverlap(a: [number, number, number, number], b: [number, number, 
 
 export class RouteEditBaseline {
   private catalogs = new Map<string, Promise<Catalog>>();
+  private partCache = new Map<string, Promise<{ lines: BusLine[] }>>();
   private overviewCache?: { key: string; cities: OverviewCity[] };
-  private loading: Promise<unknown> = Promise.resolve();
 
   constructor(private root: string) {}
+
+  private cachedReadPart(cacheKey: string, part: number, loader: () => Promise<{ lines: BusLine[] }>): Promise<{ lines: BusLine[] }> {
+    const pKey = `${cacheKey}:${part}`;
+    const existing = this.partCache.get(pKey);
+    if (existing) {
+      this.partCache.delete(pKey);
+      this.partCache.set(pKey, existing);
+      return existing;
+    }
+    const work = loader();
+    this.partCache.set(pKey, work);
+    void work.catch(() => { if (this.partCache.get(pKey) === work) this.partCache.delete(pKey); });
+    while (this.partCache.size > 48) this.partCache.delete(this.partCache.keys().next().value!);
+    return work;
+  }
 
   private async overviewCities(): Promise<OverviewCity[]> {
     try {
@@ -95,25 +111,39 @@ export class RouteEditBaseline {
     } catch { return []; }
   }
 
-  async get(city: string) {
+  async get(city: string, options?: { needHashes?: boolean }) {
+    const needHashes = options?.needHashes !== false;
     const cityKey = cityDataKey(city);
     const release = await readlink(join(this.root, 'current'));
     const path = join(this.root, release, 'city-data/v1', cityKey);
     const latestStat = await stat(join(path, 'latest.json')).catch(() => null);
     const stamp = latestStat ? `${Math.trunc(latestStat.mtimeMs)}:${latestStat.size}` : 'missing';
-    const cacheKey = `${release}:${cityKey}:${stamp}`;
-    const cached = this.catalogs.get(cacheKey);
-    if (cached) return cached;
-    // Index one city at a time. Each index stores fingerprints and offsets, not geography.
-    const work = this.loading.catch(() => {}).then(() => this.index(city, path));
-    this.loading = work;
+    const baseKey = `${release}:${cityKey}:${stamp}`;
+    const fullKey = `${baseKey}:full`;
+    const lightKey = `${baseKey}:light`;
+    const fullCached = this.catalogs.get(fullKey);
+    if (fullCached) {
+      this.catalogs.delete(fullKey);
+      this.catalogs.set(fullKey, fullCached);
+      return fullCached;
+    }
+    if (!needHashes) {
+      const lightCached = this.catalogs.get(lightKey);
+      if (lightCached) {
+        this.catalogs.delete(lightKey);
+        this.catalogs.set(lightKey, lightCached);
+        return lightCached;
+      }
+    }
+    const cacheKey = needHashes ? fullKey : lightKey;
+    const work = this.index(city, path, baseKey, needHashes);
     this.catalogs.set(cacheKey, work);
     void work.catch(() => { if (this.catalogs.get(cacheKey) === work) this.catalogs.delete(cacheKey); });
-    while (this.catalogs.size > 4) this.catalogs.delete(this.catalogs.keys().next().value!);
+    while (this.catalogs.size > 32) this.catalogs.delete(this.catalogs.keys().next().value!);
     return work;
   }
 
-  private async index(city: string, path: string): Promise<Catalog> {
+  private async index(city: string, path: string, baseKey: string, needHashes: boolean): Promise<Catalog> {
     const read = async (name: string) => JSON.parse(await readFile(join(path, name), 'utf8'));
     let active;
     try { active = await read('latest.json'); }
@@ -123,11 +153,11 @@ export class RouteEditBaseline {
     }
     const manifest = cityBvpkManifest(active);
     const legacy = isCityParts(active) ? active : undefined;
-    const readPart = async (part: number) => {
+    const readPart = (part: number) => this.cachedReadPart(baseKey, part, async () => {
       if (manifest) return readNodeCityBvpkPart(manifest.parts[part], name => readFile(join(path, name)));
       if (legacy) return decodeCityPart(await read(validateCityPart(legacy.parts[part])));
       return active as { lines: BusLine[] };
-    };
+    });
     const byBaseName = new Map<string, IndexedLine[]>();
     const byId = new Map<string, IndexedLine[]>(), byName = new Map<string, IndexedLine[]>(), byTarget = new Map<string, IndexedLine>();
     const add = (map: Map<string, IndexedLine[]>, name: string, entry: IndexedLine) => {
@@ -135,18 +165,23 @@ export class RouteEditBaseline {
       list.push(entry);
       map.set(name, list);
     };
-    for (let part = 0; part < (manifest?.parts.length ?? legacy?.parts.length ?? 1); part++) {
-      const { lines } = await readPart(part);
+    const partCount = manifest?.parts.length ?? legacy?.parts.length ?? 1;
+    const loadedParts = await Promise.all(Array.from({ length: partCount }, (_, part) => readPart(part)));
+    for (let part = 0; part < loadedParts.length; part++) {
+      const { lines } = loadedParts[part];
       lines.forEach((line, index) => {
-        const entry: IndexedLine = { part, index, id: line.id, name: line.name, suspended: line.suspended === true, hashes: fingerprints(line),
-          target: hash([line.id, line.name, part, index]) };
+        const entry: IndexedLine = {
+          part, index, id: line.id, name: line.name, suspended: line.suspended === true,
+          hashes: needHashes ? fingerprints(line) : undefined,
+          target: hash([line.id, line.name, part, index]),
+        };
         if (line.id) add(byId, line.id, entry);
         add(byName, key(line.name), entry);
         add(byBaseName, lineBaseIdentity(line.name), entry);
         byTarget.set(entry.target, entry);
       });
     }
-    return { city, revision: manifest?.snapshotId ?? hash(active), byId, byName, byTarget, byBaseName, readPart };
+    return { city, revision: manifest?.snapshotId ?? hash(active), hasHashes: needHashes, byId, byName, byTarget, byBaseName, readPart };
   }
 
   compare(catalog: Catalog, line: BusLine, target?: string, action?: 'delete', options?: { skipSuspended?: boolean }): RouteDelta {
@@ -172,9 +207,10 @@ export class RouteEditBaseline {
       return { kind: 'unchanged', name: match.name, fields: [], target: match.target, before: hash(match.hashes) };
     }
     const next = fingerprints(line);
-    const changed = fields.filter(field => next[field] !== match.hashes[field]);
+    const matchHashes = match.hashes!;
+    const changed = fields.filter(field => next[field] !== matchHashes[field]);
     return { kind: changed.length ? 'modified' : 'unchanged', name: line.name, fields: changed,
-      target: match.target, before: hash(match.hashes) };
+      target: match.target, before: hash(matchHashes) };
   }
 
   async route(catalog: Catalog, id: string, name: string) {
@@ -208,18 +244,13 @@ export class RouteEditBaseline {
       const neighbors = (await this.overviewCities())
         .filter(other => other.bounds && cityDataKey(other.city) !== selfKey && boundsOverlap(bounds, other.bounds))
         .slice(0, 6);
-      for (const neighbor of neighbors) {
+      await Promise.all(neighbors.map(async neighbor => {
         try {
-          const otherCatalog = await this.get(neighbor.city);
+          const otherCatalog = await this.get(neighbor.city, { needHashes: false });
           const candidates = (otherCatalog.byBaseName.get(baseName) ?? []).slice(0, 8);
-          if (!candidates.length) continue;
-          const otherPartCache = new Map<number, { lines: BusLine[] }>();
+          if (!candidates.length) return;
           for (const entry of candidates) {
-            let loaded = otherPartCache.get(entry.part);
-            if (!loaded) {
-              loaded = await otherCatalog.readPart(entry.part);
-              otherPartCache.set(entry.part, loaded);
-            }
+            const loaded = await otherCatalog.readPart(entry.part);
             const otherLine = loaded.lines[entry.index];
             const otherBounds = pathBounds(otherLine.path);
             if (!otherBounds || !boundsOverlap(bounds, otherBounds)) continue;
@@ -231,7 +262,7 @@ export class RouteEditBaseline {
             });
           }
         } catch { /* ignore unreadable neighbor */ }
-      }
+      }));
     }
     return { line, target, siblings };
   }
