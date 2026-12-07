@@ -15,11 +15,11 @@ const CELL_DEG = 0.03; // ~3.0 km x 3.3 km
 const GRID_OFFSET = 100_000;
 const GRID_STRIDE = 200_000;
 const BUS_DIST_WEIGHT = 0.22;
-const TRANSFER_PENALTY = 1_800;
-const ADJACENT_WALK_WEIGHT = 6.0;
-const SPARSE_BRIDGE_WEIGHT = 10.0;
+const TRANSFER_PENALTY = 1_200;
+const ADJACENT_WALK_WEIGHT = 1.25;
+const SPARSE_BRIDGE_WEIGHT = 1.85;
 const MAX_ADJACENT_WALK_METERS = 4_500;
-const MAX_LOCAL_SHORTCUT_WALK_METERS = 9_500;
+const MAX_LOCAL_SHORTCUT_WALK_METERS = 7_500;
 
 const FILTERABLE_HINT = /城际|快线|定制|旅游|专线|摆渡|班线|高速|商务|机场|观光|接驳|通勤/;
 
@@ -573,12 +573,13 @@ export class NationalBackboneGraph {
         }
       }
 
-      // 2. Nearby 5x5 grid cell walking (<= 9.5 km) so short mountain/river passes
-      //    inside the same connected component (e.g. Chengde -> Pingquan) beat 190km detours
+      // 2. Nearby diamond grid cell walking (|dx|+|dy|<=2, <= 7.5 km) so short mountain/river passes
+      //    inside the same connected component (e.g. Chengde -> Pingquan) beat long detours
       const gx = cellGx[u], gy = cellGy[u];
       const uLng = cellLng[u], uLat = cellLat[u];
       for (let dx = -2; dx <= 2; dx++) {
-        for (let dy = -2; dy <= 2; dy++) {
+        const maxDy = 2 - Math.abs(dx);
+        for (let dy = -maxDy; dy <= maxDy; dy++) {
           if (!dx && !dy) continue;
           const v = cellByKey.get(packGridKey(gx + dx, gy + dy));
           if (v === undefined) continue;
