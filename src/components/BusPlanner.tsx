@@ -515,11 +515,10 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
             aria-pressed={priority === option} onClick={() => setPriority(option)}
             className={`workspace-control flex-1 rounded-lg py-1.5 text-xs font-bold disabled:opacity-50 ${priority === option ? 'bg-m3-surface text-m3-primary shadow-xs' : 'text-m3-secondary hover:text-m3-on-surface'}`}>{option}</button>)}
         </div>
-        {busy ? <button type="button" onClick={cancel} title="点击取消规划" aria-label="取消规划" className="workspace-control w-full rounded-xl border border-m3-outline-variant/70 bg-m3-surface-container/65 px-4 py-2.5 flex items-center justify-center gap-3 text-xs font-bold text-m3-primary hover:bg-m3-surface-container">
-          <div className="h-1.5 w-28 overflow-hidden rounded-full bg-m3-primary/15" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}>
+        {busy ? <button type="button" onClick={cancel} title="点击取消规划" aria-label="取消规划" className="workspace-control w-full rounded-xl border border-m3-outline-variant/70 bg-m3-surface-container/65 px-4 py-3.5 flex items-center justify-center hover:bg-m3-surface-container">
+          <div className="h-1.5 w-32 overflow-hidden rounded-full bg-m3-primary/15" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}>
             <div className="h-full rounded-full bg-m3-primary transition-[width] duration-300 ease-out" style={{ width: `${Math.max(10, Math.min(98, progress))}%` }} />
           </div>
-          <span className="shrink-0 text-[11px] font-bold text-m3-secondary">取消</span>
         </button>
           : <button type="submit" disabled={disabled || !canSearch} className="workspace-control w-full rounded-xl bg-m3-primary text-white py-2.5 flex items-center justify-center gap-2 text-xs font-bold shadow-[0_6px_14px_-6px_rgba(52,109,179,0.5)] hover:bg-[#285489] disabled:bg-m3-surface-container-highest disabled:text-m3-secondary/75 disabled:shadow-none"><Search className="w-4 h-4" />规划</button>}
       </form>
