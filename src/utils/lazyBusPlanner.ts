@@ -242,6 +242,7 @@ export async function searchPlannerTiles(
     };
     let found = findCandidates(45_000);
     if (!found.list.length) found = findCandidates(120_000);
+    if (!found.list.length) found = findCandidates(200_000);
     const { list: candidates, maxBridge } = found;
     const chosenTiles = candidates.slice(0, 6);
     if (!chosenTiles.length) return false;
