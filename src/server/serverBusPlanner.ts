@@ -137,13 +137,24 @@ export class ServerBusPlanner {
             );
           }
           if (bridge && bridge.length > 0 && bridge.length <= 4) {
-            // Confirm the stitched micro-plan actually reduces walking significantly
+            // Confirm the stitched micro-plan actually reduces walking significantly without a huge detour
             let newWalk = distanceMeters(a, [bridge[0].board[0], bridge[0].board[1]]);
-            for (let k = 1; k < bridge.length; k++) {
-              newWalk += distanceMeters([bridge[k - 1].alight[0], bridge[k - 1].alight[1]], [bridge[k].board[0], bridge[k].board[1]]);
+            let bridgeRideMeters = 0;
+            for (let k = 0; k < bridge.length; k++) {
+              bridgeRideMeters += distanceMeters(
+                [bridge[k].board[0], bridge[k].board[1]],
+                [bridge[k].alight[0], bridge[k].alight[1]],
+              );
+              if (k > 0) {
+                newWalk += distanceMeters(
+                  [bridge[k - 1].alight[0], bridge[k - 1].alight[1]],
+                  [bridge[k].board[0], bridge[k].board[1]],
+                );
+              }
             }
             newWalk += distanceMeters([bridge[bridge.length - 1].alight[0], bridge[bridge.length - 1].alight[1]], b);
-            if (newWalk + 250 < gap) {
+            const maxBridgeRide = Math.max(gap * 4.5, gap + 5_000);
+            if (newWalk + 250 < gap && bridgeRideMeters <= maxBridgeRide) {
               patches.set(slotIndex, bridge);
             }
           }
@@ -185,6 +196,21 @@ export class ServerBusPlanner {
             result.splice(i, 1);
             changed = true;
             break;
+          }
+        }
+      }
+      // Also collapse any short round-trip loop (rides[i+1..j-1]) where rides[i].alight is already within 400m of rides[j].board
+      if (!changed && result.length > 2) {
+        outer: for (let i = 0; i < result.length - 2; i++) {
+          const pa: Point = [result[i].alight[0], result[i].alight[1]];
+          const maxJ = Math.min(result.length - 1, i + 4);
+          for (let j = maxJ; j >= i + 2; j--) {
+            const pb: Point = [result[j].board[0], result[j].board[1]];
+            if (distanceMeters(pa, pb) <= 400) {
+              result.splice(i + 1, j - i - 1);
+              changed = true;
+              break outer;
+            }
           }
         }
       }
