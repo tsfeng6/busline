@@ -3,7 +3,7 @@ import { join, resolve, sep } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { PlannerPoint } from '../utils/busPlanner';
 import { searchPlannerTiles } from '../utils/lazyBusPlanner';
-import { distanceMeters } from '../utils/localTransit';
+import { distanceMeters, type Point } from '../utils/localTransit';
 import { PLANNER_TILES_BASE, type PlannerTileRide } from '../utils/plannerTileData';
 import { NationalBackboneGraph } from './nationalBackboneGraph';
 
@@ -71,6 +71,88 @@ export class ServerBusPlanner {
     return parsed as T;
   }
 
+  private async stitchLocalGaps(
+    from: PlannerPoint,
+    to: PlannerPoint,
+    rides: PlannerTileRide[],
+    excluded: readonly string[],
+    parentSignal: AbortSignal,
+  ): Promise<PlannerTileRide[]> {
+    // Identify every gap > 800m and <= 12km (start->first, ride[i]->ride[i+1], last->end)
+    // and run a fast local stop-level tile search to replace urban walks with real local buses.
+    type GapSlot = { slotIndex: number; a: Point; b: Point; gap: number };
+    const gaps: GapSlot[] = [];
+    const checkGap = (slotIndex: number, a: Point, b: Point) => {
+      const gap = distanceMeters(a, b);
+      if (gap > 800 && gap <= 12_000) gaps.push({ slotIndex, a, b, gap });
+    };
+    checkGap(0, from.location, [rides[0].board[0], rides[0].board[1]]);
+    for (let i = 1; i < rides.length; i++) {
+      checkGap(i, [rides[i - 1].alight[0], rides[i - 1].alight[1]], [rides[i].board[0], rides[i].board[1]]);
+    }
+    checkGap(rides.length, [rides[rides.length - 1].alight[0], rides[rides.length - 1].alight[1]], to.location);
+    if (!gaps.length) return rides;
+
+    const patches = new Map<number, PlannerTileRide[]>();
+    // Process up to 6 gaps concurrently to keep latency low (<300ms total)
+    for (let offset = 0; offset < gaps.length && !parentSignal.aborted; offset += 6) {
+      const batch = gaps.slice(offset, offset + 6);
+      await Promise.all(batch.map(async ({ slotIndex, a, b, gap }) => {
+        const microController = new AbortController();
+        const onParentAbort = () => microController.abort();
+        parentSignal.addEventListener('abort', onParentAbort, { once: true });
+        const microTimer = setTimeout(() => microController.abort(), 800);
+        try {
+          const walkBudget = Math.min(Math.max(800, gap - 250), 1_600);
+          const bridge = await searchPlannerTiles(
+            'http://local-planner/',
+            { city: '', name: '换乘起点', location: a },
+            { city: '', name: '换乘终点', location: b },
+            walkBudget,
+            excluded,
+            microController.signal,
+            undefined,
+            {
+              readJson: <T,>(path: string) => this.readPlannerJson<T>(path),
+              maxPacks: 80,
+              maxExpansions: 900,
+              maxLabels: 24_000,
+              batchSize: 16,
+              heuristicWeight: 0.34,
+              allowLongBridge: false,
+            },
+          );
+          if (bridge && bridge.length > 0 && bridge.length <= 4) {
+            // Confirm the stitched micro-plan actually reduces walking significantly
+            let newWalk = distanceMeters(a, [bridge[0].board[0], bridge[0].board[1]]);
+            for (let k = 1; k < bridge.length; k++) {
+              newWalk += distanceMeters([bridge[k - 1].alight[0], bridge[k - 1].alight[1]], [bridge[k].board[0], bridge[k].board[1]]);
+            }
+            newWalk += distanceMeters([bridge[bridge.length - 1].alight[0], bridge[bridge.length - 1].alight[1]], b);
+            if (newWalk + 250 < gap) {
+              patches.set(slotIndex, bridge);
+            }
+          }
+        } catch { /* keep original transfer walk if local micro-search fails */ }
+        finally {
+          clearTimeout(microTimer);
+          parentSignal.removeEventListener('abort', onParentAbort);
+        }
+      }));
+    }
+
+    if (!patches.size) return rides;
+    const stitched: PlannerTileRide[] = [];
+    for (let i = 0; i < rides.length; i++) {
+      const before = patches.get(i);
+      if (before) stitched.push(...before);
+      stitched.push(rides[i]);
+    }
+    const after = patches.get(rides.length);
+    if (after) stitched.push(...after);
+    return stitched;
+  }
+
   async plan(
     from: PlannerPoint,
     to: PlannerPoint,
@@ -93,7 +175,8 @@ export class ServerBusPlanner {
           .plan(from, to, walkingLimit, excluded, <T,>(path: string) => this.readPlannerJson<T>(path))
           .catch(() => null);
         if (backboneRides?.length) {
-          return { rides: backboneRides, elapsedMs: Date.now() - started };
+          const stitched = await this.stitchLocalGaps(from, to, backboneRides, excluded, controller.signal);
+          return { rides: stitched, elapsedMs: Date.now() - started };
         }
       }
       const rides = await searchPlannerTiles(
