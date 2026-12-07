@@ -71,6 +71,7 @@ export class ServerBusPlanner {
     to: PlannerPoint,
     walkingLimit: number,
     excluded: readonly string[],
+    allowLongBridge = false,
     timeoutMs = 15_000,
   ): Promise<{ rides: PlannerTileRide[] | null; elapsedMs: number }> {
     if (this.activeSearches >= this.maxConcurrentSearches) {
@@ -95,6 +96,7 @@ export class ServerBusPlanner {
           maxExpansions: 60_000,
           maxLabels: 600_000,
           batchSize: 32,
+          allowLongBridge,
         },
       );
       return { rides, elapsedMs: Date.now() - started };

@@ -1,6 +1,6 @@
 import { plannerLineExcluded, type PlannerPoint } from './busPlanner';
 import { distanceMeters, type Point } from './localTransit';
-import { MAX_PLANNER_PACK_BYTES, PLANNER_ROUTES_PER_PACK, PLANNER_TILES_BASE, plannerTilePoint, plannerTilesNear,
+import { MAX_PLANNER_PACK_BYTES, PLANNER_ROUTES_PER_PACK, PLANNER_STOP_ZOOM, PLANNER_TILES_BASE, plannerTilePoint, plannerTilesNear,
   type PlannerIndex, type PlannerRouteRow, type PlannerStopTileRow, type PlannerTileRide } from './plannerTileData';
 import { gunzipSync } from 'fflate';
 
@@ -20,6 +20,7 @@ export interface PlannerSearchOptions {
   maxLabels?: number;
   batchSize?: number;
   heuristicWeight?: number;
+  allowLongBridge?: boolean;
 }
 
 type Label = { point: Point; walking: number; cost: number; priority: number; previous?: Label; ride?: PlannerTileRide };
@@ -82,7 +83,9 @@ function keepLabel<T extends { cost: number; walking: number }>(items: Map<strin
 
 function visits(label: Label) {
   const rides: PlannerTileRide[] = [];
-  for (let node: Label | undefined = label; node?.ride; node = node.previous) rides.push(node.ride);
+  for (let node: Label | undefined = label; node; node = node.previous) {
+    if (node.ride) rides.push(node.ride);
+  }
   return rides;
 }
 
@@ -96,9 +99,10 @@ export async function searchPlannerTiles(
   const maxLabels = options.maxLabels ?? defaultMaxLabels;
   const batchSize = options.batchSize ?? 16;
   const straightMeters = distanceMeters(from.location, to.location);
-  const singleObjective = straightMeters > 150_000;
+  const allowLongBridge = Boolean(options.allowLongBridge);
+  const singleObjective = allowLongBridge || straightMeters > 150_000;
   const heuristicWeight = options.heuristicWeight ?? (
-    straightMeters > 500_000 ? 0.55 : straightMeters > 150_000 ? 0.45 : 0.32
+    allowLongBridge ? 0.6 : straightMeters > 500_000 ? 0.55 : straightMeters > 150_000 ? 0.45 : 0.32
   );
   const root = options.readJson ? null : new URL(PLANNER_TILES_BASE + '/', base);
   let packsRead = 0, bytesRead = 0, decodedBytes = 0, active = 0;
@@ -184,7 +188,93 @@ export async function searchPlannerTiles(
   let labelsAdded = 0;
   let minForwardDist = straightMeters;
   let minReverseDist = straightMeters;
+  let closestForward: Label = forward.queued[0];
+  let closestReverse: Label = reverse.queued[0];
   let stagnantExpansions = 0;
+
+  // Precompute tile centers for fast cross-gap bridging in allowLongBridge mode
+  const tileCenter = (key: string): Point => {
+    const [xs, ys] = key.split('/');
+    const n = 2 ** PLANNER_STOP_ZOOM;
+    const lng = ((Number(xs) + 0.5) / n) * 360 - 180;
+    const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * (Number(ys) + 0.5)) / n)));
+    return [lng, (latRad * 180) / Math.PI];
+  };
+  const populatedTiles = allowLongBridge
+    ? Object.keys(index.tiles).filter(k => Array.isArray(index.tiles[k]) && index.tiles[k].length > 0).map(key => ({ key, center: tileCenter(key) }))
+    : [];
+  const bridgedAnchors = new Set<string>();
+
+  const bridgeFrontier = async (side: Frontier, other: Frontier, anchor: Label): Promise<boolean> => {
+    const anchorKey = `${side.reverse ? 'R' : 'F'}:${plannerTilePoint(anchor.point)}`;
+    if (bridgedAnchors.has(anchorKey)) return false;
+    bridgedAnchors.add(anchorKey);
+    const remainingWalk = walkingLimit - anchor.walking;
+    if (remainingWalk <= transferRadius) return false;
+
+    // 1. Check if anchor can bridge directly to the closest label on the opposite frontier
+    const oppositeAnchor = side.reverse ? closestForward : closestReverse;
+    const directGap = distanceMeters(anchor.point, oppositeAnchor.point);
+    if ((anchor.ride || oppositeAnchor.ride) && directGap <= remainingWalk && anchor.walking + oppositeAnchor.walking + directGap <= walkingLimit) {
+      const cost = anchor.cost + oppositeAnchor.cost + directGap * 1.3;
+      if (!best || cost < best.cost) {
+        best = { cost, leader: side.reverse ? oppositeAnchor : anchor, follower: side.reverse ? anchor : oppositeAnchor };
+        return true;
+      }
+    }
+
+    // 2. Find nearest populated tiles strictly closer to side.goal than anchor
+    const anchorDist = distanceMeters(anchor.point, side.goal);
+    const maxBridge = Math.min(remainingWalk, 120_000);
+    const candidates: { key: string; gap: number; score: number }[] = [];
+    for (const tile of populatedTiles) {
+      const tileToGoal = distanceMeters(tile.center, side.goal);
+      if (tileToGoal >= anchorDist - 2_000) continue;
+      const gap = distanceMeters(anchor.point, tile.center);
+      if (gap > maxBridge + 12_000) continue;
+      candidates.push({ key: tile.key, gap, score: gap * 1.2 + tileToGoal * 0.65 });
+    }
+    candidates.sort((a, b) => a.score - b.score);
+    const chosenTiles = candidates.slice(0, 6);
+    if (!chosenTiles.length) return false;
+
+    const loaded = await Promise.all(chosenTiles.map(c => loadTile(c.key)));
+    const stops: { point: Point; gap: number; goalDist: number }[] = [];
+    for (const tileMap of loaded) {
+      for (const entries of tileMap.values()) {
+        for (const { row: [lng, lat] } of entries) {
+          const point: Point = [lng, lat];
+          const goalDist = distanceMeters(point, side.goal);
+          if (goalDist >= anchorDist - 1_500) continue;
+          const gap = distanceMeters(anchor.point, point);
+          if (gap <= transferRadius || gap > maxBridge) continue;
+          stops.push({ point, gap, goalDist });
+        }
+      }
+    }
+    if (!stops.length) return false;
+    stops.sort((a, b) => (a.gap * 1.25 + a.goalDist * 0.6) - (b.gap * 1.25 + b.goalDist * 0.6));
+    let injected = 0;
+    const seenBuckets = new Set<string>();
+    for (const s of stops) {
+      const bKey = bucket(s.point[0], s.point[1]);
+      if (seenBuckets.has(bKey)) continue;
+      seenBuckets.add(bKey);
+      const bridgeNode: Label = {
+        point: s.point,
+        walking: anchor.walking + s.gap,
+        cost: anchor.cost + s.gap * 1.3 + 450,
+        priority: anchor.cost + s.gap * 1.3 + 450 + s.goalDist * heuristicWeight,
+        previous: anchor,
+      };
+      if (keepLabel(side.labels, plannerTilePoint(s.point), bridgeNode, true)) {
+        pushLabel(side.queued, bridgeNode);
+        injected++;
+        if (injected >= 8) break;
+      }
+    }
+    return injected > 0;
+  };
   const meet = (side: Frontier, label: Label, other: Label, gap: number) => {
     if ((!label.ride && !other.ride) || gap > (label.ride && other.ride ? transferRadius : endpointRadius)
       || label.walking + other.walking + gap > walkingLimit) return;
@@ -234,13 +324,13 @@ export async function searchPlannerTiles(
           ? { city, route, from: at, to: sequence, line, id, board: stop, alight: boarding, geometry }
           : { city, route, from: sequence, to: at, line, id, board: boarding, alight: stop, geometry };
         const distToGoal = distanceMeters(point, side.goal);
-        if (side.reverse) {
-          if (distToGoal + 1_000 < minReverseDist) { minReverseDist = distToGoal; stagnantExpansions = 0; }
-        } else {
-          if (distToGoal + 1_000 < minForwardDist) { minForwardDist = distToGoal; stagnantExpansions = 0; }
-        }
         const next = { point, walking: label.walking, cost, priority: cost + distToGoal * heuristicWeight,
           ride, previous: label };
+        if (side.reverse) {
+          if (distToGoal + 1_000 < minReverseDist) { minReverseDist = distToGoal; closestReverse = next; stagnantExpansions = 0; }
+        } else {
+          if (distToGoal + 1_000 < minForwardDist) { minForwardDist = distToGoal; closestForward = next; stagnantExpansions = 0; }
+        }
         const key = plannerTilePoint(point);
         if (keepLabel(side.labels, key, next, singleObjective)) {
           if (++labelsAdded > maxLabels) throw Error('规划换乘候选超出预载预算。');
@@ -253,15 +343,32 @@ export async function searchPlannerTiles(
     }));
   };
 
+  let bridgeAttempts = 0;
   for (let expanded = 0; expanded < maxExpansions && !signal.aborted;) {
     const a = popLabels(forward, batchSize), b = popLabels(reverse, batchSize);
-    if (!a.length && !b.length) break;
+    if (!a.length && !b.length) {
+      if (allowLongBridge && bridgeAttempts < 24) {
+        bridgeAttempts++;
+        const okF = await bridgeFrontier(forward, reverse, closestForward);
+        const okR = best ? false : await bridgeFrontier(reverse, forward, closestReverse);
+        if (best && !signal.aborted) return [...visits(best.leader).reverse(), ...visits(best.follower)];
+        if (okF || okR) { stagnantExpansions = 0; continue; }
+      }
+      break;
+    }
     await Promise.all([expand(forward, reverse, a), expand(reverse, forward, b)]);
     if (best && !signal.aborted) return [...visits(best.leader).reverse(), ...visits(best.follower)];
     const stepCount = a.length + b.length;
     expanded += stepCount;
     if (singleObjective) {
       stagnantExpansions += stepCount;
+      if (allowLongBridge && stagnantExpansions > 450 && bridgeAttempts < 24) {
+        bridgeAttempts++;
+        const okF = await bridgeFrontier(forward, reverse, closestForward);
+        const okR = best ? false : await bridgeFrontier(reverse, forward, closestReverse);
+        if (best && !signal.aborted) return [...visits(best.leader).reverse(), ...visits(best.follower)];
+        if (okF || okR) { stagnantExpansions = 0; continue; }
+      }
       if (stagnantExpansions > 2_500) break;
     }
   }

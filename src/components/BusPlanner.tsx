@@ -213,6 +213,19 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
             check();
             if (plan) return [plan];
           }
+          if (remainingWalking > limit) {
+            const bridgeLimit = Number.isFinite(remainingWalking) ? Math.min(remainingWalking, 500_000) : 500_000;
+            setStatus('正在跨城桥接超长距离线路…');
+            const bridgedRides = await queryPlannerTiles(base, from, to, bridgeLimit, excludedKeywords, controller.signal, true);
+            check();
+            if (bridgedRides?.length) {
+              setStatus('已找到跨城路线，正在核对接驳和绘图数据…');
+              const bridgedPlan = await finishPlannerTilePlan(base, from, to, bridgedRides, bridgeLimit, resolveWalking,
+                async city => (await readCity(city)).lines, controller.signal);
+              check();
+              if (bridgedPlan) return [bridgedPlan];
+            }
+          }
         } catch { check(); /* Older publications and failed reads use the saved city search. */ }
         finally {
           if (tileSearch.current === controller) tileSearch.current = null;

@@ -12,6 +12,7 @@ async function queryServerPlanner(
   walkingLimit: number,
   excluded: string[],
   signal: AbortSignal,
+  allowLongBridge = false,
 ): Promise<{ ok: true; rides: PlannerTileRide[] | null } | { ok: false }> {
   if (signal.aborted || typeof fetch === 'undefined') return { ok: false };
   const controller = new AbortController();
@@ -22,7 +23,7 @@ async function queryServerPlanner(
     const response = await fetch('/route-editor/planner/route', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from, to, walkingLimit, excluded }),
+      body: JSON.stringify({ from, to, walkingLimit, excluded, allowLongBridge }),
       signal: controller.signal,
     });
     if (!response.ok) return { ok: false };
@@ -41,13 +42,14 @@ async function queryServerPlanner(
 }
 
 export async function queryPlannerTiles(base: string, from: PlannerPoint, to: PlannerPoint, walkingLimit: number,
-  excluded: string[], signal: AbortSignal) {
+  excluded: string[], signal: AbortSignal, allowLongBridge = false) {
   if (signal.aborted) return null;
-  const isLongDistance = from.city !== to.city || distanceMeters(from.location, to.location) > 30_000;
+  const isLongDistance = allowLongBridge || from.city !== to.city || distanceMeters(from.location, to.location) > 30_000;
   if (isLongDistance) {
-    const server = await queryServerPlanner(from, to, walkingLimit, excluded, signal);
+    const server = await queryServerPlanner(from, to, walkingLimit, excluded, signal, allowLongBridge);
     if (server.ok || signal.aborted) return server.ok ? server.rides : null;
   }
+  if (allowLongBridge) return null;
   return new Promise<PlannerTileRide[] | null>((resolve) => {
     if (signal.aborted || typeof Worker === 'undefined') { resolve(null); return; }
     let worker: Worker;
