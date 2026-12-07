@@ -51,6 +51,21 @@ function sessionSetCookies(accessToken: string, refreshToken: string, expiresIn:
   ];
 }
 
+async function resolveProfileNickname(url: string, anonKey: string, token: string, userId: string, fallback: string) {
+  try {
+    const response = await fetch(`${url}/rest/v1/game_profiles?id=eq.${encodeURIComponent(userId)}&select=display_name&limit=1`, {
+      headers: { apikey: anonKey, Authorization: 'Bearer ' + token },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (response.ok) {
+      const rows = await response.json().catch(() => null);
+      const name = Array.isArray(rows) ? String(rows[0]?.display_name || '').trim() : '';
+      if (name) return name.slice(0, 60);
+    }
+  } catch { /* fall back to auth user_metadata */ }
+  return fallback.slice(0, 60);
+}
+
 async function refreshRouteUser(url: string, anonKey: string, refreshToken: string): Promise<RefreshedAuth | null> {
   const key = `${url}:${refreshToken}`;
   let pending = inFlightRouteRefresh.get(key);
@@ -69,8 +84,9 @@ async function refreshRouteUser(url: string, anonKey: string, refreshToken: stri
         const nextRefresh = typeof data?.refresh_token === 'string' && data.refresh_token ? data.refresh_token : refreshToken;
         const userId = String(data?.user?.id ?? '').toLowerCase();
         if (!accessToken || !idPattern.test(userId)) return null;
+        const nickname = await resolveProfileNickname(url, anonKey, accessToken, userId, String(data.user.user_metadata?.display_name || ''));
         return {
-          user: { id: userId, nickname: String(data.user.user_metadata?.display_name || '').slice(0, 60) },
+          user: { id: userId, nickname },
           accessToken,
           refreshToken: nextRefresh,
           expiresIn: Number(data.expires_in) || 3600,
@@ -119,7 +135,9 @@ async function authenticate(req: Request, env: NodeJS.ProcessEnv, res?: Response
     if (response.ok) {
       const user = await response.json();
       if (!idPattern.test(user?.id ?? '')) throw fail(401, '登录资料无效。');
-      return { id: user.id.toLowerCase(), nickname: String(user.user_metadata?.display_name || '').slice(0, 60) };
+      const userId = user.id.toLowerCase();
+      const nickname = await resolveProfileNickname(url, env.SUPABASE_ANON_KEY, token, userId, String(user.user_metadata?.display_name || ''));
+      return { id: userId, nickname };
     }
     if (![401, 403].includes(response.status)) throw fail(503, '暂时无法验证登录。');
   }
@@ -414,7 +432,12 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       let userId: string | undefined;
       try {
         const user = await identify(req, res);
-        if (idPattern.test(user.id)) userId = user.id;
+        if (idPattern.test(user.id)) {
+          userId = user.id;
+          if (user.nickname) {
+            db.prepare('INSERT INTO edit_users(id, nickname) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET nickname = excluded.nickname').run(user.id, user.nickname);
+          }
+        }
       } catch { /* anonymous read is allowed */ }
       res.json(readRouteRatingSummary(city, routeKey, userId));
     } catch (error) { next(error); }
@@ -455,7 +478,12 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       let userId: string | undefined;
       try {
         const user = await identify(req, res);
-        if (idPattern.test(user.id)) userId = user.id;
+        if (idPattern.test(user.id)) {
+          userId = user.id;
+          if (user.nickname) {
+            db.prepare('INSERT INTO edit_users(id, nickname) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET nickname = excluded.nickname').run(user.id, user.nickname);
+          }
+        }
       } catch { /* anonymous read is allowed */ }
       const total = Number(one('SELECT count(*) AS count FROM route_comments WHERE city = ? AND route_key = ?', city, routeKey)?.count ?? 0);
       const lastPage = Math.max(1, Math.ceil(total / limit));
