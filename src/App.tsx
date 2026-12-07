@@ -363,6 +363,8 @@ export default function App() {
     stop: { name: string; city: string; location: Point };
     depth: StationCoverageDepth;
   } | null>(null);
+  const coverageActiveRef = useRef(false);
+  coverageActiveRef.current = Boolean(stationConnectivityCard);
 
   // Minigame States & Logic
   const showMinigameModal = gamePage;
@@ -5445,6 +5447,7 @@ export default function App() {
           return;
         }
         if (editorPageRef.current) return;
+        if (coverageActiveRef.current) return;
         const version = ++mapPointVersionRef.current;
         if (!e?.lnglat) return;
         const [lng, lat] = getLatLng(e.lnglat);
@@ -5834,6 +5837,7 @@ export default function App() {
 
     const onMapClick = (e: any) => {
       if (isMinigameActiveRef.current) return;
+      if (coverageActiveRef.current) return;
       if (isDrawingModeRef.current) {
         handleDrawingMapClick(e);
         return;
@@ -8393,7 +8397,7 @@ export default function App() {
         )}
 
         <AnimatePresence>
-          {(selectedStop || selectedSegmentLines) && !plannerMapMode && !isAnswering && (
+          {(selectedStop || selectedSegmentLines) && !plannerMapMode && !isAnswering && !stationConnectivityCard && (
             <motion.div
               layout
               transition={{ type: "spring", stiffness: 260, damping: 26 }}
