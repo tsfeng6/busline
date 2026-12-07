@@ -250,7 +250,7 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
     }
   };
   const confirmWechatCode = async () => { try { setBusy('login'); setMessage('正在核验登录码…'); if (!gateway) throw Error('账号服务尚未配置。'); const response = await fetch(`${gateway}/wechat/web-login?code=${encodeURIComponent(loginCode.trim().toUpperCase())}`, { credentials: 'include' }), body = await response.json(); if (!response.ok) throw Error(body.error || '登录码无效。'); if (!body.actionUrl) throw Error('登录码无效或已过期。'); rememberEditorLocation(); window.location.assign(body.actionUrl); } catch (error: any) { setMessage(error.message || '登录失败。'); setBusy(null); } };
-  const register = async () => { try { if (password !== confirmPassword) throw Error('两次密码输入不一致。'); setBusy('register'); setMessage(avatar ? '正在上传头像并创建账号…' : '正在创建账号…'); const avatarData = avatar ? await compressAvatar(avatar) : undefined; const response = await fetch(`${gateway}/wechat/registration?token=${encodeURIComponent(registrationToken)}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountName, displayName: name, password, avatarData }) }), body = await response.json(); if (!response.ok) throw Error(body.error || '注册失败。'); window.location.assign(body.actionUrl); } catch (error: any) { setMessage(error.message || '注册失败。'); setBusy(null); } };
+  const register = async () => { try { const phone = accountName.trim(); if (!/^1[3-9]\d{9}$/.test(phone)) throw Error('请输入有效的 11 位手机号。'); if (password !== confirmPassword) throw Error('两次密码输入不一致。'); setBusy('register'); setMessage(avatar ? '正在上传头像并创建账号…' : '正在创建账号…'); const avatarData = avatar ? await compressAvatar(avatar) : undefined; const response = await fetch(`${gateway}/wechat/registration?token=${encodeURIComponent(registrationToken)}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountName: phone, displayName: name, password, avatarData }) }), body = await response.json(); if (!response.ok) throw Error(body.error || '注册失败。'); window.location.assign(body.actionUrl); } catch (error: any) { setMessage(error.message || '注册失败。'); setBusy(null); } };
   const logout = async () => {
     setBusy('logout');
     setMessage('正在退出登录…');
@@ -280,11 +280,11 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
   const loginPanel = mode === 'password' ? (
     <div className="flex flex-col items-center gap-4">
       <div className="text-center">
-        <h2 className="text-xl font-black tracking-tight text-m3-on-surface">账号密码登录</h2>
-        <p className="mt-1 text-xs text-m3-secondary">使用已绑定的 Busline 账号登录</p>
+        <h2 className="text-xl font-black tracking-tight text-m3-on-surface">手机号密码登录</h2>
+        <p className="mt-1 text-xs text-m3-secondary">使用已绑定的手机号（兼容旧账号）和密码登录</p>
       </div>
       <div className="w-full space-y-3">
-        <input value={accountName} onChange={event => setAccountName(event.target.value.toLowerCase())} placeholder="登录账号" className={fieldClass} />
+        <input value={accountName} onChange={event => setAccountName(event.target.value.toLowerCase())} placeholder="手机号 / 旧账号" className={fieldClass} />
         <input type="password" value={password} onChange={event => setPassword(event.target.value)} placeholder="密码" className={fieldClass} />
         <button disabled={!!busy} onClick={() => void loginWithPassword()} className={primaryBtnClass}>{busyLabel('登录', 'login')}</button>
       </div>
@@ -304,7 +304,7 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
           className={`${fieldClass} text-center font-mono text-base font-bold tracking-[0.26em] placeholder:font-sans placeholder:text-sm placeholder:font-medium placeholder:tracking-normal`} />
         <button disabled={!!busy} onClick={() => void confirmWechatCode()} className={primaryBtnClass}>{busyLabel('使用登录码登录', 'login')}</button>
       </div>
-      <button disabled={!!busy} onClick={() => { setMode('password'); setMessage(''); }} className="text-xs font-semibold text-m3-secondary transition hover:text-m3-primary">账号密码登录</button>
+      <button disabled={!!busy} onClick={() => { setMode('password'); setMessage(''); }} className="text-xs font-semibold text-m3-secondary transition hover:text-m3-primary">手机号密码登录</button>
     </div>
   );
   const registerPanel = (
@@ -316,11 +316,11 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
         </button>
         {fileInput}
         <h2 className="mt-4 text-xl font-black tracking-tight text-m3-on-surface">完成注册</h2>
-        <p className="mt-1 text-xs leading-5 text-m3-secondary">填写账号、昵称和密码。头像可选，未上传时使用昵称首字。</p>
+        <p className="mt-1 text-xs leading-5 text-m3-secondary">填写手机号、昵称和密码。头像可选，未上传时使用昵称首字。</p>
       </div>
       <div className="w-full space-y-2.5">
-        <input value={accountName} onChange={event => setAccountName(event.target.value.toLowerCase())} placeholder="登录账号（小写字母、数字或下划线）" className={fieldClass} />
-        <input value={name} onChange={event => setName(event.target.value)} placeholder="昵称" className={fieldClass} />
+        <input type="tel" inputMode="numeric" maxLength={11} value={accountName} onChange={event => setAccountName(event.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="手机号（11 位，用于登录）" className={fieldClass} />
+        <input value={name} maxLength={24} onChange={event => setName(event.target.value)} placeholder="昵称（支持中文，2–24 字）" className={fieldClass} />
         <input type="password" value={password} onChange={event => setPassword(event.target.value)} placeholder="设置密码（至少 8 位）" className={fieldClass} />
         <input type="password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} placeholder="再次输入密码" className={fieldClass} />
         <button disabled={!!busy} onClick={() => void register()} className={primaryBtnClass}>{busyLabel('注册并登录', 'register')}</button>

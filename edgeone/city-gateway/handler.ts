@@ -101,13 +101,13 @@ async function handleWechatGateway(request:Request,env:Env,json:(data:unknown,st
       return json({nickname:rawNick&&rawNick!=='巴士玩家'?rawNick:randomDefaultNickname(),avatarUrl:String(row.avatar_url||'')});
     }
     if(request.method==='POST'){
-      const input=await jsonBody(request,300000),accountName=String(input.accountName||'').trim().toLowerCase(),displayName=(String(input.displayName||'').trim()||randomDefaultNickname()).slice(0,24),password=String(input.password||''),avatarData=input.avatarData===undefined?'':String(input.avatarData);
-      if(!/^[a-z0-9_]{3,24}$/.test(accountName))throw fail(400,'登录账号须为 3–24 位小写字母、数字或下划线。');
+      const input=await jsonBody(request,300000),accountName=String(input.accountName||'').trim(),displayName=(String(input.displayName||'').trim()||randomDefaultNickname()).slice(0,24),password=String(input.password||''),avatarData=input.avatarData===undefined?'':String(input.avatarData);
+      if(!/^1[3-9]\d{9}$/.test(accountName))throw fail(400,'请输入有效的 11 位手机号作为登录账号。');
       if(displayName.length<2||password.length<8||password.length>128)throw fail(400,'请填写昵称和至少 8 位密码。');
       const rows=await admin('/rest/v1/wechat_link_tokens?token_hash=eq.'+tokenHash+'&purpose=eq.register&used_at=is.null&expires_at=gt.'+encodeURIComponent(new Date().toISOString())+'&select=id,openid,scene_hash,nickname,avatar_url');
       const row=Array.isArray(rows)?rows[0]:null;if(!row)throw fail(400,'注册链接无效或已过期。');
       const email=`acct-${hash(accountName).slice(0,32)}@login.busline.invalid`;
-      let created:any;try{created=await admin('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email,password,email_confirm:true,user_metadata:{display_name:displayName,account_name:accountName}})});}catch{throw fail(409,'该登录账号已被使用，请换一个。');}
+      let created:any;try{created=await admin('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email,password,email_confirm:true,user_metadata:{display_name:displayName,account_name:accountName}})});}catch{throw fail(409,'该手机号已被注册，请直接登录或更换手机号。');}
       const userId=String(created?.id||'');if(!userId)throw fail(503,'账号创建失败。');
       let avatarPath:string|null=null;
       if(avatarData){
