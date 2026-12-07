@@ -44,6 +44,7 @@ import { isLineOperating, updateTimelineVisibility, type TimelineOverlayEntry } 
 import { getOperatingHours } from './utils/operatingHours';
 import { OperatingHours } from './components/OperatingHours';
 import { RouteRatingSection } from './components/RouteRatingSection';
+import { RouteCommentsSection } from './components/RouteCommentsSection';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import AMapLoader from '@amap/amap-jsapi-loader';
 import { BusStop, BusLine, LineSegment } from './types';
@@ -1315,7 +1316,13 @@ export default function App() {
   const [showToolbox, setShowToolbox] = useState(false);
   const [mapInstance, setMapInstance] = useState<any>(null);
   const [activeBusLine, setActiveBusLine] = useState<any | null>(null);
+  const [activeLineTab, setActiveLineTab] = useState<'stops' | 'comments'>('stops');
+  const [activeLineCommentCount, setActiveLineCommentCount] = useState(0);
   const [topCard, setTopCard] = useState<'stop' | 'line'>('stop');
+  useEffect(() => {
+    setActiveLineTab('stops');
+    setActiveLineCommentCount(0);
+  }, [activeBusLine?.id, activeBusLine?.name]);
 
   const reviewItem = gameHistory[reviewIndex];
   useEffect(() => {
@@ -8825,15 +8832,57 @@ export default function App() {
                   <OperatingHours align="left" first={activeBusLine.stime} last={activeBusLine.etime} description={activeBusLine.scheduleDescription} />
                 </div>
 
-                {/* 3-metric Route Rating Section */}
+                {/* 4-metric Route Rating Section */}
                 <RouteRatingSection
                   city={activeBusLine.city || currentCity}
                   routeName={activeBusLine.name}
                   signedIn={Boolean(gameAccount)}
                   onRequireSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
+                  onCommentCountChange={setActiveLineCommentCount}
                 />
 
-                {/* Stops list */}
+                {/* 方案 A: Compact Stops / Comments tab bar */}
+                <div className="shrink-0 grid grid-cols-2 border-b border-m3-outline-variant/25 bg-[#faf8f1] px-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveLineTab('stops')}
+                    className={`relative py-1.5 text-xs font-bold transition cursor-pointer ${
+                      activeLineTab === 'stops'
+                        ? 'text-m3-primary'
+                        : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    站点{stopCount > 0 ? ` (${stopCount})` : ''}
+                    {activeLineTab === 'stops' && (
+                      <span className="absolute inset-x-4 bottom-0 h-0.5 rounded-full bg-m3-primary" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveLineTab('comments')}
+                    className={`relative py-1.5 text-xs font-bold transition cursor-pointer ${
+                      activeLineTab === 'comments'
+                        ? 'text-m3-primary'
+                        : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    评论{activeLineCommentCount > 0 ? ` (${activeLineCommentCount})` : ''}
+                    {activeLineTab === 'comments' && (
+                      <span className="absolute inset-x-4 bottom-0 h-0.5 rounded-full bg-m3-primary" />
+                    )}
+                  </button>
+                </div>
+
+                {activeLineTab === 'comments' ? (
+                  <RouteCommentsSection
+                    city={activeBusLine.city || currentCity}
+                    routeName={activeBusLine.name}
+                    signedIn={Boolean(gameAccount)}
+                    onRequireSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
+                    onTotalChange={setActiveLineCommentCount}
+                  />
+                ) : (
+                /* Stops list */
                 <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar px-4 py-3 overscroll-contain">
                   <div className="relative flex flex-col pl-1">
                     <div className="absolute left-[9px] top-3 bottom-3 w-0.5 bg-m3-outline-variant/35" />
@@ -8886,6 +8935,7 @@ export default function App() {
                     })}
                   </div>
                 </div>
+                )}
               </div>
             </motion.div>
             );

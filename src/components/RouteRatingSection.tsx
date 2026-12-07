@@ -9,6 +9,7 @@ type RatingSummary = {
   comfort: number | null;
   speed: number | null;
   mine: { punctuality: number; headway: number; comfort: number; speed: number } | null;
+  commentCount?: number;
 };
 
 const DIMENSIONS = [
@@ -27,11 +28,13 @@ export function RouteRatingSection({
   routeName,
   signedIn,
   onRequireSignIn,
+  onCommentCountChange,
 }: {
   city: string;
   routeName: string;
   signedIn: boolean;
   onRequireSignIn: () => void;
+  onCommentCountChange?: (count: number) => void;
 }) {
   const [summary, setSummary] = useState<RatingSummary | null>(null);
   const [open, setOpen] = useState(false);
@@ -57,6 +60,7 @@ export function RouteRatingSection({
       .then((data: RatingSummary | null) => {
         if (controller.signal.aborted || !data) return;
         setSummary(data);
+        if (typeof data.commentCount === 'number') onCommentCountChange?.(data.commentCount);
         if (data.mine) setDraft({ punctuality: data.mine.punctuality || 0, headway: data.mine.headway || 0, comfort: data.mine.comfort || 0, speed: data.mine.speed || 0 });
         else setDraft({ punctuality: 0, headway: 0, comfort: 0, speed: 0 });
       })

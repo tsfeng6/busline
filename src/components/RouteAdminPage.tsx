@@ -21,7 +21,7 @@ function currentSection() {
   const match = /^\/admin\/(users|orders|history|applications|city-replacement|visits|snapshots|ratings)(?:\/|$)/.exec(window.location.pathname);
   return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
 }
-const sectionTitles: Record<string, string> = { overview: '概览', visits: '访问记录', ratings: '线路评分', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-replacement': '整城覆盖', snapshots: '历史快照' };
+const sectionTitles: Record<string, string> = { overview: '概览', visits: '访问记录', ratings: '评分与评论', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-replacement': '整城覆盖', snapshots: '历史快照' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
 
 type VisitorAnalytics = {
@@ -463,6 +463,242 @@ function AdminRatings({ revision }: { revision: number }) {
         </div>
       )}
     </section>
+  );
+}
+
+type AdminCommentRecord = {
+  id: number;
+  city: string;
+  routeKey: string;
+  userId: string;
+  nickname: string;
+  content: string;
+  createdAt: number;
+};
+
+type AdminCommentsResponse = {
+  total: number;
+  totalAll: number;
+  routeCount: number;
+  userCount: number;
+  page: number;
+  lastPage: number;
+  records: AdminCommentRecord[];
+};
+
+function AdminComments({ revision }: { revision: number }) {
+  const [data, setData] = useState<AdminCommentsResponse>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [query, setQuery] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [busyKey, setBusyKey] = useState('');
+  const [localRev, setLocalRev] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    const params = new URLSearchParams({ page: String(page), limit: '50' });
+    if (appliedQuery) params.set('q', appliedQuery);
+    routeEditRequest<AdminCommentsResponse>(`/admin/comments?${params}`, undefined, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setData(result); })
+      .catch(err => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : '无法读取评论记录。'); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [revision, localRev, page, appliedQuery]);
+
+  const formatTime = (ms: number) => {
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return '—';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const deleteSingle = async (row: AdminCommentRecord) => {
+    if (!window.confirm(`确定删除「${row.city} · ${row.routeKey}」的这条评论吗？`)) return;
+    const key = `comment|${row.id}`;
+    setBusyKey(key);
+    setError('');
+    setNotice('');
+    try {
+      const res = await routeEditRequest<{ deleted: number }>(`/admin/comments/${row.id}`, { method: 'DELETE' });
+      setNotice(res.deleted > 0 ? '已删除该条评论。' : '该条评论已不存在。');
+      setLocalRev(v => v + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '删除评论失败。');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const clearRouteComments = async (row: AdminCommentRecord) => {
+    if (!window.confirm(`确定清空「${row.city} · ${row.routeKey}」的全部用户评论吗？此操作不可撤销。`)) return;
+    const key = `route|${row.city}|${row.routeKey}`;
+    setBusyKey(key);
+    setError('');
+    setNotice('');
+    try {
+      const res = await routeEditRequest<{ deleted: number }>('/admin/comments', {
+        method: 'DELETE',
+        body: { city: row.city, routeKey: row.routeKey, allForRoute: true },
+      });
+      setNotice(`已清空「${row.city} · ${row.routeKey}」共 ${res.deleted} 条评论。`);
+      setLocalRev(v => v + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '清空线路评论失败。');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  return (
+    <section className={panel + ' overflow-hidden'}>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#ece7da] p-4 sm:px-5">
+        <div className="space-y-0.5">
+          <h2 className="text-sm font-bold text-[#162743]">用户评论记录</h2>
+          <p className="text-xs text-[#506785]">
+            {data
+              ? `共 ${data.totalAll.toLocaleString()} 条评论 · 覆盖 ${data.routeCount.toLocaleString()} 条线路 · ${data.userCount.toLocaleString()} 位用户${appliedQuery ? `（当前筛选命中 ${data.total.toLocaleString()} 条）` : ''}`
+              : (loading ? '正在读取评论记录…' : '暂无记录')}
+          </p>
+        </div>
+        <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
+          event.preventDefault();
+          setPage(1);
+          setAppliedQuery(query.trim());
+        }}>
+          <label className="relative">
+            <Search className="pointer-events-none absolute left-3 top-2.5 text-slate-400" size={15} />
+            <input
+              aria-label="搜索城市、线路、评论内容或用户"
+              className={input + ' w-64 pl-8 py-1.5 text-xs'}
+              placeholder="搜索城市、线路、评论内容或用户"
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+            />
+          </label>
+          <button type="submit" className={button + ' py-1.5 text-xs'}>筛选</button>
+          {appliedQuery && (
+            <button type="button" className={button + ' py-1.5 text-xs'} onClick={() => { setQuery(''); setAppliedQuery(''); setPage(1); }}>
+              清除
+            </button>
+          )}
+        </form>
+      </div>
+
+      {notice && (
+        <div className="flex items-center justify-between border-b border-[#dceaff] bg-[#f4f8ff] px-4 py-2.5 text-xs font-medium text-[#193b69] sm:px-5">
+          <span className="flex items-center gap-1.5"><CheckCircle2 size={14} className="text-[#346DB3]" />{notice}</span>
+          <button type="button" className="text-[#506785] hover:text-[#162743]" onClick={() => setNotice('')}><X size={14} /></button>
+        </div>
+      )}
+      {error && <p role="alert" className="p-4 text-sm text-red-700">{error}</p>}
+      {!error && !loading && (!data || !data.records.length) && (
+        <p className="p-6 text-center text-sm text-[#6d7f96]">{appliedQuery ? '没有匹配的评论记录。' : '暂无用户评论记录。'}</p>
+      )}
+      {!error && !!data?.records.length && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-[#ece7da] bg-[#fbf9f2] text-xs font-semibold text-[#506785]">
+              <tr>
+                <th className="px-4 py-2.5 sm:px-5">评论时间</th>
+                <th className="px-4 py-2.5">城市 / 线路</th>
+                <th className="px-4 py-2.5">用户</th>
+                <th className="px-4 py-2.5">评论内容</th>
+                <th className="px-4 py-2.5 text-right sm:px-5">操作</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#f1ede1]">
+              {data.records.map(row => {
+                const isBusy = busyKey === `comment|${row.id}` || busyKey === `route|${row.city}|${row.routeKey}`;
+                return (
+                  <tr key={row.id} className="hover:bg-[#fbf9f2]/70">
+                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs tabular-nums text-[#506785] sm:px-5">
+                      {formatTime(row.createdAt)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-xs">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="rounded-md bg-[#f1ede1] px-1.5 py-0.5 font-medium text-[#506785]">{row.city}</span>
+                        <strong className="font-bold text-[#162743]">{row.routeKey}</strong>
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-xs">
+                      <div className="font-medium text-[#162743]">{row.nickname || '未设置昵称'}</div>
+                      <div className="font-mono text-[11px] text-[#7c8ea6]" title={row.userId}>{row.userId.slice(0, 8)}…</div>
+                    </td>
+                    <td className="max-w-[360px] px-4 py-2.5 text-xs leading-relaxed text-[#162743] break-words whitespace-pre-wrap">
+                      {row.content}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right sm:px-5">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void deleteSingle(row)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-45"
+                        >
+                          <Trash2 size={12} /> 删除
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void clearRouteComments(row)}
+                          title={`清空 ${row.city} · ${row.routeKey} 的全部评论`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#ddd9cb] bg-white px-2 py-1 text-xs font-medium text-[#506785] transition hover:border-red-300 hover:text-red-700 disabled:opacity-45"
+                        >
+                          清空该线
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {data && data.lastPage > 1 && (
+        <div className="flex items-center justify-between border-t border-[#ece7da] px-4 py-3 text-xs text-[#506785] sm:px-5">
+          <span>第 {data.page} / {data.lastPage} 页</span>
+          <div className="flex gap-2">
+            <button type="button" className={button + ' py-1 text-xs'} disabled={page <= 1 || loading} onClick={() => setPage(p => Math.max(1, p - 1))}>
+              <ChevronLeft size={14} /> 上一页
+            </button>
+            <button type="button" className={button + ' py-1 text-xs'} disabled={page >= data.lastPage || loading} onClick={() => setPage(p => p + 1)}>
+              下一页 <ChevronRight size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AdminRatingsAndComments({ revision }: { revision: number }) {
+  const [subTab, setSubTab] = useState<'ratings' | 'comments'>('ratings');
+  return (
+    <div className="space-y-4">
+      <div className="inline-flex rounded-xl border border-[#e5e0d3] bg-[#fffdf8] p-1">
+        <button
+          type="button"
+          onClick={() => setSubTab('ratings')}
+          className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${subTab === 'ratings' ? 'bg-[#346DB3] text-white shadow-xs' : 'text-[#506785] hover:text-[#162743]'}`}
+        >
+          打分记录
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('comments')}
+          className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${subTab === 'comments' ? 'bg-[#346DB3] text-white shadow-xs' : 'text-[#506785] hover:text-[#162743]'}`}
+        >
+          评论记录
+        </button>
+      </div>
+      {subTab === 'ratings' ? <AdminRatings revision={revision} /> : <AdminComments revision={revision} />}
+    </div>
   );
 }
 
@@ -1177,7 +1413,7 @@ export function RouteAdminPage() {
         <nav aria-label="管理菜单" className="grid grid-cols-3 gap-1 sm:grid-cols-4 md:block md:space-y-1">
           <a className={navClass(section === 'overview')} aria-current={section === 'overview' ? 'page' : undefined} href="/admin/"><LayoutDashboard size={17}/>概览</a>
           <a className={navClass(section === 'visits')} aria-current={section === 'visits' ? 'page' : undefined} href="/admin/visits/"><Globe size={17}/>访问记录</a>
-          <a className={navClass(section === 'ratings')} aria-current={section === 'ratings' ? 'page' : undefined} href="/admin/ratings/"><Star size={17}/>线路评分</a>
+          <a className={navClass(section === 'ratings')} aria-current={section === 'ratings' ? 'page' : undefined} href="/admin/ratings/"><Star size={17}/>评分与评论</a>
           <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="/admin/users/"><Users size={17}/>用户管理</a>
           <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={17}/>审核队列</a>
           <a className={navClass(section === 'applications')} aria-current={section === 'applications' ? 'page' : undefined} href="/admin/applications/"><ShieldCheck size={17}/>审核员申请</a>
@@ -1219,7 +1455,7 @@ export function RouteAdminPage() {
             </section>
           </>}
           {section === 'visits' && <AdminVisitLogs revision={revision}/>}
-          {section === 'ratings' && <AdminRatings revision={revision}/>}
+          {section === 'ratings' && <AdminRatingsAndComments revision={revision}/>}
           {section === 'city-replacement' && <AdminCityReplacement/>}
           {section === 'snapshots' && <AdminSnapshots revision={revision}/>}
           {section === 'applications' && <AdminApplications revision={revision} onChange={() => setRevision(value => value + 1)}/> }

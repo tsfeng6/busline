@@ -252,6 +252,16 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       PRIMARY KEY (city, route_key, user_id)
     );
     CREATE INDEX IF NOT EXISTS route_ratings_lookup ON route_ratings(city, route_key);
+    CREATE TABLE IF NOT EXISTS route_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      city TEXT NOT NULL,
+      route_key TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS route_comments_lookup ON route_comments(city, route_key, created_at DESC);
+    CREATE INDEX IF NOT EXISTS route_comments_user ON route_comments(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS site_daily_visitors_hash ON site_daily_visitors(visitor_hash);
     CREATE INDEX IF NOT EXISTS edit_orders_author ON edit_orders(author,updated);
     CREATE TABLE IF NOT EXISTS edit_items (
@@ -392,7 +402,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       const row = one('SELECT punctuality, headway, comfort, speed FROM route_ratings WHERE city = ? AND route_key = ? AND user_id = ?', city, routeKey, userId);
       if (row) mine = { punctuality: Number(row.punctuality), headway: Number(row.headway ?? 0), comfort: Number(row.comfort), speed: Number(row.speed) };
     }
-    return { city, routeKey, count, overall, punctuality, headway, comfort, speed, mine };
+    const commentCount = Number(one('SELECT count(*) AS count FROM route_comments WHERE city = ? AND route_key = ?', city, routeKey)?.count ?? 0);
+    return { city, routeKey, count, overall, punctuality, headway, comfort, speed, mine, commentCount };
   };
 
   router.get('/ratings', async (req, res, next) => {
@@ -432,6 +443,95 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         updated_at = excluded.updated_at
     `).run(city, routeKey, user.id, punctuality, headway, comfort, speed, Date.now());
     res.json(readRouteRatingSummary(city, routeKey, user.id));
+  }));
+
+  router.get('/comments', async (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const city = cityKey(req.query.city);
+      const routeKey = ratingRouteKey(req.query.route);
+      const limit = Math.max(5, Math.min(50, Number(req.query.limit) || 20));
+      const page = Math.max(1, Number(req.query.page) || 1);
+      let userId: string | undefined;
+      try {
+        const user = await identify(req, res);
+        if (idPattern.test(user.id)) userId = user.id;
+      } catch { /* anonymous read is allowed */ }
+      const total = Number(one('SELECT count(*) AS count FROM route_comments WHERE city = ? AND route_key = ?', city, routeKey)?.count ?? 0);
+      const lastPage = Math.max(1, Math.ceil(total / limit));
+      const safePage = Math.min(page, lastPage);
+      const rows = db.prepare(`
+        SELECT c.id, c.user_id AS userId, coalesce(u.nickname, '') AS nickname, c.content, c.created_at AS createdAt
+        FROM route_comments c
+        LEFT JOIN edit_users u ON u.id = c.user_id
+        WHERE c.city = ? AND c.route_key = ?
+        ORDER BY c.created_at DESC, c.id DESC
+        LIMIT ? OFFSET ?
+      `).all(city, routeKey, limit, (safePage - 1) * limit) as {
+        id: number; userId: string; nickname: string; content: string; createdAt: number;
+      }[];
+      res.json({
+        city,
+        routeKey,
+        total,
+        page: safePage,
+        lastPage,
+        comments: rows.map(r => ({
+          id: r.id,
+          nickname: r.nickname || '匿名用户',
+          content: r.content,
+          createdAt: r.createdAt,
+          isMine: Boolean(userId && r.userId === userId),
+        })),
+      });
+    } catch (error) { next(error); }
+  });
+
+  router.post('/comments', route((req, res, user) => {
+    const city = cityKey(req.body?.city);
+    const routeKey = ratingRouteKey(req.body?.route);
+    const rawContent = typeof req.body?.content === 'string' ? req.body.content : '';
+    const content = rawContent.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    const charLen = Array.from(content).length;
+    if (charLen < 1) throw fail(400, '评论内容不能为空。');
+    if (charLen > 100) throw fail(400, '评论最多 100 字。');
+    const now = Date.now();
+    const recent = one('SELECT created_at FROM route_comments WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', user.id);
+    if (recent && now - Number(recent.created_at) < 10_000) {
+      throw fail(429, '发评论太快了，请稍后再试。');
+    }
+    const dailyCount = Number(one('SELECT count(*) AS count FROM route_comments WHERE user_id = ? AND created_at > ?', user.id, now - 86_400_000)?.count ?? 0);
+    if (dailyCount >= 50) {
+      throw fail(429, '今日评论次数已达上限，明天再来吧。');
+    }
+    const result = db.prepare(
+      'INSERT INTO route_comments(city, route_key, user_id, content, created_at) VALUES(?, ?, ?, ?, ?)',
+    ).run(city, routeKey, user.id, content, now);
+    const id = Number(result.lastInsertRowid);
+    const total = Number(one('SELECT count(*) AS count FROM route_comments WHERE city = ? AND route_key = ?', city, routeKey)?.count ?? 0);
+    res.status(201).json({
+      comment: {
+        id,
+        nickname: user.nickname || '匿名用户',
+        content,
+        createdAt: now,
+        isMine: true,
+      },
+      total,
+    });
+  }));
+
+  router.delete('/comments/:id', route((req, res, user) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw fail(400, '评论 ID 无效。');
+    const row = one('SELECT id, city, route_key, user_id FROM route_comments WHERE id = ?', id);
+    if (!row) throw fail(404, '评论不存在。');
+    if (row.user_id !== user.id && !isManager(req, user)) {
+      throw fail(403, '只能删除自己的评论。');
+    }
+    db.prepare('DELETE FROM route_comments WHERE id = ?').run(id);
+    const total = Number(one('SELECT count(*) AS count FROM route_comments WHERE city = ? AND route_key = ?', row.city, row.route_key)?.count ?? 0);
+    res.json({ deleted: 1, total });
   }));
 
   router.get('/me', route((req, res, user, role) =>
@@ -1064,6 +1164,60 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       return res.json({ deleted: Number(result.changes ?? 0), city, routeKey, allForRoute: true });
     }
     throw fail(400, '缺少要删除的用户 ID 或清空线路标识。');
+  }));
+
+  router.get('/admin/comments', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const limit = Math.max(10, Math.min(200, Number(req.query.limit) || 50));
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const q = String(req.query.q ?? '').trim().slice(0, 80);
+    const where = q ? 'WHERE (c.city LIKE ? OR c.route_key LIKE ? OR c.content LIKE ? OR c.user_id LIKE ? OR coalesce(u.nickname, \'\') LIKE ?)' : '';
+    const params = q ? [`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`] : [];
+    const total = Number(one(
+      `SELECT count(*) AS count FROM route_comments c LEFT JOIN edit_users u ON u.id = c.user_id ${where}`,
+      ...params,
+    )?.count ?? 0);
+    const summaryRow = one(
+      'SELECT count(*) AS totalAll, count(DISTINCT city || char(31) || route_key) AS routeCount, count(DISTINCT user_id) AS userCount FROM route_comments',
+    );
+    const lastPage = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(page, lastPage);
+    const records = db.prepare(`
+      SELECT c.id, c.city, c.route_key AS routeKey, c.user_id AS userId, coalesce(u.nickname, '') AS nickname,
+             c.content, c.created_at AS createdAt
+      FROM route_comments c
+      LEFT JOIN edit_users u ON u.id = c.user_id
+      ${where}
+      ORDER BY c.created_at DESC, c.id DESC
+      LIMIT ? OFFSET ?
+    `).all(...params, limit, (safePage - 1) * limit);
+    res.json({
+      total,
+      totalAll: Number(summaryRow?.totalAll ?? 0),
+      routeCount: Number(summaryRow?.routeCount ?? 0),
+      userCount: Number(summaryRow?.userCount ?? 0),
+      page: safePage,
+      lastPage,
+      records,
+    });
+  }));
+
+  router.delete('/admin/comments/:id', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw fail(400, '评论 ID 无效。');
+    const result = db.prepare('DELETE FROM route_comments WHERE id = ?').run(id);
+    res.json({ deleted: Number(result.changes ?? 0), id });
+  }));
+
+  router.delete('/admin/comments', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const city = cityKey(req.body?.city ?? req.query.city);
+    const routeKey = ratingRouteKey(req.body?.routeKey ?? req.body?.route ?? req.query.routeKey ?? req.query.route);
+    const allForRoute = req.body?.allForRoute === true || req.query.allForRoute === '1' || req.query.allForRoute === 'true';
+    if (!allForRoute) throw fail(400, '缺少清空线路标识。');
+    const result = db.prepare('DELETE FROM route_comments WHERE city = ? AND route_key = ?').run(city, routeKey);
+    res.json({ deleted: Number(result.changes ?? 0), city, routeKey, allForRoute: true });
   }));
 
   const snapshotsRepo = join(root, 'snapshots');
