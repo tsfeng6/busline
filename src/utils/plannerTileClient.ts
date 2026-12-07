@@ -44,16 +44,12 @@ async function queryServerPlanner(
 export async function queryPlannerTiles(base: string, from: PlannerPoint, to: PlannerPoint, walkingLimit: number,
   excluded: string[], signal: AbortSignal, allowLongBridge = false, onServerAnswered?: () => void) {
   if (signal.aborted) return null;
-  const isLongDistance = allowLongBridge || from.city !== to.city || distanceMeters(from.location, to.location) > 30_000;
-  if (isLongDistance) {
-    const server = await queryServerPlanner(from, to, walkingLimit, excluded, signal, allowLongBridge);
-    if (server.ok) {
-      onServerAnswered?.();
-      return server.rides;
-    }
-    if (signal.aborted) return null;
+  const server = await queryServerPlanner(from, to, walkingLimit, excluded, signal, allowLongBridge);
+  if (server.ok) {
+    onServerAnswered?.();
+    return server.rides;
   }
-  if (allowLongBridge) return null;
+  if (signal.aborted || allowLongBridge) return null;
   return new Promise<PlannerTileRide[] | null>((resolve) => {
     if (signal.aborted || typeof Worker === 'undefined') { resolve(null); return; }
     let worker: Worker;

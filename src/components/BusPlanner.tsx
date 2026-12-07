@@ -197,7 +197,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
       } : estimateWalking;
       const tripDistance = distanceMeters(from.location, to.location);
       const firstOnly = priority === '推荐' && tripDistance >= LONG_PLANNER_TRIP_METERS;
-      if (firstOnly) {
+      if (priority === '推荐') {
         const controller = new AbortController();
         tileSearch.current = controller;
         const base = new URL(import.meta.env.BASE_URL, document.baseURI).href;
@@ -221,7 +221,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
               if (plan) return [plan];
             }
           }
-          if (remainingWalking > limit) {
+          if (remainingWalking > limit && (tripDistance >= 30_000 || from.city !== to.city)) {
             const bridgeLimit = Number.isFinite(remainingWalking) ? Math.min(remainingWalking, 2_000_000) : 2_000_000;
             setStatus('正在服务端跨城规划路线…');
             setProgress(prev => Math.max(prev, 42));
