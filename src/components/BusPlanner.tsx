@@ -214,7 +214,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
             if (plan) return [plan];
           }
           if (remainingWalking > limit) {
-            const bridgeLimit = Number.isFinite(remainingWalking) ? Math.min(remainingWalking, 500_000) : 500_000;
+            const bridgeLimit = Number.isFinite(remainingWalking) ? Math.min(remainingWalking, 2_000_000) : 2_000_000;
             setStatus('正在跨城桥接超长距离线路…');
             const bridgedRides = await queryPlannerTiles(base, from, to, bridgeLimit, excludedKeywords, controller.signal, true);
             check();

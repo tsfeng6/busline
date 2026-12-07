@@ -457,7 +457,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       const from = parsePoint(req.body?.from, '起点');
       const to = parsePoint(req.body?.to, '终点');
       const allowLongBridge = req.body?.allowLongBridge === true;
-      const maxWalk = allowLongBridge ? 500_000 : 100_000;
+      const maxWalk = allowLongBridge ? 2_000_000 : 100_000;
       const rawWalk = Number(req.body?.walkingLimit);
       const walkingLimit = Number.isFinite(rawWalk) ? Math.max(500, Math.min(maxWalk, Math.round(rawWalk))) : 2_000;
       const excluded = Array.isArray(req.body?.excluded)

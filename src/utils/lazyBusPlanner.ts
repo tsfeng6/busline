@@ -347,7 +347,7 @@ export async function searchPlannerTiles(
   for (let expanded = 0; expanded < maxExpansions && !signal.aborted;) {
     const a = popLabels(forward, batchSize), b = popLabels(reverse, batchSize);
     if (!a.length && !b.length) {
-      if (allowLongBridge && bridgeAttempts < 24) {
+      if (allowLongBridge && bridgeAttempts < 80) {
         bridgeAttempts++;
         const okF = await bridgeFrontier(forward, reverse, closestForward);
         const okR = best ? false : await bridgeFrontier(reverse, forward, closestReverse);
@@ -362,7 +362,7 @@ export async function searchPlannerTiles(
     expanded += stepCount;
     if (singleObjective) {
       stagnantExpansions += stepCount;
-      if (allowLongBridge && stagnantExpansions > 450 && bridgeAttempts < 24) {
+      if (allowLongBridge && stagnantExpansions > 220 && bridgeAttempts < 80) {
         bridgeAttempts++;
         const okF = await bridgeFrontier(forward, reverse, closestForward);
         const okR = best ? false : await bridgeFrontier(reverse, forward, closestReverse);
