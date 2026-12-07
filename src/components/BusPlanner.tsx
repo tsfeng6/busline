@@ -67,6 +67,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
     .every(point => point.city.trim() && point.name.trim());
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
   const [plans, setPlans] = useState<BusPlan[]>([]);
   const [selected, setSelected] = useState(0);
@@ -203,6 +204,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
         const limit = Math.min(preferredWalking, remainingWalking);
         onPreload(true);
         setStatus('正在按站点和换乘瓦片搜索…');
+        setProgress(prev => Math.max(prev, 24));
         let serverAnswered = false;
         const markServer = () => { serverAnswered = true; };
         try {
@@ -212,6 +214,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
             check();
             if (rides?.length) {
               setStatus('已找到候选路线，正在核对接驳和绘图数据…');
+              setProgress(prev => Math.max(prev, 78));
               const plan = await finishPlannerTilePlan(base, from, to, rides, limit, resolveWalking,
                 async city => (await readCity(city)).lines, controller.signal);
               check();
@@ -221,10 +224,12 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
           if (remainingWalking > limit) {
             const bridgeLimit = Number.isFinite(remainingWalking) ? Math.min(remainingWalking, 2_000_000) : 2_000_000;
             setStatus('正在服务端跨城规划路线…');
+            setProgress(prev => Math.max(prev, 42));
             const bridgedRides = await queryPlannerTiles(base, from, to, bridgeLimit, excludedKeywords, controller.signal, true, markServer);
             check();
             if (bridgedRides?.length) {
               setStatus('已找到跨城路线，正在核对接驳和绘图数据…');
+              setProgress(prev => Math.max(prev, 80));
               const bridgedPlan = await finishPlannerTilePlan(base, from, to, bridgedRides, bridgeLimit, resolveWalking,
                 async city => (await readCity(city)).lines, controller.signal);
               check();
@@ -359,6 +364,22 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
     } catch (e: any) { if (isCurrent()) { setError(e.message || '规划失败，请重试。'); setStatus(''); } }
     finally { if (isCurrent()) setBusy(false); }
   };
+  useEffect(() => {
+    if (!busy) {
+      setProgress(0);
+      return;
+    }
+    setProgress(prev => Math.max(prev, 12));
+    const timer = window.setInterval(() => {
+      setProgress(prev => {
+        if (prev >= 92) return prev;
+        const step = prev < 45 ? 4 : prev < 75 ? 2 : 0.6;
+        return Math.min(92, prev + step);
+      });
+    }, 350);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
   const cancel = () => {
     sessionRef.current++;
     tileSearch.current?.abort();
@@ -488,14 +509,18 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
           {limitWalking && <label className="inline-flex items-center gap-1 text-m3-secondary"><input aria-label="总步行上限（公里）" type="number" min={0} step="any" disabled={busy} required value={walkingKilometers}
             onChange={event => setWalkingKilometers(event.target.value)} className="w-14 rounded-lg border border-m3-outline-variant bg-white px-2 py-0.5 text-xs font-bold text-m3-on-surface outline-none focus:border-m3-primary" />km</label>}
         </div>
-        {busy && <p role="status" className="text-xs text-m3-primary sm:hidden">{visibleStatus}</p>}
         {error && <p role="alert" className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-900 sm:hidden">{error}</p>}
         <div role="group" aria-label="规划偏好" className="flex gap-1 rounded-xl border border-m3-outline-variant/50 bg-m3-surface-container p-1">
           {(['推荐', '少步行', '少换乘'] as const).map(option => <button key={option} type="button" disabled={busy || disabled}
             aria-pressed={priority === option} onClick={() => setPriority(option)}
             className={`workspace-control flex-1 rounded-lg py-1.5 text-xs font-bold disabled:opacity-50 ${priority === option ? 'bg-m3-surface text-m3-primary shadow-xs' : 'text-m3-secondary hover:text-m3-on-surface'}`}>{option}</button>)}
         </div>
-        {busy ? <button type="button" onClick={cancel} className="workspace-control w-full rounded-xl border border-m3-outline-variant/70 bg-m3-surface-container/60 py-2.5 flex items-center justify-center gap-2 text-xs font-bold text-m3-primary hover:bg-m3-surface-container"><Loader2 className="w-4 h-4 animate-spin" />取消规划</button>
+        {busy ? <button type="button" onClick={cancel} title="点击取消规划" aria-label="取消规划" className="workspace-control w-full rounded-xl border border-m3-outline-variant/70 bg-m3-surface-container/65 px-4 py-2.5 flex items-center justify-center gap-3 text-xs font-bold text-m3-primary hover:bg-m3-surface-container">
+          <div className="h-1.5 w-28 overflow-hidden rounded-full bg-m3-primary/15" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}>
+            <div className="h-full rounded-full bg-m3-primary transition-[width] duration-300 ease-out" style={{ width: `${Math.max(10, Math.min(98, progress))}%` }} />
+          </div>
+          <span className="shrink-0 text-[11px] font-bold text-m3-secondary">取消</span>
+        </button>
           : <button type="submit" disabled={disabled || !canSearch} className="workspace-control w-full rounded-xl bg-m3-primary text-white py-2.5 flex items-center justify-center gap-2 text-xs font-bold shadow-[0_6px_14px_-6px_rgba(52,109,179,0.5)] hover:bg-[#285489] disabled:bg-m3-surface-container-highest disabled:text-m3-secondary/75 disabled:shadow-none"><Search className="w-4 h-4" />规划</button>}
       </form>
     </div>
@@ -524,7 +549,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
         </li>)}
       </ul>}
     </dialog>
-    {picking === null && (visibleStatus || error || selectedPlan) && <div ref={resultPanel} className={`pointer-events-auto min-h-0 overflow-y-auto custom-scrollbar rounded-2xl bg-m3-surface border border-m3-outline-variant/50 shadow-lg p-3 space-y-2 ${mobileSection === 'edit' ? 'hidden sm:block' : ''}`}>
+    {picking === null && (error || selectedPlan) && <div ref={resultPanel} className={`pointer-events-auto min-h-0 overflow-y-auto custom-scrollbar rounded-2xl bg-m3-surface border border-m3-outline-variant/50 shadow-lg p-3 space-y-2 ${mobileSection === 'edit' ? 'hidden sm:block' : ''}`}>
       {selectedPlan && mobileSection !== 'edit' && <div className="flex items-center justify-between gap-2 sm:hidden">
         <button type="button" disabled={busy} onClick={() => setMobileSection('edit')} className="rounded-lg px-2 py-1 text-xs font-bold text-m3-primary disabled:opacity-50">修改站点</button>
         <div className="flex items-center gap-1">
@@ -535,7 +560,6 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
         </div>
       </div>}
       {busy && mobileSection !== 'edit' && <button type="button" onClick={cancel} className="text-xs text-m3-primary sm:hidden">取消规划</button>}
-      {visibleStatus && <p role="status" className={`text-xs text-m3-primary ${!busy && selectedPlan ? 'hidden sm:block' : ''}`}>{visibleStatus}</p>}
       {error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900 whitespace-pre-wrap leading-relaxed">{error}</p>}
       {showDetails && !selectedPlan && resolved.length > 0 && <div className="text-[10px] text-slate-500">已定位：{resolved.map(point => `${point.city}·${point.name}`).join(' → ')}</div>}
       {selectedPlan && <>
