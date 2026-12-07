@@ -211,50 +211,55 @@ export async function searchPlannerTiles(
     bridgedAnchors.add(anchorKey);
     const remainingWalk = walkingLimit - anchor.walking;
     if (remainingWalk <= transferRadius) return false;
-    const maxDirectBridge = Math.min(remainingWalk, 60_000);
 
-    // 1. Check if anchor can bridge directly to the closest label on the opposite frontier (within 60km)
+    // 1. Check if anchor can bridge directly to the closest label on the opposite frontier (within 30km)
     const oppositeAnchor = side.reverse ? closestForward : closestReverse;
     const directGap = distanceMeters(anchor.point, oppositeAnchor.point);
-    if ((anchor.ride || oppositeAnchor.ride) && directGap <= maxDirectBridge && anchor.walking + oppositeAnchor.walking + directGap <= walkingLimit) {
-      const cost = anchor.cost + oppositeAnchor.cost + directGap * 1.5;
+    if ((anchor.ride || oppositeAnchor.ride) && directGap <= Math.min(remainingWalk, 30_000) && anchor.walking + oppositeAnchor.walking + directGap <= walkingLimit) {
+      const cost = anchor.cost + oppositeAnchor.cost + directGap * 3.5;
       if (!best || cost < best.cost) {
         best = { cost, leader: side.reverse ? oppositeAnchor : anchor, follower: side.reverse ? anchor : oppositeAnchor };
         return true;
       }
     }
 
-    // 2. Find nearest populated tiles strictly closer to side.goal than anchor:
-    //    try <= 45km first (adjacent cities), widen to <= 120km only across sparse mountain gaps
+    // 2. Find nearest populated tiles strictly closer to side.goal than anchor,
+    //    trying smallest gaps first (3km -> 8km -> 20km -> 45km -> 120km -> 200km)
+    //    so real suburban buses are always preferred over long walking shortcuts.
     const anchorDist = distanceMeters(anchor.point, side.goal);
     const findCandidates = (cap: number) => {
       const maxBridge = Math.min(remainingWalk, cap);
+      const minProgress = Math.min(1_200, cap * 0.25);
       const list: { key: string; gap: number; score: number }[] = [];
       for (const tile of populatedTiles) {
         const tileToGoal = distanceMeters(tile.center, side.goal);
-        if (tileToGoal >= anchorDist - 1_500) continue;
+        if (tileToGoal >= anchorDist - minProgress) continue;
         const gap = distanceMeters(anchor.point, tile.center);
-        if (gap > maxBridge + 12_000) continue;
-        list.push({ key: tile.key, gap, score: gap * 2.2 + tileToGoal * 0.55 });
+        if (gap > maxBridge + 10_000) continue;
+        list.push({ key: tile.key, gap, score: gap * 4.0 + tileToGoal * 0.35 });
       }
       list.sort((a, b) => a.score - b.score);
       return { list, maxBridge };
     };
-    let found = findCandidates(45_000);
-    if (!found.list.length) found = findCandidates(120_000);
-    if (!found.list.length) found = findCandidates(200_000);
+    const tiers = [3_000, 8_000, 20_000, 45_000, 120_000, 200_000];
+    let found = { list: [] as { key: string; gap: number; score: number }[], maxBridge: 0 };
+    for (const tier of tiers) {
+      found = findCandidates(tier);
+      if (found.list.length) break;
+    }
     const { list: candidates, maxBridge } = found;
     const chosenTiles = candidates.slice(0, 6);
     if (!chosenTiles.length) return false;
 
     const loaded = await Promise.all(chosenTiles.map(c => loadTile(c.key)));
     const stops: { point: Point; gap: number; goalDist: number }[] = [];
+    const minStopProgress = Math.min(800, maxBridge * 0.2);
     for (const tileMap of loaded) {
       for (const entries of tileMap.values()) {
         for (const { row: [lng, lat] } of entries) {
           const point: Point = [lng, lat];
           const goalDist = distanceMeters(point, side.goal);
-          if (goalDist >= anchorDist - 1_500) continue;
+          if (goalDist >= anchorDist - minStopProgress) continue;
           const gap = distanceMeters(anchor.point, point);
           if (gap <= transferRadius || gap > maxBridge) continue;
           stops.push({ point, gap, goalDist });
@@ -262,21 +267,26 @@ export async function searchPlannerTiles(
       }
     }
     if (!stops.length) return false;
-    stops.sort((a, b) => (a.gap * 1.25 + a.goalDist * 0.6) - (b.gap * 1.25 + b.goalDist * 0.6));
+    stops.sort((a, b) => (a.gap * 4.0 + a.goalDist * 0.35) - (b.gap * 4.0 + b.goalDist * 0.35));
     let injected = 0;
     const seenBuckets = new Set<string>();
-    const topPriority = side.queued.length ? side.queued[0].priority : anchor.priority;
+    // Prune stale queue nodes that are far behind the current frontier so bridged cities expand quickly
+    // without needing artificial priority inversion over nearby real buses.
+    if (side.queued.length > 200) {
+      const kept = side.queued.filter(item => distanceMeters(item.point, side.goal) <= anchorDist + 60_000);
+      side.queued.length = 0;
+      for (const item of kept) pushLabel(side.queued, item);
+    }
     for (const s of stops) {
       const bKey = bucket(s.point[0], s.point[1]);
       if (seenBuckets.has(bKey)) continue;
       seenBuckets.add(bKey);
-      const bridgeCost = anchor.cost + s.gap * 1.3 + 450;
+      const bridgeCost = anchor.cost + s.gap * 3.5 + 450;
       const bridgeNode: Label = {
         point: s.point,
         walking: anchor.walking + s.gap,
         cost: bridgeCost,
-        // Ensure the newly bridged city is expanded immediately instead of sitting behind stale city queues
-        priority: Math.min(bridgeCost + s.goalDist * heuristicWeight, topPriority - 1 + injected * 0.01),
+        priority: bridgeCost + s.goalDist * heuristicWeight,
         previous: anchor,
       };
       if (keepLabel(side.labels, plannerTilePoint(s.point), bridgeNode, true)) {
@@ -287,7 +297,7 @@ export async function searchPlannerTiles(
           if (s.goalDist < minForwardDist) { minForwardDist = s.goalDist; closestForward = bridgeNode; }
         }
         injected++;
-        if (injected >= 8) break;
+        if (injected >= 6) break;
       }
     }
     return injected > 0;
@@ -379,7 +389,7 @@ export async function searchPlannerTiles(
     expanded += stepCount;
     if (singleObjective) {
       stagnantExpansions += stepCount;
-      if (allowLongBridge && stagnantExpansions > 220 && bridgeAttempts < 80) {
+      if (allowLongBridge && stagnantExpansions > 900 && bridgeAttempts < 80) {
         bridgeAttempts++;
         const okF = await bridgeFrontier(forward, reverse, closestForward);
         const okR = best ? false : await bridgeFrontier(reverse, forward, closestReverse);
