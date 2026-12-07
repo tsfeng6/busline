@@ -276,55 +276,96 @@ export function findCoveragePath(
   if (!originKey || !targetKey) return null;
   if (originKey === targetKey && distanceMeters(origin.location, target.location) <= 150) return [];
 
-  const maxLayer = layers.length - 1;
-  type IndexedLine = { line: BusLine; stops: SavedStation[] };
-  const byLayer: IndexedLine[][] = layers.map(list =>
-    list.map(line => ({ line, stops: lineStops(line) })).filter(item => item.stops.length >= 2),
-  );
-  const stationToLines = byLayer.map(list => {
-    const map = new Map<string, { item: IndexedLine; stopIndex: number }[]>();
-    for (const item of list) {
-      item.stops.forEach((stop, stopIndex) => {
-        const k = stationKey(stop.name);
-        if (!k) return;
-        const arr = map.get(k) ?? [];
-        arr.push({ item, stopIndex });
-        map.set(k, arr);
-      });
+  const maxLayer = Math.max(0, layers.length - 1);
+  type IndexedLine = { key: string; line: BusLine; stops: SavedStation[] };
+  const allIndexed: IndexedLine[] = [];
+  const seenLines = new Set<string>();
+  for (const list of layers) {
+    for (const line of list ?? []) {
+      const stops = lineStops(line);
+      if (stops.length < 2) continue;
+      const lineKey = `${line.id || ''}|${line.name}|${stops.length}`;
+      if (seenLines.has(lineKey)) continue;
+      seenLines.add(lineKey);
+      allIndexed.push({ key: lineKey, line, stops });
     }
-    return map;
-  });
+  }
 
-  type Node = {
-    layer: number;
-    stop: SavedStation;
-    legs: CoveragePathLeg[];
-    totalStops: number;
-  };
+  const stationToLines = new Map<string, { item: IndexedLine; stopIndex: number }[]>();
+  for (const item of allIndexed) {
+    item.stops.forEach((stop, stopIndex) => {
+      const k = stationKey(stop.name);
+      if (!k) return;
+      const arr = stationToLines.get(k) ?? [];
+      arr.push({ item, stopIndex });
+      stationToLines.set(k, arr);
+    });
+  }
 
-  let frontier: Node[] = [{ layer: 0, stop: origin, legs: [], totalStops: 0 }];
-  let bestResult: { legs: CoveragePathLeg[]; totalStops: number } | null = null;
-  const visitedStation = new Set<string>([`${originKey}:${Math.round(origin.location[0] * 1000)},${Math.round(origin.location[1] * 1000)}`]);
+  const runBfs = (allowBackward: boolean): CoveragePathLeg[] | null => {
+    type Node = {
+      stop: SavedStation;
+      legs: CoveragePathLeg[];
+      totalStops: number;
+    };
 
-  for (let layer = 0; layer <= maxLayer && frontier.length; layer++) {
-    const nextFrontier: Node[] = [];
-    const lookup = stationToLines[layer];
-    for (const node of frontier) {
-      const k = stationKey(node.stop.name);
-      const candidates = lookup.get(k) ?? [];
-      for (const { item, stopIndex } of candidates) {
-        const boardStop = item.stops[stopIndex];
-        if (distanceMeters(node.stop.location, boardStop.location) > 150) continue;
+    let frontier: Node[] = [{ stop: origin, legs: [], totalStops: 0 }];
+    let bestResult: { legs: CoveragePathLeg[]; totalStops: number } | null = null;
+    const visitedStation = new Set<string>([`${originKey}:${Math.round(origin.location[0] * 1000)},${Math.round(origin.location[1] * 1000)}`]);
+    const expandedLines = new Set<string>();
 
-        // Check if this line directly reaches target
-        for (let j = stopIndex + 1; j < item.stops.length; j++) {
-          const alightStop = item.stops[j];
-          const isTarget = stationKey(alightStop.name) === targetKey && distanceMeters(alightStop.location, target.location) <= 180;
-          if (!isTarget) continue;
-          const stopsCount = j - stopIndex;
-          const totalStops = node.totalStops + stopsCount;
-          if (!bestResult || totalStops < bestResult.totalStops) {
-            bestResult = {
+    for (let layer = 0; layer <= maxLayer && frontier.length; layer++) {
+      const nextFrontier: Node[] = [];
+      for (const node of frontier) {
+        const k = stationKey(node.stop.name);
+        const candidates = stationToLines.get(k) ?? [];
+        for (const { item, stopIndex } of candidates) {
+          const boardStop = item.stops[stopIndex];
+          if (distanceMeters(node.stop.location, boardStop.location) > 180) continue;
+
+          const indices: number[] = [];
+          for (let j = stopIndex + 1; j < item.stops.length; j++) indices.push(j);
+          if (allowBackward) {
+            for (let j = stopIndex - 1; j >= 0; j--) indices.push(j);
+          }
+
+          for (const j of indices) {
+            const alightStop = item.stops[j];
+            const isTarget = stationKey(alightStop.name) === targetKey && distanceMeters(alightStop.location, target.location) <= 220;
+            if (!isTarget) continue;
+            const stopsCount = Math.abs(j - stopIndex);
+            const totalStops = node.totalStops + stopsCount;
+            if (!bestResult || totalStops < bestResult.totalStops) {
+              bestResult = {
+                legs: [
+                  ...node.legs,
+                  {
+                    line: item.line,
+                    fromStop: boardStop,
+                    toStop: alightStop,
+                    stopsCount,
+                    path: sliceRoutePath(item.line.path, boardStop.location, alightStop.location),
+                  },
+                ],
+                totalStops,
+              };
+            }
+          }
+
+          if (bestResult || layer === maxLayer) continue;
+          const expandKey = `${layer}:${item.key}:${stopIndex}`;
+          if (expandedLines.has(expandKey)) continue;
+          expandedLines.add(expandKey);
+
+          for (const j of indices) {
+            const alightStop = item.stops[j];
+            const sk = `${stationKey(alightStop.name)}:${Math.round(alightStop.location[0] * 1000)},${Math.round(alightStop.location[1] * 1000)}`;
+            if (visitedStation.has(sk)) continue;
+            visitedStation.add(sk);
+            const stopsCount = Math.abs(j - stopIndex);
+            nextFrontier.push({
+              stop: alightStop,
+              totalStops: node.totalStops + stopsCount,
               legs: [
                 ...node.legs,
                 {
@@ -335,41 +376,15 @@ export function findCoveragePath(
                   path: sliceRoutePath(item.line.path, boardStop.location, alightStop.location),
                 },
               ],
-              totalStops,
-            };
+            });
           }
         }
-
-        if (bestResult || layer === maxLayer) continue;
-
-        // Expand to next layer stops
-        for (let j = stopIndex + 1; j < item.stops.length; j++) {
-          const alightStop = item.stops[j];
-          const sk = `${stationKey(alightStop.name)}:${Math.round(alightStop.location[0] * 1000)},${Math.round(alightStop.location[1] * 1000)}`;
-          if (visitedStation.has(sk)) continue;
-          visitedStation.add(sk);
-          const stopsCount = j - stopIndex;
-          nextFrontier.push({
-            layer: layer + 1,
-            stop: alightStop,
-            totalStops: node.totalStops + stopsCount,
-            legs: [
-              ...node.legs,
-              {
-                line: item.line,
-                fromStop: boardStop,
-                toStop: alightStop,
-                stopsCount,
-                path: sliceRoutePath(item.line.path, boardStop.location, alightStop.location),
-              },
-            ],
-          });
-        }
       }
+      if (bestResult) return bestResult.legs;
+      frontier = nextFrontier;
     }
-    if (bestResult) return bestResult.legs;
-    frontier = nextFrontier;
-  }
+    return null;
+  };
 
-  return null;
+  return runBfs(false) ?? runBfs(true);
 }
