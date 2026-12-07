@@ -5,13 +5,15 @@ type RatingSummary = {
   count: number;
   overall: number | null;
   punctuality: number | null;
+  headway: number | null;
   comfort: number | null;
   speed: number | null;
-  mine: { punctuality: number; comfort: number; speed: number } | null;
+  mine: { punctuality: number; headway: number; comfort: number; speed: number } | null;
 };
 
 const DIMENSIONS = [
   { key: 'punctuality' as const, label: '准点率' },
+  { key: 'headway' as const, label: '间隔' },
   { key: 'comfort' as const, label: '舒适度' },
   { key: 'speed' as const, label: '速度' },
 ];
@@ -33,8 +35,8 @@ export function RouteRatingSection({
 }) {
   const [summary, setSummary] = useState<RatingSummary | null>(null);
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState({ punctuality: 0, comfort: 0, speed: 0 });
-  const [hovered, setHovered] = useState<{ key: 'punctuality' | 'comfort' | 'speed'; value: number } | null>(null);
+  const [draft, setDraft] = useState({ punctuality: 0, headway: 0, comfort: 0, speed: 0 });
+  const [hovered, setHovered] = useState<{ key: 'punctuality' | 'headway' | 'comfort' | 'speed'; value: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
@@ -55,16 +57,16 @@ export function RouteRatingSection({
       .then((data: RatingSummary | null) => {
         if (controller.signal.aborted || !data) return;
         setSummary(data);
-        if (data.mine) setDraft(data.mine);
-        else setDraft({ punctuality: 0, comfort: 0, speed: 0 });
+        if (data.mine) setDraft({ punctuality: data.mine.punctuality || 0, headway: data.mine.headway || 0, comfort: data.mine.comfort || 0, speed: data.mine.speed || 0 });
+        else setDraft({ punctuality: 0, headway: 0, comfort: 0, speed: 0 });
       })
       .catch(() => {});
     return () => controller.abort();
   }, [cleanCity, cleanRoute, signedIn]);
 
-  const canSubmit = draft.punctuality >= 1 && draft.comfort >= 1 && draft.speed >= 1;
+  const canSubmit = draft.punctuality >= 1 && draft.headway >= 1 && draft.comfort >= 1 && draft.speed >= 1;
   const draftOverall = canSubmit
-    ? (((draft.punctuality + draft.comfort + draft.speed) / 3) * 2).toFixed(1)
+    ? (((draft.punctuality + draft.headway + draft.comfort + draft.speed) / 4) * 2).toFixed(1)
     : null;
 
   const handleToggleForm = () => {
@@ -93,6 +95,7 @@ export function RouteRatingSection({
           city: cleanCity,
           route: cleanRoute,
           punctuality: draft.punctuality,
+          headway: draft.headway,
           comfort: draft.comfort,
           speed: draft.speed,
         }),
@@ -128,6 +131,7 @@ export function RouteRatingSection({
               <>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-bold tabular-nums text-slate-600">
                   <span>准点 {formatScore(summary.punctuality)}</span>
+                  <span>间隔 {formatScore(summary.headway)}</span>
                   <span>舒适 {formatScore(summary.comfort)}</span>
                   <span>速度 {formatScore(summary.speed)}</span>
                 </div>
@@ -195,7 +199,7 @@ export function RouteRatingSection({
 
           <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
             <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
-              {draftOverall ? `综合 ${draftOverall} / 10.0` : '请点选三项星级'}
+              {draftOverall ? `综合 ${draftOverall} / 10.0` : '请点选四项星级'}
             </span>
             <button
               type="button"

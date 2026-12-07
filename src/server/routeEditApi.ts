@@ -245,6 +245,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       route_key TEXT NOT NULL,
       user_id TEXT NOT NULL,
       punctuality INTEGER NOT NULL CHECK(punctuality BETWEEN 1 AND 5),
+      headway INTEGER CHECK(headway BETWEEN 1 AND 5),
       comfort INTEGER NOT NULL CHECK(comfort BETWEEN 1 AND 5),
       speed INTEGER NOT NULL CHECK(speed BETWEEN 1 AND 5),
       updated_at INTEGER NOT NULL,
@@ -356,23 +357,26 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (!base) throw fail(400, '缺少线路名称。');
     return base;
   };
+  try { db.exec('ALTER TABLE route_ratings ADD COLUMN headway INTEGER CHECK(headway BETWEEN 1 AND 5)'); } catch { /* column already exists */ }
   const round1 = (value: number) => Math.round(value * 10) / 10;
   const readRouteRatingSummary = (city: string, routeKey: string, userId?: string) => {
     const agg = one(
-      'SELECT count(*) AS count, avg(punctuality) AS p, avg(comfort) AS c, avg(speed) AS s FROM route_ratings WHERE city = ? AND route_key = ?',
+      'SELECT count(*) AS count, avg(punctuality) AS p, avg(headway) AS h, avg(comfort) AS c, avg(speed) AS s FROM route_ratings WHERE city = ? AND route_key = ?',
       city, routeKey,
     );
     const count = Number(agg?.count ?? 0);
-    const punctuality = count > 0 ? round1(Number(agg?.p ?? 0) * 2) : null;
-    const comfort = count > 0 ? round1(Number(agg?.c ?? 0) * 2) : null;
-    const speed = count > 0 ? round1(Number(agg?.s ?? 0) * 2) : null;
-    const overall = count > 0 ? round1(((Number(agg?.p ?? 0) + Number(agg?.c ?? 0) + Number(agg?.s ?? 0)) / 3) * 2) : null;
-    let mine: { punctuality: number; comfort: number; speed: number } | null = null;
+    const punctuality = count > 0 && agg?.p != null ? round1(Number(agg.p) * 2) : null;
+    const headway = count > 0 && agg?.h != null ? round1(Number(agg.h) * 2) : null;
+    const comfort = count > 0 && agg?.c != null ? round1(Number(agg.c) * 2) : null;
+    const speed = count > 0 && agg?.s != null ? round1(Number(agg.s) * 2) : null;
+    const dims = [agg?.p, agg?.h, agg?.c, agg?.s].filter(v => v != null).map(Number);
+    const overall = count > 0 && dims.length > 0 ? round1((dims.reduce((sum, v) => sum + v, 0) / dims.length) * 2) : null;
+    let mine: { punctuality: number; headway: number; comfort: number; speed: number } | null = null;
     if (userId) {
-      const row = one('SELECT punctuality, comfort, speed FROM route_ratings WHERE city = ? AND route_key = ? AND user_id = ?', city, routeKey, userId);
-      if (row) mine = { punctuality: Number(row.punctuality), comfort: Number(row.comfort), speed: Number(row.speed) };
+      const row = one('SELECT punctuality, headway, comfort, speed FROM route_ratings WHERE city = ? AND route_key = ? AND user_id = ?', city, routeKey, userId);
+      if (row) mine = { punctuality: Number(row.punctuality), headway: Number(row.headway ?? 0), comfort: Number(row.comfort), speed: Number(row.speed) };
     }
-    return { city, routeKey, count, overall, punctuality, comfort, speed, mine };
+    return { city, routeKey, count, overall, punctuality, headway, comfort, speed, mine };
   };
 
   router.get('/ratings', async (req, res, next) => {
@@ -398,17 +402,19 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       return n;
     };
     const punctuality = parseStars(req.body?.punctuality, '准点率');
+    const headway = parseStars(req.body?.headway, '间隔');
     const comfort = parseStars(req.body?.comfort, '舒适度');
     const speed = parseStars(req.body?.speed, '速度');
     db.prepare(`
-      INSERT INTO route_ratings(city, route_key, user_id, punctuality, comfort, speed, updated_at)
-      VALUES(?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO route_ratings(city, route_key, user_id, punctuality, headway, comfort, speed, updated_at)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(city, route_key, user_id) DO UPDATE SET
         punctuality = excluded.punctuality,
+        headway = excluded.headway,
         comfort = excluded.comfort,
         speed = excluded.speed,
         updated_at = excluded.updated_at
-    `).run(city, routeKey, user.id, punctuality, comfort, speed, Date.now());
+    `).run(city, routeKey, user.id, punctuality, headway, comfort, speed, Date.now());
     res.json(readRouteRatingSummary(city, routeKey, user.id));
   }));
 
