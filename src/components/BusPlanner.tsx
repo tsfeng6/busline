@@ -203,20 +203,25 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
         const limit = Math.min(preferredWalking, remainingWalking);
         onPreload(true);
         setStatus('正在按站点和换乘瓦片搜索…');
+        let serverAnswered = false;
+        const markServer = () => { serverAnswered = true; };
         try {
-          const rides = await queryPlannerTiles(base, from, to, limit, excludedKeywords, controller.signal);
-          check();
-          if (rides?.length) {
-            setStatus('已找到候选路线，正在核对接驳和绘图数据…');
-            const plan = await finishPlannerTilePlan(base, from, to, rides, limit, resolveWalking,
-              async city => (await readCity(city)).lines, controller.signal);
+          const skipShortTilePass = tripDistance >= 500_000 && remainingWalking > limit;
+          if (!skipShortTilePass) {
+            const rides = await queryPlannerTiles(base, from, to, limit, excludedKeywords, controller.signal, false, markServer);
             check();
-            if (plan) return [plan];
+            if (rides?.length) {
+              setStatus('已找到候选路线，正在核对接驳和绘图数据…');
+              const plan = await finishPlannerTilePlan(base, from, to, rides, limit, resolveWalking,
+                async city => (await readCity(city)).lines, controller.signal);
+              check();
+              if (plan) return [plan];
+            }
           }
           if (remainingWalking > limit) {
             const bridgeLimit = Number.isFinite(remainingWalking) ? Math.min(remainingWalking, 2_000_000) : 2_000_000;
-            setStatus('正在跨城桥接超长距离线路…');
-            const bridgedRides = await queryPlannerTiles(base, from, to, bridgeLimit, excludedKeywords, controller.signal, true);
+            setStatus('正在服务端跨城规划路线…');
+            const bridgedRides = await queryPlannerTiles(base, from, to, bridgeLimit, excludedKeywords, controller.signal, true, markServer);
             check();
             if (bridgedRides?.length) {
               setStatus('已找到跨城路线，正在核对接驳和绘图数据…');
@@ -226,6 +231,9 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
               if (bridgedPlan) return [bridgedPlan];
             }
           }
+          // For ultra-long trips (>400 km), if the server already completed the search and found no valid route
+          // within the walking budget, do not fall back to downloading 30+ full cities locally in the browser.
+          if (serverAnswered && tripDistance >= 400_000) return [];
         } catch { check(); /* Older publications and failed reads use the saved city search. */ }
         finally {
           if (tileSearch.current === controller) tileSearch.current = null;
