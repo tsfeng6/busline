@@ -8838,6 +8838,7 @@ export default function App() {
                   city={activeBusLine.city || currentCity}
                   routeName={activeBusLine.name}
                   signedIn={Boolean(gameAccount)}
+                  suspended={Boolean(activeBusLine.suspended)}
                   onRequireSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
                   onCommentCountChange={setActiveLineCommentCount}
                   onRatingSaved={() => setActiveLineRatingRev(v => v + 1)}
@@ -8880,6 +8881,7 @@ export default function App() {
                     city={activeBusLine.city || currentCity}
                     routeName={activeBusLine.name}
                     signedIn={Boolean(gameAccount)}
+                    suspended={Boolean(activeBusLine.suspended)}
                     ratingRevision={activeLineRatingRev}
                     onRequireSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
                     onTotalChange={setActiveLineCommentCount}

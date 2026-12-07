@@ -27,6 +27,7 @@ export function RouteRatingSection({
   city,
   routeName,
   signedIn,
+  suspended = false,
   onRequireSignIn,
   onCommentCountChange,
   onRatingSaved,
@@ -34,6 +35,7 @@ export function RouteRatingSection({
   city: string;
   routeName: string;
   signedIn: boolean;
+  suspended?: boolean;
   onRequireSignIn: () => void;
   onCommentCountChange?: (count: number) => void;
   onRatingSaved?: () => void;
@@ -76,6 +78,7 @@ export function RouteRatingSection({
     : null;
 
   const handleToggleForm = () => {
+    if (suspended) return;
     if (!signedIn) {
       onRequireSignIn();
       return;
@@ -85,6 +88,7 @@ export function RouteRatingSection({
   };
 
   const handleSubmit = async () => {
+    if (suspended) return;
     if (!signedIn) {
       onRequireSignIn();
       return;
@@ -145,21 +149,27 @@ export function RouteRatingSection({
                 <p className="text-[10px] text-slate-400 tabular-nums">{summary.count} 人评分</p>
               </>
             ) : (
-              <p className="text-[11px] font-medium text-slate-400">暂无评分，欢迎评价</p>
+              <p className="text-[11px] font-medium text-slate-400">
+                {suspended ? '已停运线路，暂不可评分' : '暂无评分，欢迎评价'}
+              </p>
             )}
           </div>
         </div>
 
         <button
           type="button"
+          disabled={suspended}
+          title={suspended ? '已停运线路不可评分' : undefined}
           onClick={handleToggleForm}
-          className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-            open
-              ? 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-              : 'bg-m3-primary-container text-m3-primary hover:bg-m3-primary hover:text-white'
+          className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+            suspended
+              ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+              : open
+                ? 'bg-slate-200 text-slate-700 hover:bg-slate-300 cursor-pointer'
+                : 'bg-m3-primary-container text-m3-primary hover:bg-m3-primary hover:text-white cursor-pointer'
           }`}
         >
-          {open ? '收起' : summary?.mine ? '改分' : '评分'}
+          {open && !suspended ? '收起' : summary?.mine ? '改分' : '评分'}
         </button>
       </div>
 
@@ -167,7 +177,7 @@ export function RouteRatingSection({
         <p className="mt-1 text-[10px] font-semibold text-emerald-700">{statusMsg}</p>
       )}
 
-      {open && (
+      {open && !suspended && (
         <div className="mt-2.5 space-y-2 rounded-xl border border-m3-outline-variant/40 bg-white/95 p-3">
           {DIMENSIONS.map(({ key, label }) => {
             const activeVal = hovered?.key === key ? hovered.value : draft[key];

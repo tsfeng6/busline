@@ -284,6 +284,11 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     );
     CREATE INDEX IF NOT EXISTS route_comments_lookup ON route_comments(city, route_key, created_at DESC);
     CREATE INDEX IF NOT EXISTS route_comments_user ON route_comments(user_id, created_at DESC);
+    DELETE FROM route_comments
+    WHERE id NOT IN (
+      SELECT MAX(id) FROM route_comments GROUP BY city, route_key, user_id
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS route_comments_unique_user_route ON route_comments(city, route_key, user_id);
     CREATE INDEX IF NOT EXISTS site_daily_visitors_hash ON site_daily_visitors(visitor_hash);
     CREATE INDEX IF NOT EXISTS edit_orders_author ON edit_orders(author,updated);
     CREATE TABLE IF NOT EXISTS edit_items (
@@ -557,12 +562,42 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
           speed: round1(r.speed * 2),
         };
       };
+      let myComment: {
+        id: number; nickname: string; content: string; createdAt: number; isMine: boolean;
+        rating: { overall: number; punctuality: number; headway: number | null; comfort: number; speed: number } | null;
+      } | null = null;
+      if (userId) {
+        const mineRow = db.prepare(`
+          SELECT c.id, c.user_id AS userId, coalesce(u.nickname, '') AS nickname, c.content, c.created_at AS createdAt,
+                 r.punctuality, r.headway, r.comfort, r.speed
+          FROM route_comments c
+          LEFT JOIN edit_users u ON u.id = c.user_id
+          LEFT JOIN route_ratings r ON r.city = c.city AND r.route_key = c.route_key AND r.user_id = c.user_id
+          WHERE c.city = ? AND c.route_key = ? AND c.user_id = ?
+          ORDER BY c.created_at DESC, c.id DESC
+          LIMIT 1
+        `).get(city, routeKey, userId) as {
+          id: number; userId: string; nickname: string; content: string; createdAt: number;
+          punctuality: number | null; headway: number | null; comfort: number | null; speed: number | null;
+        } | undefined;
+        if (mineRow) {
+          myComment = {
+            id: mineRow.id,
+            nickname: mineRow.nickname || '匿名用户',
+            content: mineRow.content,
+            createdAt: mineRow.createdAt,
+            isMine: true,
+            rating: formatCommentRating(mineRow),
+          };
+        }
+      }
       res.json({
         city,
         routeKey,
         total,
         page: safePage,
         lastPage,
+        myComment,
         comments: rows.map(r => ({
           id: r.id,
           nickname: r.nickname || '匿名用户',
@@ -584,18 +619,34 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (charLen < 1) throw fail(400, '评论内容不能为空。');
     if (charLen > 100) throw fail(400, '评论最多 100 字。');
     const now = Date.now();
-    const recent = one('SELECT created_at FROM route_comments WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', user.id);
-    if (recent && now - Number(recent.created_at) < 10_000) {
-      throw fail(429, '发评论太快了，请稍后再试。');
+    const existing = one(
+      'SELECT id, created_at FROM route_comments WHERE city = ? AND route_key = ? AND user_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
+      city, routeKey, user.id,
+    );
+    let id: number;
+    let updated = false;
+    if (existing) {
+      if (now - Number(existing.created_at) < 3_000) {
+        throw fail(429, '修改太快了，请稍后再试。');
+      }
+      id = Number(existing.id);
+      db.prepare('UPDATE route_comments SET content = ?, created_at = ? WHERE id = ?').run(content, now, id);
+      db.prepare('DELETE FROM route_comments WHERE city = ? AND route_key = ? AND user_id = ? AND id != ?').run(city, routeKey, user.id, id);
+      updated = true;
+    } else {
+      const recent = one('SELECT created_at FROM route_comments WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', user.id);
+      if (recent && now - Number(recent.created_at) < 10_000) {
+        throw fail(429, '发评论太快了，请稍后再试。');
+      }
+      const dailyCount = Number(one('SELECT count(*) AS count FROM route_comments WHERE user_id = ? AND created_at > ?', user.id, now - 86_400_000)?.count ?? 0);
+      if (dailyCount >= 50) {
+        throw fail(429, '今日评论次数已达上限，明天再来吧。');
+      }
+      const result = db.prepare(
+        'INSERT INTO route_comments(city, route_key, user_id, content, created_at) VALUES(?, ?, ?, ?, ?)',
+      ).run(city, routeKey, user.id, content, now);
+      id = Number(result.lastInsertRowid);
     }
-    const dailyCount = Number(one('SELECT count(*) AS count FROM route_comments WHERE user_id = ? AND created_at > ?', user.id, now - 86_400_000)?.count ?? 0);
-    if (dailyCount >= 50) {
-      throw fail(429, '今日评论次数已达上限，明天再来吧。');
-    }
-    const result = db.prepare(
-      'INSERT INTO route_comments(city, route_key, user_id, content, created_at) VALUES(?, ?, ?, ?, ?)',
-    ).run(city, routeKey, user.id, content, now);
-    const id = Number(result.lastInsertRowid);
     const total = Number(one('SELECT count(*) AS count FROM route_comments WHERE city = ? AND route_key = ?', city, routeKey)?.count ?? 0);
     const userRating = one('SELECT punctuality, headway, comfort, speed FROM route_ratings WHERE city = ? AND route_key = ? AND user_id = ?', city, routeKey, user.id);
     let rating: { overall: number; punctuality: number; headway: number | null; comfort: number; speed: number } | null = null;
@@ -609,7 +660,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         speed: round1(Number(userRating.speed) * 2),
       };
     }
-    res.status(201).json({
+    res.status(updated ? 200 : 201).json({
       comment: {
         id,
         nickname: user.nickname || '匿名用户',
@@ -619,6 +670,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         rating,
       },
       total,
+      updated,
     });
   }));
 
