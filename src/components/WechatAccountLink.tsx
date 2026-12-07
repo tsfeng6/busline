@@ -350,7 +350,6 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-xl font-black tracking-tight text-[#162743]">{account.displayName}</h2>
-              <span className="rounded-full bg-[#dceaff] px-2.5 py-0.5 text-[11px] font-bold text-[#285489]">微信已绑定</span>
             </div>
             <p className="mt-1 font-mono text-[11px] text-slate-400">ID: {account.id.slice(0, 8)}…</p>
             <div className="mt-2.5 flex flex-wrap gap-2">
