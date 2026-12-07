@@ -10,7 +10,7 @@ import { handleEdgeOneGateway, type UploadStore } from '../edgeone/city-gateway/
 const gatewayOrigin = 'https://upload.busline.cc';
 const paths = new Set([
   '/game-auth/me', '/game-auth/session', '/game-auth/logout', '/game-auth/delete',
-  '/game-auth/password-login', '/game-auth/otp', '/game-auth/verify', '/game-profile',
+  '/game-auth/password-login', '/game-auth/otp', '/game-auth/verify', '/game-profile', '/game-profile/best-rank',
   '/wechat/callback', '/wechat/login', '/wechat/web-login', '/wechat/qr-login', '/wechat/registration', '/wechat/complete',
   '/contest-leaderboards', '/contest-results', '/amap/cocomap', '/transit/realtime/beijing', '/admin/verify',
 ]);
