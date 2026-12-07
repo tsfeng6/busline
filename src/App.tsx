@@ -33,7 +33,7 @@ import { CityDataPanel } from './components/CityDataPanel';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
 import { lineBaseIdentity, matchesReturnedLine } from './utils/lineIdentity';
 import { resolveSearchCity } from './utils/searchCity';
-import { expandSavedStationCoverage, segmentGridKeys, type StationCoverageDepth } from './utils/stationCoverage';
+import { expandSavedStationCoverage, extractCoverageStops, findCoveragePath, segmentGridKeys, type CoveragePathLeg, type CoverageReachableStop, type StationCoverageDepth } from './utils/stationCoverage';
 import { joinLineSegments } from './utils/mapPerformance';
 import { searchBuslineData, type BuslineSearchResult } from './utils/buslineSearch';
 import { BusPlanner } from './components/BusPlanner';
@@ -927,12 +927,36 @@ export default function App() {
   const [viewportDetailReady, setViewportDetailReady] = useState(false);
   const [viewportStats, setViewportStats] = useState({ lines: 0, stops: 0 });
   const priorityCoverageRef = useRef<any>(null);
+  const coverageLayersRef = useRef<BusLine[][]>([]);
+  const coverageOriginRef = useRef<{ name: string; city: string; location: Point } | null>(null);
+  const coverageStopsMassRef = useRef<any>(null);
+  const coverageBubbleRef = useRef<any>(null);
+  const coveragePathGroupRef = useRef<any>(null);
   const coverageVersionRef = useRef(0);
   const [coverageActive, setCoverageActive] = useState(false);
   const [coverageBusy, setCoverageBusy] = useState(false);
+  const [coverageStopCount, setCoverageStopCount] = useState(0);
+  const [coverageRoutePlan, setCoverageRoutePlan] = useState<{ target: string; legs: CoveragePathLeg[] } | null>(null);
+  const clearCoveragePathOverlay = () => {
+    coveragePathGroupRef.current?.clearOverlays();
+    setCoverageRoutePlan(null);
+  };
   const clearPriorityCoverage = () => {
     coverageVersionRef.current++;
     priorityCoverageRef.current?.clearOverlays();
+    coverageLayersRef.current = [];
+    coverageOriginRef.current = null;
+    if (coverageStopsMassRef.current) {
+      try { coverageStopsMassRef.current.setMap(null); } catch {}
+      coverageStopsMassRef.current = null;
+    }
+    if (coverageBubbleRef.current) {
+      try { coverageBubbleRef.current.close(); } catch {}
+      coverageBubbleRef.current = null;
+    }
+    coveragePathGroupRef.current?.clearOverlays();
+    setCoverageRoutePlan(null);
+    setCoverageStopCount(0);
     setCoverageActive(false);
     setCoverageBusy(false);
   };
@@ -3227,18 +3251,165 @@ export default function App() {
 
   };
 
+  const COVERAGE_COLORS = ['#2563EB', '#0D9488', '#D97706'] as const;
+  const COVERAGE_WEIGHTS = [4.5, 3.5, 2.8] as const;
+  const COVERAGE_OPACITIES = [0.94, 0.84, 0.72] as const;
+
   const drawPriorityRoutes = async (lines: BusLine[], AMap: any, depth: StationCoverageDepth, cancelled: () => boolean) => {
     const drawable = lines.filter(line => line.path.length >= 2);
-    const color = ['#1768aa', '#7c3aed', '#a26215'][depth];
+    const color = COVERAGE_COLORS[depth];
+    const baseWeight = COVERAGE_WEIGHTS[depth];
     for (let offset = 0; offset < drawable.length && !cancelled(); offset += 80) {
       const path = drawable.slice(offset, offset + 80).map(line => line.path);
       priorityCoverageRef.current?.addOverlay(new AMap.Polyline({
         path, strokeColor: color,
-        strokeWeight: lineThickness === 'thin' ? 3 : 5, strokeOpacity: .95,
-        lineJoin: 'round', lineCap: 'round', isOutline: true, outlineColor: '#fff',
-        borderWeight: 1, zIndex: 77 - depth, bubble: true,
+        strokeWeight: lineThickness === 'thin' ? Math.max(2, baseWeight - 1.2) : baseWeight,
+        strokeOpacity: COVERAGE_OPACITIES[depth],
+        lineJoin: 'round', lineCap: 'round', isOutline: depth === 0, outlineColor: '#ffffff',
+        borderWeight: depth === 0 ? 1.5 : 0, zIndex: 78 - depth * 2, bubble: true,
       }));
       await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  };
+
+  const drawCoveragePlannedRoute = (target: CoverageReachableStop) => {
+    const AMap = (window as any).AMap;
+    const map = mapRef.current;
+    const origin = coverageOriginRef.current;
+    if (!AMap || !map || !origin) return;
+    if (!coveragePathGroupRef.current) {
+      coveragePathGroupRef.current = new AMap.OverlayGroup([]);
+      map.add(coveragePathGroupRef.current);
+    }
+    coveragePathGroupRef.current.clearOverlays();
+    const legs = findCoveragePath(origin, { name: target.name, location: target.location }, coverageLayersRef.current);
+    if (!legs || !legs.length) {
+      setConnectivityToast(`未找到「${origin.name}」到「${target.name}」的连续路径。`);
+      setCoverageRoutePlan(null);
+      return;
+    }
+    setConnectivityToast(null);
+    setCoverageRoutePlan({ target: target.name, legs });
+    const legColors = ['#E11D48', '#7C3AED', '#EA580C'];
+    legs.forEach((leg, idx) => {
+      const strokeColor = legColors[idx % legColors.length];
+      coveragePathGroupRef.current.addOverlay(new AMap.Polyline({
+        path: leg.path,
+        strokeColor,
+        strokeWeight: 6,
+        strokeOpacity: 0.98,
+        lineJoin: 'round',
+        lineCap: 'round',
+        isOutline: true,
+        outlineColor: '#ffffff',
+        borderWeight: 2,
+        zIndex: 96 + idx,
+        bubble: false,
+      }));
+      if (idx > 0) {
+        coveragePathGroupRef.current.addOverlay(new AMap.CircleMarker({
+          center: leg.fromStop.location,
+          radius: 6,
+          fillColor: '#ffffff',
+          fillOpacity: 1,
+          strokeColor: '#E11D48',
+          strokeWeight: 2.5,
+          zIndex: 102,
+        }));
+      }
+    });
+    coveragePathGroupRef.current.addOverlay(new AMap.CircleMarker({
+      center: legs[0].fromStop.location,
+      radius: 6.5,
+      fillColor: '#2563EB',
+      fillOpacity: 1,
+      strokeColor: '#ffffff',
+      strokeWeight: 2.5,
+      zIndex: 103,
+    }));
+    coveragePathGroupRef.current.addOverlay(new AMap.CircleMarker({
+      center: legs[legs.length - 1].toStop.location,
+      radius: 6.5,
+      fillColor: '#E11D48',
+      fillOpacity: 1,
+      strokeColor: '#ffffff',
+      strokeWeight: 2.5,
+      zIndex: 103,
+    }));
+  };
+
+  const openCoverageStopBubble = (stop: CoverageReachableStop) => {
+    const AMap = (window as any).AMap;
+    const map = mapRef.current;
+    if (!AMap || !map) return;
+    if (coverageBubbleRef.current) {
+      try { coverageBubbleRef.current.close(); } catch {}
+    }
+    const depthLabel = stop.depth === 0 ? '直达' : `${stop.depth}次换乘`;
+    const depthColor = COVERAGE_COLORS[stop.depth];
+    const el = document.createElement('div');
+    el.style.cssText = 'background:rgba(255,253,248,0.98);border:1px solid rgba(203,200,186,0.9);border-radius:14px;padding:10px 12px;box-shadow:0 12px 28px -8px rgba(22,39,67,0.28);min-width:148px;max-width:220px;font-family:system-ui,-apple-system,sans-serif;';
+    el.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="min-width:0;">
+          <div style="font-size:13px;font-weight:800;color:#162743;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+          <span style="display:inline-block;margin-top:2px;font-size:10px;font-weight:700;color:${depthColor};">${depthLabel}</span>
+        </div>
+        <button type="button" data-close style="width:22px;height:22px;border-radius:999px;border:none;background:#f1efe6;color:#64748b;cursor:pointer;font-size:13px;line-height:1;flex-shrink:0;">×</button>
+      </div>
+      <button type="button" data-route style="margin-top:8px;width:100%;border:none;border-radius:10px;background:#2563EB;color:#fff;font-size:12px;font-weight:700;padding:6px 10px;cursor:pointer;">查看路径</button>
+    `;
+    const titleEl = el.querySelector('div > div > div');
+    if (titleEl) titleEl.textContent = stop.name;
+    const closeBtn = el.querySelector('[data-close]');
+    closeBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      try { coverageBubbleRef.current?.close(); } catch {}
+    });
+    const routeBtn = el.querySelector('[data-route]');
+    routeBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      drawCoveragePlannedRoute(stop);
+      try { coverageBubbleRef.current?.close(); } catch {}
+    });
+
+    const infoWindow = new AMap.InfoWindow({
+      isCustom: true,
+      content: el,
+      anchor: 'bottom-center',
+      offset: new AMap.Pixel(0, -10),
+      zIndex: 120,
+    });
+    infoWindow.open(map, stop.location);
+    coverageBubbleRef.current = infoWindow;
+  };
+
+  const renderCoverageStops = (stops: CoverageReachableStop[], AMap: any) => {
+    const map = mapRef.current;
+    if (!map || !AMap || !stops.length) return;
+    if (coverageStopsMassRef.current) {
+      try { coverageStopsMassRef.current.setMap(null); } catch {}
+      coverageStopsMassRef.current = null;
+    }
+    if (typeof AMap.MassMarks === 'function') {
+      const makeDot = (fill: string) =>
+        `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.4" fill="${fill}" stroke="#ffffff" stroke-width="1.4"/></svg>`)}`;
+      const styles = COVERAGE_COLORS.map(color => ({
+        url: makeDot(color),
+        anchor: new AMap.Pixel(5, 5),
+        size: new AMap.Size(10, 10),
+        zIndex: 82,
+      }));
+      const mass = new AMap.MassMarks(
+        stops.map(stop => ({ lnglat: stop.location, name: stop.name, style: stop.depth, stop })),
+        { zIndex: 82, cursor: 'pointer', style: styles },
+      );
+      mass.on('click', (event: any) => {
+        const stop = event?.data?.stop as CoverageReachableStop | undefined;
+        if (stop) openCoverageStopBubble(stop);
+      });
+      mass.setMap(map);
+      coverageStopsMassRef.current = mass;
     }
   };
 
@@ -3300,15 +3471,23 @@ export default function App() {
     setConnectivityToast('正在读取已收录线路…');
 
     try {
+      coverageOriginRef.current = stop;
+      coverageLayersRef.current = [];
+      const seenStops = new Map<string, CoverageReachableStop>();
       const catalog = await loadPublishedCities().catch(() => null);
       if (cancelled()) return;
       const { count, unavailable } = await expandSavedStationCoverage(stop, depth, catalog ?? [],
         city => cityDataCache.get(city), cancelled, async (lines, layer) => {
           if (cancelled() || !lines.length) return;
+          coverageLayersRef.current[layer] = [...(coverageLayersRef.current[layer] ?? []), ...lines];
+          extractCoverageStops(lines, layer, seenStops);
           setCoverageActive(true);
           await drawPriorityRoutes(lines, AMap, layer, cancelled);
         });
       if (cancelled()) return;
+      const allStops = [...seenStops.values()];
+      setCoverageStopCount(allStops.length);
+      renderCoverageStops(allStops, AMap);
       setConnectivityToast(unavailable || !catalog ? '部分已收录线路暂时无法读取。'
         : count ? null : '已收录线网中暂无该站的线路。');
     } catch {
@@ -8414,7 +8593,40 @@ export default function App() {
                           ? 'bg-m3-surface text-m3-primary shadow-sm' : 'text-slate-600 hover:bg-m3-surface/70'}`}
                       >{depth} 次</button>)}
                     </div>
+                    {coverageActive && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] font-semibold text-slate-600">
+                        <div className="flex items-center gap-2.5">
+                          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#2563EB]" />直达</span>
+                          {stationConnectivityCard.depth >= 1 && <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#0D9488]" />1次换乘</span>}
+                          {stationConnectivityCard.depth >= 2 && <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#D97706]" />2次换乘</span>}
+                        </div>
+                        {coverageStopCount > 0 && <span className="tabular-nums text-slate-400">可达 {coverageStopCount} 站</span>}
+                      </div>
+                    )}
                   </div>
+
+                  {coverageRoutePlan && (
+                    <div className="rounded-xl border border-rose-200/80 bg-rose-50/70 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black text-rose-800 truncate">
+                          {stationConnectivityCard.stop.name} → {coverageRoutePlan.target}
+                        </span>
+                        <button type="button" onClick={clearCoveragePathOverlay} className="shrink-0 text-[11px] font-bold text-rose-600 hover:underline">
+                          清除路径
+                        </button>
+                      </div>
+                      <ol className="space-y-1 text-[11px] text-slate-700">
+                        {coverageRoutePlan.legs.map((leg, i) => (
+                          <li key={i} className="flex items-start gap-1.5">
+                            <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-rose-600 text-[9px] font-bold text-white">{i + 1}</span>
+                            <span>
+                              乘 <strong>{parseLineInfo(leg.line.name).name}</strong>（{leg.stopsCount} 站）至 <strong>{leg.toStop.name}</strong>
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
 
                   {connectivityToast && (
                     <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
