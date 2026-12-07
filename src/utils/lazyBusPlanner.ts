@@ -63,8 +63,18 @@ function popLabels(frontier: Frontier, count: number) {
   return batch;
 }
 
-function keepLabel<T extends { cost: number; walking: number }>(items: Map<string, T[]>, key: string, label: T) {
-  const previous = items.get(key) ?? [];
+function keepLabel<T extends { cost: number; walking: number }>(items: Map<string, T[]>, key: string, label: T, singleObjective = false) {
+  const previous = items.get(key);
+  if (!previous) {
+    items.set(key, [label]);
+    return true;
+  }
+  if (singleObjective) {
+    const best = previous[0];
+    if (best.cost <= label.cost && (best.cost < label.cost || best.walking <= label.walking)) return false;
+    previous[0] = label;
+    return true;
+  }
   if (previous.some(other => other.cost <= label.cost && other.walking <= label.walking)) return false;
   items.set(key, [...previous.filter(other => label.cost > other.cost || label.walking > other.walking), label]);
   return true;
@@ -86,8 +96,9 @@ export async function searchPlannerTiles(
   const maxLabels = options.maxLabels ?? defaultMaxLabels;
   const batchSize = options.batchSize ?? 16;
   const straightMeters = distanceMeters(from.location, to.location);
+  const singleObjective = straightMeters > 150_000;
   const heuristicWeight = options.heuristicWeight ?? (
-    straightMeters > 300_000 ? 0.42 : straightMeters > 120_000 ? 0.37 : 0.32
+    straightMeters > 500_000 ? 0.55 : straightMeters > 150_000 ? 0.45 : 0.32
   );
   const root = options.readJson ? null : new URL(PLANNER_TILES_BASE + '/', base);
   let packsRead = 0, bytesRead = 0, decodedBytes = 0, active = 0;
@@ -196,7 +207,7 @@ export async function searchPlannerTiles(
         for (const match of other.labels.get(plannerTilePoint(point)) ?? []) meet(side, label, match, gap);
         for (const [route, sequence] of routes) {
           const boarding = { ...label, cost: label.cost + gap + 450, walking: label.walking + gap };
-          if (keepLabel(side.boarded, `${city}/${route}/${sequence}`, boarding)) result.push({ city, route, sequence, label: boarding });
+          if (keepLabel(side.boarded, `${city}/${route}/${sequence}`, boarding, singleObjective)) result.push({ city, route, sequence, label: boarding });
         }
       }
       return result;
@@ -222,7 +233,7 @@ export async function searchPlannerTiles(
         const next = { point, walking: label.walking, cost, priority: cost + distanceMeters(point, side.goal) * heuristicWeight,
           ride, previous: label };
         const key = plannerTilePoint(point);
-        if (keepLabel(side.labels, key, next)) {
+        if (keepLabel(side.labels, key, next, singleObjective)) {
           if (++labelsAdded > maxLabels) throw Error('规划换乘候选超出预载预算。');
           pushLabel(side.queued, next);
           for (const match of other.labels.get(key) ?? []) meet(side, next, match, 0);
