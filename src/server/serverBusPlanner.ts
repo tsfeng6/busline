@@ -154,7 +154,7 @@ export class ServerBusPlanner {
             }
             newWalk += distanceMeters([bridge[bridge.length - 1].alight[0], bridge[bridge.length - 1].alight[1]], b);
             const maxBridgeRide = Math.max(gap * 4.5, gap + 5_000);
-            if (newWalk + 250 < gap && bridgeRideMeters <= maxBridgeRide) {
+            if (newWalk + 400 < gap && newWalk <= gap * 0.5 && bridgeRideMeters <= maxBridgeRide) {
               patches.set(slotIndex, bridge);
             }
           }
@@ -230,6 +230,17 @@ export class ServerBusPlanner {
               break outer;
             }
           }
+        }
+      }
+    }
+    // Trim redundant leading rides if a later ride already boards right at the origin
+    if (result.length > 1) {
+      const startWalk = distanceMeters(from.location, [result[0].board[0], result[0].board[1]]);
+      for (let i = Math.min(result.length - 1, 4); i >= 1; i--) {
+        const d = distanceMeters(from.location, [result[i].board[0], result[i].board[1]]);
+        if (d <= 350 && d <= startWalk + 100) {
+          result.splice(0, i);
+          break;
         }
       }
     }
