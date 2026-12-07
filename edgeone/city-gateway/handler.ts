@@ -5,7 +5,7 @@ import { drawContestQuestion } from '../../src/utils/contestDrawing';
 import { openAnswer, openQuestion, QUESTION_TICKET_LIMIT, sealAnswer, sealQuestion } from './questionTicket';
 import { isGameAnswerCorrect } from '../../src/utils/gameAnswers';
 import { getGameHint, isGameHintComplete } from '../../src/utils/gameHint';
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { cityDataKey } from '../../src/utils/cityDataset';
 import { COCOMAP_API_PATHS, isCocomapKey } from '../../src/utils/cocomap';
 import { isBeijingPilotRoute } from '../../src/utils/beijingRealtime';
@@ -30,6 +30,7 @@ export const gatewaySignature=(secret:string,text:string)=>createHmac('sha256',s
 type GameName = typeof contests[number]['game'];
 const validContest = (game: unknown, scope: string): game is GameName =>
   contests.some(contest => contest.game === game && contest.scope === scope);
+const randomDefaultNickname = () => '巴士玩家' + Array.from({ length: 16 }, () => String(randomInt(0, 10))).join('');
 const gameAccount=(user:any,profile?:any):{id:string;displayName:string;avatarUrl?:string}=>({id:String(user?.id||profile?.id||''),displayName:String(profile?.display_name||'巴士玩家').slice(0,24),avatarUrl:profile?.avatar_url||profile?.avatar_path?String(profile?.avatar_url||profile?.avatar_path):undefined});
 const xmlEscape=(value:string)=>value.replace(/[<>&'\"]/g,char=>({"<":'&lt;',">":'&gt;','&':'&amp;',"'":'&apos;','\"':'&quot;'}[char]!));
 const xmlValue=(xml:string,name:string)=>{const found=new RegExp(`<${name}><!\\[CDATA\\[([\\s\\S]*?)\\]\\]><\\/${name}>|<${name}>([\\s\\S]*?)<\\/${name}>`).exec(xml);return (found?.[1]||found?.[2]||'').trim();};
@@ -61,7 +62,7 @@ async function handleWechatGateway(request:Request,env:Env,json:(data:unknown,st
     if(!data.access_token)throw fail(502,'公众号 AppID 或 AppSecret 无效，或接口权限尚未生效。');
     return String(data.access_token);
   };
-  const wechatProfile=async(openid:string)=>{try{const token=await wechatAccessToken(),info=await (await transport(`https://api.weixin.qq.com/cgi-bin/user/info?access_token=${encodeURIComponent(token)}&openid=${encodeURIComponent(openid)}&lang=zh_CN`)).json();return {nickname:String(info.nickname||'').replace(/\s/g,'').slice(0,24)||'巴士玩家',avatarUrl:/^https:\/\//.test(String(info.headimgurl||''))?String(info.headimgurl):''};}catch{return {nickname:'巴士玩家',avatarUrl:''};}};
+  const wechatProfile=async(openid:string)=>{try{const token=await wechatAccessToken(),info=await (await transport(`https://api.weixin.qq.com/cgi-bin/user/info?access_token=${encodeURIComponent(token)}&openid=${encodeURIComponent(openid)}&lang=zh_CN`)).json();return {nickname:String(info.nickname||'').replace(/\s/g,'').slice(0,24)||randomDefaultNickname(),avatarUrl:/^https:\/\//.test(String(info.headimgurl||''))?String(info.headimgurl):''};}catch{return {nickname:randomDefaultNickname(),avatarUrl:''};}};
   const magicLink=async(userId:string)=>{
     const user=await admin('/auth/v1/admin/users/'+encodeURIComponent(userId),{method:'GET'});let email=String(user?.email||'');
     if(!email){email=`wx-${hash(userId).slice(0,32)}@login.busline.invalid`;await admin('/auth/v1/admin/users/'+encodeURIComponent(userId),{method:'PUT',body:JSON.stringify({email,email_confirm:true})});}
@@ -95,10 +96,12 @@ async function handleWechatGateway(request:Request,env:Env,json:(data:unknown,st
     const tokenHash=hash(token);
     if(request.method==='GET'){
       const rows=await admin('/rest/v1/wechat_link_tokens?token_hash=eq.'+tokenHash+'&purpose=eq.register&used_at=is.null&expires_at=gt.'+encodeURIComponent(new Date().toISOString())+'&select=nickname,avatar_url');
-      const row=Array.isArray(rows)?rows[0]:null;if(!row)throw fail(400,'注册链接无效或已过期。');return json({nickname:String(row.nickname||'巴士玩家'),avatarUrl:String(row.avatar_url||'')});
+      const row=Array.isArray(rows)?rows[0]:null;if(!row)throw fail(400,'注册链接无效或已过期。');
+      const rawNick=String(row.nickname||'').trim();
+      return json({nickname:rawNick&&rawNick!=='巴士玩家'?rawNick:randomDefaultNickname(),avatarUrl:String(row.avatar_url||'')});
     }
     if(request.method==='POST'){
-      const input=await jsonBody(request,300000),accountName=String(input.accountName||'').trim().toLowerCase(),displayName=String(input.displayName||'').trim().slice(0,24),password=String(input.password||''),avatarData=input.avatarData===undefined?'':String(input.avatarData);
+      const input=await jsonBody(request,300000),accountName=String(input.accountName||'').trim().toLowerCase(),displayName=(String(input.displayName||'').trim()||randomDefaultNickname()).slice(0,24),password=String(input.password||''),avatarData=input.avatarData===undefined?'':String(input.avatarData);
       if(!/^[a-z0-9_]{3,24}$/.test(accountName))throw fail(400,'登录账号须为 3–24 位小写字母、数字或下划线。');
       if(displayName.length<2||password.length<8||password.length>128)throw fail(400,'请填写昵称和至少 8 位密码。');
       const rows=await admin('/rest/v1/wechat_link_tokens?token_hash=eq.'+tokenHash+'&purpose=eq.register&used_at=is.null&expires_at=gt.'+encodeURIComponent(new Date().toISOString())+'&select=id,openid,scene_hash,nickname,avatar_url');
