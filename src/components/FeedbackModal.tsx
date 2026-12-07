@@ -77,7 +77,7 @@ export function FeedbackModal({
                     意见反馈
                   </h3>
                   <p className="text-[10px] font-medium text-slate-500">
-                    无需登录 · 限 100 字 · 每 12 小时可提交一次
+                    限 100 字 · 每 12 小时可提交一次
                   </p>
                 </div>
               </div>
