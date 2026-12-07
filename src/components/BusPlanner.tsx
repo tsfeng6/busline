@@ -7,7 +7,7 @@ import { loadGameCity, loadPublishedCities } from '../utils/publishedTransit';
 import { LONG_PLANNER_TRIP_METERS, likelyPlannerCities, plannerCityKey, plannerCorridorCities, plannerCorridorWidths, prioritizePlannerCities, preloadPlannerCities } from '../utils/plannerCityCoverage';
 import { collectPlannerStations, matchPlannerStations } from '../utils/plannerStops';
 import { PlannerStationField, type PlannerStationInput } from './PlannerStationField';
-import { busPlanScore, combineBusPlans, hasLongWalking, LONG_WALK_WARNING, paretoBusPlans, planLongWalkingBus, planSavedBus, recommendedBusPlans, replaceShortTransferRides, transfers, type BusPlanPriority } from '../utils/savedBusPlanner';
+import { busPlanScore, combineBusPlans, hasLongWalking, LONG_WALK_WARNING, minWalkPlanScore, paretoBusPlans, planLongWalkingBus, planSavedBus, recommendedBusPlans, replaceShortTransferRides, transfers, type BusPlanPriority } from '../utils/savedBusPlanner';
 import { estimateWalking, verifyWalking } from '../utils/plannerWalking';
 import { finishPlannerTilePlan, queryPlannerTiles } from '../utils/plannerTileClient';
 import { distanceMeters } from '../utils/localTransit';
@@ -311,7 +311,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
         if (firstOnly && results.length) return results;
         knownPlans = paretoBusPlans([...knownPlans, ...results]);
         if (knownPlans.some(plan => priority === '少换乘' ? transfers(plan) === 0 && (!Number.isFinite(walkingLimit) || !waypoints.length || plan.walking === 0)
-          : priority === '少步行' ? plan.walking === 0
+          : priority === '少步行' ? plan.walking === 0 && transfers(plan) <= 1
           : !hasLongWalking(plan, preferredWalking) && transfers(plan) <= typicalTransfers)) return simplify(knownPlans);
       }
       setStatus('正在搜索周边城市的长距离接驳…');
@@ -608,8 +608,8 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
 
 function comparePlans(priority: BusPlanPriority) {
   return (a: BusPlan, b: BusPlan) => priority === '少换乘'
-    ? transfers(a) - transfers(b) || a.walking - b.walking || a.distance - b.distance
+    ? transfers(a) - transfers(b) || (a.walking + Math.max(0, a.distance - a.walking) * 0.04) - (b.walking + Math.max(0, b.distance - b.walking) * 0.04)
     : priority === '少步行'
-      ? a.walking - b.walking || transfers(a) - transfers(b) || a.distance - b.distance
+      ? minWalkPlanScore(a) - minWalkPlanScore(b)
       : busPlanScore(a) - busPlanScore(b);
 }
