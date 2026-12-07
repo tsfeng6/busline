@@ -542,40 +542,67 @@ export function CityExplorePanel({
                       const visible = visibleCount > 0;
                       const isSolo = visibleCount === groupLeafIds.length && visibleGroupIds.size === groupLeafIds.length;
                       const isOpen = expandedGroupId === group.id || Boolean(routeFilter.trim());
+                      const isRegularMajor = group.label === '常规线';
+                      const isRegionalMajor = group.label === '区域线路';
+                      const isMajor = isRegularMajor || isRegionalMajor;
 
                       return (
                         <div
                           key={group.id}
-                          className={`overflow-hidden rounded-xl border transition-colors ${
-                            visible
-                              ? 'border-m3-outline-variant/65 bg-m3-surface-container/45'
-                              : 'border-m3-outline-variant/35 bg-m3-surface-container/20 opacity-65'
+                          className={`overflow-hidden transition-all ${
+                            isMajor
+                              ? `rounded-2xl border ${
+                                  isRegularMajor
+                                    ? 'border-m3-primary/35 bg-m3-primary shadow-[0_8px_18px_-8px_rgba(52,109,179,0.52)]'
+                                    : 'border-[#0F766E]/35 bg-[#0F766E] shadow-[0_8px_18px_-8px_rgba(15,118,110,0.48)]'
+                                } ${visible ? '' : 'opacity-55'}`
+                              : `rounded-xl border ${
+                                  visible
+                                    ? 'border-m3-outline-variant/65 bg-m3-surface-container/45'
+                                    : 'border-m3-outline-variant/35 bg-m3-surface-container/20 opacity-65'
+                                }`
                           }`}
                         >
-                          <div className="flex items-center gap-1.5 px-2.5 py-2">
-                            <button
-                              type="button"
-                              onClick={() => onToggleGroupIds(groupLeafIds)}
-                              aria-label={visible ? `隐藏${group.label}` : `显示${group.label}`}
-                              className="workspace-control flex h-6 w-6 shrink-0 items-center justify-center rounded-lg hover:bg-m3-surface"
-                            >
-                              <span
-                                className="h-3 w-3 rounded-full"
-                                style={{
-                                  backgroundColor: visible ? group.color : 'transparent',
-                                  border: `2px solid ${group.color}`,
-                                }}
-                              />
-                            </button>
+                          <div className={`flex items-center ${isMajor ? 'gap-2.5 px-3 py-2.5 text-white' : 'gap-1.5 px-2.5 py-2'}`}>
+                            {isMajor ? (
+                              <button
+                                type="button"
+                                onClick={() => onToggleGroupIds(groupLeafIds)}
+                                aria-label={visible ? `隐藏${group.label}` : `显示${group.label}`}
+                                title={visible ? `点击隐藏${group.label}` : `点击显示${group.label}`}
+                                className={`workspace-control grid h-8 w-8 shrink-0 place-items-center rounded-xl transition ${
+                                  visible ? 'bg-white/18 text-white hover:bg-white/25' : 'bg-white/10 text-white/60 hover:bg-white/20'
+                                }`}
+                              >
+                                {isRegularMajor ? <Route size={16} /> : <MapPin size={16} />}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onToggleGroupIds(groupLeafIds)}
+                                aria-label={visible ? `隐藏${group.label}` : `显示${group.label}`}
+                                className="workspace-control flex h-6 w-6 shrink-0 items-center justify-center rounded-lg hover:bg-m3-surface"
+                              >
+                                <span
+                                  className="h-3 w-3 rounded-full"
+                                  style={{
+                                    backgroundColor: visible ? group.color : 'transparent',
+                                    border: `2px solid ${group.color}`,
+                                  }}
+                                />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => setExpandedGroupId(prev => (prev === group.id ? null : group.id))}
                               className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
                             >
-                              <span className="truncate text-xs font-extrabold text-m3-on-surface">{group.label}</span>
-                              <span className="flex shrink-0 items-center gap-1 text-[11px] font-bold tabular-nums text-m3-secondary">
+                              <span className={isMajor ? 'truncate text-[13px] font-black tracking-tight text-white' : 'truncate text-xs font-extrabold text-m3-on-surface'}>
+                                {group.label}
+                              </span>
+                              <span className={`flex shrink-0 items-center gap-1 font-bold tabular-nums ${isMajor ? 'text-xs text-white/90' : 'text-[11px] text-m3-secondary'}`}>
                                 {group.routes.length} 条
-                                {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                {isOpen ? <ChevronDown size={isMajor ? 16 : 14} /> : <ChevronRight size={isMajor ? 16 : 14} />}
                               </span>
                             </button>
                             <button
@@ -583,14 +610,18 @@ export function CityExplorePanel({
                               onClick={() => onSoloGroupIds(groupLeafIds)}
                               aria-label={`仅看${group.label}`}
                               title="仅看"
-                              className="workspace-control grid h-6 w-6 shrink-0 place-items-center rounded-lg text-m3-secondary hover:bg-m3-primary-container hover:text-m3-primary"
+                              className={
+                                isMajor
+                                  ? 'workspace-control grid h-7 w-7 shrink-0 place-items-center rounded-lg text-white/80 hover:bg-white/15 hover:text-white'
+                                  : 'workspace-control grid h-6 w-6 shrink-0 place-items-center rounded-lg text-m3-secondary hover:bg-m3-primary-container hover:text-m3-primary'
+                              }
                             >
-                              {isSolo ? <Eye size={13} /> : <EyeOff size={13} />}
+                              {isSolo ? <Eye size={isMajor ? 14 : 13} /> : <EyeOff size={isMajor ? 14 : 13} />}
                             </button>
                           </div>
 
                           {isOpen && (
-                            <div className="border-t border-m3-outline-variant/40 bg-m3-surface/85 px-2 py-1.5">
+                            <div className={isMajor ? 'border-t border-white/15 bg-m3-surface px-2 py-1.5 text-m3-on-surface' : 'border-t border-m3-outline-variant/40 bg-m3-surface/85 px-2 py-1.5'}>
                               {group.subgroups?.length ? (
                                 <div className="space-y-1">
                                   {group.subgroups.map(sub => {

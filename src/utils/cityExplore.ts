@@ -123,7 +123,7 @@ function extractNumericBand(baseName: string): { key: string; order: number } | 
 }
 
 function isRegionalCategory(category: string): boolean {
-  if (!category || category === '数字常规线' || category === '特色命名线路' || category === '其他线路' || category === '区域线路') {
+  if (!category || category === '常规线' || category === '特色命名线路' || category === '其他线路' || category === '区域线路') {
     return false;
   }
   if (category.endsWith('线路')) return false;
@@ -173,13 +173,13 @@ function isSpatiallyLocalized(
 function extractPrefix(baseName: string): string {
   const clean = baseName.trim();
   if (!clean) return '其他线路';
-  if (extractNumericBand(clean)) return '数字常规线';
+  if (extractNumericBand(clean)) return '常规线';
   const alphaMatch = /^([A-Za-z]{1,4})\s*\d/.exec(clean);
   if (alphaMatch) return `${alphaMatch[1].toUpperCase()} 字头线路`;
   const zhNumMatch = /^([\u4e00-\u9fa5]{1,8}?)\s*(?:[A-Za-z]{1,2}\s*)?\d/.exec(clean);
   if (zhNumMatch) {
     const prefix = zhNumMatch[1];
-    if (prefix === '第') return '数字常规线';
+    if (prefix === '第') return '常规线';
     return prefix.length === 1 ? `${prefix}字头线路` : prefix;
   }
   for (const keyword of ['快速公交', '快速直达', '机场', '旅游', '观光', '定制', '微循环', '通勤', '夜间', '夜班', '接驳', '环线', '专线', '快线']) {
@@ -298,7 +298,7 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
   const merged = new Map<string, Map<string, BusLine[]>>();
   const other = new Map<string, BusLine[]>();
   for (const [category, routesMap] of normalEntries) {
-    if (category !== '数字常规线' && category !== '特色命名线路' && routesMap.size === 1 && normalEntries.size > 10) {
+    if (category !== '常规线' && category !== '特色命名线路' && routesMap.size === 1 && normalEntries.size > 10) {
       for (const [base, dirs] of routesMap) {
         const list = other.get(base) ?? [];
         list.push(...dirs);
@@ -315,7 +315,7 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
   }
 
   const categoryTier = (name: string): number => {
-    if (name === '数字常规线') return 0;
+    if (name === '常规线') return 0;
     if (name === '区域线路') return 1;
     if (/^[A-Za-z]{1,4}\s字头线路$/.test(name)) return 2;
     if (/^[\u4e00-\u9fa5]字头线路$/.test(name)) return 3;
@@ -337,7 +337,7 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
       .map(([baseName, directions]) => ({ baseName, directions }));
     const directionCount = routes.reduce((sum, item) => sum + item.directions.length, 0);
 
-    if (label === '数字常规线') {
+    if (label === '常规线') {
       const byBand = new Map<string, { order: number; routes: ExploreRouteEntry[] }>();
       for (const route of routes) {
         const band = extractNumericBand(route.baseName) ?? { key: '其他数字', order: 99 };
@@ -399,8 +399,8 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
       directionCount: subgroups.reduce((sum, s) => sum + s.directionCount, 0),
       subgroups,
     };
-    // Place '区域线路' right below '数字常规线'
-    const numericIdx = groups.findIndex(g => g.label === '数字常规线');
+    // Place '区域线路' right below '常规线'
+    const numericIdx = groups.findIndex(g => g.label === '常规线');
     if (numericIdx >= 0) groups.splice(numericIdx + 1, 0, regionalGroup);
     else groups.unshift(regionalGroup);
   }

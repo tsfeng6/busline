@@ -41,7 +41,7 @@ test('classifyCityLines splits numeric routes into number bands and groups prefi
     mk('8', 'K101(东--西)'),
   ];
   const groups = classifyCityLines(lines);
-  assert.equal(groups[0].label, '数字常规线');
+  assert.equal(groups[0].label, '常规线');
   assert.deepEqual(
     groups[0].subgroups?.map(s => s.label),
     ['1～9', '10～99', '100～199', '400～499'],
@@ -125,13 +125,13 @@ test('classifyCityLines classifies suffixed numeric routes and groups regional r
     mk('11', '旅游1号线(甲--乙)'),
   ];
   const groups = classifyCityLines(lines);
-  const numeric = groups.find(g => g.label === '数字常规线');
+  const numeric = groups.find(g => g.label === '常规线');
   assert.ok(numeric);
   assert.deepEqual(numeric.routes.map(r => r.baseName).sort(), ['1601路', '2508路', '723路支', '8路C线']);
   assert.deepEqual(numeric.subgroups?.map(s => s.label), ['1～9', '700～799', '1000～1999', '2000～2999']);
 
-  // Order: 数字常规线 -> 区域线路 -> 字母字头线路 grouped together -> 功能线路
-  assert.equal(groups[0].label, '数字常规线');
+  // Order: 常规线 -> 区域线路 -> 字母字头线路 grouped together -> 功能线路
+  assert.equal(groups[0].label, '常规线');
   assert.equal(groups[1].label, '区域线路');
   const kIdx = groups.findIndex(g => g.label === 'K 字头线路');
   const sIdx = groups.findIndex(g => g.label === 'S 字头线路');
