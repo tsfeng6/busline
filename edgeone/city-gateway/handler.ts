@@ -413,6 +413,7 @@ async function handleGameGateway(request:Request,env:Env,rawJson:(data:unknown,s
       if(!uploaded.ok)throw fail(400,'头像上传失败。');
     }
     const profile=await supabase('/rest/v1/rpc/update_game_profile',{method:'POST',body:JSON.stringify({p_display_name:displayName,p_avatar_path:avatarPath})},true);
+    await supabase('/auth/v1/user',{method:'PUT',body:JSON.stringify({data:{display_name:displayName}})},true).catch(()=>{});
     return json({account:withAvatarUrl(gameAccount(user,Array.isArray(profile)?profile[0]:profile))});
   }
   if(path==='/wechat/complete'&&request.method==='POST'){

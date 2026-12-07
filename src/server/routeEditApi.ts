@@ -51,15 +51,18 @@ function sessionSetCookies(accessToken: string, refreshToken: string, expiresIn:
   ];
 }
 
-async function resolveProfileNickname(url: string, anonKey: string, token: string, userId: string, fallback: string) {
+async function resolveProfileNickname(url: string, anonKey: string, token: string, _userId: string, fallback: string) {
   try {
-    const response = await fetch(`${url}/rest/v1/game_profiles?id=eq.${encodeURIComponent(userId)}&select=display_name&limit=1`, {
-      headers: { apikey: anonKey, Authorization: 'Bearer ' + token },
+    const response = await fetch(`${url}/rest/v1/rpc/current_game_profile`, {
+      method: 'POST',
+      headers: { apikey: anonKey, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: '{}',
       signal: AbortSignal.timeout(3000),
     });
     if (response.ok) {
-      const rows = await response.json().catch(() => null);
-      const name = Array.isArray(rows) ? String(rows[0]?.display_name || '').trim() : '';
+      const data = await response.json().catch(() => null);
+      const row = Array.isArray(data) ? data[0] : data;
+      const name = String(row?.display_name || '').trim();
       if (name) return name.slice(0, 60);
     }
   } catch { /* fall back to auth user_metadata */ }
