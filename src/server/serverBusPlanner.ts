@@ -84,7 +84,7 @@ export class ServerBusPlanner {
     const gaps: GapSlot[] = [];
     const checkGap = (slotIndex: number, a: Point, b: Point) => {
       const gap = distanceMeters(a, b);
-      if (gap > 800 && gap <= 12_000) gaps.push({ slotIndex, a, b, gap });
+      if (gap > 400 && gap <= 12_000) gaps.push({ slotIndex, a, b, gap });
     };
     checkGap(0, from.location, [rides[0].board[0], rides[0].board[1]]);
     for (let i = 1; i < rides.length; i++) {
@@ -202,7 +202,14 @@ export class ServerBusPlanner {
         if (backboneRides?.length) {
           const stitched = await this.stitchLocalGaps(from, to, backboneRides, excluded, controller.signal);
           const cleaned = this.prunePointlessRides(from, to, stitched);
-          return { rides: cleaned, elapsedMs: Date.now() - started };
+          let finalWalk = distanceMeters(from.location, [cleaned[0].board[0], cleaned[0].board[1]]);
+          for (let i = 1; i < cleaned.length; i++) {
+            finalWalk += distanceMeters([cleaned[i - 1].alight[0], cleaned[i - 1].alight[1]], [cleaned[i].board[0], cleaned[i].board[1]]);
+          }
+          finalWalk += distanceMeters([cleaned[cleaned.length - 1].alight[0], cleaned[cleaned.length - 1].alight[1]], to.location);
+          if (finalWalk <= walkingLimit) {
+            return { rides: cleaned, elapsedMs: Date.now() - started };
+          }
         }
       }
       const rides = await searchPlannerTiles(

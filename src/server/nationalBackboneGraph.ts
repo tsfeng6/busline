@@ -16,8 +16,8 @@ const GRID_OFFSET = 100_000;
 const GRID_STRIDE = 200_000;
 const BUS_DIST_WEIGHT = 0.22;
 const TRANSFER_PENALTY = 1_200;
-const ADJACENT_WALK_WEIGHT = 1.25;
-const SPARSE_BRIDGE_WEIGHT = 1.85;
+const ADJACENT_WALK_WEIGHT = 2.8;
+const SPARSE_BRIDGE_WEIGHT = 4.2;
 const MAX_ADJACENT_WALK_METERS = 4_500;
 const MAX_LOCAL_SHORTCUT_WALK_METERS = 7_500;
 
@@ -509,8 +509,14 @@ export class NationalBackboneGraph {
       return found.slice(0, 8);
     };
 
-    const startCells = findNearCells(from.location, Math.min(walkingLimit, 15_000));
-    const endCells = findNearCells(to.location, Math.min(walkingLimit, 15_000));
+    // Allow cell-level quantization slack during coarse backbone search; exact walkingLimit
+    // is enforced AFTER local stop-level gap stitching in ServerBusPlanner.
+    const coarseWalkLimit = Math.max(walkingLimit * 4, 25_000);
+    const adjWalkWeight = walkingLimit <= 20_000 ? 6.0 : ADJACENT_WALK_WEIGHT;
+    const bridgeWalkWeight = walkingLimit <= 20_000 ? 9.0 : SPARSE_BRIDGE_WEIGHT;
+
+    const startCells = findNearCells(from.location, Math.min(coarseWalkLimit, 15_000));
+    const endCells = findNearCells(to.location, Math.min(coarseWalkLimit, 15_000));
     if (!startCells.length || !endCells.length) return null;
 
     const endDistByCell = new Map<number, number>();
@@ -533,7 +539,7 @@ export class NationalBackboneGraph {
     const heap = new MinHeap();
 
     for (const s of startCells) {
-      const c = s.d * ADJACENT_WALK_WEIGHT;
+      const c = s.d * adjWalkWeight;
       dist[s.cell] = c;
       walkUsed[s.cell] = s.d;
       heap.push(s.cell, c);
@@ -548,8 +554,8 @@ export class NationalBackboneGraph {
       if (du >= bestEndCost) break;
 
       const endWalk = endDistByCell.get(u);
-      if (endWalk !== undefined && walkUsed[u] + endWalk <= walkingLimit) {
-        const total = du + endWalk * ADJACENT_WALK_WEIGHT;
+      if (endWalk !== undefined && walkUsed[u] + endWalk <= coarseWalkLimit) {
+        const total = du + endWalk * adjWalkWeight;
         if (total < bestEndCost) {
           bestEndCost = total;
           bestEndCell = u;
@@ -584,8 +590,8 @@ export class NationalBackboneGraph {
           const v = cellByKey.get(packGridKey(gx + dx, gy + dy));
           if (v === undefined) continue;
           const w = distanceMeters([uLng, uLat], [cellLng[v], cellLat[v]]);
-          if (w > MAX_LOCAL_SHORTCUT_WALK_METERS || wu + w > walkingLimit) continue;
-          const nc = du + w * ADJACENT_WALK_WEIGHT;
+          if (w > MAX_LOCAL_SHORTCUT_WALK_METERS || wu + w > coarseWalkLimit) continue;
+          const nc = du + w * adjWalkWeight;
           if (nc < dist[v]) {
             dist[v] = nc;
             walkUsed[v] = wu + w;
@@ -601,8 +607,8 @@ export class NationalBackboneGraph {
       for (let b = bStart; b < bEnd; b++) {
         const v = g.bridgeTo[b];
         const w = g.bridgeDist[b];
-        if (wu + w > walkingLimit) continue;
-        const nc = du + w * SPARSE_BRIDGE_WEIGHT;
+        if (wu + w > coarseWalkLimit) continue;
+        const nc = du + w * bridgeWalkWeight;
         if (nc < dist[v]) {
           dist[v] = nc;
           walkUsed[v] = wu + w;
@@ -774,14 +780,6 @@ export class NationalBackboneGraph {
       });
     }
     if (!rides.length) return null;
-
-    let totalWalk = distanceMeters(from.location, [rides[0].board[0], rides[0].board[1]]);
-    for (let i = 1; i < rides.length; i++) {
-      totalWalk += distanceMeters([rides[i - 1].alight[0], rides[i - 1].alight[1]], [rides[i].board[0], rides[i].board[1]]);
-    }
-    totalWalk += distanceMeters([rides[rides.length - 1].alight[0], rides[rides.length - 1].alight[1]], to.location);
-    if (totalWalk > walkingLimit) return null;
-
     return rides;
   }
 }
