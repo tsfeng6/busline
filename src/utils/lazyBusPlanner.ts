@@ -211,12 +211,13 @@ export async function searchPlannerTiles(
     bridgedAnchors.add(anchorKey);
     const remainingWalk = walkingLimit - anchor.walking;
     if (remainingWalk <= transferRadius) return false;
+    const maxSingleBridge = Math.min(remainingWalk, 45_000);
 
-    // 1. Check if anchor can bridge directly to the closest label on the opposite frontier
+    // 1. Check if anchor can bridge directly to the closest label on the opposite frontier (only within a realistic single-gap distance)
     const oppositeAnchor = side.reverse ? closestForward : closestReverse;
     const directGap = distanceMeters(anchor.point, oppositeAnchor.point);
-    if ((anchor.ride || oppositeAnchor.ride) && directGap <= remainingWalk && anchor.walking + oppositeAnchor.walking + directGap <= walkingLimit) {
-      const cost = anchor.cost + oppositeAnchor.cost + directGap * 1.3;
+    if ((anchor.ride || oppositeAnchor.ride) && directGap <= maxSingleBridge && anchor.walking + oppositeAnchor.walking + directGap <= walkingLimit) {
+      const cost = anchor.cost + oppositeAnchor.cost + directGap * 1.5;
       if (!best || cost < best.cost) {
         best = { cost, leader: side.reverse ? oppositeAnchor : anchor, follower: side.reverse ? anchor : oppositeAnchor };
         return true;
@@ -225,14 +226,14 @@ export async function searchPlannerTiles(
 
     // 2. Find nearest populated tiles strictly closer to side.goal than anchor
     const anchorDist = distanceMeters(anchor.point, side.goal);
-    const maxBridge = Math.min(remainingWalk, 120_000);
+    const maxBridge = maxSingleBridge;
     const candidates: { key: string; gap: number; score: number }[] = [];
     for (const tile of populatedTiles) {
       const tileToGoal = distanceMeters(tile.center, side.goal);
-      if (tileToGoal >= anchorDist - 2_000) continue;
+      if (tileToGoal >= anchorDist - 1_500) continue;
       const gap = distanceMeters(anchor.point, tile.center);
       if (gap > maxBridge + 12_000) continue;
-      candidates.push({ key: tile.key, gap, score: gap * 1.2 + tileToGoal * 0.65 });
+      candidates.push({ key: tile.key, gap, score: gap * 2.2 + tileToGoal * 0.55 });
     }
     candidates.sort((a, b) => a.score - b.score);
     const chosenTiles = candidates.slice(0, 6);
