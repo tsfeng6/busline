@@ -927,6 +927,7 @@ export default function App() {
   const [viewportDetailReady, setViewportDetailReady] = useState(false);
   const [viewportStats, setViewportStats] = useState({ lines: 0, stops: 0 });
   const priorityCoverageRef = useRef<any>(null);
+  const coveragePolylinesRef = useRef<{ overlay: any; depth: StationCoverageDepth }[]>([]);
   const coverageLayersRef = useRef<BusLine[][]>([]);
   const coverageOriginRef = useRef<{ name: string; city: string; location: Point } | null>(null);
   const coverageStopsMassRef = useRef<any>(null);
@@ -937,13 +938,25 @@ export default function App() {
   const [coverageBusy, setCoverageBusy] = useState(false);
   const [coverageStopCount, setCoverageStopCount] = useState(0);
   const [coverageRoutePlan, setCoverageRoutePlan] = useState<{ target: string; legs: CoveragePathLeg[] } | null>(null);
+  const setCoverageDimmed = (dimmed: boolean) => {
+    for (const { overlay, depth } of coveragePolylinesRef.current) {
+      try {
+        overlay.setOptions({ strokeOpacity: dimmed ? 0.16 : COVERAGE_OPACITIES[depth] });
+      } catch {}
+    }
+    try {
+      coverageStopsMassRef.current?.setOpacity?.(dimmed ? 0.2 : 1);
+    } catch {}
+  };
   const clearCoveragePathOverlay = () => {
     coveragePathGroupRef.current?.clearOverlays();
     setCoverageRoutePlan(null);
+    setCoverageDimmed(false);
   };
   const clearPriorityCoverage = () => {
     coverageVersionRef.current++;
     priorityCoverageRef.current?.clearOverlays();
+    coveragePolylinesRef.current = [];
     coverageLayersRef.current = [];
     coverageOriginRef.current = null;
     if (coverageStopsMassRef.current) {
@@ -3261,13 +3274,15 @@ export default function App() {
     const baseWeight = COVERAGE_WEIGHTS[depth];
     for (let offset = 0; offset < drawable.length && !cancelled(); offset += 80) {
       const path = drawable.slice(offset, offset + 80).map(line => line.path);
-      priorityCoverageRef.current?.addOverlay(new AMap.Polyline({
+      const overlay = new AMap.Polyline({
         path, strokeColor: color,
         strokeWeight: lineThickness === 'thin' ? Math.max(2, baseWeight - 1.2) : baseWeight,
         strokeOpacity: COVERAGE_OPACITIES[depth],
         lineJoin: 'round', lineCap: 'round', isOutline: depth === 0, outlineColor: '#ffffff',
         borderWeight: depth === 0 ? 1.5 : 0, zIndex: 78 - depth * 2, bubble: true,
-      }));
+      });
+      priorityCoverageRef.current?.addOverlay(overlay);
+      coveragePolylinesRef.current.push({ overlay, depth });
       await new Promise(resolve => setTimeout(resolve, 0));
     }
   };
@@ -3290,6 +3305,7 @@ export default function App() {
     }
     setConnectivityToast(null);
     setCoverageRoutePlan({ target: target.name, legs });
+    setCoverageDimmed(true);
     const legColors = ['#E11D48', '#7C3AED', '#EA580C'];
     legs.forEach((leg, idx) => {
       const strokeColor = legColors[idx % legColors.length];
@@ -3393,11 +3409,11 @@ export default function App() {
     }
     if (typeof AMap.MassMarks === 'function') {
       const makeDot = (fill: string) =>
-        `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.4" fill="${fill}" stroke="#ffffff" stroke-width="1.4"/></svg>`)}`;
+        `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="11" fill="#ffffff" stroke="rgba(15,23,42,0.28)" stroke-width="1.5"/><circle cx="14" cy="14" r="7.2" fill="${fill}"/></svg>`)}`;
       const styles = COVERAGE_COLORS.map(color => ({
         url: makeDot(color),
-        anchor: new AMap.Pixel(5, 5),
-        size: new AMap.Size(10, 10),
+        anchor: new AMap.Pixel(7, 7),
+        size: new AMap.Size(14, 14),
         zIndex: 82,
       }));
       const mass = new AMap.MassMarks(
