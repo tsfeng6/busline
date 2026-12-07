@@ -7,7 +7,7 @@ import { loadGameCity, loadPublishedCities } from '../utils/publishedTransit';
 import { LONG_PLANNER_TRIP_METERS, likelyPlannerCities, plannerCityKey, plannerCorridorCities, plannerCorridorWidths, prioritizePlannerCities, preloadPlannerCities } from '../utils/plannerCityCoverage';
 import { collectPlannerStations, matchPlannerStations } from '../utils/plannerStops';
 import { PlannerStationField, type PlannerStationInput } from './PlannerStationField';
-import { busPlanScore, combineBusPlans, hasLongWalking, LONG_WALK_WARNING, minWalkPlanScore, paretoBusPlans, planLongWalkingBus, planSavedBus, recommendedBusPlans, replaceShortTransferRides, transfers, type BusPlanPriority } from '../utils/savedBusPlanner';
+import { busPlanScore, combineBusPlans, hasLongWalking, LONG_WALK_WARNING, minWalkPlanScore, paretoBusPlans, planLongWalkingBus, planSavedBus, recommendedBusPlans, replaceShortTransferRides, transfers, withinMinTransferWalkRatio, type BusPlanPriority } from '../utils/savedBusPlanner';
 import { estimateWalking, verifyWalking } from '../utils/plannerWalking';
 import { finishPlannerTilePlan, queryPlannerTiles } from '../utils/plannerTileClient';
 import { distanceMeters } from '../utils/localTransit';
@@ -71,7 +71,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
   const [error, setError] = useState('');
   const [plans, setPlans] = useState<BusPlan[]>([]);
   const [selected, setSelected] = useState(0);
-  const [priority, setPriority] = useState<BusPlanPriority>('推荐');
+  const [priority, setPriority] = useState<BusPlanPriority>('均衡');
   const [mobileSection, setMobileSection] = useState<'edit' | 'summary' | 'details'>('edit');
   const resultCache = useRef(new Map<BusPlanPriority, { plans: BusPlan[]; points: PlannerPoint[]; status: string }>());
   const searchKey = JSON.stringify([origin, waypoints.map(point => point.value), destination, walkingLimit, preciseWalking, excludedKeywords]);
@@ -196,8 +196,8 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
         return pending;
       } : estimateWalking;
       const tripDistance = distanceMeters(from.location, to.location);
-      const firstOnly = priority === '推荐' && tripDistance >= LONG_PLANNER_TRIP_METERS;
-      if (priority === '推荐') {
+      const firstOnly = priority === '均衡' && tripDistance >= LONG_PLANNER_TRIP_METERS;
+      if (priority === '均衡') {
         const controller = new AbortController();
         tileSearch.current = controller;
         const base = new URL(import.meta.env.BASE_URL, document.baseURI).href;
@@ -256,7 +256,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
       // wider corridor for a more practical route before returning it.
       const typicalTransfers = 4 + Math.ceil(tripDistance / 30_000);
       const simplify = async (candidates: BusPlan[]) => {
-        if (priority !== '推荐' || firstOnly) return candidates;
+        if (priority !== '均衡' || firstOnly) return candidates;
         const services = new Map<string, BusLine[]>();
         for (const line of corridorLines) {
           const matching = services.get(line.name) ?? [];
@@ -307,16 +307,25 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
         }
         check();
         setStatus(firstOnly ? '正在查找可接通的公交方案…' : '正在比较换乘次数与步行距离…');
-        const results = await planSavedBus(corridorLines, from, to, priority === '推荐' ? Math.min(preferredWalking, remainingWalking) : remainingWalking, resolveWalking, () => !isCurrent(), onWalking, priority, firstOnly);
+        const minTransferSearchLimit = Math.min(remainingWalking, Math.max(800, Math.round(tripDistance * 0.28)));
+        const legWalkLimit = priority === '均衡'
+          ? Math.min(preferredWalking, remainingWalking)
+          : priority === '少换乘'
+            ? minTransferSearchLimit
+            : remainingWalking;
+        const results = await planSavedBus(corridorLines, from, to, legWalkLimit, resolveWalking, () => !isCurrent(), onWalking, priority, firstOnly);
         if (firstOnly && results.length) return results;
         knownPlans = paretoBusPlans([...knownPlans, ...results]);
-        if (knownPlans.some(plan => priority === '少换乘' ? transfers(plan) === 0 && (!Number.isFinite(walkingLimit) || !waypoints.length || plan.walking === 0)
-          : priority === '少步行' ? plan.walking === 0 && transfers(plan) <= 1
+        if (knownPlans.some(plan => priority === '少换乘' ? transfers(plan) === 0 && withinMinTransferWalkRatio(plan)
+          : priority === '少步行' ? plan.walking === 0
           : !hasLongWalking(plan, preferredWalking) && transfers(plan) <= typicalTransfers)) return simplify(knownPlans);
       }
       setStatus('正在搜索周边城市的长距离接驳…');
       const baseline = [...knownPlans].sort(comparePlans(priority))[0];
-      const alternatives = await planLongWalkingBus(corridorLines, from, to, resolveWalking, () => !isCurrent(), onWalking, baseline, remainingWalking, priority, firstOnly);
+      const longWalkLimit = priority === '少换乘'
+        ? Math.min(remainingWalking, Math.max(800, Math.round(tripDistance * 0.28)))
+        : remainingWalking;
+      const alternatives = await planLongWalkingBus(corridorLines, from, to, resolveWalking, () => !isCurrent(), onWalking, baseline, longWalkLimit, priority, firstOnly);
       return simplify(paretoBusPlans([...knownPlans, ...alternatives]));
     };
     try {
@@ -353,8 +362,16 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
       }
       if (!combined.some(plan => plan.buses > 0)) throw new Error('请至少选择两个位置不同的公交站。');
       check();
+      const rankedPlans = (() => {
+        if (priority === '均衡') return recommendedBusPlans(combined);
+        if (priority === '少换乘') {
+          const capped = combined.filter(withinMinTransferWalkRatio);
+          return [...(capped.length ? capped : combined)].sort(comparePlans(priority));
+        }
+        return [...combined].sort(comparePlans(priority));
+      })();
       const result = {
-        plans: priority === '推荐' ? recommendedBusPlans(combined) : [...combined].sort(comparePlans(priority)),
+        plans: rankedPlans,
         points: verifiedPoints,
         status: catalogFailed || unavailableCities.size
           ? '已找到方案，部分沿途线网暂时无法读取。' : '',
@@ -511,7 +528,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
         </div>
         {error && <p role="alert" className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-900 sm:hidden">{error}</p>}
         <div role="group" aria-label="规划偏好" className="flex gap-1 rounded-xl border border-m3-outline-variant/50 bg-m3-surface-container p-1">
-          {(['推荐', '少步行', '少换乘'] as const).map(option => <button key={option} type="button" disabled={busy || disabled}
+          {(['均衡', '少步行', '少换乘'] as const).map(option => <button key={option} type="button" disabled={busy || disabled}
             aria-pressed={priority === option} onClick={() => setPriority(option)}
             className={`workspace-control flex-1 rounded-lg py-1.5 text-xs font-bold disabled:opacity-50 ${priority === option ? 'bg-m3-surface text-m3-primary shadow-xs' : 'text-m3-secondary hover:text-m3-on-surface'}`}>{option}</button>)}
         </div>
@@ -608,7 +625,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
 
 function comparePlans(priority: BusPlanPriority) {
   return (a: BusPlan, b: BusPlan) => priority === '少换乘'
-    ? transfers(a) - transfers(b) || (a.walking + Math.max(0, a.distance - a.walking) * 0.04) - (b.walking + Math.max(0, b.distance - b.walking) * 0.04)
+    ? transfers(a) - transfers(b) || a.distance - b.distance || a.walking - b.walking
     : priority === '少步行'
       ? minWalkPlanScore(a) - minWalkPlanScore(b)
       : busPlanScore(a) - busPlanScore(b);

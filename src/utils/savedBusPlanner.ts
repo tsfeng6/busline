@@ -4,7 +4,7 @@ import { estimatePlannerBusSeconds, isLocalBusLine } from './busPlanner';
 import { distanceMeters, type Point } from './localTransit';
 
 export const MAX_TRANSFER_RADIUS = 800;
-export type BusPlanPriority = '推荐' | '少换乘' | '少步行';
+export type BusPlanPriority = '均衡' | '少换乘' | '少步行';
 
 export const LONG_WALK_WARNING = '自由通行距离较长';
 // AMap Walking verifies individual legs up to 100 km.
@@ -13,7 +13,7 @@ const gridSize = .01;
 const BUS_DISTANCE_WEIGHT = .22;
 const TRANSFER_COST = 450;
 const MIN_WALK_BUS_WEIGHT = .025;
-const MIN_WALK_TRANSFER_COST = 80;
+export const MIN_TRANSFER_MAX_WALK_RATIO = .20;
 const SHORT_TRANSFER_RIDE = 800;
 
 type Stop = { name: string; point: Point; key: string };
@@ -150,7 +150,11 @@ export function busPlanScore(plan: BusPlan) {
 }
 
 export function minWalkPlanScore(plan: BusPlan) {
-  return plan.walking + transfers(plan) * MIN_WALK_TRANSFER_COST + Math.max(0, plan.distance - plan.walking) * MIN_WALK_BUS_WEIGHT;
+  return plan.walking + Math.max(0, plan.distance - plan.walking) * MIN_WALK_BUS_WEIGHT;
+}
+
+export function withinMinTransferWalkRatio(plan: BusPlan) {
+  return plan.walking <= Math.max(800, plan.distance * MIN_TRANSFER_MAX_WALK_RATIO);
 }
 
 export function recommendedBusPlans(plans: BusPlan[]): BusPlan[] {
@@ -488,7 +492,7 @@ export async function planLongWalkingBus(
   onCandidates?: () => void,
   initialPlan?: BusPlan,
   walkingLimit = Infinity,
-  priority: BusPlanPriority = '推荐',
+  priority: BusPlanPriority = '均衡',
   firstOnly = false,
 ): Promise<BusPlan[]> {
   const start = stopAt(origin.name, origin.location), end = stopAt(destination.name, destination.location);
@@ -512,11 +516,11 @@ export async function planLongWalkingBus(
   }
   let best = baseline;
   const alternatives = baseline ? [baseline] : [];
-  let busWeight = priority === '推荐' ? BUS_DISTANCE_WEIGHT : priority === '少步行' ? MIN_WALK_BUS_WEIGHT : 0;
+  let busWeight = priority === '均衡' ? BUS_DISTANCE_WEIGHT : priority === '少步行' ? MIN_WALK_BUS_WEIGHT : 0;
   // A simple path can board at most once per platform, with one final walk.
   // The penalty makes one extra boarding cost more than every walk combined.
   const transferPenalty = (network.platforms.size + 2) * MAX_WALKING_REQUEST;
-  const boardingPenalty = () => priority === '少换乘' ? transferPenalty : priority === '少步行' ? MIN_WALK_TRANSFER_COST : busWeight ? TRANSFER_COST : 0;
+  const boardingPenalty = () => priority === '少换乘' ? transferPenalty : priority === '均衡' && busWeight ? TRANSFER_COST : 0;
   const scorePlan = (plan: BusPlan) =>
     plan.walking + plan.buses * boardingPenalty() + (plan.distance - plan.walking) * busWeight;
   const searchRanges = priority === '少换乘' ? [MAX_WALKING_REQUEST] : [3_000, 15_000, 50_000, MAX_WALKING_REQUEST];
@@ -527,9 +531,9 @@ export async function planLongWalkingBus(
   let compareUntil = best ? Date.now() + 4_000 : Infinity;
   search: while (!cancelled()) {
     const comparing = best !== undefined;
-    const finishComparison = () => priority === '推荐' && comparing && Date.now() >= compareUntil;
+    const finishComparison = () => priority === '均衡' && comparing && Date.now() >= compareUntil;
     if (finishComparison()) break;
-    if (best && ((priority === '少步行' && best.walking === 0 && best.buses <= 2)
+    if (best && ((priority === '少步行' && best.walking === 0)
       || (priority === '少换乘' && best.buses === 1 && !Number.isFinite(walkingLimit)))) break;
     // A walking leg cannot exceed the entire score of a better itinerary.
     // Also respect any hard limit while comparing verified alternatives.
@@ -552,7 +556,7 @@ export async function planLongWalkingBus(
       stage++;
       continue;
     }
-    if (best && priority !== '推荐' && path.score >= scorePlan(best)) break;
+    if (best && priority !== '均衡' && path.score >= scorePlan(best)) break;
     onCandidates?.();
     const rides: Ride[] = [];
     for (let node: SearchLabel | undefined = path; node; node = node.previous) {
@@ -590,7 +594,7 @@ export async function planLongWalkingBus(
         best = plan;
       }
     }
-    if (priority === '推荐' && comparing && ++comparisons >= 3) break;
+    if (priority === '均衡' && comparing && ++comparisons >= 3) break;
   }
   return best && !cancelled() ? paretoBusPlans(alternatives) : [];
 }
@@ -749,7 +753,7 @@ export async function planSavedBus(
   verify: (from: PlannerPoint['location'], to: PlannerPoint['location']) => Promise<PlannerStep | null>,
   cancelled: () => boolean,
   onCandidates?: () => void,
-  priority: BusPlanPriority = '推荐',
+  priority: BusPlanPriority = '均衡',
   firstOnly = false,
 ): Promise<BusPlan[]> {
   const verified: WalkResults = new Map();
@@ -765,7 +769,7 @@ export async function planSavedBus(
   while (!cancelled()) {
     const candidates: Candidate[] = [];
     let lastYield = Date.now();
-    collect: for (const weight of priority === '推荐' ? [BUS_DISTANCE_WEIGHT, 0] : priority === '少步行' ? [MIN_WALK_BUS_WEIGHT] : [0.04]) {
+    collect: for (const weight of priority === '均衡' ? [BUS_DISTANCE_WEIGHT, 0] : priority === '少步行' ? [MIN_WALK_BUS_WEIGHT] : [0.02]) {
       for (const candidate of findCandidates(network, origin, destination, walkingLimit, verified, weight)) {
         if (candidate) {
           candidates.push(candidate);
@@ -781,9 +785,9 @@ export async function planSavedBus(
     if (!candidates.length) break;
     onCandidates?.();
     const score = (candidate: Candidate) => candidate.walk + candidate.busDistance * BUS_DISTANCE_WEIGHT + (candidate.rides.length - 1) * TRANSFER_COST;
-    const minWalkScore = (candidate: Candidate) => candidate.walk + candidate.busDistance * MIN_WALK_BUS_WEIGHT + (candidate.rides.length - 1) * MIN_WALK_TRANSFER_COST;
+    const minWalkScore = (candidate: Candidate) => candidate.walk + candidate.busDistance * MIN_WALK_BUS_WEIGHT;
     candidates.sort((a, b) => priority === '少步行' ? minWalkScore(a) - minWalkScore(b)
-      : priority === '少换乘' ? a.rides.length - b.rides.length || (a.walk + a.busDistance * 0.04) - (b.walk + b.busDistance * 0.04) : score(a) - score(b));
+      : priority === '少换乘' ? a.rides.length - b.rides.length || (a.busDistance + a.walk) - (b.busDistance + b.walk) || a.walk - b.walk : score(a) - score(b));
     const before = checks;
     for (const candidate of candidates) {
       const key = candidate.rides.map(ride => `${ride.route}:${ride.from}>${ride.to}`).join('|');
