@@ -242,28 +242,29 @@ export async function searchPlannerTiles(
       return { list, maxBridge };
     };
     const tiers = [3_000, 8_000, 20_000, 45_000, 120_000, 200_000];
-    let found = { list: [] as { key: string; gap: number; score: number }[], maxBridge: 0 };
+    let stops: { point: Point; gap: number; goalDist: number }[] = [];
     for (const tier of tiers) {
-      found = findCandidates(tier);
-      if (found.list.length) break;
-    }
-    const { list: candidates, maxBridge } = found;
-    const chosenTiles = candidates.slice(0, 6);
-    if (!chosenTiles.length) return false;
-
-    const loaded = await Promise.all(chosenTiles.map(c => loadTile(c.key)));
-    const stops: { point: Point; gap: number; goalDist: number }[] = [];
-    const minStopProgress = Math.min(800, maxBridge * 0.2);
-    for (const tileMap of loaded) {
-      for (const entries of tileMap.values()) {
-        for (const { row: [lng, lat] } of entries) {
-          const point: Point = [lng, lat];
-          const goalDist = distanceMeters(point, side.goal);
-          if (goalDist >= anchorDist - minStopProgress) continue;
-          const gap = distanceMeters(anchor.point, point);
-          if (gap <= transferRadius || gap > maxBridge) continue;
-          stops.push({ point, gap, goalDist });
+      const { list: candidates, maxBridge } = findCandidates(tier);
+      if (!candidates.length) continue;
+      const chosenTiles = candidates.slice(0, 6);
+      const loaded = await Promise.all(chosenTiles.map(c => loadTile(c.key)));
+      const minStopProgress = Math.min(800, maxBridge * 0.2);
+      const foundStops: { point: Point; gap: number; goalDist: number }[] = [];
+      for (const tileMap of loaded) {
+        for (const entries of tileMap.values()) {
+          for (const { row: [lng, lat] } of entries) {
+            const point: Point = [lng, lat];
+            const goalDist = distanceMeters(point, side.goal);
+            if (goalDist >= anchorDist - minStopProgress) continue;
+            const gap = distanceMeters(anchor.point, point);
+            if (gap <= transferRadius || gap > maxBridge) continue;
+            foundStops.push({ point, gap, goalDist });
+          }
         }
+      }
+      if (foundStops.length) {
+        stops = foundStops;
+        break;
       }
     }
     if (!stops.length) return false;
