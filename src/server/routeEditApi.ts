@@ -461,15 +461,30 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       const lastPage = Math.max(1, Math.ceil(total / limit));
       const safePage = Math.min(page, lastPage);
       const rows = db.prepare(`
-        SELECT c.id, c.user_id AS userId, coalesce(u.nickname, '') AS nickname, c.content, c.created_at AS createdAt
+        SELECT c.id, c.user_id AS userId, coalesce(u.nickname, '') AS nickname, c.content, c.created_at AS createdAt,
+               r.punctuality, r.headway, r.comfort, r.speed
         FROM route_comments c
         LEFT JOIN edit_users u ON u.id = c.user_id
+        LEFT JOIN route_ratings r ON r.city = c.city AND r.route_key = c.route_key AND r.user_id = c.user_id
         WHERE c.city = ? AND c.route_key = ?
         ORDER BY c.created_at DESC, c.id DESC
         LIMIT ? OFFSET ?
       `).all(city, routeKey, limit, (safePage - 1) * limit) as {
         id: number; userId: string; nickname: string; content: string; createdAt: number;
+        punctuality: number | null; headway: number | null; comfort: number | null; speed: number | null;
       }[];
+      const formatCommentRating = (r: { punctuality: number | null; headway: number | null; comfort: number | null; speed: number | null }) => {
+        if (r.punctuality == null || r.comfort == null || r.speed == null) return null;
+        const dims = [r.punctuality, r.headway, r.comfort, r.speed].filter((v): v is number => v != null);
+        const overall = round1((dims.reduce((sum, v) => sum + v, 0) / dims.length) * 2);
+        return {
+          overall,
+          punctuality: round1(r.punctuality * 2),
+          headway: r.headway != null ? round1(r.headway * 2) : null,
+          comfort: round1(r.comfort * 2),
+          speed: round1(r.speed * 2),
+        };
+      };
       res.json({
         city,
         routeKey,
@@ -482,6 +497,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
           content: r.content,
           createdAt: r.createdAt,
           isMine: Boolean(userId && r.userId === userId),
+          rating: formatCommentRating(r),
         })),
       });
     } catch (error) { next(error); }
@@ -509,6 +525,18 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     ).run(city, routeKey, user.id, content, now);
     const id = Number(result.lastInsertRowid);
     const total = Number(one('SELECT count(*) AS count FROM route_comments WHERE city = ? AND route_key = ?', city, routeKey)?.count ?? 0);
+    const userRating = one('SELECT punctuality, headway, comfort, speed FROM route_ratings WHERE city = ? AND route_key = ? AND user_id = ?', city, routeKey, user.id);
+    let rating: { overall: number; punctuality: number; headway: number | null; comfort: number; speed: number } | null = null;
+    if (userRating && userRating.punctuality != null && userRating.comfort != null && userRating.speed != null) {
+      const dims = [userRating.punctuality, userRating.headway, userRating.comfort, userRating.speed].filter((v): v is number => v != null).map(Number);
+      rating = {
+        overall: round1((dims.reduce((sum, v) => sum + v, 0) / dims.length) * 2),
+        punctuality: round1(Number(userRating.punctuality) * 2),
+        headway: userRating.headway != null ? round1(Number(userRating.headway) * 2) : null,
+        comfort: round1(Number(userRating.comfort) * 2),
+        speed: round1(Number(userRating.speed) * 2),
+      };
+    }
     res.status(201).json({
       comment: {
         id,
@@ -516,6 +544,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         content,
         createdAt: now,
         isMine: true,
+        rating,
       },
       total,
     });
@@ -1182,15 +1211,28 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     );
     const lastPage = Math.max(1, Math.ceil(total / limit));
     const safePage = Math.min(page, lastPage);
-    const records = db.prepare(`
+    const rawRecords = db.prepare(`
       SELECT c.id, c.city, c.route_key AS routeKey, c.user_id AS userId, coalesce(u.nickname, '') AS nickname,
-             c.content, c.created_at AS createdAt
+             c.content, c.created_at AS createdAt,
+             r.punctuality, r.headway, r.comfort, r.speed
       FROM route_comments c
       LEFT JOIN edit_users u ON u.id = c.user_id
+      LEFT JOIN route_ratings r ON r.city = c.city AND r.route_key = c.route_key AND r.user_id = c.user_id
       ${where}
       ORDER BY c.created_at DESC, c.id DESC
       LIMIT ? OFFSET ?
-    `).all(...params, limit, (safePage - 1) * limit);
+    `).all(...params, limit, (safePage - 1) * limit) as {
+      id: number; city: string; routeKey: string; userId: string; nickname: string; content: string; createdAt: number;
+      punctuality: number | null; headway: number | null; comfort: number | null; speed: number | null;
+    }[];
+    const records = rawRecords.map(r => {
+      let overall: number | null = null;
+      if (r.punctuality != null && r.comfort != null && r.speed != null) {
+        const dims = [r.punctuality, r.headway, r.comfort, r.speed].filter((v): v is number => v != null);
+        overall = round1((dims.reduce((sum, v) => sum + v, 0) / dims.length) * 2);
+      }
+      return { id: r.id, city: r.city, routeKey: r.routeKey, userId: r.userId, nickname: r.nickname, content: r.content, createdAt: r.createdAt, overall };
+    });
     res.json({
       total,
       totalAll: Number(summaryRow?.totalAll ?? 0),

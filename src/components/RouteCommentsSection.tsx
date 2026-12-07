@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { MessageSquare, Send, Trash2 } from 'lucide-react';
+import { MessageSquare, Send, Star, Trash2 } from 'lucide-react';
+
+type CommentRating = {
+  overall: number;
+  punctuality: number;
+  headway: number | null;
+  comfort: number;
+  speed: number;
+};
 
 type RouteCommentItem = {
   id: number;
@@ -7,6 +15,7 @@ type RouteCommentItem = {
   content: string;
   createdAt: number;
   isMine: boolean;
+  rating: CommentRating | null;
 };
 
 type CommentsResponse = {
@@ -36,12 +45,14 @@ export function RouteCommentsSection({
   city,
   routeName,
   signedIn,
+  ratingRevision = 0,
   onRequireSignIn,
   onTotalChange,
 }: {
   city: string;
   routeName: string;
   signedIn: boolean;
+  ratingRevision?: number;
   onRequireSignIn: () => void;
   onTotalChange?: (total: number) => void;
 }) {
@@ -88,7 +99,7 @@ export function RouteCommentsSection({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [cleanCity, cleanRoute, signedIn]);
+  }, [cleanCity, cleanRoute, signedIn, ratingRevision]);
 
   const loadMore = async () => {
     if (loadingMore || page >= lastPage) return;
@@ -218,7 +229,18 @@ export function RouteCommentsSection({
             {comments.map(item => (
               <div key={item.id} className="rounded-xl border border-m3-outline-variant/25 bg-white/85 px-3 py-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[11px] font-bold text-slate-700">{item.nickname}</span>
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-[11px] font-bold text-slate-700">{item.nickname}</span>
+                    {item.rating && (
+                      <span
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-amber-700 border border-amber-200/70"
+                        title={`准点 ${item.rating.punctuality.toFixed(1)} · 间隔 ${item.rating.headway !== null ? item.rating.headway.toFixed(1) : '—'} · 舒适 ${item.rating.comfort.toFixed(1)} · 速度 ${item.rating.speed.toFixed(1)}`}
+                      >
+                        <Star size={9} className="fill-amber-500 text-amber-500" />
+                        {item.rating.overall.toFixed(1)}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <span className="text-[10px] tabular-nums text-slate-400">{formatCommentTime(item.createdAt)}</span>
                     {item.isMine && (
@@ -234,6 +256,14 @@ export function RouteCommentsSection({
                     )}
                   </div>
                 </div>
+                {item.rating && (
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] tabular-nums text-slate-400">
+                    <span>准点 {item.rating.punctuality.toFixed(1)}</span>
+                    {item.rating.headway !== null && <span>间隔 {item.rating.headway.toFixed(1)}</span>}
+                    <span>舒适 {item.rating.comfort.toFixed(1)}</span>
+                    <span>速度 {item.rating.speed.toFixed(1)}</span>
+                  </div>
+                )}
                 <p className="mt-1 break-words whitespace-pre-wrap text-xs leading-relaxed text-slate-700">{item.content}</p>
               </div>
             ))}

@@ -474,6 +474,7 @@ type AdminCommentRecord = {
   nickname: string;
   content: string;
   createdAt: number;
+  overall: number | null;
 };
 
 type AdminCommentsResponse = {
@@ -630,6 +631,12 @@ function AdminComments({ revision }: { revision: number }) {
                       <div className="font-mono text-[11px] text-[#7c8ea6]" title={row.userId}>{row.userId.slice(0, 8)}…</div>
                     </td>
                     <td className="max-w-[360px] px-4 py-2.5 text-xs leading-relaxed text-[#162743] break-words whitespace-pre-wrap">
+                      {row.overall !== null && (
+                        <span className="mr-1.5 inline-flex items-center gap-0.5 rounded-full bg-[#fef7e6] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[#b45309] align-middle">
+                          <Star size={10} className="fill-[#f59e0b] text-[#f59e0b]" />
+                          {row.overall.toFixed(1)}
+                        </span>
+                      )}
                       {row.content}
                     </td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right sm:px-5">

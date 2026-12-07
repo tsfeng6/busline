@@ -29,12 +29,14 @@ export function RouteRatingSection({
   signedIn,
   onRequireSignIn,
   onCommentCountChange,
+  onRatingSaved,
 }: {
   city: string;
   routeName: string;
   signedIn: boolean;
   onRequireSignIn: () => void;
   onCommentCountChange?: (count: number) => void;
+  onRatingSaved?: () => void;
 }) {
   const [summary, setSummary] = useState<RatingSummary | null>(null);
   const [open, setOpen] = useState(false);
@@ -109,6 +111,7 @@ export function RouteRatingSection({
       setSummary(data);
       setOpen(false);
       setStatusMsg('已保存评分');
+      onRatingSaved?.();
     } catch (error) {
       setStatusMsg(error instanceof Error ? error.message : '评分提交失败。');
     } finally {

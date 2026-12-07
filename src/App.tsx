@@ -1318,6 +1318,7 @@ export default function App() {
   const [activeBusLine, setActiveBusLine] = useState<any | null>(null);
   const [activeLineTab, setActiveLineTab] = useState<'stops' | 'comments'>('stops');
   const [activeLineCommentCount, setActiveLineCommentCount] = useState(0);
+  const [activeLineRatingRev, setActiveLineRatingRev] = useState(0);
   const [topCard, setTopCard] = useState<'stop' | 'line'>('stop');
   useEffect(() => {
     setActiveLineTab('stops');
@@ -8839,6 +8840,7 @@ export default function App() {
                   signedIn={Boolean(gameAccount)}
                   onRequireSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
                   onCommentCountChange={setActiveLineCommentCount}
+                  onRatingSaved={() => setActiveLineRatingRev(v => v + 1)}
                 />
 
                 {/* 方案 A: Compact Stops / Comments tab bar */}
@@ -8878,6 +8880,7 @@ export default function App() {
                     city={activeBusLine.city || currentCity}
                     routeName={activeBusLine.name}
                     signedIn={Boolean(gameAccount)}
+                    ratingRevision={activeLineRatingRev}
                     onRequireSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
                     onTotalChange={setActiveLineCommentCount}
                   />

@@ -165,10 +165,18 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(posted1.status, 201);
     const posted1Body = await posted1.json();
     assert.equal(posted1Body.total, 1);
+    assert.equal(posted1Body.comment.rating, null);
+    // Rate as reviewer, then post comment — comment should include reviewer's rating
+    await request('reviewer', '/ratings', 'POST', { city: '上海', route: '1(乙--甲)', punctuality: 4, headway: 3, comfort: 5, speed: 4 });
     const posted2 = await request('reviewer', '/comments', 'POST', { city: '上海', route: '1(乙--甲)', content: '空调很凉快' });
     assert.equal(posted2.status, 201);
+    const posted2Body = await posted2.json();
+    assert.equal(posted2Body.comment.rating?.overall, 8);
     const commentList = await request('author', '/comments?city=%E4%B8%8A%E6%B5%B7&route=1%E8%B7%AF').then(r => r.json());
     assert.equal(commentList.total, 2);
+    const reviewerComment = commentList.comments.find((c: { content: string }) => c.content === '空调很凉快');
+    assert.equal(reviewerComment?.rating?.overall, 8);
+    assert.equal(reviewerComment?.rating?.comfort, 10);
     const intervalComments = await request('', '/comments?city=%E4%B8%8A%E6%B5%B7&route=1%E8%B7%AF%E5%8C%BA%E9%97%B4').then(r => r.json());
     assert.equal(intervalComments.total, 0);
     const ratingWithCommentCount = await request('', '/ratings?city=%E4%B8%8A%E6%B5%B7&route=1%E8%B7%AF').then(r => r.json());
