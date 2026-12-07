@@ -101,8 +101,10 @@ export async function searchPlannerTiles(
   const straightMeters = distanceMeters(from.location, to.location);
   const allowLongBridge = Boolean(options.allowLongBridge);
   const singleObjective = allowLongBridge || straightMeters > 150_000;
+  const activeTransferRadius = allowLongBridge ? 2_500 : transferRadius;
+  const walkCostWeight = allowLongBridge ? 3.5 : 1;
   const heuristicWeight = options.heuristicWeight ?? (
-    allowLongBridge ? 0.6 : straightMeters > 500_000 ? 0.55 : straightMeters > 150_000 ? 0.45 : 0.32
+    allowLongBridge ? 0.36 : straightMeters > 500_000 ? 0.42 : straightMeters > 150_000 ? 0.38 : 0.32
   );
   const root = options.readJson ? null : new URL(PLANNER_TILES_BASE + '/', base);
   let packsRead = 0, bytesRead = 0, decodedBytes = 0, active = 0;
@@ -305,14 +307,14 @@ export async function searchPlannerTiles(
     return injected > 0;
   };
   const meet = (side: Frontier, label: Label, other: Label, gap: number) => {
-    if ((!label.ride && !other.ride) || gap > (label.ride && other.ride ? transferRadius : endpointRadius)
+    if ((!label.ride && !other.ride) || gap > (label.ride && other.ride ? activeTransferRadius : endpointRadius)
       || label.walking + other.walking + gap > walkingLimit) return;
-    const cost = label.cost + other.cost + gap;
+    const cost = label.cost + other.cost + gap * walkCostWeight;
     if (!best || cost < best.cost) best = { cost, leader: side.reverse ? other : label, follower: side.reverse ? label : other };
   };
   const expand = async (side: Frontier, other: Frontier, batch: Label[]) => {
     const boardings = await Promise.all(batch.map(async label => {
-      const radius = Math.min(label.ride ? transferRadius : endpointRadius, walkingLimit - label.walking);
+      const radius = Math.min(label.ride ? activeTransferRadius : endpointRadius, walkingLimit - label.walking);
       const tiles = await Promise.all(plannerTilesNear(label.point, radius).map(loadTile));
       const result: Boarding[] = [];
       const [lng0, lat0] = label.point;
@@ -328,7 +330,7 @@ export async function searchPlannerTiles(
         if (gap > radius) continue;
         for (const match of other.labels.get(plannerTilePoint(point)) ?? []) meet(side, label, match, gap);
         for (const [route, sequence] of routes) {
-          const boarding = { ...label, cost: label.cost + gap + 450, walking: label.walking + gap };
+          const boarding = { ...label, cost: label.cost + gap * walkCostWeight + 450, walking: label.walking + gap };
           if (keepLabel(side.boarded, `${city}/${route}/${sequence}`, boarding, singleObjective)) result.push({ city, route, sequence, label: boarding });
         }
       }
