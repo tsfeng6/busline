@@ -19,6 +19,7 @@ const TRANSFER_PENALTY = 1_800;
 const ADJACENT_WALK_WEIGHT = 6.0;
 const SPARSE_BRIDGE_WEIGHT = 10.0;
 const MAX_ADJACENT_WALK_METERS = 4_500;
+const MAX_LOCAL_SHORTCUT_WALK_METERS = 9_500;
 
 const FILTERABLE_HINT = /城际|快线|定制|旅游|专线|摆渡|班线|高速|商务|机场|观光|接驳|通勤/;
 
@@ -572,16 +573,17 @@ export class NationalBackboneGraph {
         }
       }
 
-      // 2. Adjacent 8-neighbor cell walking (<= 4.5 km)
+      // 2. Nearby 5x5 grid cell walking (<= 9.5 km) so short mountain/river passes
+      //    inside the same connected component (e.g. Chengde -> Pingquan) beat 190km detours
       const gx = cellGx[u], gy = cellGy[u];
       const uLng = cellLng[u], uLat = cellLat[u];
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dy = -2; dy <= 2; dy++) {
           if (!dx && !dy) continue;
           const v = cellByKey.get(packGridKey(gx + dx, gy + dy));
           if (v === undefined) continue;
           const w = distanceMeters([uLng, uLat], [cellLng[v], cellLat[v]]);
-          if (w > MAX_ADJACENT_WALK_METERS || wu + w > walkingLimit) continue;
+          if (w > MAX_LOCAL_SHORTCUT_WALK_METERS || wu + w > walkingLimit) continue;
           const nc = du + w * ADJACENT_WALK_WEIGHT;
           if (nc < dist[v]) {
             dist[v] = nc;
