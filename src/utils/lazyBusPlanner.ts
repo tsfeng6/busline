@@ -211,12 +211,12 @@ export async function searchPlannerTiles(
     bridgedAnchors.add(anchorKey);
     const remainingWalk = walkingLimit - anchor.walking;
     if (remainingWalk <= transferRadius) return false;
-    const maxSingleBridge = Math.min(remainingWalk, 45_000);
+    const maxDirectBridge = Math.min(remainingWalk, 60_000);
 
-    // 1. Check if anchor can bridge directly to the closest label on the opposite frontier (only within a realistic single-gap distance)
+    // 1. Check if anchor can bridge directly to the closest label on the opposite frontier (within 60km)
     const oppositeAnchor = side.reverse ? closestForward : closestReverse;
     const directGap = distanceMeters(anchor.point, oppositeAnchor.point);
-    if ((anchor.ride || oppositeAnchor.ride) && directGap <= maxSingleBridge && anchor.walking + oppositeAnchor.walking + directGap <= walkingLimit) {
+    if ((anchor.ride || oppositeAnchor.ride) && directGap <= maxDirectBridge && anchor.walking + oppositeAnchor.walking + directGap <= walkingLimit) {
       const cost = anchor.cost + oppositeAnchor.cost + directGap * 1.5;
       if (!best || cost < best.cost) {
         best = { cost, leader: side.reverse ? oppositeAnchor : anchor, follower: side.reverse ? anchor : oppositeAnchor };
@@ -224,18 +224,25 @@ export async function searchPlannerTiles(
       }
     }
 
-    // 2. Find nearest populated tiles strictly closer to side.goal than anchor
+    // 2. Find nearest populated tiles strictly closer to side.goal than anchor:
+    //    try <= 45km first (adjacent cities), widen to <= 120km only across sparse mountain gaps
     const anchorDist = distanceMeters(anchor.point, side.goal);
-    const maxBridge = maxSingleBridge;
-    const candidates: { key: string; gap: number; score: number }[] = [];
-    for (const tile of populatedTiles) {
-      const tileToGoal = distanceMeters(tile.center, side.goal);
-      if (tileToGoal >= anchorDist - 1_500) continue;
-      const gap = distanceMeters(anchor.point, tile.center);
-      if (gap > maxBridge + 12_000) continue;
-      candidates.push({ key: tile.key, gap, score: gap * 2.2 + tileToGoal * 0.55 });
-    }
-    candidates.sort((a, b) => a.score - b.score);
+    const findCandidates = (cap: number) => {
+      const maxBridge = Math.min(remainingWalk, cap);
+      const list: { key: string; gap: number; score: number }[] = [];
+      for (const tile of populatedTiles) {
+        const tileToGoal = distanceMeters(tile.center, side.goal);
+        if (tileToGoal >= anchorDist - 1_500) continue;
+        const gap = distanceMeters(anchor.point, tile.center);
+        if (gap > maxBridge + 12_000) continue;
+        list.push({ key: tile.key, gap, score: gap * 2.2 + tileToGoal * 0.55 });
+      }
+      list.sort((a, b) => a.score - b.score);
+      return { list, maxBridge };
+    };
+    let found = findCandidates(45_000);
+    if (!found.list.length) found = findCandidates(120_000);
+    const { list: candidates, maxBridge } = found;
     const chosenTiles = candidates.slice(0, 6);
     if (!chosenTiles.length) return false;
 
