@@ -45,6 +45,7 @@ import { getOperatingHours } from './utils/operatingHours';
 import { OperatingHours } from './components/OperatingHours';
 import { RouteRatingSection } from './components/RouteRatingSection';
 import { RouteCommentsSection } from './components/RouteCommentsSection';
+import { FeedbackModal } from './components/FeedbackModal';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import AMapLoader from '@amap/amap-jsapi-loader';
 import { BusStop, BusLine, LineSegment } from './types';
@@ -56,7 +57,7 @@ import {
   getLineCacheStats,
   saveLinesToCache,
 } from './utils/lineCache';
-import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings, Scissors, MousePointer2, Layers, UserRound } from 'lucide-react';
+import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings, Scissors, MousePointer2, Layers, UserRound, MessageSquarePlus } from 'lucide-react';
 import {
   canConnectNodes,
   cutBetweenNodes,
@@ -1058,6 +1059,7 @@ export default function App() {
   const stopCountCacheRef = useRef<Map<string, number>>(new Map());
 
   const [showSettings, setShowSettings] = useState(() => Boolean(getWechatRegistrationToken()));
+  const [showFeedback, setShowFeedback] = useState(false);
   const [showBusPlanner, setShowBusPlanner] = useState(false);
   const [plannerPreloading, setPlannerPreloading] = useState(false);
   const [plannerRouteVisible, setPlannerRouteVisible] = useState(false);
@@ -8255,9 +8257,19 @@ export default function App() {
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path fillRule="evenodd" clipRule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
                               </a>
                            </div>
+                           <button
+                             type="button"
+                             onClick={() => { setShowSettings(false); setShowFeedback(true); }}
+                             className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-m3-outline-variant/45 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 shadow-xs transition hover:border-m3-primary hover:text-m3-primary cursor-pointer"
+                           >
+                             <MessageSquarePlus size={14} />
+                             意见反馈
+                           </button>
                         </div>
                       </div>
         </WechatAccountLink>
+
+        <FeedbackModal open={showFeedback} onClose={() => setShowFeedback(false)} />
 
         {/* WeChat Group QR Code Modal */}
         <AnimatePresence>
@@ -8949,6 +8961,17 @@ export default function App() {
 
         {!editorPage && !exploreCity && !isAnswering && !isDrawingMode && (
           <div ref={mapOrbRef} className={`fixed bottom-[calc(var(--busline-dock-clearance)+1.75rem)] md:bottom-6 right-4 md:right-6 z-30 flex flex-col items-end gap-2.5 pointer-events-auto ${(nearbyPanel || plannerMapMode) ? 'hidden md:flex' : ''}`}>
+            {/* 意见反馈圆球 */}
+            <button
+              type="button"
+              aria-label="意见反馈"
+              onClick={() => { setMapOrbMenu(null); setShowFeedback(true); }}
+              className="backdrop-blur-xl border border-m3-outline-variant/40 bg-m3-surface/95 text-slate-700 hover:text-m3-primary hover:bg-m3-surface-container-high w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer"
+              title="意见反馈"
+            >
+              <MessageSquarePlus className="w-5 h-5" />
+            </button>
+
             {/* 底图样式切换圆球 */}
             <div className="relative flex items-center">
               <AnimatePresence>

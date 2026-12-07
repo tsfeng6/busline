@@ -289,6 +289,15 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       SELECT MAX(id) FROM route_comments GROUP BY city, route_key, user_id
     );
     CREATE UNIQUE INDEX IF NOT EXISTS route_comments_unique_user_route ON route_comments(city, route_key, user_id);
+    CREATE TABLE IF NOT EXISTS site_feedback (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ip TEXT NOT NULL,
+      location TEXT NOT NULL DEFAULT '',
+      content TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS site_feedback_ip_time ON site_feedback(ip, created_at DESC);
+    CREATE INDEX IF NOT EXISTS site_feedback_created ON site_feedback(created_at DESC);
     CREATE INDEX IF NOT EXISTS site_daily_visitors_hash ON site_daily_visitors(visitor_hash);
     CREATE INDEX IF NOT EXISTS edit_orders_author ON edit_orders(author,updated);
     CREATE TABLE IF NOT EXISTS edit_items (
@@ -1150,7 +1159,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     return '';
   };
 
-  const lookupIpLocation = (ip: string, day: string): Promise<string> => {
+  const lookupIpLocation = (ip: string, day?: string): Promise<string> => {
     if (isPrivateIp(ip)) return Promise.resolve('本地 / 内网');
     const cached = ipGeoCache.get(ip);
     if (cached !== undefined) return Promise.resolve(cached);
@@ -1162,7 +1171,10 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         if (normalized) {
           ipGeoCache.set(ip, normalized);
           try {
-            db.prepare('UPDATE site_visit_logs SET location = ? WHERE day = ? AND ip = ? AND location = \'\'').run(normalized, day, ip);
+            if (day) {
+              db.prepare('UPDATE site_visit_logs SET location = ? WHERE day = ? AND ip = ? AND location = \'\'').run(normalized, day, ip);
+            }
+            db.prepare('UPDATE site_feedback SET location = ? WHERE ip = ? AND location = \'\'').run(normalized, ip);
           } catch { /* ignore */ }
         }
         return normalized;
@@ -1172,6 +1184,105 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     ipGeoInflight.set(ip, task);
     return task;
   };
+
+  const FEEDBACK_COOLDOWN_MS = 12 * 60 * 60 * 1000;
+  const feedbackIpLastSubmit = new Map<string, number>();
+
+  router.post('/feedback', (req, res, next) => {
+    try {
+      const rawContent = typeof req.body?.content === 'string' ? req.body.content : '';
+      const content = rawContent.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+      const charLen = Array.from(content).length;
+      if (charLen < 1) throw fail(400, '反馈内容不能为空。');
+      if (charLen > 100) throw fail(400, '反馈内容最多 100 字。');
+      const forwarded = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'].split(',')[0].trim() : '';
+      const ip = (forwarded || req.ip || 'unknown').replace(/^::ffff:/, '').slice(0, 64);
+      const now = Date.now();
+      const memLast = feedbackIpLastSubmit.get(ip) ?? 0;
+      const dbRow = one('SELECT created_at FROM site_feedback WHERE ip = ? ORDER BY created_at DESC LIMIT 1', ip);
+      const lastAt = Math.max(memLast, dbRow ? Number(dbRow.created_at) : 0);
+      if (lastAt > 0 && now - lastAt < FEEDBACK_COOLDOWN_MS) {
+        const remainMs = FEEDBACK_COOLDOWN_MS - (now - lastAt);
+        const remainHours = Math.floor(remainMs / 3_600_000);
+        const remainMins = Math.max(1, Math.ceil((remainMs % 3_600_000) / 60_000));
+        const waitText = remainHours > 0 ? `${remainHours} 小时 ${remainMins} 分钟` : `${remainMins} 分钟`;
+        throw fail(429, `同一网络 12 小时内仅可提交一次意见反馈，请 ${waitText}后再试。`);
+      }
+      const knownLocation = isPrivateIp(ip) ? '本地 / 内网' : (ipGeoCache.get(ip) ?? '');
+      const result = db.prepare(
+        'INSERT INTO site_feedback(ip, location, content, created_at) VALUES(?, ?, ?, ?)',
+      ).run(ip, knownLocation, content, now);
+      feedbackIpLastSubmit.set(ip, now);
+      if (feedbackIpLastSubmit.size > 5000) {
+        for (const [k, ts] of feedbackIpLastSubmit) {
+          if (now - ts >= FEEDBACK_COOLDOWN_MS) feedbackIpLastSubmit.delete(k);
+        }
+      }
+      if (!knownLocation) void lookupIpLocation(ip);
+      res.status(201).json({ ok: true, id: Number(result.lastInsertRowid) });
+    } catch (error) { next(error); }
+  });
+
+  router.get('/admin/feedback', route(async (req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const limit = Math.max(10, Math.min(100, Number(req.query.limit) || 30));
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const q = String(req.query.q ?? '').trim().slice(0, 80);
+    const where = q ? 'WHERE ip LIKE ? OR location LIKE ? OR content LIKE ?' : '';
+    const params = q ? [`%${q}%`, `%${q}%`, `%${q}%`] : [];
+    const total = Number(one(`SELECT count(*) AS count FROM site_feedback ${where}`, ...params)?.count ?? 0);
+    const stats = one('SELECT count(*) AS totalAll, count(DISTINCT ip) AS uniqueIps FROM site_feedback');
+    const lastPage = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(page, lastPage);
+    const rows = db.prepare(
+      `SELECT id, ip, location, content, created_at AS createdAt FROM site_feedback ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+    ).all(...params, limit, (safePage - 1) * limit) as {
+      id: number; ip: string; location: string; content: string; createdAt: number;
+    }[];
+    const missingIps = [...new Set(rows.filter(r => !r.location && !isPrivateIp(r.ip)).map(r => r.ip))].slice(0, 10);
+    if (missingIps.length) {
+      const resolved = new Map<string, string>();
+      await Promise.all(missingIps.map(async ip => {
+        const loc = await lookupIpLocation(ip);
+        if (loc) resolved.set(ip, loc);
+      }));
+      for (const row of rows) {
+        if (!row.location && resolved.has(row.ip)) row.location = resolved.get(row.ip)!;
+      }
+    }
+    res.json({
+      total,
+      totalAll: Number(stats?.totalAll ?? 0),
+      uniqueIps: Number(stats?.uniqueIps ?? 0),
+      page: safePage,
+      lastPage,
+      items: rows,
+    });
+  }));
+
+  router.delete('/admin/feedback/:id', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw fail(400, '反馈 ID 无效。');
+    const result = db.prepare('DELETE FROM site_feedback WHERE id = ?').run(id);
+    res.json({ deleted: Number(result.changes) });
+  }));
+
+  router.delete('/admin/feedback', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    if (req.body?.clearAll === true) {
+      const result = db.prepare('DELETE FROM site_feedback').run();
+      res.json({ deleted: Number(result.changes) });
+      return;
+    }
+    const ids = Array.isArray(req.body?.ids)
+      ? req.body.ids.map(Number).filter((n: number) => Number.isInteger(n) && n > 0)
+      : [];
+    if (!ids.length) throw fail(400, '请指定要删除的反馈。');
+    const placeholders = ids.map(() => '?').join(',');
+    const result = db.prepare(`DELETE FROM site_feedback WHERE id IN (${placeholders})`).run(...ids);
+    res.json({ deleted: Number(result.changes) });
+  }));
 
   router.post('/visit', (req, res) => {
     try {
