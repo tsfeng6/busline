@@ -111,7 +111,8 @@ export function CityExplorePanel({
   const [expandedSubgroupId, setExpandedSubgroupId] = useState<string | null>(null);
   const [routeFilter, setRouteFilter] = useState('');
   const trackRef = useRef<HTMLDivElement>(null);
-  const draggingRef = useRef(false);
+  const hTrackRef = useRef<HTMLDivElement>(null);
+  const draggingRef = useRef<'vertical' | 'horizontal' | null>(null);
 
   const shortName = shortCityName(city);
   const displayHistory = history.slice(0, 5);
@@ -157,20 +158,38 @@ export function CityExplorePanel({
     onMinuteChange(Math.round(ratio * 1439));
   };
 
+  const updateMinuteFromClientX = (clientX: number) => {
+    const rect = hTrackRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    onMinuteChange(Math.round(ratio * 1439));
+  };
+
   const handleTrackPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    draggingRef.current = true;
+    draggingRef.current = 'vertical';
     event.currentTarget.setPointerCapture(event.pointerId);
     updateMinuteFromClientY(event.clientY);
   };
 
   const handleTrackPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!draggingRef.current) return;
+    if (draggingRef.current !== 'vertical') return;
     updateMinuteFromClientY(event.clientY);
+  };
+
+  const handleHTrackPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    draggingRef.current = 'horizontal';
+    event.currentTarget.setPointerCapture(event.pointerId);
+    updateMinuteFromClientX(event.clientX);
+  };
+
+  const handleHTrackPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (draggingRef.current !== 'horizontal') return;
+    updateMinuteFromClientX(event.clientX);
   };
 
   const handleTrackPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
-    draggingRef.current = false;
+    draggingRef.current = null;
     try { event.currentTarget.releasePointerCapture(event.pointerId); } catch {}
   };
 
@@ -223,7 +242,9 @@ export function CityExplorePanel({
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, x: -24 }}
       transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-      className="fixed inset-x-3 bottom-3 top-auto z-40 flex max-h-[54dvh] flex-col gap-2.5 overflow-hidden md:inset-y-3.5 md:left-3.5 md:right-auto md:max-h-none md:w-[356px]"
+      className={`fixed inset-x-3 bottom-3 top-auto z-40 flex flex-col gap-2.5 overflow-hidden md:inset-y-3.5 md:left-3.5 md:right-auto md:h-auto md:max-h-none md:w-[356px] ${
+        view === 'timeline' ? 'max-h-[42dvh]' : 'h-[56dvh]'
+      }`}
     >
       {/* A 处：城市名称 */}
       <header className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-m3-outline-variant/80 bg-m3-surface px-3 py-2.5 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.14)]">
@@ -265,7 +286,7 @@ export function CityExplorePanel({
       </header>
 
       {/* 主体内容区 */}
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <AnimatePresence mode="wait" initial={false}>
           {view === 'overview' && (
             <motion.div
@@ -274,7 +295,7 @@ export function CityExplorePanel({
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -12 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="custom-scrollbar flex h-full flex-col gap-2.5 overflow-y-auto pr-0.5"
+              className="custom-scrollbar flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain touch-pan-y pr-0.5 pb-1"
             >
               {/* B 处：城市线路情况 */}
               <section
@@ -461,7 +482,7 @@ export function CityExplorePanel({
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: 14 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="flex h-full flex-col overflow-hidden rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.12)]"
+              className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.12)]"
             >
               {/* 搜索与操作 */}
               <div className="shrink-0 space-y-2 border-b border-m3-outline-variant/50 p-3">
@@ -654,7 +675,7 @@ export function CityExplorePanel({
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: 14 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="flex h-full flex-col overflow-hidden rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 p-4 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.12)]"
+              className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 p-3.5 md:p-4 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.12)]"
             >
               {timelineUnsupported && (
                 <div role="status" className="mb-3 flex shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-100 px-3 py-2.5 text-xs font-bold text-slate-600">
@@ -664,9 +685,9 @@ export function CityExplorePanel({
               )}
 
               <div className={timelineUnsupported ? 'flex flex-1 flex-col overflow-hidden opacity-45 grayscale pointer-events-none select-none' : 'flex flex-1 flex-col overflow-hidden'}>
-              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-m3-outline-variant/50 pb-3">
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-m3-outline-variant/50 pb-2.5 md:pb-3">
                 <div>
-                  <div className="text-3xl font-black tabular-nums tracking-tight text-m3-primary">
+                  <div className="text-2xl md:text-3xl font-black tabular-nums tracking-tight text-m3-primary">
                     {formatTimelineMinute(minute)}
                   </div>
                   <p className="mt-0.5 text-[11px] font-semibold text-m3-secondary tabular-nums">
@@ -684,7 +705,7 @@ export function CityExplorePanel({
                 </button>
               </div>
 
-              <div className="mt-3 flex shrink-0 gap-1.5">
+              <div className="mt-2.5 md:mt-3 flex shrink-0 gap-1.5">
                 {QUICK_SLOTS.map(slot => (
                   <button
                     key={slot.label}
@@ -702,7 +723,68 @@ export function CityExplorePanel({
                 ))}
               </div>
 
-              <div className="mt-4 flex min-h-[200px] flex-1 items-stretch justify-center gap-6 px-4 py-2 select-none">
+              {/* Mobile horizontal timeline */}
+              <div className="mt-3 flex flex-col gap-2 px-1 py-1 select-none md:hidden">
+                <div
+                  ref={hTrackRef}
+                  role="slider"
+                  tabIndex={timelineUnsupported ? -1 : 0}
+                  aria-disabled={timelineUnsupported}
+                  aria-label="运营时间轴"
+                  aria-orientation="horizontal"
+                  aria-valuemin={0}
+                  aria-valuemax={1439}
+                  aria-valuenow={Math.round(minute)}
+                  aria-valuetext={formatTimelineMinute(minute)}
+                  onPointerDown={timelineUnsupported ? undefined : handleHTrackPointerDown}
+                  onPointerMove={timelineUnsupported ? undefined : handleHTrackPointerMove}
+                  onPointerUp={timelineUnsupported ? undefined : handleTrackPointerUp}
+                  onPointerCancel={timelineUnsupported ? undefined : handleTrackPointerUp}
+                  onKeyDown={e => {
+                    if (timelineUnsupported) return;
+                    if (e.key === 'ArrowRight') { e.preventDefault(); onMinuteChange(Math.min(1439, minute + 15)); }
+                    else if (e.key === 'ArrowLeft') { e.preventDefault(); onMinuteChange(Math.max(0, minute - 15)); }
+                  }}
+                  className="relative h-9 w-full cursor-ew-resize touch-none"
+                >
+                  <div className="absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 rounded-full bg-m3-surface-container-highest" />
+                  <div
+                    className="absolute left-0 top-1/2 h-2 -translate-y-1/2 rounded-full bg-m3-primary/80"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                  {[0, 360, 720, 1080, 1439].map(mark => (
+                    <span
+                      key={mark}
+                      className="pointer-events-none absolute top-1/2 h-3.5 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-m3-outline-variant"
+                      style={{ left: `${(mark / 1439) * 100}%` }}
+                    />
+                  ))}
+                  <div
+                    className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
+                    style={{ left: `${progressPct}%` }}
+                  >
+                    <div className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-m3-primary shadow-[0_4px_12px_rgba(52,109,179,0.45)]">
+                      <span className="h-2 w-2 rounded-full bg-white" />
+                    </div>
+                  </div>
+                </div>
+                <div className="flex justify-between text-[10px] font-bold tabular-nums text-m3-secondary">
+                  {[0, 360, 720, 1080, 1439].map(mark => (
+                    <button
+                      key={mark}
+                      type="button"
+                      disabled={timelineUnsupported}
+                      onClick={() => onMinuteChange(mark)}
+                      className="transition hover:text-m3-primary"
+                    >
+                      {mark === 1439 ? '24:00' : formatTimelineMinute(mark)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Desktop vertical timeline */}
+              <div className="mt-4 hidden min-h-[200px] flex-1 items-stretch justify-center gap-6 px-4 py-2 select-none md:flex">
                 <div className="relative flex w-12 flex-col justify-between text-right text-[11px] font-bold tabular-nums text-m3-secondary">
                   {TIMELINE_MARKS.map(mark => (
                     <button
