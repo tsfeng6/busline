@@ -54,7 +54,7 @@ import {
   getLineCacheStats,
   saveLinesToCache,
 } from './utils/lineCache';
-import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings, Scissors, MousePointer2, Layers } from 'lucide-react';
+import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, Play, Pause, Settings, Scissors, MousePointer2, Layers, UserRound } from 'lucide-react';
 import {
   canConnectNodes,
   cutBetweenNodes,
@@ -6513,7 +6513,7 @@ export default function App() {
               </a>
               <button type="button" onClick={() => { setSettingsTab('profile'); setShowSettings(true); }}
                 className="flex min-h-[42px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold text-m3-primary md:hidden">
-                <Settings className="h-4.5 w-4.5" aria-hidden="true" /> 设置
+                <UserRound className="h-4.5 w-4.5" aria-hidden="true" /> 我的
               </button>
             </div>
           </div>
@@ -8566,7 +8566,7 @@ export default function App() {
         </AnimatePresence>
 
         {!editorPage && !exploreCity && !isAnswering && !isDrawingMode && (
-          <div ref={mapOrbRef} className="fixed bottom-[calc(var(--busline-dock-clearance)+1.75rem)] md:bottom-6 right-4 md:right-6 z-30 flex flex-col items-end gap-2.5 pointer-events-auto">
+          <div ref={mapOrbRef} className={`fixed bottom-[calc(var(--busline-dock-clearance)+1.75rem)] md:bottom-6 right-4 md:right-6 z-30 flex flex-col items-end gap-2.5 pointer-events-auto ${(nearbyPanel || plannerMapMode) ? 'hidden md:flex' : ''}`}>
             {/* 底图样式切换圆球 */}
             <div className="relative flex items-center">
               <AnimatePresence>

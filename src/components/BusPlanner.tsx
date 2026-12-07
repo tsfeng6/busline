@@ -396,10 +396,13 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
     }
   };
   if (hidden) return null;
-  return <motion.aside initial={{ opacity: 0, x: -24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ type: 'spring', damping: 26, stiffness: 260 }}
-    aria-label="公交路线规划" className="fixed inset-x-3 bottom-[var(--busline-dock-clearance)] md:inset-x-auto md:left-4 md:top-[76px] md:bottom-auto z-[75] md:w-[340px] max-h-[52dvh] md:max-h-[calc(100dvh-6rem)] flex flex-col gap-2.5 pointer-events-none">
-    <div className={`pointer-events-auto rounded-[20px] bg-m3-surface/96 backdrop-blur-xl border border-m3-outline-variant/75 shadow-[0_14px_36px_-10px_rgba(22,39,67,0.18),0_2px_6px_rgba(22,39,67,0.05)] ${mobileSection !== 'edit' && picking === null ? 'hidden sm:block' : ''}`}>
-    <div className="flex justify-between items-center gap-2 px-4 py-2.5 border-b border-m3-outline-variant/45">
+  return <motion.aside initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 14 }} transition={{ type: 'spring', damping: 28, stiffness: 280 }}
+    aria-label="公交路线规划" className="fixed inset-x-3 bottom-[var(--busline-dock-clearance)] md:inset-x-auto md:left-4 md:top-[76px] md:bottom-auto z-[75] md:w-[340px] max-h-[60dvh] md:max-h-[calc(100dvh-6rem)] flex flex-col gap-2 pointer-events-none">
+    <div className={`pointer-events-auto rounded-[22px] md:rounded-[20px] bg-m3-surface/96 backdrop-blur-xl border border-m3-outline-variant/75 shadow-[0_14px_36px_-10px_rgba(22,39,67,0.18),0_2px_6px_rgba(22,39,67,0.05)] ${mobileSection !== 'edit' && picking === null ? 'hidden sm:block' : ''}`}>
+    <div className="flex justify-center pt-2 md:hidden" aria-hidden="true">
+      <span className="h-1 w-9 rounded-full bg-slate-300/80" />
+    </div>
+    <div className="flex justify-between items-center gap-2 px-3.5 md:px-4 py-2 md:py-2.5 border-b border-m3-outline-variant/45">
       <h2 className="text-[13px] font-black tracking-tight text-m3-on-surface flex items-center gap-2">
         <span className="grid h-6 w-6 place-items-center rounded-lg bg-m3-primary-container text-m3-primary"><Bus className="w-3.5 h-3.5" /></span>
         公交线路规划
@@ -412,7 +415,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
       <p role="status">放大地图后点击公交站圆点，设为{typeof picking === 'number' ? '途经站' : picking}。</p>
       <button type="button" className="shrink-0 font-bold text-m3-primary" onClick={stopPicking}>取消选站</button>
     </div>}
-      <form hidden={picking !== null} onSubmit={event => { event.preventDefault(); void search(); }} className="space-y-2 px-3 py-3 max-h-[calc(52dvh-3rem)] sm:max-h-[min(36dvh,19rem)] overflow-y-auto">
+      <form hidden={picking !== null} onSubmit={event => { event.preventDefault(); void search(); }} className="space-y-2 px-3 py-2.5 md:py-3 max-h-[calc(60dvh-3.5rem)] sm:max-h-[min(38dvh,20rem)] overflow-y-auto custom-scrollbar">
         <div className="flex items-center gap-2">
           <button type="button" disabled={busy || disabled} aria-label="交换起点与终点" title="交换起点与终点"
             onClick={() => { setOrigin(destination); setDestination(origin); setWaypoints(points => [...points].reverse()); }} className="shrink-0 rounded-full p-1.5 text-m3-primary hover:bg-m3-primary-container disabled:opacity-40"><ArrowDownUp className="h-4 w-4" /></button>
@@ -433,34 +436,36 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
             <PlannerStationField label="终点" value={destination} onChange={setDestination} load={loadStations} onPick={() => pick('终点')} disabled={busy || disabled} fieldClassName={field} />
           </div>
         </div>
-        <button type="button" disabled={busy || disabled} onClick={() => {
-          const id = ++waypointId.current;
-          scrollToNewWaypoint.current = true;
-          setWaypoints(points => [...points, { id, value: { city: points.at(-1)?.value.city || origin.city, name: '' } }]);
-        }} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold text-m3-primary hover:bg-m3-primary-container disabled:opacity-40">
-          <Plus className="h-4 w-4" />添加途经站
-        </button>
-        <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+          <button type="button" disabled={busy || disabled} onClick={() => {
+            const id = ++waypointId.current;
+            scrollToNewWaypoint.current = true;
+            setWaypoints(points => [...points, { id, value: { city: points.at(-1)?.value.city || origin.city, name: '' } }]);
+          }} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-m3-primary hover:bg-m3-primary-container disabled:opacity-40">
+            <Plus className="h-3.5 w-3.5" />途经站
+          </button>
+          <div className="flex items-center gap-1.5">
+            {excludedKeywords.length > 0 && <span role="status" className="rounded-full bg-amber-100/90 px-2 py-0.5 text-[10px] font-semibold text-amber-900">已筛 {excludedKeywords.length} 项</span>}
+            <button type="button" disabled={busy || disabled} onClick={() => filterDialog.current?.showModal()}
+              className="workspace-control inline-flex items-center gap-1 rounded-lg border border-m3-outline-variant/65 bg-m3-surface-container/50 px-2.5 py-1 text-[11px] font-bold text-m3-primary hover:bg-m3-primary-container disabled:opacity-50">
+              线路筛选
+              <ChevronDown className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
           <label className={`workspace-control inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border px-2.5 py-1 transition ${preciseWalking ? 'border-m3-primary/40 bg-m3-primary-container text-m3-on-primary-container' : 'border-m3-outline-variant/70 bg-m3-surface-container/60 text-m3-secondary hover:bg-m3-surface-container'}`}>
             <input type="checkbox" checked={preciseWalking} disabled={busy} onChange={event => setPreciseWalking(event.target.checked)} className="sr-only" />
             <span className={`h-2 w-2 rounded-full ${preciseWalking ? 'bg-m3-primary' : 'bg-m3-outline/40'}`} aria-hidden="true" />
-            精确步行走向
+            精确步行
           </label>
           <label className={`workspace-control inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border px-2.5 py-1 transition ${limitWalking ? 'border-m3-primary/40 bg-m3-primary-container text-m3-on-primary-container' : 'border-m3-outline-variant/70 bg-m3-surface-container/60 text-m3-secondary hover:bg-m3-surface-container'}`}>
             <input type="checkbox" checked={limitWalking} disabled={busy} onChange={event => setLimitWalking(event.target.checked)} className="sr-only" />
             <span className={`h-2 w-2 rounded-full ${limitWalking ? 'bg-m3-primary' : 'bg-m3-outline/40'}`} aria-hidden="true" />
-            限制总步行
+            限制步行
           </label>
           {limitWalking && <label className="inline-flex items-center gap-1 text-m3-secondary"><input aria-label="总步行上限（公里）" type="number" min={0} step="any" disabled={busy} required value={walkingKilometers}
-            onChange={event => setWalkingKilometers(event.target.value)} className="w-16 rounded-lg border border-m3-outline-variant bg-white px-2 py-0.5 text-xs font-bold text-m3-on-surface outline-none focus:border-m3-primary" />公里</label>}
-        </div>
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <button type="button" disabled={busy || disabled} onClick={() => filterDialog.current?.showModal()}
-            className="workspace-control inline-flex items-center gap-1 rounded-lg border border-m3-outline-variant/65 bg-m3-surface-container/50 px-2.5 py-1 font-bold text-m3-primary hover:bg-m3-primary-container disabled:opacity-50">
-            规划线路筛选
-            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          {excludedKeywords.length > 0 && <span role="status" className="rounded-full bg-amber-100/90 px-2 py-0.5 text-[11px] font-semibold text-amber-900">已筛 {excludedKeywords.length} 项</span>}
+            onChange={event => setWalkingKilometers(event.target.value)} className="w-14 rounded-lg border border-m3-outline-variant bg-white px-2 py-0.5 text-xs font-bold text-m3-on-surface outline-none focus:border-m3-primary" />km</label>}
         </div>
         {busy && <p role="status" className="text-xs text-m3-primary sm:hidden">{visibleStatus}</p>}
         {error && <p role="alert" className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-900 sm:hidden">{error}</p>}
