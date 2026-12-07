@@ -3,7 +3,9 @@ import { join, resolve, sep } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { PlannerPoint } from '../utils/busPlanner';
 import { searchPlannerTiles } from '../utils/lazyBusPlanner';
+import { distanceMeters } from '../utils/localTransit';
 import { PLANNER_TILES_BASE, type PlannerTileRide } from '../utils/plannerTileData';
+import { NationalBackboneGraph } from './nationalBackboneGraph';
 
 class LruCache<V> {
   private map = new Map<string, V>();
@@ -28,6 +30,7 @@ class LruCache<V> {
 
 export class ServerBusPlanner {
   private readonly plannerDir: string;
+  private readonly backbone: NationalBackboneGraph;
   private indexCache: { mtimeMs: number; data: unknown } | null = null;
   private readonly packCache = new LruCache<unknown>(800);
   private activeSearches = 0;
@@ -35,6 +38,8 @@ export class ServerBusPlanner {
 
   constructor(dataRoot: string) {
     this.plannerDir = resolve(join(dataRoot, 'current', PLANNER_TILES_BASE));
+    this.backbone = new NationalBackboneGraph(dataRoot);
+    this.backbone.warmUp();
   }
 
   private async readPlannerJson<T>(relativePath: string): Promise<T> {
@@ -82,6 +87,15 @@ export class ServerBusPlanner {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(Error('服务端规划超时。')), timeoutMs);
     try {
+      const straightMeters = distanceMeters(from.location, to.location);
+      if (allowLongBridge || straightMeters >= 300_000) {
+        const backboneRides = await this.backbone
+          .plan(from, to, walkingLimit, excluded, <T,>(path: string) => this.readPlannerJson<T>(path))
+          .catch(() => null);
+        if (backboneRides?.length) {
+          return { rides: backboneRides, elapsedMs: Date.now() - started };
+        }
+      }
       const rides = await searchPlannerTiles(
         'http://local-planner/',
         from,
