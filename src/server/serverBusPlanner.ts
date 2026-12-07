@@ -153,6 +153,31 @@ export class ServerBusPlanner {
     return stitched;
   }
 
+  private prunePointlessRides(from: PlannerPoint, to: PlannerPoint, rides: PlannerTileRide[]): PlannerTileRide[] {
+    // Drop any intermediate ride sandwiched between two walking legs (>400m each) where bypassing
+    // the ride does not meaningfully increase walking (eliminates pointless short U-loops like 江阴39路).
+    const result = [...rides];
+    let changed = true;
+    while (changed && result.length > 1) {
+      changed = false;
+      for (let i = 0; i < result.length; i++) {
+        const prevPt: Point = i === 0 ? from.location : [result[i - 1].alight[0], result[i - 1].alight[1]];
+        const nextPt: Point = i === result.length - 1 ? to.location : [result[i + 1].board[0], result[i + 1].board[1]];
+        const walkBefore = distanceMeters(prevPt, [result[i].board[0], result[i].board[1]]);
+        const walkAfter = distanceMeters([result[i].alight[0], result[i].alight[1]], nextPt);
+        if (walkBefore > 400 && walkAfter > 400) {
+          const directWalk = distanceMeters(prevPt, nextPt);
+          if (directWalk <= walkBefore + walkAfter + 250) {
+            result.splice(i, 1);
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    return result;
+  }
+
   async plan(
     from: PlannerPoint,
     to: PlannerPoint,
@@ -176,7 +201,8 @@ export class ServerBusPlanner {
           .catch(() => null);
         if (backboneRides?.length) {
           const stitched = await this.stitchLocalGaps(from, to, backboneRides, excluded, controller.signal);
-          return { rides: stitched, elapsedMs: Date.now() - started };
+          const cleaned = this.prunePointlessRides(from, to, stitched);
+          return { rides: cleaned, elapsedMs: Date.now() - started };
         }
       }
       const rides = await searchPlannerTiles(
