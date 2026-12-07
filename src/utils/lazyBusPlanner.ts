@@ -101,10 +101,10 @@ export async function searchPlannerTiles(
   const straightMeters = distanceMeters(from.location, to.location);
   const allowLongBridge = Boolean(options.allowLongBridge);
   const singleObjective = allowLongBridge || straightMeters > 150_000;
-  const activeTransferRadius = allowLongBridge ? 2_500 : transferRadius;
+  const activeTransferRadius = transferRadius;
   const walkCostWeight = allowLongBridge ? 3.5 : 1;
   const heuristicWeight = options.heuristicWeight ?? (
-    allowLongBridge ? 0.36 : straightMeters > 500_000 ? 0.42 : straightMeters > 150_000 ? 0.38 : 0.32
+    allowLongBridge ? 0.42 : straightMeters > 500_000 ? 0.45 : straightMeters > 150_000 ? 0.38 : 0.32
   );
   const root = options.readJson ? null : new URL(PLANNER_TILES_BASE + '/', base);
   let packsRead = 0, bytesRead = 0, decodedBytes = 0, active = 0;
