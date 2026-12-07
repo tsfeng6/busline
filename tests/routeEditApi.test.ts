@@ -126,13 +126,17 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(rated1.speed, 6);
     assert.equal(rated1.overall, 8);
     assert.deepEqual(rated1.mine, { punctuality: 5, headway: 4, comfort: 4, speed: 3 });
-    const rated2 = await request('reviewer', '/ratings', 'POST', { city: '上海', route: '1路(乙--甲)', punctuality: 3, headway: 2, comfort: 5, speed: 4 }).then(r => r.json());
+    const rated2 = await request('reviewer', '/ratings', 'POST', { city: '上海', route: '1(乙--甲)', punctuality: 3, headway: 2, comfort: 5, speed: 4 }).then(r => r.json());
     assert.equal(rated2.count, 2);
     assert.equal(rated2.punctuality, 8);
     assert.equal(rated2.headway, 6);
     assert.equal(rated2.comfort, 9);
     assert.equal(rated2.speed, 7);
     assert.equal(rated2.overall, 7.5);
+    // Interval variant stays isolated from the main route rating
+    const intervalRating = await request('', '/ratings?city=%E4%B8%8A%E6%B5%B7&route=1%E8%B7%AF%E5%8C%BA%E9%97%B4(%E7%94%B2--%E4%B8%99)').then(r => r.json());
+    assert.equal(intervalRating.count, 0);
+    assert.equal(intervalRating.overall, null);
     const inactive = await request('owner', '/admin/users?q=' + inactiveId).then(r => r.json());
     assert.equal(inactive.summary.total, 5);
     assert.equal(inactive.users[0].id, inactiveId);

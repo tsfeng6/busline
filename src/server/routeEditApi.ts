@@ -353,11 +353,27 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   const ratingRouteKey = (value: unknown) => {
     const raw = String(value ?? '').trim();
-    const base = raw.split(/[（(]/)[0].trim().slice(0, 60);
+    const base = raw
+      .split(/[（(]/)[0]
+      .normalize('NFKC')
+      .replace(/\s+/g, '')
+      .replace(/(?:上行|下行|去程|返程|往程|回程)$/u, '')
+      .replace(/(?<=[0-9A-Za-z])路$/u, '')
+      .toUpperCase()
+      .slice(0, 60);
     if (!base) throw fail(400, '缺少线路名称。');
     return base;
   };
   try { db.exec('ALTER TABLE route_ratings ADD COLUMN headway INTEGER CHECK(headway BETWEEN 1 AND 5)'); } catch { /* column already exists */ }
+  try {
+    const legacyRows = db.prepare('SELECT DISTINCT route_key FROM route_ratings').all() as { route_key: string }[];
+    for (const row of legacyRows) {
+      const normalized = ratingRouteKey(row.route_key);
+      if (normalized && normalized !== row.route_key) {
+        db.prepare('UPDATE OR IGNORE route_ratings SET route_key = ? WHERE route_key = ?').run(normalized, row.route_key);
+      }
+    }
+  } catch { /* ignore migration errors */ }
   const round1 = (value: number) => Math.round(value * 10) / 10;
   const readRouteRatingSummary = (city: string, routeKey: string, userId?: string) => {
     const agg = one(
