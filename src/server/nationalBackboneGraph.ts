@@ -15,13 +15,13 @@ const CELL_DEG = 0.03; // ~3.0 km x 3.3 km
 const GRID_OFFSET = 100_000;
 const GRID_STRIDE = 200_000;
 const BUS_DIST_WEIGHT = 0.22;
-const TRANSFER_PENALTY = 450;
+const TRANSFER_PENALTY = 1_800;
 const ADJACENT_WALK_WEIGHT = 6.0;
 const SPARSE_BRIDGE_WEIGHT = 10.0;
 const MAX_ADJACENT_WALK_METERS = 4_500;
 
 interface CompactBackboneData {
-  version: 2;
+  version: 3;
   indexMtimeMs: number;
   cities: string[];
   cellLng: number[];
@@ -147,7 +147,7 @@ export class NationalBackboneGraph {
 
   constructor(private readonly dataRoot: string) {
     this.plannerDir = resolve(join(dataRoot, 'current', PLANNER_TILES_BASE));
-    this.cachePath = resolve(join(dataRoot, 'cache', 'national-backbone-v2.json.gz'));
+    this.cachePath = resolve(join(dataRoot, 'cache', 'national-backbone-v3.json.gz'));
   }
 
   warmUp() {
@@ -165,7 +165,7 @@ export class NationalBackboneGraph {
         try {
           const cachedBuf = await readFile(this.cachePath);
           const parsed = JSON.parse(gunzipSync(cachedBuf).toString('utf8')) as CompactBackboneData;
-          if (parsed?.version === 2 && parsed.indexMtimeMs === idxStat.mtimeMs && Array.isArray(parsed.cellLng)) {
+          if (parsed?.version === 3 && parsed.indexMtimeMs === idxStat.mtimeMs && Array.isArray(parsed.cellLng)) {
             this.graph = hydrateBackbone(parsed);
             return this.graph;
           }
@@ -275,13 +275,15 @@ export class NationalBackboneGraph {
             const a = seq[k], b = seq[k + 1];
             addBusEdge(a.cell, b.cell, cityIdx, routeIdx, a.lastStop, b.firstStop, cumDist[b.firstStop] - cumDist[a.lastStop]);
           }
-          // Add route-level long-hop shortcuts (every 3 cells + full start->end) so express/intercity buses
-          // do not pay repeated transfer penalties across intermediate cells
+          // Add route-level long-hop shortcuts so express/intercity/suburban buses jump across
+          // multiple cells in a single edge instead of paying repeated transfer penalties
           if (seq.length >= 3) {
             const first = seq[0], last = seq[seq.length - 1];
             addBusEdge(first.cell, last.cell, cityIdx, routeIdx, first.firstStop, last.lastStop, cumDist[last.lastStop] - cumDist[first.firstStop]);
             for (let k = 0; k < seq.length - 2; k += 2) {
-              const a = seq[k], b = seq[Math.min(seq.length - 1, k + 3)];
+              const a = seq[k];
+              if (k > 0) addBusEdge(a.cell, last.cell, cityIdx, routeIdx, a.firstStop, last.lastStop, cumDist[last.lastStop] - cumDist[a.firstStop]);
+              const b = seq[Math.min(seq.length - 1, k + 3)];
               addBusEdge(a.cell, b.cell, cityIdx, routeIdx, a.firstStop, b.lastStop, cumDist[b.lastStop] - cumDist[a.firstStop]);
             }
           }
@@ -415,7 +417,7 @@ export class NationalBackboneGraph {
     bridgeHead[numCells] = bridgeTo.length;
 
     return {
-      version: 2,
+      version: 3,
       indexMtimeMs,
       cities,
       cellLng,
@@ -606,6 +608,46 @@ export class NationalBackboneGraph {
       }
     }
     if (!legs.length) return null;
+
+    // Greedy look-ahead collapsing: if leg i's full route passes within 600m of a much later leg j,
+    // skip all redundant intermediate cell-hopping legs (i+1 .. j-1)!
+    const collapsed: StitchedLeg[] = [];
+    for (let i = 0; i < legs.length; ) {
+      const cur = legs[i];
+      collapsed.push(cur);
+      const stopsA = cur.row[2];
+      let jumpedTo = -1;
+      let jumpA = cur.to, jumpB = 0;
+      const maxLook = Math.min(legs.length - 1, i + 16);
+      for (let j = maxLook; j >= i + 2; j--) {
+        const target = legs[j];
+        const stopsB = target.row[2];
+        let bestD = 650;
+        let bestIa = -1, bestIb = -1;
+        for (let ia = cur.from + 1; ia < stopsA.length; ia++) {
+          const pa: Point = [stopsA[ia][0], stopsA[ia][1]];
+          for (let ib = 0; ib < target.to; ib++) {
+            const d = distanceMeters(pa, [stopsB[ib][0], stopsB[ib][1]]);
+            if (d < bestD) { bestD = d; bestIa = ia; bestIb = ib; }
+          }
+        }
+        if (bestIa >= 0) {
+          jumpedTo = j;
+          jumpA = bestIa;
+          jumpB = bestIb;
+          break;
+        }
+      }
+      if (jumpedTo >= 0) {
+        cur.to = jumpA;
+        legs[jumpedTo].from = jumpB;
+        i = jumpedTo;
+      } else {
+        i++;
+      }
+    }
+    legs.length = 0;
+    legs.push(...collapsed);
 
     // Snap first boarding stop closest to origin
     {
