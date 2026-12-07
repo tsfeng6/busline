@@ -240,6 +240,17 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       path TEXT NOT NULL DEFAULT '/'
     );
     CREATE INDEX IF NOT EXISTS site_visit_logs_day_time ON site_visit_logs(day, visited_at DESC);
+    CREATE TABLE IF NOT EXISTS route_ratings (
+      city TEXT NOT NULL,
+      route_key TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      punctuality INTEGER NOT NULL CHECK(punctuality BETWEEN 1 AND 5),
+      comfort INTEGER NOT NULL CHECK(comfort BETWEEN 1 AND 5),
+      speed INTEGER NOT NULL CHECK(speed BETWEEN 1 AND 5),
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (city, route_key, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS route_ratings_lookup ON route_ratings(city, route_key);
     CREATE INDEX IF NOT EXISTS site_daily_visitors_hash ON site_daily_visitors(visitor_hash);
     CREATE INDEX IF NOT EXISTS edit_orders_author ON edit_orders(author,updated);
     CREATE TABLE IF NOT EXISTS edit_items (
@@ -338,6 +349,68 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       return fn(req, res, user, role, next);
     }).catch(next);
   };
+
+  const ratingRouteKey = (value: unknown) => {
+    const raw = String(value ?? '').trim();
+    const base = raw.split(/[（(]/)[0].trim().slice(0, 60);
+    if (!base) throw fail(400, '缺少线路名称。');
+    return base;
+  };
+  const round1 = (value: number) => Math.round(value * 10) / 10;
+  const readRouteRatingSummary = (city: string, routeKey: string, userId?: string) => {
+    const agg = one(
+      'SELECT count(*) AS count, avg(punctuality) AS p, avg(comfort) AS c, avg(speed) AS s FROM route_ratings WHERE city = ? AND route_key = ?',
+      city, routeKey,
+    );
+    const count = Number(agg?.count ?? 0);
+    const punctuality = count > 0 ? round1(Number(agg?.p ?? 0) * 2) : null;
+    const comfort = count > 0 ? round1(Number(agg?.c ?? 0) * 2) : null;
+    const speed = count > 0 ? round1(Number(agg?.s ?? 0) * 2) : null;
+    const overall = count > 0 ? round1(((Number(agg?.p ?? 0) + Number(agg?.c ?? 0) + Number(agg?.s ?? 0)) / 3) * 2) : null;
+    let mine: { punctuality: number; comfort: number; speed: number } | null = null;
+    if (userId) {
+      const row = one('SELECT punctuality, comfort, speed FROM route_ratings WHERE city = ? AND route_key = ? AND user_id = ?', city, routeKey, userId);
+      if (row) mine = { punctuality: Number(row.punctuality), comfort: Number(row.comfort), speed: Number(row.speed) };
+    }
+    return { city, routeKey, count, overall, punctuality, comfort, speed, mine };
+  };
+
+  router.get('/ratings', async (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const city = cityKey(req.query.city);
+      const routeKey = ratingRouteKey(req.query.route);
+      let userId: string | undefined;
+      try {
+        const user = await identify(req, res);
+        if (idPattern.test(user.id)) userId = user.id;
+      } catch { /* anonymous read is allowed */ }
+      res.json(readRouteRatingSummary(city, routeKey, userId));
+    } catch (error) { next(error); }
+  });
+
+  router.post('/ratings', route((req, res, user) => {
+    const city = cityKey(req.body?.city);
+    const routeKey = ratingRouteKey(req.body?.route);
+    const parseStars = (value: unknown, label: string) => {
+      const n = Number(value);
+      if (!Number.isInteger(n) || n < 1 || n > 5) throw fail(400, `${label}评分须为 1–5 星。`);
+      return n;
+    };
+    const punctuality = parseStars(req.body?.punctuality, '准点率');
+    const comfort = parseStars(req.body?.comfort, '舒适度');
+    const speed = parseStars(req.body?.speed, '速度');
+    db.prepare(`
+      INSERT INTO route_ratings(city, route_key, user_id, punctuality, comfort, speed, updated_at)
+      VALUES(?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(city, route_key, user_id) DO UPDATE SET
+        punctuality = excluded.punctuality,
+        comfort = excluded.comfort,
+        speed = excluded.speed,
+        updated_at = excluded.updated_at
+    `).run(city, routeKey, user.id, punctuality, comfort, speed, Date.now());
+    res.json(readRouteRatingSummary(city, routeKey, user.id));
+  }));
 
   router.get('/me', route((req, res, user, role) =>
     res.json({ id: user.id, nickname: user.nickname, reviewerCities: role.admin ? role.cities : [],

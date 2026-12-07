@@ -113,6 +113,24 @@ test('editing requires login, and review requires both role and matching city pe
     const filteredVisits = await request('owner', '/admin/visits?q=济南').then(r => r.json());
     assert.equal(filteredVisits.total, 1);
     assert.equal(filteredVisits.records[0].ip, '114.114.114.114');
+    // Route ratings: 5 stars = 10.0, averages across users & dimensions
+    const emptyRating = await request('', '/ratings?city=%E4%B8%8A%E6%B5%B7&route=1%E8%B7%AF(%E7%94%B2--%E4%B9%99)').then(r => r.json());
+    assert.equal(emptyRating.count, 0);
+    assert.equal(emptyRating.overall, null);
+    assert.equal((await request('', '/ratings', 'POST', { city: '上海', route: '1路', punctuality: 5, comfort: 4, speed: 3 })).status, 401);
+    const rated1 = await request('author', '/ratings', 'POST', { city: '上海市', route: '1路(甲--乙)', punctuality: 5, comfort: 4, speed: 3 }).then(r => r.json());
+    assert.equal(rated1.count, 1);
+    assert.equal(rated1.punctuality, 10);
+    assert.equal(rated1.comfort, 8);
+    assert.equal(rated1.speed, 6);
+    assert.equal(rated1.overall, 8);
+    assert.deepEqual(rated1.mine, { punctuality: 5, comfort: 4, speed: 3 });
+    const rated2 = await request('reviewer', '/ratings', 'POST', { city: '上海', route: '1路(乙--甲)', punctuality: 3, comfort: 5, speed: 4 }).then(r => r.json());
+    assert.equal(rated2.count, 2);
+    assert.equal(rated2.punctuality, 8);
+    assert.equal(rated2.comfort, 9);
+    assert.equal(rated2.speed, 7);
+    assert.equal(rated2.overall, 8);
     const inactive = await request('owner', '/admin/users?q=' + inactiveId).then(r => r.json());
     assert.equal(inactive.summary.total, 5);
     assert.equal(inactive.users[0].id, inactiveId);

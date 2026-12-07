@@ -43,6 +43,7 @@ import { TimelineBar } from './components/TimelineBar';
 import { isLineOperating, updateTimelineVisibility, type TimelineOverlayEntry } from './utils/timeline';
 import { getOperatingHours } from './utils/operatingHours';
 import { OperatingHours } from './components/OperatingHours';
+import { RouteRatingSection } from './components/RouteRatingSection';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import AMapLoader from '@amap/amap-jsapi-loader';
 import { BusStop, BusLine, LineSegment } from './types';
@@ -8431,7 +8432,7 @@ export default function App() {
         )}
 
         <AnimatePresence>
-          {(selectedStop || selectedSegmentLines) && !plannerMapMode && !isAnswering && !stationConnectivityCard && (
+          {(selectedStop || selectedSegmentLines) && !plannerMapMode && !isAnswering && !stationConnectivityCard && !activeBusLine && (
             <motion.div
               layout
               transition={{ type: "spring", stiffness: 260, damping: 26 }}
@@ -8708,7 +8709,30 @@ export default function App() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {!editorPage && activeBusLine && !plannerMapMode && !isAnswering && (
+          {!editorPage && activeBusLine && !plannerMapMode && !isAnswering && !stationConnectivityCard && (() => {
+            const lineInfo = parseLineInfo(activeBusLine.name);
+            const hasBackList = Boolean(selectedStop || selectedSegmentLines);
+            const closeActiveLine = () => {
+              setActiveBusLine(null);
+              dismissSearchSuggestions();
+              setSearchQuery('');
+              setSuggestions([]);
+              setShowSuggestions(false);
+              if (lineGroupRef.current && activeBusLinePolylineRef.current) {
+                try {
+                  lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
+                } catch (e) {}
+                activeBusLinePolylineRef.current = null;
+              }
+              if (!roadOverlaysRef.current.length) {
+                displayedLineNamesRef.current = [];
+                setTimelineAvailable(false);
+              }
+              activeRawMarkersRef.current = roadStopMarkersRef.current;
+              allMapStopsRef.current = new Map(roadStopsDataRef.current);
+            };
+            const stopCount = activeBusLine.via_stops?.length ?? 0;
+            return (
             <motion.div
               layout
               transition={{ type: "spring", stiffness: 260, damping: 26 }}
@@ -8716,82 +8740,114 @@ export default function App() {
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -20 }}
               onPointerDown={() => setTopCard('line')}
-              className={`fixed ${(selectedStop || selectedSegmentLines) ? 'bottom-[calc(var(--busline-dock-clearance)+7.75rem)]' : 'bottom-[var(--busline-dock-clearance)]'} md:bottom-auto left-4 right-4 md:top-20 md:left-4 ${topCard === 'line' ? 'z-[55]' : 'z-[45]'} md:w-64 pointer-events-auto md:h-[calc(100vh-200px)]`}
+              className="fixed inset-x-3 bottom-[var(--busline-dock-clearance)] md:inset-x-auto md:bottom-auto md:top-[76px] md:left-4 z-[55] md:w-[340px] max-h-[54dvh] md:max-h-[calc(100dvh-6.5rem)] pointer-events-auto flex flex-col"
             >
-              <div className="backdrop-blur-xl bg-m3-surface/98 border border-m3-outline-variant/40 rounded-[1.75rem] shadow-xl h-[100px] md:h-full flex flex-col overflow-hidden relative">
-                <button 
-                  onClick={() => {
-                    setActiveBusLine(null);
-                    dismissSearchSuggestions();
-                    setSearchQuery('');
-                    setSuggestions([]);
-                    setShowSuggestions(false);
-                    if (lineGroupRef.current && activeBusLinePolylineRef.current) {
-                      try {
-                        lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
-                      } catch (e) {}
-                      activeBusLinePolylineRef.current = null;
-                    }
-                    if (!roadOverlaysRef.current.length) {
-                      displayedLineNamesRef.current = [];
-                      setTimelineAvailable(false);
-                    }
-                    activeRawMarkersRef.current = roadStopMarkersRef.current;
-                    allMapStopsRef.current = new Map(roadStopsDataRef.current);
-                  }}
-                  className="absolute top-2.5 right-2.5 md:top-3 md:right-3 w-7 h-7 flex items-center justify-center hover:bg-m3-surface-container-high rounded-full transition-colors bg-m3-surface-container text-m3-outline hover:text-m3-primary shadow-xs z-10"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-                <div className="relative p-2.5 px-4 pr-12 md:p-4 md:pr-12 md:py-3.5 border-b border-m3-outline-variant/20 shrink-0 flex flex-col items-start gap-1">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-black text-slate-800 text-sm md:text-lg whitespace-nowrap">
-                      {parseLineInfo(activeBusLine.name).name.replace('路','')}
-                    </span>
-                    {activeBusLine.suspended && (
-                      <span className="px-1.5 py-0.5 rounded bg-slate-200/90 text-[10px] font-bold text-slate-600 border border-slate-300 whitespace-nowrap">
-                        停运线路
+              <div className="backdrop-blur-xl bg-m3-surface/98 border border-m3-outline-variant/55 rounded-[22px] md:rounded-[20px] shadow-[0_16px_40px_-12px_rgba(22,39,67,0.22)] flex flex-col min-h-0 flex-1 overflow-hidden">
+                {/* Mobile sheet handle */}
+                <div className="flex justify-center pt-2 md:hidden" aria-hidden="true">
+                  <span className="h-1 w-9 rounded-full bg-slate-300/80" />
+                </div>
+
+                {/* Header */}
+                <div className="px-4 py-3 border-b border-m3-outline-variant/25 shrink-0 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {hasBackList && (
+                        <button
+                          type="button"
+                          onClick={closeActiveLine}
+                          aria-label="返回站点或路段列表"
+                          title="返回列表"
+                          className="workspace-control grid h-7 w-7 shrink-0 place-items-center rounded-full bg-m3-surface-container text-m3-primary hover:bg-m3-primary-container"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                        </button>
+                      )}
+                      <span className="font-black text-[#162743] text-lg tracking-tight truncate">
+                        {lineInfo.name.replace('路', '')}
                       </span>
-                    )}
-                    {activeBusLine.isUserSubmitted && (
-                      <span className="px-1.5 py-0.5 rounded bg-[#F3ECF2] text-[8px] font-bold text-[#9C7A97] border border-[#E2D5E0] whitespace-nowrap">
-                        用户添加
-                      </span>
-                    )}
+                      {stopCount > 0 && (
+                        <span className="shrink-0 rounded-full bg-m3-surface-container px-2 py-0.5 text-[10px] font-bold text-slate-500 tabular-nums">
+                          {stopCount} 站
+                        </span>
+                      )}
+                      {activeBusLine.suspended && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-200/90 text-[10px] font-bold text-slate-600 border border-slate-300 whitespace-nowrap">
+                          停运
+                        </span>
+                      )}
+                      {activeBusLine.isUserSubmitted && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#F3ECF2] text-[9px] font-bold text-[#9C7A97] border border-[#E2D5E0] whitespace-nowrap">
+                          用户添加
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {routeEditorEnabled && !editorPage && (
+                        <a
+                          aria-label="修改此线路"
+                          title="修改此线路"
+                          className="workspace-control grid h-7 w-7 place-items-center rounded-full bg-m3-primary-container text-m3-on-primary-container hover:bg-m3-primary hover:text-white transition"
+                          href={'/edit/?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name })}
+                          onClick={event => {
+                            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                            event.preventDefault();
+                            enterEditor('/edit/?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name }));
+                          }}
+                        >
+                          <Edit3 size={14} />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="关闭线路详情"
+                        onClick={() => {
+                          closeActiveLine();
+                          setSelectedStop(null);
+                          setSelectedSegmentLines(null);
+                        }}
+                        className="workspace-control grid h-7 w-7 place-items-center rounded-full bg-m3-surface-container text-m3-outline hover:bg-m3-surface-container-high hover:text-m3-primary transition"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
+
                   {activeBusLine.isUserSubmitted && activeBusLine.creatorNickname && (
-                    <span className="text-[10px] text-[#9C7A97] font-bold leading-none">
+                    <p className="text-[10px] text-[#9C7A97] font-bold leading-none">
                       绘制者：{activeBusLine.creatorNickname}
-                    </span>
+                    </p>
                   )}
-                  {routeEditorEnabled && !editorPage && <a aria-label="修改此线路" title="修改此线路"
-                    className="absolute bottom-2.5 right-2.5 md:right-3 rounded-xl bg-m3-primary-container p-2 text-m3-on-primary-container"
-                    href={'/edit/?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name })}
-                    onClick={event => {
-                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-                      event.preventDefault();
-                      enterEditor('/edit/?' + new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name }));
-                    }}>
-                    <Edit3 size={16} /></a>}
-                  <span className="w-full text-[10px] md:text-xs text-slate-500 font-medium truncate">
-                    {parseLineInfo(activeBusLine.name).start !== '-' ? `${parseLineInfo(activeBusLine.name).start} - ${parseLineInfo(activeBusLine.name).end}` : '环线 / 方向未知'}
-                  </span>
+
+                  <p className="text-xs text-slate-600 font-semibold truncate">
+                    {lineInfo.start !== '-' ? `${lineInfo.start} → ${lineInfo.end}` : '环线 / 方向未知'}
+                  </p>
                   <OperatingHours align="left" first={activeBusLine.stime} last={activeBusLine.etime} description={activeBusLine.scheduleDescription} />
                 </div>
-                <div className="flex-1 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto custom-scrollbar p-0 md:p-4 md:pr-2 flex flex-row md:flex-col items-center md:items-stretch snap-x snap-mandatory mt-1 md:mt-0">
-                  <div className="relative flex flex-row md:flex-col items-center md:items-stretch md:pl-1 h-full md:h-auto w-max md:w-auto px-4 md:px-0">
-                    <div className="hidden md:block absolute left-[9px] top-4 bottom-4 w-0.5 bg-m3-outline-variant/30" />
-                    <div className="md:hidden absolute top-[14px] left-8 right-8 h-0.5 bg-m3-outline-variant/30" />
+
+                {/* 3-metric Route Rating Section */}
+                <RouteRatingSection
+                  city={activeBusLine.city || currentCity}
+                  routeName={activeBusLine.name}
+                  signedIn={Boolean(gameAccount)}
+                  onRequireSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
+                />
+
+                {/* Stops list */}
+                <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar px-4 py-3 overscroll-contain">
+                  <div className="relative flex flex-col pl-1">
+                    <div className="absolute left-[9px] top-3 bottom-3 w-0.5 bg-m3-outline-variant/35" />
                     {(activeBusLine.via_stops || []).map((stop: any, idx: number) => {
                       const isSelected = selectedStop?.name === stop.name;
                       const count = stopCountCacheRef.current.get(`${stop.location.lng},${stop.location.lat}`) || 0;
                       const iconColor = getStopColor(count, '#346DB3');
                       return (
-                        <div 
-                          key={idx} 
-                          className="flex flex-col md:flex-row items-center md:items-start md:mb-4 relative cursor-pointer group px-2 md:px-0 shrink-0 snap-center min-w-[72px] md:min-w-0"
+                        <div
+                          key={idx}
+                          className="flex items-center gap-3 py-1.5 relative cursor-pointer group rounded-lg hover:bg-m3-primary-container/25 px-1 -mx-1 transition"
                           onClick={async () => {
                             if (!mapRef.current) return;
+                            closeActiveLine();
                             mapRef.current.setCenter([stop.location.lng, stop.location.lat]);
                             mapRef.current.setZoom(17);
                             setSelectionPos([stop.location.lng, stop.location.lat]);
@@ -8819,12 +8875,12 @@ export default function App() {
                             });
                           }}
                         >
-                          <div className="flex flex-col items-center shrink-0 pt-0.5 my-2 md:my-0 md:mr-3">
-                            <div className="w-[12px] h-[12px] md:w-[14px] md:h-[14px] rounded-full border-2 md:border-3 border-white shadow-xs z-10" style={{ backgroundColor: iconColor, boxShadow: `0 0 0 1px ${iconColor}4D` }} />
+                          <div className="flex items-center shrink-0">
+                            <div className="w-[13px] h-[13px] rounded-full border-2 border-white shadow-xs z-10" style={{ backgroundColor: iconColor, boxShadow: `0 0 0 1px ${iconColor}4D` }} />
                           </div>
-                          <div className={`text-[10px] md:text-xs font-bold leading-tight md:pt-0.5 transition-colors w-full text-center md:text-left truncate px-1 md:px-0 ${isSelected ? 'text-m3-primary font-black' : 'text-slate-700 group-hover:text-m3-primary'}`}>
+                          <span className={`text-xs font-bold leading-snug truncate ${isSelected ? 'text-m3-primary font-black' : 'text-slate-700 group-hover:text-m3-primary'}`}>
                             {stop.name}
-                          </div>
+                          </span>
                         </div>
                       );
                     })}
@@ -8832,7 +8888,8 @@ export default function App() {
                 </div>
               </div>
             </motion.div>
-          )}
+            );
+          })()}
         </AnimatePresence>
 
         {!editorPage && !exploreCity && !isAnswering && !isDrawingMode && (
