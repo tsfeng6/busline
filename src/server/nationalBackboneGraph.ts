@@ -538,8 +538,9 @@ export class NationalBackboneGraph {
     const prevEdge = new Int32Array(numCells).fill(-1); // >= 0 for bus edge index, -2 for walking edge
     const heap = new MinHeap();
 
+    const endpointWalkWeight = 6.0;
     for (const s of startCells) {
-      const c = s.d * adjWalkWeight;
+      const c = s.d * endpointWalkWeight;
       dist[s.cell] = c;
       walkUsed[s.cell] = s.d;
       heap.push(s.cell, c);
@@ -555,7 +556,7 @@ export class NationalBackboneGraph {
 
       const endWalk = endDistByCell.get(u);
       if (endWalk !== undefined && walkUsed[u] + endWalk <= coarseWalkLimit) {
-        const total = du + endWalk * adjWalkWeight;
+        const total = du + endWalk * endpointWalkWeight;
         if (total < bestEndCost) {
           bestEndCost = total;
           bestEndCell = u;

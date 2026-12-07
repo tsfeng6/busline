@@ -84,7 +84,7 @@ export class ServerBusPlanner {
     const gaps: GapSlot[] = [];
     const checkGap = (slotIndex: number, a: Point, b: Point) => {
       const gap = distanceMeters(a, b);
-      if (gap > 400 && gap <= 12_000) gaps.push({ slotIndex, a, b, gap });
+      if (gap > 500 && gap <= 12_000) gaps.push({ slotIndex, a, b, gap });
     };
     checkGap(0, from.location, [rides[0].board[0], rides[0].board[1]]);
     for (let i = 1; i < rides.length; i++) {
@@ -94,16 +94,16 @@ export class ServerBusPlanner {
     if (!gaps.length) return rides;
 
     const patches = new Map<number, PlannerTileRide[]>();
-    // Process up to 6 gaps concurrently to keep latency low (<300ms total)
-    for (let offset = 0; offset < gaps.length && !parentSignal.aborted; offset += 6) {
-      const batch = gaps.slice(offset, offset + 6);
+    // Process up to 3 gaps concurrently with generous per-gap budget so dense cities (e.g. Shanghai cross-river) never time out
+    for (let offset = 0; offset < gaps.length && !parentSignal.aborted; offset += 3) {
+      const batch = gaps.slice(offset, offset + 3);
       await Promise.all(batch.map(async ({ slotIndex, a, b, gap }) => {
         const microController = new AbortController();
         const onParentAbort = () => microController.abort();
         parentSignal.addEventListener('abort', onParentAbort, { once: true });
-        const microTimer = setTimeout(() => microController.abort(), 800);
+        const microTimer = setTimeout(() => microController.abort(), 1_800);
         try {
-          const walkBudget = Math.min(Math.max(800, gap - 250), 1_600);
+          const walkBudget = Math.min(Math.max(800, gap - 200), 1_800);
           const bridge = await searchPlannerTiles(
             'http://local-planner/',
             { city: '', name: '换乘起点', location: a },
@@ -114,10 +114,10 @@ export class ServerBusPlanner {
             undefined,
             {
               readJson: <T,>(path: string) => this.readPlannerJson<T>(path),
-              maxPacks: 80,
-              maxExpansions: 900,
-              maxLabels: 24_000,
-              batchSize: 16,
+              maxPacks: 140,
+              maxExpansions: 2_000,
+              maxLabels: 48_000,
+              batchSize: 20,
               heuristicWeight: 0.34,
               allowLongBridge: false,
             },
