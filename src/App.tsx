@@ -941,11 +941,15 @@ export default function App() {
   const setCoverageDimmed = (dimmed: boolean) => {
     for (const { overlay, depth } of coveragePolylinesRef.current) {
       try {
-        overlay.setOptions({ strokeOpacity: dimmed ? 0.16 : COVERAGE_OPACITIES[depth] });
+        overlay.setOptions({
+          strokeColor: dimmed ? '#94A3B8' : COVERAGE_COLORS[depth],
+          strokeOpacity: dimmed ? 0.06 : COVERAGE_OPACITIES[depth],
+          isOutline: dimmed ? false : depth === 0,
+        });
       } catch {}
     }
     try {
-      coverageStopsMassRef.current?.setOpacity?.(dimmed ? 0.2 : 1);
+      coverageStopsMassRef.current?.setOpacity?.(dimmed ? 0.12 : 1);
     } catch {}
   };
   const clearCoveragePathOverlay = () => {
