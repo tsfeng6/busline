@@ -58,7 +58,7 @@ test('editing requires login, and review requires both role and matching city pe
   const key = 'test-owner-key';
   const callbackSecret = 'b'.repeat(40);
   app.use('/route-editor', createRouteEditApi(root, {
-    ROUTE_ADMIN_OWNERS: ids.owner, ROUTE_ADMIN_KEY: key, ROUTE_ADMIN_SESSION_SECRET: 'a'.repeat(40), CALLBACK_SECRET: callbackSecret,
+    ROUTE_ADMIN_OWNERS: ids.owner, ROUTE_ADMIN_KEY: key, ROUTE_ADMIN_SESSION_SECRET: 'a'.repeat(40), CITY_UPDATE_AMAP_CONFIG_SECRET: callbackSecret,
   }, async req => {
     const id = req.headers.cookie?.match(/(?:^|; *)test-user=([^;]+)/)?.[1] ?? '';
     if (!Object.values(ids).includes(id)) throw Object.assign(Error('请先登录。'), { status: 401 });
@@ -140,7 +140,7 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('owner', settingsPath + '/' + savedWeb.id, 'DELETE')).status, 409);
     assert.equal((await request('', '/internal/amap-service-key')).status, 401);
     const configEnv = { CITY_UPDATE_AMAP_CONFIG_URL: origin + '/route-editor/internal/amap-service-key',
-      CITY_UPDATE_CALLBACK_SECRET: callbackSecret, AMAP_WEB_SERVICE_KEY: 'deployment-default' };
+      CITY_UPDATE_AMAP_CONFIG_SECRET: callbackSecret, AMAP_WEB_SERVICE_KEY: 'deployment-default' };
     const internalTransport = (async (url: URL, init: RequestInit) => {
       const headers = new Headers(init.headers);
       assert.equal(headers.get('x-city-signature'), createHmac('sha256', callbackSecret)

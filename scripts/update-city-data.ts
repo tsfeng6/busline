@@ -12,7 +12,7 @@ export async function loadCityUpdateAmapKey(env: NodeJS.ProcessEnv, transport: t
   const fallback = env.AMAP_WEB_SERVICE_KEY || '';
   if (!env.CITY_UPDATE_AMAP_CONFIG_URL) return fallback;
   const endpoint = new URL(env.CITY_UPDATE_AMAP_CONFIG_URL);
-  const secret = env.CITY_UPDATE_CALLBACK_SECRET || '';
+  const secret = env.CITY_UPDATE_AMAP_CONFIG_SECRET || '';
   if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || secret.length < 32) {
     throw Error('采集 Key 配置地址或任务密钥无效。');
   }
