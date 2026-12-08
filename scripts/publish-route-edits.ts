@@ -17,6 +17,16 @@ type Approval = { id: string; city: string; mode: string; revision: string; capt
 type Change = { kind: 'new' | 'modified' | 'deleted'; before: string | null; line: string };
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const key = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+const ratingRouteKey = (value: unknown) =>
+  String(value ?? '')
+    .trim()
+    .split(/[（(]/)[0]
+    .normalize('NFKC')
+    .replace(/\s+/g, '')
+    .replace(/(?:上行|下行|去程|返程|往程|回程)$/u, '')
+    .replace(/(?<=[0-9A-Za-z])路$/u, '')
+    .toUpperCase()
+    .slice(0, 60);
 const stopKey = (stop: CityDataset['stops'][number]) => `${key(stop.name)}:${stop.location.lng.toFixed(6)},${stop.location.lat.toFixed(6)}`;
 class MergeConflict extends Error {}
 
@@ -112,6 +122,7 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
       const read = async (path: string) => JSON.parse((await optionalRead(join(repo, path)))?.toString() ?? 'null');
       try {
         const metadata = await read(`${prefix}/meta.json`);
+        const purgedRouteKeys = new Set<string>();
         if (metadata?.routeReviewId !== approval.id) {
           let dataset: CityDataset;
           if (approval.mode === 'replace') {
@@ -152,6 +163,21 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
               LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
             if (!items.length) throw new MergeConflict('没有可发布的线路。');
             dataset = merge(base, approval, items);
+            const deletedKeys = new Set<string>();
+            for (const item of items) {
+              if (item.kind !== 'deleted') continue;
+              try {
+                const parsed = JSON.parse(item.line) as BusLine;
+                const rk = ratingRouteKey(parsed?.name);
+                if (rk) deletedKeys.add(rk);
+              } catch { /* ignore malformed line */ }
+            }
+            if (deletedKeys.size) {
+              const survivingKeys = new Set(dataset.lines.map(l => ratingRouteKey(l.name)).filter(Boolean));
+              for (const rk of deletedKeys) {
+                if (!survivingKeys.has(rk)) purgedRouteKeys.add(rk);
+              }
+            }
           }
           const id = `${dataset.capturedAt.replace(/[:.]/g, '-')}-${hash(approval.id).slice(0,12)}`;
           const { files, manifest } = await packCitySnapshot(dataset, prefix, id);
@@ -178,6 +204,15 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
         try {
           db.prepare("UPDATE edit_orders SET state='published',updated=? WHERE id=? AND state='approved'").run(Date.now(), approval.id);
           db.prepare('UPDATE edit_submission_details SET publication_error=NULL WHERE order_id=?').run(approval.id);
+          if (purgedRouteKeys.size) {
+            const cKey = cityDataKey(approval.city);
+            for (const rk of purgedRouteKeys) {
+              try {
+                db.prepare('DELETE FROM route_comments WHERE city = ? AND route_key = ?').run(cKey, rk);
+                db.prepare('DELETE FROM route_ratings WHERE city = ? AND route_key = ?').run(cKey, rk);
+              } catch { /* tables may not exist in minimal test databases */ }
+            }
+          }
           if (approval.mode === 'replace') {
             db.prepare('DELETE FROM edit_city_replacements WHERE order_id=?').run(approval.id);
             db.prepare('INSERT OR IGNORE INTO edit_change_history(order_id,city,approved_at) VALUES(?,?,?)')
@@ -261,6 +296,7 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
       const read = async (path: string) => JSON.parse((await optionalRead(join(repo, path)))?.toString() ?? 'null');
       try {
         const metadata = await read(`${prefix}/meta.json`);
+        const purgedRouteKeys = new Set<string>();
         if (metadata?.routeReviewId !== approval.id) {
           let dataset: CityDataset;
           if (approval.mode === 'replace') {
@@ -301,6 +337,21 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
               LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
             if (!items.length) throw new MergeConflict('没有可发布的线路。');
             dataset = merge(base, approval, items);
+            const deletedKeys = new Set<string>();
+            for (const item of items) {
+              if (item.kind !== 'deleted') continue;
+              try {
+                const parsed = JSON.parse(item.line) as BusLine;
+                const rk = ratingRouteKey(parsed?.name);
+                if (rk) deletedKeys.add(rk);
+              } catch { /* ignore malformed line */ }
+            }
+            if (deletedKeys.size) {
+              const survivingKeys = new Set(dataset.lines.map(l => ratingRouteKey(l.name)).filter(Boolean));
+              for (const rk of deletedKeys) {
+                if (!survivingKeys.has(rk)) purgedRouteKeys.add(rk);
+              }
+            }
           }
           const id = `${dataset.capturedAt.replace(/[:.]/g, '-')}-${hash(approval.id).slice(0,12)}`;
           const { files, manifest } = await packCitySnapshot(dataset, prefix, id);
@@ -319,6 +370,15 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
             git(repo, 'reset', '--hard', 'HEAD');
             git(repo, 'clean', '-fd', '--', prefix);
             throw error;
+          }
+        }
+        if (purgedRouteKeys.size) {
+          const cKey = cityDataKey(approval.city);
+          for (const rk of purgedRouteKeys) {
+            try {
+              db.prepare('DELETE FROM route_comments WHERE city = ? AND route_key = ?').run(cKey, rk);
+              db.prepare('DELETE FROM route_ratings WHERE city = ? AND route_key = ?').run(cKey, rk);
+            } catch { /* tables may not exist in minimal test databases */ }
           }
         }
         prepared.push({ id: approval.id, city: approval.city, mode: approval.mode });
