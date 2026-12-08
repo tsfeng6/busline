@@ -3059,9 +3059,9 @@ export default function App() {
       if (displayPaths.length > 0) {
         polyline = new AMap.Polyline({
           path: displayPaths,
-          strokeColor: line.suspended ? '#94a3b8' : (color ?? (line.isUserSubmitted ? '#BA55D3' : (clear ? '#39FF14' : getRandomPastelColor()))),
+          strokeColor: line.suspended ? '#94a3b8' : (color ?? (line.isUserSubmitted ? '#BA55D3' : (clear ? '#EA580C' : getRandomPastelColor()))),
           strokeWeight: lineThickness === 'thin' ? 2.5 : 5,
-          strokeOpacity: 0.8,
+          strokeOpacity: clear ? 0.95 : 0.8,
           lineJoin: 'round',
           lineCap: 'round',
           isOutline: true,
