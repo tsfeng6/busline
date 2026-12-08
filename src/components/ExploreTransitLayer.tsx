@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { BusLine } from '../types';
-import { isLineOperating } from '../utils/timeline';
+import { isRangeOperating, parseOperatingRange, type OperatingRange } from '../utils/timeline';
 import { flattenLeafGroups, type ExploreRouteGroup } from '../utils/cityExplore';
 import type { ExploreViewMode } from './CityExplorePanel';
 
@@ -61,7 +61,7 @@ interface PreparedCityGeometry {
   overviewPaths: Path2D[];
   suspendedOverviewPaths: Path2D[];
   groupPaths: { id: string; color: string; paths: Path2D[] }[];
-  timelineLines: { line: BusLine; path: Path2D; hasSchedule: boolean }[];
+  timelineLines: { path: Path2D; range: OperatingRange | null }[];
 }
 
 function appendLineToPath(target: Path2D, raw: any[], originMx: number, originMy: number) {
@@ -133,7 +133,7 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
     }
   }
 
-  const timelineLines: { line: BusLine; path: Path2D; hasSchedule: boolean }[] = [];
+  const timelineLines: { path: Path2D; range: OperatingRange | null }[] = [];
   for (const line of lines) {
     const raw = line.path;
     if (!raw || raw.length < 2) continue;
@@ -149,7 +149,7 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
       }
     }
     if (!line.suspended) {
-      timelineLines.push({ line, path: linePath, hasSchedule: isLineOperating(line, 0) !== null });
+      timelineLines.push({ path: linePath, range: parseOperatingRange(line) });
     }
   }
 
@@ -232,7 +232,8 @@ export function ExploreTransitLayer({
   const rebuildSnapshotRef = useRef<((preferViewport?: boolean) => void) | null>(null);
 
   useEffect(() => {
-    rebuildSnapshotRef.current?.(true);
+    const raf = requestAnimationFrame(() => rebuildSnapshotRef.current?.(true));
+    return () => cancelAnimationFrame(raf);
   }, [geometry, view, visibleGroupIds, selectedLine, timelineBucket, thin]);
 
   useEffect(() => {
@@ -254,18 +255,19 @@ export function ExploreTransitLayer({
     const getTimelinePaths = (geom: PreparedCityGeometry, bucket: number) => {
       const cached = timelineCacheRef.current.get(bucket);
       if (cached) return cached;
-      const activeBatcher = new PathBatcher();
-      const inactiveBatcher = new PathBatcher();
+      // Avoid Path2D.addPath() (10x slower in Safari WebKit); reuse prebuilt route Path2Ds directly.
+      const active: Path2D[] = [];
+      const inactive: Path2D[] = [];
       for (let i = 0; i < geom.timelineLines.length; i++) {
         const item = geom.timelineLines[i];
-        if (item.hasSchedule && isLineOperating(item.line, bucket) === true) {
-          activeBatcher.addPath(item.path);
+        if (item.range && isRangeOperating(item.range, bucket)) {
+          active.push(item.path);
         } else {
-          inactiveBatcher.addPath(item.path);
+          inactive.push(item.path);
         }
       }
       if (timelineCacheRef.current.size > 48) timelineCacheRef.current.clear();
-      const pair = { active: activeBatcher.paths, inactive: inactiveBatcher.paths };
+      const pair = { active, inactive };
       timelineCacheRef.current.set(bucket, pair);
       return pair;
     };
@@ -322,9 +324,12 @@ export function ExploreTransitLayer({
       }
 
       const aspect = mw / mh;
-      const targetMax = size?.width && size?.height
-        ? Math.min(MAX_BITMAP_DIM, Math.max(1280, Math.round(Math.max(size.width, size.height) * dpr * 1.45)))
-        : MAX_BITMAP_DIM;
+      const maxDim = mode === 'timeline'
+        ? Math.min(1600, Math.max(1024, Math.round(Math.max(size?.width ?? 1024, size?.height ?? 1024) * Math.min(dpr, 1.5) * 1.15)))
+        : size?.width && size?.height
+          ? Math.min(MAX_BITMAP_DIM, Math.max(1280, Math.round(Math.max(size.width, size.height) * dpr * 1.45)))
+          : MAX_BITMAP_DIM;
+      const targetMax = maxDim;
       let bw: number;
       let bh: number;
       if (aspect >= 1) {

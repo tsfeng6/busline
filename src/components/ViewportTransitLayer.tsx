@@ -1,7 +1,7 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import { TransitTileCache } from '../utils/transitTileCache';
 import { transitTileTransport } from '../utils/transitTileTransport';
-import { isLineOperating } from '../utils/timeline';
+import { isLineOperating, isRangeOperating, parseOperatingRange, type OperatingRange } from '../utils/timeline';
 import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS, transitStrokeWidth } from '../utils/cityOverview';
 import {
   TRANSIT_TILE_EXTENT as EXTENT, tileKey, tileLngLat, tileAncestor, tilesInBounds, transitLevel, timelineTransitLevel, TIMELINE_TILE_ZOOM, TIMELINE_OVERVIEW_ZOOM,
@@ -38,7 +38,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
   const updateTileRequests = useRef<(() => void) | undefined>(undefined);
   useEffect(() => { repaint.current?.(); }, [style.stationMode, style.thick, style.subdued, style.blocked, style.stationLineStats]);
   const timelineEnabled = style.timelineMinute !== undefined;
-  const timelineFrame = style.timelineMinute === undefined ? undefined : Math.floor(style.timelineMinute) * 2 + Number(!Number.isInteger(style.timelineMinute));
+  const timelineFrame = style.timelineMinute === undefined ? undefined : Math.round(style.timelineMinute / 5) * 5;
   useEffect(() => { repaint.current?.(); }, [timelineFrame]);
   useEffect(() => { updateTileRequests.current?.(); }, [style.suspendNeighborPrefetch, timelineEnabled]);
 
@@ -92,7 +92,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
       const layer = new AMap.CustomLayer(canvas, { zIndex: 5, zooms: [2, 30] });
       let routePaths = new WeakMap<TransitTileData, { blocked: Options['blocked']; path: Path2D; suspendedPath: Path2D | null; names: string[] }>();
       const stopMetadata = new WeakMap<TransitTileData, { blocked: Options['blocked']; stops: Map<TileStop, ViewportStop | null> }>();
-      let timelinePaths = new WeakMap<TransitTileData, { blocked: Options['blocked']; groups: Map<string, { route: TileRoute; path: Path2D; directions: Set<string> }> }>();
+      let timelinePaths = new WeakMap<TransitTileData, { blocked: Options['blocked']; groups: Map<string, { range: OperatingRange; path: Path2D; directions: Set<string> }> }>();
       let timelineCities = index.timelineCities;
       let loadingTimeline = false;
       function requestTimelineSummary() {
@@ -148,9 +148,12 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
       function paint() {
         const context = ctx!;
         const { width, height } = map.getSize();
-        // Coordinates and line widths below are in CSS pixels. Raising only the
-        // backing-store ratio sharpens the canvas without changing visual weight.
-        const ratio = Math.min(devicePixelRatio || 1, lowMemory ? 2 : 3);
+        const settings = options.current;
+        const timelineMinute = settings.timelineMinute;
+        // Coordinates and line widths below are in CSS pixels. During timeline scrubbing
+        // cap DPR to avoid 9x CoreGraphics fill-rate stalls on iOS/Safari Retina displays.
+        const maxRatio = timelineMinute !== undefined ? (lowMemory ? 1.5 : 2) : (lowMemory ? 2 : 3);
+        const ratio = Math.min(devicePixelRatio || 1, maxRatio);
         const center = map.getCenter();
         const zoom = map.getZoom();
         const view = `${width}/${height}/${ratio}/${center?.lng}/${center?.lat}/${zoom}/${map.getRotation?.() ?? 0}/${map.getPitch?.() ?? 0}`;
@@ -164,14 +167,13 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
         }
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
         context.clearRect(0, 0, width, height);
-        const settings = options.current;
         context.globalAlpha = settings.subdued ? .24 : .93;
         context.strokeStyle = '#346DB3';
-        context.lineCap = 'round';
-        context.lineJoin = 'round';
+        // Butt/bevel avoids CoreGraphics per-vertex round-cap tessellation on Safari/iOS.
+        context.lineCap = timelineMinute !== undefined ? 'butt' : 'round';
+        context.lineJoin = timelineMinute !== undefined ? 'bevel' : 'round';
         const routes = new Set<string>(), stops = new Map<string, ViewportStop>();
         const activeDirections = new Set<string>(), scheduledDirections = new Set<string>();
-        const timelineMinute = settings.timelineMinute;
         if (paintingTimeline !== (timelineMinute !== undefined)) {
           paintingTimeline = timelineMinute !== undefined;
           // Use one geometry cache at a time on memory-constrained devices.
@@ -219,13 +221,17 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
           if (timelineMinute !== undefined) {
             let geometry = timelinePaths.get(data);
             if (!geometry || geometry.blocked !== settings.blocked) {
-              const groups = new Map<string, { route: TileRoute; path: Path2D; directions: Set<string> }>();
+              const groups = new Map<string, { range: OperatingRange; path: Path2D; directions: Set<string> }>();
               for (const route of data.routes) {
-                if (route.suspended || settings.blocked(route.name) || isLineOperating(route, 0) === null) continue;
-                const key = `${route.stime}/${route.etime}`;
+                if (route.suspended || settings.blocked(route.name)) continue;
+                const parsed = parseOperatingRange(route);
+                if (!parsed) continue;
+                const qStart = Math.round(parsed.start / 5) * 5;
+                const qEnd = Math.round(parsed.end / 5) * 5;
+                const key = `${qStart}/${qEnd}`;
                 let group = groups.get(key);
                 if (!group) {
-                  group = { route, path: new Path2D(), directions: new Set() };
+                  group = { range: { start: qStart, end: qEnd }, path: new Path2D(), directions: new Set() };
                   groups.set(key, group);
                 }
                 group.directions.add(`${route.city}\0${route.id || route.name}`);
@@ -234,9 +240,9 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
               geometry = { groups, blocked: settings.blocked };
               timelinePaths.set(data, geometry);
             }
-            for (const { route, path, directions } of geometry.groups.values()) {
+            for (const { range, path, directions } of geometry.groups.values()) {
               directions.forEach(direction => scheduledDirections.add(direction));
-              if (isLineOperating(route, timelineMinute) !== true) continue;
+              if (!isRangeOperating(range, timelineMinute)) continue;
               directions.forEach(direction => activeDirections.add(direction));
               context.stroke(path);
             }
