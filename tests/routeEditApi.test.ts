@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import test from 'node:test';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { createRouteEditApi } from '../src/server/routeEditApi';
 import type { BusLine } from '../src/types';
+import { loadCityUpdateAmapKey } from '../scripts/update-city-data';
 
 const ids = { owner: randomUUID(), author: randomUUID(), tagged: randomUUID(), reviewer: randomUUID() };
 const inactiveId = randomUUID();
@@ -47,7 +48,7 @@ test('the editor accepts a session verified by the existing Busline gateway', as
   }
 });
 
-test('editing requires login, and review requires both role and matching city permissions', async () => {
+test('editing requires login, and review requires both role and matching city permissions', async t => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-api-'));
   const city = join(root, 'release', 'city-data', 'v1', '上海');
   await mkdir(city, { recursive: true });
@@ -55,8 +56,9 @@ test('editing requires login, and review requires both role and matching city pe
   await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine] }));
   const app = express();
   const key = 'test-owner-key';
+  const callbackSecret = 'b'.repeat(40);
   app.use('/route-editor', createRouteEditApi(root, {
-    ROUTE_ADMIN_OWNERS: ids.owner, ROUTE_ADMIN_KEY: key, ROUTE_ADMIN_SESSION_SECRET: 'a'.repeat(40),
+    ROUTE_ADMIN_OWNERS: ids.owner, ROUTE_ADMIN_KEY: key, ROUTE_ADMIN_SESSION_SECRET: 'a'.repeat(40), CALLBACK_SECRET: callbackSecret,
   }, async req => {
     const id = req.headers.cookie?.match(/(?:^|; *)test-user=([^;]+)/)?.[1] ?? '';
     if (!Object.values(ids).includes(id)) throw Object.assign(Error('请先登录。'), { status: 401 });
@@ -87,6 +89,72 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(opened.status, 200);
     adminCookie = opened.headers.get('set-cookie')!.split(';')[0];
     assert.match(opened.headers.get('set-cookie')!, /HttpOnly/);
+    const settingsPath = '/admin/amap-keys';
+    assert.equal((await request('reviewer', settingsPath)).status, 403);
+    const webKey = '1'.repeat(32);
+    const securityCode = '2'.repeat(32);
+    const serviceKey = '3'.repeat(32);
+    const secondServiceKey = '4'.repeat(32);
+    const keys = [
+      { kind: 'web', label: '前端', key: webKey, securityCode },
+      { kind: 'service', label: '采集一', key: serviceKey },
+      { kind: 'service', label: '采集二', key: secondServiceKey },
+    ];
+    for (const item of keys) {
+      const response = await request('owner', settingsPath, 'POST', item);
+      assert.equal(response.status, 201);
+      const body = await response.text();
+      assert.ok(!body.includes(item.key) && !body.includes(securityCode));
+    }
+    const { keys: stored } = await request('owner', settingsPath).then(r => r.json());
+    const activate = (kind: string, id: string | null) => request('owner', settingsPath + '/active', 'PUT', { kind, id });
+    const savedWeb = stored.find((item: { kind: string }) => item.kind === 'web');
+    const firstService = stored.find((item: { suffix: string }) => item.suffix === '3333');
+    const secondService = stored.find((item: { suffix: string }) => item.suffix === '4444');
+    assert.equal((await activate('service', savedWeb.id)).status, 404);
+    assert.equal((await activate('web', savedWeb.id)).status, 200);
+    assert.deepEqual(await request('', '/map/config').then(r => r.json()), { key: webKey });
+    const fetchLocal = globalThis.fetch;
+    const mock = t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.hostname !== 'restapi.amap.com') return fetchLocal(input, init);
+      assert.equal(url.pathname, '/v3/geocode/regeo');
+      assert.equal(url.searchParams.get('key'), webKey);
+      assert.deepEqual(url.searchParams.getAll('jscode'), [securityCode]);
+      assert.equal(init?.redirect, 'error');
+      return Response.json({ status: '1' });
+    });
+    try {
+      const service = `http://127.0.0.1:${ip.port}/route-editor/map/_AMapService`;
+      const headers = { Referer: origin + '/' };
+      assert.equal((await fetchLocal(service + '/v3/geocode/regeo?key=' + webKey)).status, 403);
+      assert.equal((await fetchLocal(service + '/v3/unlisted?key=' + webKey, { headers })).status, 404);
+      assert.equal((await fetchLocal(service + '/v3/geocode/regeo?key=' + serviceKey, { headers })).status, 403);
+      const forwarded = await fetchLocal(service + '/v3/geocode/regeo?jscode=wrong&key=' + webKey, { headers });
+      assert.equal(forwarded.status, 200);
+      assert.deepEqual(await forwarded.json(), { status: '1' });
+    } finally {
+      mock.mock.restore();
+    }
+
+    assert.equal((await request('owner', settingsPath + '/' + savedWeb.id, 'DELETE')).status, 409);
+    assert.equal((await request('', '/internal/amap-service-key')).status, 401);
+    const configEnv = { CITY_UPDATE_AMAP_CONFIG_URL: origin + '/route-editor/internal/amap-service-key',
+      CITY_UPDATE_CALLBACK_SECRET: callbackSecret, AMAP_WEB_SERVICE_KEY: 'deployment-default' };
+    const internalTransport = (async (url: URL, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get('x-city-signature'), createHmac('sha256', callbackSecret)
+        .update('amap-service-key:' + headers.get('x-busline-timestamp')).digest('hex'));
+      return fetch(`http://127.0.0.1:${ip.port}${url.pathname}`, init);
+    }) as typeof fetch;
+    assert.equal(await loadCityUpdateAmapKey(configEnv, internalTransport), 'deployment-default');
+    assert.equal((await activate('service', firstService.id)).status, 200);
+    assert.equal(await loadCityUpdateAmapKey(configEnv, internalTransport), serviceKey);
+    assert.equal((await activate('service', secondService.id)).status, 200);
+    assert.equal(await loadCityUpdateAmapKey(configEnv, internalTransport), secondServiceKey);
+    assert.equal((await activate('web', null)).status, 200);
+    assert.deepEqual(await request('', '/map/config').then(r => r.json()), { key: null });
+
     assert.equal((await request('reviewer', '/admin/server-status')).status, 403);
     assert.deepEqual(await request('owner', '/admin/server-status').then(response => response.json()),
       { phase: 'publishing', cities: ['石家庄'], startedAt: 123, queued: 0 });

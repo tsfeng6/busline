@@ -1,3 +1,4 @@
+import { AdminAmapKeys } from './AdminAmapKeys';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Globe, History, LayoutDashboard, LockKeyhole, MessageSquare, RefreshCw, RotateCcw, Route, Search, ShieldCheck, SlidersHorizontal, Star, Trash2, UserRound, Upload, Users, X } from 'lucide-react';
 import { routeEditFields, routeEditRequest, routeEditStates, type EditItem, type EditOrder, type RouteEditUser } from '../utils/routeEditClient';
@@ -18,10 +19,10 @@ const primary = 'workspace-control inline-flex items-center justify-center gap-2
 const input = 'rounded-xl border border-[#ddd9cb] bg-white px-3 py-2 text-sm text-[#162743] outline-none focus-visible:border-[#346DB3] focus-visible:ring-3 focus-visible:ring-[#346DB3]/15';
 const panel = 'console-panel rounded-2xl border border-[#e5e0d3] bg-[#fffdf8]';
 function currentSection() {
-  const match = /^\/admin\/(users|orders|history|applications|city-replacement|visits|snapshots|ratings|feedback)(?:\/|$)/.exec(window.location.pathname);
+  const match = /^\/admin\/(users|orders|history|applications|city-replacement|visits|snapshots|ratings|feedback|amap-keys)(?:\/|$)/.exec(window.location.pathname);
   return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
 }
-const sectionTitles: Record<string, string> = { overview: '概览', visits: '访问记录', ratings: '评分与评论', feedback: '意见反馈', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-replacement': '整城覆盖', snapshots: '历史快照' };
+const sectionTitles: Record<string, string> = { overview: '概览', visits: '访问记录', ratings: '评分与评论', feedback: '意见反馈', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-replacement': '整城覆盖', snapshots: '历史快照', 'amap-keys': '高德 Key' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
 
 type VisitorAnalytics = {
@@ -1708,6 +1709,7 @@ export function RouteAdminPage() {
           <a className={navClass(section === 'visits')} aria-current={section === 'visits' ? 'page' : undefined} href="/admin/visits/"><Globe size={17}/>访问记录</a>
           <a className={navClass(section === 'ratings')} aria-current={section === 'ratings' ? 'page' : undefined} href="/admin/ratings/"><Star size={17}/>评分与评论</a>
           <a className={navClass(section === 'feedback')} aria-current={section === 'feedback' ? 'page' : undefined} href="/admin/feedback/"><MessageSquare size={17}/>意见反馈</a>
+          <a className={navClass(section === 'amap-keys')} aria-current={section === 'amap-keys' ? 'page' : undefined} href="/admin/amap-keys/"><LockKeyhole size={17}/>高德 Key</a>
           <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="/admin/users/"><Users size={17}/>用户管理</a>
           <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={17}/>审核队列</a>
           <a className={navClass(section === 'applications')} aria-current={section === 'applications' ? 'page' : undefined} href="/admin/applications/"><ShieldCheck size={17}/>审核员申请</a>
@@ -1748,6 +1750,7 @@ export function RouteAdminPage() {
               <a href="/admin/history/" className={button}>查看变更记录 <ArrowRight size={15}/></a>
             </section>
           </>}
+          {section === 'amap-keys' && <AdminAmapKeys revision={revision}/>}
           {section === 'visits' && <AdminVisitLogs revision={revision}/>}
           {section === 'ratings' && <AdminRatingsAndComments revision={revision}/>}
           {section === 'feedback' && <AdminFeedback revision={revision}/>}

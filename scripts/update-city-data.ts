@@ -8,6 +8,30 @@ import { cityDataKey, usableCityDataset } from '../src/utils/cityDataset';
 import { collectCityDataset } from './collect-city-data';
 import { MAX_BATCH_EXPANDED_BYTES, MAX_PARALLEL_CITY_UPLOADS } from '../src/utils/cityTransfer';
 
+export async function loadCityUpdateAmapKey(env: NodeJS.ProcessEnv, transport: typeof fetch = fetch) {
+  const fallback = env.AMAP_WEB_SERVICE_KEY || '';
+  if (!env.CITY_UPDATE_AMAP_CONFIG_URL) return fallback;
+  const endpoint = new URL(env.CITY_UPDATE_AMAP_CONFIG_URL);
+  const secret = env.CITY_UPDATE_CALLBACK_SECRET || '';
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || secret.length < 32) {
+    throw Error('采集 Key 配置地址或任务密钥无效。');
+  }
+  const timestamp = String(Date.now());
+  const signature = createHmac('sha256', secret).update('amap-service-key:' + timestamp).digest('hex');
+  const response = await transport(endpoint, {
+    headers: { 'X-Busline-Timestamp': timestamp, 'X-City-Signature': signature },
+    redirect: 'error',
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => { throw Error('暂时无法读取高德采集 Key。'); });
+  if (response.status === 404) return fallback; // Allow the older gateway during deployment.
+  if (!response.ok) throw Error('暂时无法读取高德采集 Key。');
+  const result = await response.json().catch(() => null);
+  if (result?.key === null) return fallback;
+  if (typeof result?.key !== 'string' || !/^[a-z0-9]{32}$/i.test(result.key)) throw Error('高德采集 Key 配置无效。');
+  if (env.GITHUB_ACTIONS === 'true') console.log('::add-mask::' + result.key);
+  return result.key;
+}
+
 export async function runCityUpdate(env:NodeJS.ProcessEnv=process.env,transport:typeof fetch=fetch,reportPath='city-update-report.json') {
   const city=env.CITY_UPDATE_CITY||'',id=env.CITY_UPDATE_REQUEST_ID||'';
   cityDataKey(city);
@@ -47,8 +71,9 @@ export async function runCityUpdate(env:NodeJS.ProcessEnv=process.env,transport:
       dataset=await readCityUpload(endpoint,id,city,secret,transport,(value,source)=>{fileImport=value;importSource=source;});
       collection={counts:{district:0,poi:0,line:0},failedQueries:[],interruptions:[],candidateNames:0,source:fileImport?'file-import':'browser-upload',...(fileImport&&importSource?{importSource}:{})};
     }else{
-      if(!env.AMAP_WEB_SERVICE_KEY)throw new Error('未配置 Web 服务类型的高德 Key。');
-      const collected=await collectCityDataset(city,env.AMAP_WEB_SERVICE_KEY,{
+      const amapKey = await loadCityUpdateAmapKey(env, transport);
+      if (!amapKey) throw new Error('未配置 Web 服务类型的高德 Key。');
+      const collected=await collectCityDataset(city,amapKey,{
         fetcher:transport,seed:old||undefined,searchPages:Number(env.CITY_SEARCH_PAGE_LIMIT)||400,lineRequests:Number(env.CITY_LINE_QUERY_LIMIT)||1500,
         onProgress:message=>report('running',message),
       });
@@ -148,6 +173,6 @@ async function runImportBatch(
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   (process.env.CITY_UPDATE_DIAGNOSTIC_ONLY==='true'
-    ?diagnoseCityData(process.env.AMAP_WEB_SERVICE_KEY||'',process.env.CITY_UPDATE_CITY||'北京市')
+    ?loadCityUpdateAmapKey(process.env).then(key => diagnoseCityData(key, process.env.CITY_UPDATE_CITY || '北京市'))
     :runCityUpdate()).catch(error=>{console.error(String(error.message||'城市更新失败。'));process.exitCode=1;});
 }

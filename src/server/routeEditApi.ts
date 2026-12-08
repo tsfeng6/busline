@@ -1,3 +1,4 @@
+import { AmapKeyStore, amapKeyFormat, isAmapKeyKind } from './amapKeyStore';
 import express, { type Request, type Response } from 'express';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -373,6 +374,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       && !!signature && secureEqual(signature, sign(user.id, expires));
   };
 
+  const amapKeys = new AmapKeyStore(db);
+
   const restricted = (order: Order) => owners.has(order.author) || readRole(order.author).admin
     || one('SELECT manager_only FROM edit_submission_details WHERE order_id=?', order.id)?.manager_only === 1;
   const mayReview = (order: Order, user: User, role: Role) =>
@@ -396,6 +399,94 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       return fn(req, res, user, role, next);
     }).catch(next);
   };
+
+  router.get('/map/config', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ key: amapKeys.active('web')?.apiKey ?? null });
+  });
+
+  // The SDK sends the public Web key. Only the server supplies its security code.
+  const mapPaths = new Set([
+    '/v3/geocode/regeo', '/v3/geocode/geo', '/v3/config/district',
+    '/v3/direction/driving', '/v3/direction/walking', '/v5/direction/driving', '/v5/direction/walking',
+    '/v3/place/text', '/v3/place/around', '/v3/place/polygon', '/v3/place/detail', '/v3/assistant/inputtips',
+    '/v3/bus/linename', '/v3/bus/stopname', '/v4/map/styles',
+  ]);
+  router.use('/map/_AMapService', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      if (req.method !== 'GET' || !mapPaths.has(req.path)) throw fail(404, '地图服务接口不存在。');
+      const referrer = req.get('Referer');
+      if (req.get('Sec-Fetch-Site') !== 'same-origin' && (!referrer || !referrer.startsWith(origin + '/'))) {
+        throw fail(403, '地图服务来源无效。');
+      }
+      const active = amapKeys.active('web');
+      const params = new URL(req.originalUrl, origin).searchParams;
+      if (!active || params.get('key') !== active.apiKey) throw fail(403, '地图配置已更新，请刷新页面。');
+      const upstream = new URL(req.path, req.path === '/v4/map/styles' ? 'https://webapi.amap.com' : 'https://restapi.amap.com');
+      upstream.search = params.toString();
+      upstream.searchParams.set('jscode', active.securityCode);
+      let response: globalThis.Response;
+      try {
+        response = await fetch(upstream, {
+          headers: { Referer: origin + '/' }, redirect: 'error', signal: AbortSignal.timeout(8000),
+        });
+      } catch {
+        throw fail(502, '高德地图服务暂时不可用。');
+      }
+      if (!response.ok) throw fail(502, '高德地图服务暂时不可用。');
+      const contentType = response.headers.get('Content-Type');
+      if (contentType) res.set('Content-Type', contentType);
+      res.send(await response.text());
+    } catch (error) { next(error); }
+  });
+
+  router.get('/internal/amap-service-key', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const timestamp = req.get('X-Busline-Timestamp') ?? '';
+    const signature = req.get('X-City-Signature') ?? '';
+    if ((env.CALLBACK_SECRET?.length ?? 0) < 32 || !/^\d{13}$/.test(timestamp)
+      || Math.abs(Date.now() - Number(timestamp)) > 60_000
+      || !secureEqual(signature, createHmac('sha256', env.CALLBACK_SECRET!).update('amap-service-key:' + timestamp).digest('hex'))) {
+      res.status(401).json({ error: '采集任务认证失败。' });
+      return;
+    }
+    res.json({ key: amapKeys.active('service')?.apiKey ?? null });
+  });
+
+  router.get('/admin/amap-keys', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    res.json({ keys: amapKeys.list() });
+  }));
+
+  router.post('/admin/amap-keys', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const { kind, label, key, securityCode } = req.body ?? {};
+    if (!isAmapKeyKind(kind) || typeof label !== 'string' || !label.trim() || label.trim().length > 50
+      || typeof key !== 'string' || !amapKeyFormat.test(key.trim())
+      || (kind === 'web' && (typeof securityCode !== 'string' || !amapKeyFormat.test(securityCode.trim())))) {
+      throw fail(400, '请检查名称、Key 和 Web 端安全密钥格式。');
+    }
+    if (!amapKeys.add(kind, label.trim(), key.trim(), kind === 'web' ? securityCode.trim() : '')) {
+      throw fail(409, '此类型下已添加这个 Key。');
+    }
+    res.status(201).json({ keys: amapKeys.list() });
+  }));
+
+  router.put('/admin/amap-keys/active', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const { kind, id } = req.body ?? {};
+    if (!isAmapKeyKind(kind) || (id !== null && (typeof id !== 'string' || !idPattern.test(id)))) {
+      throw fail(400, '请选择要切换的 Key。');
+    }
+    if (!amapKeys.activate(kind, id)) throw fail(404, '此类型下找不到该 Key。');
+    res.json({ keys: amapKeys.list() });
+  }));
+
+  router.delete('/admin/amap-keys/:id', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    if (!amapKeys.remove(String(req.params.id))) throw fail(409, '请先切换到其他 Key，再移除当前 Key。');
+    res.json({ keys: amapKeys.list() });
+  }));
 
   const ratingRouteKey = (value: unknown) => {
     const raw = String(value ?? '').trim();
