@@ -191,11 +191,12 @@ test('geographic PNG has transparent background and draws only the original proj
  const {cityOverviewPNG}=await import('../scripts/city-overview-png');
  const {inflateSync}=await import('node:zlib');
  const pixels=new Uint8Array([1,0,0,1]),png=cityOverviewPNG({width:2,height:2,pixels});
- let at=8;const compressed:Buffer[]=[];
- while(at<png.length){const size=png.readUInt32BE(at),type=png.toString('ascii',at+4,at+8);if(type==='IDAT')compressed.push(png.subarray(at+8,at+8+size));at+=size+12;}
+ let at=8;const compressed:Buffer[]=[];let plte=Buffer.alloc(0),trns=Buffer.alloc(0);
+ while(at<png.length){const size=png.readUInt32BE(at),type=png.toString('ascii',at+4,at+8),body=png.subarray(at+8,at+8+size);if(type==='IDAT')compressed.push(body);else if(type==='PLTE')plte=body;else if(type==='tRNS')trns=body;at+=size+12;}
  const rows=inflateSync(Buffer.concat(compressed));
- assert.deepEqual([...rows.subarray(1, 5)], [0x34, 0x6d, 0xb3, 255]);
- assert.equal(rows[4],255);assert.equal(rows[8],0);assert.equal(rows[13],0);assert.equal(rows[17],255);
+ const rgba=(x:number,y:number)=>{const b=rows[y*2+1+(x>>1)],idx=(x&1)?(b&0x0f):(b>>4);return [plte[idx*3],plte[idx*3+1],plte[idx*3+2],trns[idx]];};
+ assert.deepEqual(rgba(0,0), [0x34, 0x6d, 0xb3, 255]);
+ assert.equal(rgba(1,0)[3],0);assert.equal(rgba(0,1)[3],0);assert.equal(rgba(1,1)[3],255);
 });
 
 test('each overview zoom has geographically correct XYZ tiles; missing tiles need no network request',async()=>{
@@ -219,11 +220,13 @@ test('HD XYZ tiles retain original bounds at 3x density and have antialiased tra
  const {inflateSync}=await import('node:zlib');
  const tiles=new CityOverviewTiles();tiles.add({lines:[{path:[[116.1234,39.9876],[116.151,40.001]]}]});
  assert.equal(TILE_PIXEL_RATIO,3);let partial=false,clear=false,solid=false;
+ const rowBytes=Math.ceil(OVERVIEW_RASTER_SIZE/2);
  for(const file of tiles.files('tiles/xyz-v1')){
   assert.equal(file.content.readUInt32BE(16),OVERVIEW_RASTER_SIZE);assert.equal(file.content.readUInt32BE(20),OVERVIEW_RASTER_SIZE);
-  const compressed:Buffer[]=[];for(let at=8;at<file.content.length;){const size=file.content.readUInt32BE(at);if(file.content.toString('ascii',at+4,at+8)==='IDAT')compressed.push(file.content.subarray(at+8,at+8+size));at+=size+12;}
+  const compressed:Buffer[]=[];let trns=Buffer.alloc(0);
+  for(let at=8;at<file.content.length;){const size=file.content.readUInt32BE(at),type=file.content.toString('ascii',at+4,at+8),body=file.content.subarray(at+8,at+8+size);if(type==='IDAT')compressed.push(body);else if(type==='tRNS')trns=body;at+=size+12;}
   const rows=inflateSync(Buffer.concat(compressed));
-  for(let y=0;y<OVERVIEW_RASTER_SIZE;y++)for(let x=0;x<OVERVIEW_RASTER_SIZE;x++){const alpha=rows[y*(OVERVIEW_RASTER_SIZE*4+1)+1+x*4+3];if(alpha===0)clear=true;else if(alpha===255)solid=true;else partial=true;}
+  for(let y=0;y<OVERVIEW_RASTER_SIZE;y++)for(let x=0;x<OVERVIEW_RASTER_SIZE;x++){const b=rows[y*(rowBytes+1)+1+(x>>1)],idx=(x&1)?(b&0x0f):(b>>4),alpha=trns[idx];if(alpha===0)clear=true;else if(alpha===255)solid=true;else partial=true;}
  }
  assert.ok(clear&&solid&&partial);
 });
