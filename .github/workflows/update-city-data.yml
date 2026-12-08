@@ -54,6 +54,8 @@ jobs:
           CITY_UPDATE_BATCH: ${{ inputs.batch }}
           CITY_UPDATE_GATEWAY_URL: ${{ vars.CITY_UPDATE_GATEWAY_URL }}
           CITY_UPDATE_CALLBACK_SECRET: ${{ secrets.CITY_UPDATE_CALLBACK_SECRET }}
+          CITY_UPDATE_AMAP_CONFIG_URL: ${{ vars.BUSLINE_SITE_HOST == 'tokyo' && 'https://busline.cc/route-editor/internal/amap-service-key' || '' }}
+          CITY_UPDATE_AMAP_CONFIG_SECRET: ${{ secrets.CITY_UPDATE_AMAP_CONFIG_SECRET }}
           AMAP_WEB_SERVICE_KEY: ${{ secrets.AMAP_WEB_SERVICE_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
