@@ -32,7 +32,6 @@ import { routeEditRequest, submitRouteEdit, type EditableLine, type RouteSubmiss
 import { CityDataPanel } from './components/CityDataPanel';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
 import { lineBaseIdentity, matchesReturnedLine } from './utils/lineIdentity';
-import { resolveSearchCity } from './utils/searchCity';
 import { expandSavedStationCoverage, extractCoverageStops, findCoveragePath, segmentGridKeys, type CoveragePathLeg, type CoverageReachableStop, type StationCoverageDepth } from './utils/stationCoverage';
 import { joinLineSegments } from './utils/mapPerformance';
 import { searchBuslineData, type BuslineSearchResult } from './utils/buslineSearch';
@@ -331,7 +330,6 @@ export default function App() {
 
   const searchVersionRef = useRef<number>(0);
   const aggregateVersionRef = useRef(0);
-  const roadLookupVersionRef = useRef(0);
   const selectionAddressVersionRef = useRef(0);
   const isClearedRef = useRef<boolean>(false);
 
@@ -344,7 +342,6 @@ export default function App() {
 
   const mapClickHandlerRef = useRef<any>(null);
   const defaultMapClickHandlerRef = useRef<any>(null);
-  const mapPointVersionRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [nearbyPanel,setNearbyPanel]=useState<NearbyState|null>(null);
   const dailyLocationCheckedRef=useRef(false);
@@ -357,7 +354,6 @@ export default function App() {
   const [selectedSegmentLines, setSelectedSegmentLines] = useState<string[] | null>(null);
   useEffect(() => {
     if (!selectedSegmentLines) {
-      roadLookupVersionRef.current++;
       selectedViewportRoutesRef.current = [];
     }
   }, [selectedSegmentLines]);
@@ -1081,7 +1077,6 @@ export default function App() {
   const plannerStopPickerRef = useRef<((station: PlannerPoint) => void) | null>(null);
   const setPlannerStopPicker = useCallback((handler: ((station: PlannerPoint) => void) | null) => {
     plannerStopPickerRef.current = handler;
-    if (handler) mapPointVersionRef.current++;
   }, []);
   const selectPlannerStop = (station: PlannerPoint, lines: readonly string[]): boolean => {
     const pick = plannerStopPickerRef.current;
@@ -1117,8 +1112,6 @@ export default function App() {
   plannerMapModeRef.current = plannerMapMode;
   useEffect(() => {
     if (!plannerMapMode) return;
-    mapPointVersionRef.current++;
-    roadLookupVersionRef.current++;
     selectedViewportRoutesRef.current = [];
     setSelectedStop(null);
     setSelectedSegmentLines(null);
@@ -2404,6 +2397,8 @@ export default function App() {
   const [selectedSegmentName, setSelectedSegmentName] = useState<string | null>(null);
   const [selectedSegmentAddress, setSelectedSegmentAddress] = useState<string | null>(null);
   const [currentCity, setCurrentCity] = useState<string>('全国');
+  const currentCityRef = useRef(currentCity);
+  currentCityRef.current = currentCity;
   const [publishedCities, setPublishedCities] = useState<PublishedCity[]>([]);
   const [exploreCity, setExploreCity] = useState<string | null>(null);
   const [exploreView, setExploreView] = useState<ExploreViewMode>('overview');
@@ -3026,7 +3021,6 @@ export default function App() {
 
 
   const renderBusLine = (line: any, AMap: any, map: any, clear = true, showMarkers = true, shouldFitView = true, color?: string) => {
-    roadLookupVersionRef.current++;
     const lineCity = line.city || currentCity;
     const path = line.path.map((p: any) => Array.isArray(p) ? p : [p.lng, p.lat]);
     if (!line.isUserSubmitted) {
@@ -3159,48 +3153,14 @@ export default function App() {
             setSelectedSegmentName(null);
             setSelectedSegmentLines(null);
 
-            let queryLngLat = bestProjected;
-            const snapSegStart = path[bestSegIdx];
-            const snapSegEnd = path[bestSegIdx + 1];
-            if (snapSegStart && snapSegEnd) {
-               const dx = snapSegEnd[0] - snapSegStart[0];
-               const dy = snapSegEnd[1] - snapSegStart[1];
-               const len = Math.sqrt(dx*dx + dy*dy);
-               if (len > 0.0001) {
-                 const shiftAmt = 0.0003; // ~30 meters
-                 const distToEnd = Math.sqrt(Math.pow(snapSegEnd[0] - queryLngLat[0], 2) + Math.pow(snapSegEnd[1] - queryLngLat[1], 2));
-                 if (distToEnd > shiftAmt) {
-                   queryLngLat = [queryLngLat[0] + (dx/len)*shiftAmt, queryLngLat[1] + (dy/len)*shiftAmt];
-                 } else {
-                   queryLngLat = [queryLngLat[0] - (dx/len)*shiftAmt, queryLngLat[1] - (dy/len)*shiftAmt];
-                 }
-               }
-            }
-
-            const geocoder = new (amapSearch(AMap).Geocoder)({ radius: 30, extensions: 'all' });
-            geocoder.getAddress(queryLngLat as [number, number], (status: string, result: any) => {
-              if (status === 'complete' && result.info === 'OK') {
-                const comp = result.regeocode.addressComponent;
-                const preciseLocation = [
-                  comp.province,
-                  comp.city !== comp.province ? comp.city : '',
-                  comp.district,
-                  comp.township
-                ].filter(Boolean).join('');
-
-                const nearestRoad = result.regeocode.roads && result.regeocode.roads.length > 0 ? result.regeocode.roads[0].name : '';
-                const genericPoi = result.regeocode.pois && result.regeocode.pois.length > 0 ? result.regeocode.pois[0].name : '当前位置';
-                const fallbackName = nearestRoad || genericPoi;
-
-                setSelectedStop({
-                  name: fallbackName,
-                  address: preciseLocation || result.regeocode.formattedAddress,
-                  lines: [],
-                  city: lineCity,
-                  isBusStop: false,
-                  segmentName: `${line.via_stops[prevStopIdx].name} - ${line.via_stops[nextStopIdx].name}`
-                });
-              }
+            setSelectedSegmentAddress(null);
+            setTopCard('stop');
+            setSelectedStop({
+              name: '当前路段',
+              lines: [],
+              city: lineCity,
+              isBusStop: false,
+              segmentName: `${line.via_stops[prevStopIdx].name} - ${line.via_stops[nextStopIdx].name}`,
             });
           });
         }
@@ -3261,15 +3221,11 @@ export default function App() {
           } else {
              setSelectedStop({
                name: stop.name,
-               address: '无详细线路数据',
+               address: '',
                lines: [line.name.split('(')[0]], // Fallback to current line if data missing
                city: lineCity
              });
           }
-          lookupSelectionLocation(stopLatLng, (_road, address) => {
-            if (!address) return;
-            setSelectedStop((previous: any) => (previous && previous.name === stop.name ? { ...previous, address } : previous));
-          });
         });
         return marker;
       });
@@ -3610,30 +3566,48 @@ export default function App() {
     return localLines.size ? { name, address: '', lines: [...localLines], isBusStop: true, publishedRoutes } : null;
   };
 
-  const lookupSelectionLocation = (point: Point, onResult: (roadName: string, address: string) => void) => {
-    if (!geocoderRef.current && (window as any).AMap) {
-      const GeocoderCtor = amapSearch((window as any).AMap)?.Geocoder;
-      if (GeocoderCtor) geocoderRef.current = new GeocoderCtor({ radius: 200, extensions: 'all' });
+  const [addressLookup, setAddressLookup] = useState<{ point: Point; status: 'loading' | 'error' } | null>(null);
+  const currentSelectionRef = useRef(selectionPos);
+  currentSelectionRef.current = selectionPos;
+
+  const lookupSelectionLocation = () => {
+    const point = selectionPos;
+    const AMap = (window as any).AMap;
+    const Geocoder = AMap && amapSearch(AMap)?.Geocoder;
+    if (!point || !Geocoder) return;
+    const version = ++selectionAddressVersionRef.current;
+    setAddressLookup({ point, status: 'loading' });
+    const finish = (result?: any) => {
+      if (version !== selectionAddressVersionRef.current || currentSelectionRef.current !== point) return;
+      selectionAddressVersionRef.current++;
+      const location = result?.regeocode;
+      const address = location?.formattedAddress;
+      if (!address) {
+        setAddressLookup({ point, status: 'error' });
+        return;
+      }
+      const road = location.roads?.[0]?.name || location.addressComponent?.street;
+      setAddressLookup(null);
+      if (selectedStop) {
+        setSelectedStop((previous: any) => previous && {
+          ...previous, address, name: previous.isBusStop === false && road ? road : previous.name,
+        });
+      } else {
+        if (road) setSelectedSegmentName(road);
+        setSelectedSegmentAddress(address);
+      }
+    };
+    const timer = window.setTimeout(() => finish(), 8000);
+    try {
+      const geocoder = geocoderRef.current ??= new Geocoder({ radius: 200, extensions: 'all' });
+      geocoder.getAddress(point, (status: string, result: any) => {
+        window.clearTimeout(timer);
+        finish(status === 'complete' ? result : undefined);
+      });
+    } catch {
+      window.clearTimeout(timer);
+      finish();
     }
-    const geocoder = geocoderRef.current;
-    if (!geocoder) return;
-    const reqVersion = ++selectionAddressVersionRef.current;
-    geocoder.getAddress(point, (status: string, result: any) => {
-      if (reqVersion !== selectionAddressVersionRef.current) return;
-      if (status !== 'complete' || !result?.regeocode) return;
-      const comp = result.regeocode.addressComponent || {};
-      const preciseLocation = [
-        comp.province,
-        comp.city && comp.city !== comp.province ? comp.city : '',
-        comp.district,
-        comp.township,
-      ].filter(Boolean).join('');
-      const nearestRoad = result.regeocode.roads?.[0]?.name || '';
-      const genericPoi = result.regeocode.pois?.[0]?.name || '';
-      const roadName = nearestRoad || comp.street || genericPoi || comp.township || comp.district || '';
-      const address = preciseLocation || result.regeocode.formattedAddress || '';
-      onResult(roadName, address);
-    });
   };
 
   pickViewportRef.current = point => {
@@ -3672,10 +3646,6 @@ export default function App() {
       // Keep tile routes visible while merging the full published snapshot.
       // A map click on published data must not fan out into live SDK searches.
       const selectedKey = selected.key;
-      lookupSelectionLocation(selectedLocation, (_road, address) => {
-        if (!address) return;
-        setSelectedStop((previous: any) => (previous && previous.key === selectedKey ? { ...previous, address } : previous));
-      });
       void fetchStopDetails(selected.name, selectedLocation, selected.city || currentCity, true)
         .then(details => {
           if (!details) return;
@@ -3699,10 +3669,6 @@ export default function App() {
     setSelectedSegmentName('当前路段');
     setSelectedSegmentAddress(null);
     setSelectedSegmentLines([...new Set(routes.map(route => route.name))]);
-    lookupSelectionLocation(point, (roadName, address) => {
-      if (roadName) setSelectedSegmentName(roadName);
-      if (address) setSelectedSegmentAddress(address);
-    });
     return true;
   };
 
@@ -3740,7 +3706,6 @@ export default function App() {
   };
 
   const onStopClick = async (item: any) => {
-    roadLookupVersionRef.current++;
     const map = mapRef.current;
     if (!map) return;
     const AMap = (window as any).AMap;
@@ -5029,7 +4994,6 @@ export default function App() {
     const version = ++searchVersionRef.current;
     const AMap = (window as any).AMap;
     clearPriorityCoverage();
-    mapPointVersionRef.current++;
     setShowSuggestions(false);
     setSearchQuery(item.name);
     const local = item.buslineSearchResult as BuslineSearchResult | undefined;
@@ -5116,10 +5080,6 @@ export default function App() {
         });
         setSelectionPos(local.location);
         map.setZoomAndCenter(17, local.location);
-        lookupSelectionLocation(local.location, (_road, address) => {
-          if (!address) return;
-          setSelectedStop((previous: any) => (previous && previous.key === stopKey ? { ...previous, address } : previous));
-        });
         if (lineMap.size === 0) {
           void fetchStopDetails(local.name, local.location, local.city, true).then(details => {
             if (!details) return;
@@ -5355,13 +5315,6 @@ export default function App() {
     const map = mapRef.current;
     if (!map || !(window as any).AMap) return;
 
-    if (!geocoderRef.current) {
-      geocoderRef.current = new (amapSearch((window as any).AMap).Geocoder)({
-        radius: 200,
-        extensions: 'all'
-      });
-    }
-
     if (selectionPos) {
       let count = 0;
       if (selectedStop && selectedStop.lines) {
@@ -5437,17 +5390,28 @@ export default function App() {
       mapRef.current = map;
       setMapInstance(map);
 
-      let cityLookupVersion = 0;
+      // Use Busline's published extent data for automatic search scope.
+      let cities: PublishedCity[] = [];
       const updateMapCity = () => {
-        if (gamePage) return;
-        const version = ++cityLookupVersion;
-        map.getCity((result: any) => {
-          if (mapRef.current !== map || version !== cityLookupVersion) return;
-          const city = resolveSearchCity(result);
-          if (city) setCurrentCity(city);
-        });
+        const center = getLatLng(map.getCenter());
+        let match: PublishedCity | undefined;
+        let nearest = Infinity;
+        for (const city of cities) {
+          if (!cityTouchesRadius(city, center, 0)) continue;
+          const distance = distanceMeters(city.center, center);
+          if (distance >= nearest) continue;
+          match = city;
+          nearest = distance;
+        }
+        if (match) setCurrentCity(match.city);
       };
-      updateMapCity();
+      if (!gamePage && sharedCityDataEnabled) {
+        void loadPublishedCities().then(list => {
+          if (disposed) return;
+          cities = list;
+          updateMapCity();
+        }).catch(() => {});
+      }
       // Initialize groups for high performance clearing/adding
       markerGroupRef.current = new AMap.OverlayGroup();
       lineGroupRef.current = new AMap.OverlayGroup();
@@ -5490,46 +5454,23 @@ export default function App() {
           if (e?.lnglat) pickCoverageStopAt(getLatLng(e.lnglat));
           return;
         }
-        const version = ++mapPointVersionRef.current;
         if (!e?.lnglat) return;
         const [lng, lat] = getLatLng(e.lnglat);
         if (handlePlannerMapClick([lng, lat], map)) return;
         if (map.getZoom() >= CITY_DETAIL_ZOOM && pickViewportRef.current([lng, lat])) return;
         if (map.getZoom() < 14) return;
 
-        const geocoder = new (amapSearch(AMap).Geocoder)();
-        geocoder.getAddress([lng, lat], (status: string, result: any) => {
-          if (version !== mapPointVersionRef.current || map !== mapRef.current) return;
-          if (status === 'complete' && result.info === 'OK') {
-            const regeocode = result.regeocode;
-            const pois = regeocode.pois || [];
-
-            // Build the precise locality string
-            const comp = regeocode.addressComponent;
-            const preciseLocation = [
-              comp.province,
-              comp.city !== comp.province ? comp.city : '',
-              comp.district,
-              comp.township
-            ].filter(Boolean).join('');
-
-            setSelectionPos([lng, lat]);
-            setSelectedSegmentName(null);
-            setSelectedSegmentLines(null);
-
-            const nearestRoad = regeocode.roads && regeocode.roads.length > 0 ? regeocode.roads[0].name : '';
-            const genericPoi = pois.length > 0 ? pois[0].name : '当前位置';
-            const displayName = nearestRoad || genericPoi;
-
-            setSelectedStop({
-              name: displayName,
-              location: { lng, lat },
-              address: preciseLocation || regeocode.formattedAddress,
-              lines: [],
-              city: currentCity,
-              isBusStop: false
-            });
-          }
+        setSelectionPos([lng, lat]);
+        setTopCard('stop');
+        setSelectedSegmentName(null);
+        setSelectedSegmentAddress(null);
+        setSelectedSegmentLines(null);
+        setSelectedStop({
+          name: '当前位置',
+          location: { lng, lat },
+          lines: [],
+          city: currentCityRef.current,
+          isBusStop: false,
         });
       };
 
@@ -5653,10 +5594,8 @@ export default function App() {
   }, [showBaseMap, useSatelliteMap, mapInstance, gamePage, gameState, gameMode]);
 
   const handleClear = () => {
-    mapPointVersionRef.current++;
     clearPriorityCoverage();
     setCityDataNotice(null);
-    roadLookupVersionRef.current++;
     dismissSearchSuggestions();
     clearBusPlan();
     setShowTimeline(false);
@@ -5922,57 +5861,14 @@ export default function App() {
         });
 
         if (linesSet.size > 0) {
-          const closestSegmentProjectedTrue = getProjection(clickLngLat, closest.data.start, closest.data.end);
           const closestSegmentProjectedVisual = getProjection(clickLngLat, closest.data.offsetStart, closest.data.offsetEnd);
 
           setSelectionPos(closestSegmentProjectedVisual as [number, number]);
           setTopCard('stop');
           setSelectedStop(null);
-          setSelectedSegmentName("正在获取路段信息...");
+          setSelectedSegmentName('当前路段');
+          setSelectedSegmentAddress(null);
           setSelectedSegmentLines(Array.from(linesSet));
-          const lookupVersion = ++roadLookupVersionRef.current;
-          const lookupSearchVersion = searchVersionRef.current;
-          const lookupCancelled = () => lookupVersion !== roadLookupVersionRef.current
-            || lookupSearchVersion !== searchVersionRef.current || isClearedRef.current || isMinigameActiveRef.current;
-          if (geocoderRef.current) {
-            // Shift the query point 30 meters along the line segment to avoid crossroad intersections
-            // which often return the intersecting minor road name instead of the main road.
-            const dx = closest.data.end[0] - closest.data.start[0];
-            const dy = closest.data.end[1] - closest.data.start[1];
-            const len = Math.sqrt(dx * dx + dy * dy);
-            let queryLngLat = closestSegmentProjectedTrue;
-            if (len > 0.0001) {
-               const shiftAmt = 0.0003; // ~30 meters
-               const distToEnd = Math.sqrt(Math.pow(closest.data.end[0] - queryLngLat[0], 2) + Math.pow(closest.data.end[1] - queryLngLat[1], 2));
-               if (distToEnd > shiftAmt) {
-                 queryLngLat = [queryLngLat[0] + (dx/len)*shiftAmt, queryLngLat[1] + (dy/len)*shiftAmt];
-               } else {
-                 queryLngLat = [queryLngLat[0] - (dx/len)*shiftAmt, queryLngLat[1] - (dy/len)*shiftAmt];
-               }
-            }
-
-            geocoderRef.current.getAddress(queryLngLat, (status: string, result: any) => {
-              if (lookupCancelled()) return;
-              if (status === 'complete' && result.regeocode) {
-                const comp = result.regeocode.addressComponent;
-                const preciseLocation = [
-                  comp.province,
-                  comp.city !== comp.province ? comp.city : '',
-                  comp.district,
-                  comp.township
-                ].filter(Boolean).join('');
-                const nearestRoad = result.regeocode.roads && result.regeocode.roads.length > 0 ? result.regeocode.roads[0].name : '';
-                const genericPoi = result.regeocode.pois && result.regeocode.pois.length > 0 ? result.regeocode.pois[0].name : '';
-                const fallbackName = nearestRoad || genericPoi || comp.street || comp.township || comp.district;
-
-                setSelectedSegmentName(fallbackName || "当前位置");
-                setSelectedSegmentAddress(preciseLocation || result.regeocode.formattedAddress);
-              } else {
-                setSelectedSegmentName("当前路段");
-                setSelectedSegmentAddress(null);
-              }
-            });
-          }
         }
       }
     };
@@ -6073,10 +5969,6 @@ export default function App() {
         setSelectedSegmentName('当前路段');
         setSelectedSegmentAddress(null);
         setSelectedSegmentLines([...new Set(routes.map(route => route.name))]);
-        lookupSelectionLocation(point, (roadName, address) => {
-          if (roadName) setSelectedSegmentName(roadName);
-          if (address) setSelectedSegmentAddress(address);
-        });
       };
       map.on('click', selectTileRoad);
       return () => { map.off('click', selectTileRoad); };
@@ -8513,6 +8405,16 @@ export default function App() {
                         {selectedStop?.address || selectedSegmentAddress}
                       </p>
                     )}
+                    {selectionPos && !selectedStop?.address && !selectedSegmentAddress && (
+                      <button
+                        type="button"
+                        className="workspace-control shrink-0 text-[11px] font-semibold text-m3-primary disabled:opacity-50"
+                        disabled={addressLookup?.point === selectionPos && addressLookup.status === 'loading'}
+                        onClick={lookupSelectionLocation}
+                      >
+                        {addressLookup?.point !== selectionPos ? '查询地址' : addressLookup.status === 'loading' ? '正在查询地址…' : '查询失败，重试'}
+                      </button>
+                    )}
                     {selectedStop && (selectedStop.location || selectionPos) && selectedStop.isBusStop !== false && (
                       <button 
                         type="button"
@@ -8929,16 +8831,12 @@ export default function App() {
                             } else {
                               setSelectedStop({
                                 name: stop.name,
-                                address: '无详细线路数据',
+                                address: '',
                                 lines: [activeBusLine.name.split('(')[0]],
                                 city: currentCity,
                                 isBusStop: true
                               });
                             }
-                            lookupSelectionLocation([stop.location.lng, stop.location.lat], (_road, address) => {
-                              if (!address) return;
-                              setSelectedStop((previous: any) => (previous && previous.name === stop.name ? { ...previous, address } : previous));
-                            });
                           }}
                         >
                           <div className="flex items-center shrink-0">
