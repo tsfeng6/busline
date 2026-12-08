@@ -442,11 +442,12 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.get('/internal/amap-service-key', (req, res) => {
     res.set('Cache-Control', 'no-store');
+    const secret = env.CITY_UPDATE_AMAP_CONFIG_SECRET || '';
     const timestamp = req.get('X-Busline-Timestamp') ?? '';
     const signature = req.get('X-City-Signature') ?? '';
-    if ((env.CALLBACK_SECRET?.length ?? 0) < 32 || !/^\d{13}$/.test(timestamp)
+    if (secret.length < 32 || !/^\d{13}$/.test(timestamp)
       || Math.abs(Date.now() - Number(timestamp)) > 60_000
-      || !secureEqual(signature, createHmac('sha256', env.CALLBACK_SECRET!).update('amap-service-key:' + timestamp).digest('hex'))) {
+      || !secureEqual(signature, createHmac('sha256', secret).update('amap-service-key:' + timestamp).digest('hex'))) {
       res.status(401).json({ error: '采集任务认证失败。' });
       return;
     }
