@@ -202,6 +202,21 @@ if (typeof window !== 'undefined') {
   };
 }
 
+async function mapKeyForPage(signal: AbortSignal) {
+  if (initialAmapConfig.isCustom || import.meta.env.VITE_TOKYO_SAME_ORIGIN_ACCOUNT !== 'true') return AMAP_KEY;
+  try {
+    const response = await fetch('/route-editor/map/config', { signal, cache: 'no-store' });
+    const config = response.ok ? await response.json() : null;
+    if (signal.aborted || typeof config?.key !== 'string' || !/^[a-z0-9]{32}$/i.test(config.key)) return AMAP_KEY;
+    (window as any)._AMapSecurityConfig = {
+      serviceHost: window.location.origin + '/route-editor/map/_AMapService',
+    };
+    return config.key;
+  } catch {
+    return AMAP_KEY;
+  }
+}
+
 const isValidBusLineName = (s: string): boolean => {
   if (!s || s.length === 0 || s.length > 20) return false;
   const clean = s.trim();
@@ -5441,10 +5456,16 @@ export default function App() {
     let disposed = false;
     let watchdogTimer: any = null;
 
-    AMapLoader.load({
-      key: AMAP_KEY,
-      version: '2.0',
-      plugins: gamePage ? [] : ['AMap.Scale', 'AMap.ToolBar', 'AMap.Geocoder', 'AMap.Geolocation', 'AMap.Driving', 'AMap.Walking'],
+    const configController = new AbortController();
+    const configTimeout = window.setTimeout(() => configController.abort(), 2500);
+    void mapKeyForPage(configController.signal).then(key => {
+      window.clearTimeout(configTimeout);
+      if (disposed) return null;
+      return AMapLoader.load({
+        key,
+        version: '2.0',
+        plugins: gamePage ? [] : ['AMap.Scale', 'AMap.ToolBar', 'AMap.Geocoder', 'AMap.Geolocation', 'AMap.Driving', 'AMap.Walking'],
+      });
     }).then((AMap) => {
       if (disposed) return;
       if (watchdogTimer) clearTimeout(watchdogTimer);
@@ -5572,6 +5593,8 @@ export default function App() {
 
     return () => {
       disposed = true;
+      configController.abort();
+      window.clearTimeout(configTimeout);
       if (watchdogTimer) clearTimeout(watchdogTimer);
       if (map) {
         if (satelliteLayerRef.current) {
