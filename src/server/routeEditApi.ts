@@ -215,6 +215,12 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   triggerSnapshotPublish?: (city: string) => Promise<void>) {
   const router = express.Router();
   const baseline = new RouteEditBaseline(root);
+  const warmCities = ['北京', '上海', '广州', '深圳', '成都', '杭州', '重庆', '武汉', '南京', '西安'];
+  void (async () => {
+    for (const city of warmCities) {
+      try { await baseline.get(city, { needHashes: false }); } catch { /* ignore warming failures */ }
+    }
+  })();
   const searchService = new NationalSearchService(root);
   const evidenceRoot = join(root, 'route-edit-evidence');
   const origin = new URL(env.BUSLINE_PUBLIC_ORIGIN || 'https://busline.cc').origin;

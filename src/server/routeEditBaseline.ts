@@ -270,7 +270,7 @@ export class RouteEditBaseline {
       })),
     );
     const bounds = pathBounds(line.path);
-    if (bounds) {
+    if (sameBase.length && bounds) {
       const selfKey = cityDataKey(catalog.city);
       const neighbors = (await this.overviewCities())
         .filter(other => other.bounds && cityDataKey(other.city) !== selfKey && boundsOverlap(bounds, other.bounds))
