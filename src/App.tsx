@@ -6993,7 +6993,7 @@ export default function App() {
             if (!orderedStopIndices.length) return null;
             return (
               <div
-                className="pointer-events-auto absolute top-[3.65rem] left-3 z-20 flex flex-col"
+                className="pointer-events-none absolute top-[3.65rem] bottom-3 left-3 z-20 flex flex-col"
                 onClick={e => e.stopPropagation()}
                 onMouseDown={e => e.stopPropagation()}
               >
@@ -7001,14 +7001,14 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setEditorStopsOpen(true)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/96 px-3 text-xs font-bold text-slate-800 shadow-md backdrop-blur-md transition hover:bg-m3-surface"
+                    className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/96 px-3 text-xs font-bold text-slate-800 shadow-md backdrop-blur-md transition hover:bg-m3-surface"
                   >
                     <List size={14} className="text-m3-primary" />
                     <span>站点 ({orderedStopIndices.length})</span>
                     <ChevronDown size={14} className="text-slate-500" />
                   </button>
                 ) : (
-                  <div className="flex w-[min(calc(100vw-2rem),17.5rem)] md:w-[272px] max-h-[42dvh] md:max-h-[calc(100%-5.25rem)] flex-col overflow-hidden rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/96 shadow-xl backdrop-blur-md">
+                  <div className="pointer-events-auto flex w-[min(calc(100vw-2rem),17.5rem)] md:w-[272px] max-h-[42dvh] md:max-h-full flex-col overflow-hidden rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/96 shadow-xl backdrop-blur-md">
                     <div className="flex shrink-0 items-center justify-between border-b border-m3-outline-variant/40 px-3 py-2">
                       <div className="flex items-center gap-1.5">
                         <List size={14} className="text-m3-primary" />
@@ -7024,7 +7024,7 @@ export default function App() {
                         <ChevronUp size={13} />
                       </button>
                     </div>
-                    <div className="flex-1 overflow-y-auto overscroll-contain px-2 py-1.5 custom-scrollbar">
+                    <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-2 py-1.5 custom-scrollbar">
                       <div className="relative flex flex-col">
                         {orderedStopIndices.map((pointIdx, orderPos) => {
                           const point = drawnPoints[pointIdx];
