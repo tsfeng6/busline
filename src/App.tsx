@@ -6371,6 +6371,20 @@ export default function App() {
     return { name: lineStr.trim(), start: '-', end: '-' };
   };
 
+  const cardLines = (() => {
+    const raw = selectedStop ? selectedStop.lines : selectedSegmentLines || [];
+    const directed = new Set(raw
+      .map((line: string) => {
+        const info = parseLineInfo(line);
+        return info.start !== '-' && info.end !== '-' ? info.name.replace('路', '').trim() : null;
+      })
+      .filter((name: string | null): name is string => Boolean(name)));
+    return raw.filter((line: string) => {
+      const info = parseLineInfo(line);
+      return !(info.start === '-' && directed.has(info.name.replace('路', '').trim()));
+    });
+  })();
+
   const geometryDebug = import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugGeometry');
   const isAnswering = showMinigameModal && gameState === 'playing';
   const editorControl = 'workspace-control rounded-xl bg-m3-surface-container px-3 py-2 text-sm font-bold text-m3-on-surface hover:bg-m3-primary-container disabled:opacity-40';
@@ -8688,7 +8702,7 @@ export default function App() {
                     </h3>
                     {((selectedStop && selectedStop.lines && selectedStop.lines.length > 0) || (selectedSegmentLines && selectedSegmentLines.length > 0 && selectedStop === null)) && (
                       <div className="bg-m3-primary-container text-m3-on-primary-container px-2.5 py-0.5 rounded-full text-[9.5px]/none font-extrabold tracking-wider shrink-0 border border-m3-outline-variant/20 select-none">
-                        {new Set((selectedStop ? selectedStop.lines : selectedSegmentLines || []).map((l: string) => {
+                        {new Set(cardLines.map((l: string) => {
                           const info = parseLineInfo(l);
                           return info.name.replace('路', '') + '|' + info.start + '|' + info.end;
                         })).size} {t('lines')}
@@ -8748,7 +8762,7 @@ export default function App() {
 
                 <div className="overflow-x-auto md:overflow-y-auto custom-scrollbar flex-1 pb-1 md:pb-0 px-1 -mx-1 md:mx-0 md:pr-2 gap-1.5 md:gap-2.5 flex md:flex-col items-center md:items-stretch h-[52px] md:h-auto snap-x snap-mandatory">
                   {Array.from(new Map(
-                    (selectedStop ? selectedStop.lines : selectedSegmentLines || [])
+                    cardLines
                       .map((line: string) => {
                         const info = parseLineInfo(line);
                         const cleanName = info.name.replace('路', '');
