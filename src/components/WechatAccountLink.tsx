@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { Camera, ChevronRight, GitCommitHorizontal, Info, LogOut, ShieldAlert, Trophy, UserRound, X } from 'lucide-react';
 import { compressAvatar, endGameSession, gameAccountGateway as gateway, getBestGameRank, passwordLogin, updateGameProfile, type GameAccount } from '../utils/gameAccount';
+import { NotificationBell, useNotificationUnread } from './NotificationBell';
 
 type AccountTab = 'profile' | 'about';
 type UserSummaryStats = {
@@ -140,6 +141,7 @@ type AccountCardProps = {
   hideTrigger?: boolean;
   triggerClassName?: string;
   profileOnly?: boolean;
+  notificationsEnabled?: boolean;
   open: boolean;
   tab: AccountTab;
   onTabChange: (tab: AccountTab) => void;
@@ -150,7 +152,7 @@ type AccountCardProps = {
   children: ReactNode;
 };
 
-export function WechatAccountLink({ account, accessToken, authLoading, hideTrigger, triggerClassName = '', profileOnly, open, tab, onTabChange, onOpen, onClose, onSignedIn, onLogout, children }: AccountCardProps) {
+export function WechatAccountLink({ account, accessToken, authLoading, hideTrigger, triggerClassName = '', profileOnly, notificationsEnabled, open, tab, onTabChange, onOpen, onClose, onSignedIn, onLogout, children }: AccountCardProps) {
   const registrationToken = getWechatRegistrationToken();
   const [mode, setMode] = useState<'qr' | 'password' | 'register'>(registrationToken ? 'register' : 'qr');
   const [message, setMessage] = useState(''), [name, setName] = useState(''), [avatar, setAvatar] = useState<File | null>(null), [avatarPreview, setAvatarPreview] = useState('');
@@ -161,6 +163,7 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
   const [stats, setStats] = useState<UserSummaryStats>({ bestRank: null, submissionCount: 0, approvedCount: 0, daily: {}, loaded: false });
   const avatarInput = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const notifications = useNotificationUnread(notificationsEnabled ? account?.id : undefined);
 
   const close = () => {
     if (busy) return;
@@ -210,7 +213,7 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
       if (popoverRef.current && !popoverRef.current.contains(event.target as Node)) setPopoverOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setPopoverOpen(false);
+      if (event.key === 'Escape' && !popoverRef.current?.querySelector('dialog[open]')) setPopoverOpen(false);
     };
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown);
@@ -501,6 +504,8 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
             </button>}
           </nav>
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            {notificationsEnabled && account && <NotificationBell key={account.id} unread={notifications.unread} onUnreadChange={notifications.updateUnread}
+              className="absolute right-[52px] top-3.5 z-20 h-8 w-8 border-m3-outline-variant/60 bg-m3-surface text-m3-primary hover:bg-m3-primary-container sm:right-14 sm:top-4 md:hidden" />}
             <button type="button" aria-label="关闭" disabled={!!busy} onClick={close}
               className="workspace-control absolute right-3.5 top-3.5 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-m3-outline-variant/60 bg-m3-surface/95 text-m3-secondary shadow-xs hover:bg-m3-surface-container hover:text-m3-on-surface disabled:opacity-50 sm:right-4 sm:top-4">
               <X className="h-4 w-4" />
@@ -541,6 +546,8 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
                 <p className="truncate text-base font-black tracking-tight">{account.displayName}</p>
                 <p className="mt-0.5 text-[11px] text-white/80">巴士线路图 · 已登录</p>
               </div>
+              {notificationsEnabled && <NotificationBell key={account.id} unread={notifications.unread} onUnreadChange={notifications.updateUnread}
+                className="relative h-10 w-10 self-start border-white/35 bg-white/15 text-white hover:bg-white/25" />}
             </div>
           </div>
 
@@ -599,12 +606,13 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
       {!open && !hideTrigger && (
         <button
           type="button"
-          aria-label={account ? '打开账号菜单' : '登录账号'}
+          aria-label={account ? (notifications.unread > 0 ? '打开账号菜单，有未读通知' : '打开账号菜单') : '登录账号'}
           aria-expanded={popoverOpen}
           onClick={handleTriggerClick}
           className={`workspace-control pointer-events-auto fixed right-4 top-5 z-[60] h-[46px] w-[46px] rounded-full border-2 border-m3-surface/95 bg-m3-primary shadow-[0_6px_20px_-6px_rgba(22,39,67,0.28)] hover:scale-105 active:scale-95 ${triggerClassName}`}
         >
           <Avatar name={account?.displayName || '人'} image={account?.avatarUrl} className="h-full w-full text-base shadow-none" />
+          {notifications.unread > 0 && <span aria-hidden="true" className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-red-600 ring-2 ring-m3-surface" />}
         </button>
       )}
       {avatarPopover}

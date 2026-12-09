@@ -75,7 +75,6 @@ import { motion, AnimatePresence } from 'motion/react';
 import html2canvas from 'html2canvas';
 import { getGameHint, isGameHintComplete } from './utils/gameHint';
 import { getContestTotalTime, formatGameTime } from './utils/gameTimer';
-import { NotificationBell } from './components/NotificationBell';
 import { establishGameSession, gameAccountEnabled, getGameAccount, submitContestResult, type GameAccount } from './utils/gameAccount';
 import { getWechatRegistrationToken, WechatAccountLink } from './components/WechatAccountLink';
 import { GameLobby, type ContestRegionId } from './components/GameLobby';
@@ -6701,7 +6700,7 @@ export default function App() {
             </div>
 
             {/* Quick Actions Container - Material Design 3 (Stations and Basemap moved to bottom hub) */}
-            <div className={`map-quick-actions flex min-h-11 w-full flex-wrap items-center justify-evenly gap-1 rounded-[1.25rem] border border-m3-outline-variant/40 bg-m3-surface/96 px-2 py-0.5 shadow-md backdrop-blur-xl pointer-events-auto ${routeEditorEnabled && gameAccount ? 'md:mr-[106px]' : 'md:mr-[58px]'} md:min-h-0 md:w-auto md:shrink-0 md:justify-start md:gap-1.5 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none md:pointer-events-none`}>
+            <div className="map-quick-actions flex min-h-11 w-full flex-wrap items-center justify-evenly gap-1 rounded-[1.25rem] border border-m3-outline-variant/40 bg-m3-surface/96 px-2 py-0.5 shadow-md backdrop-blur-xl pointer-events-auto md:mr-[58px] md:min-h-0 md:w-auto md:shrink-0 md:justify-start md:gap-1.5 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none md:pointer-events-none">
 
               {/* Custom Draw Mode Paintbrush FAB - hidden when showUserSubmittedData is disabled */}
               {routeEditorEnabled && !editorPage && <a aria-label="绘制" title="绘制"
@@ -8341,16 +8340,13 @@ export default function App() {
           </div>
         )}
 
-        {routeEditorEnabled && gameAccount && !editorPage && !isAnswering && !exploreCity && !isDrawingMode && (
-          <NotificationBell key={gameAccount.id} />
-        )}
-
         <WechatAccountLink
           account={gameAccount}
           accessToken={gameAccessToken}
           authLoading={gameAuthLoading}
           hideTrigger={isAnswering || editorPage || Boolean(exploreCity)}
           triggerClassName="hidden md:block"
+          notificationsEnabled={routeEditorEnabled && !editorPage}
           open={showSettings}
           tab={settingsTab}
           onTabChange={setSettingsTab}
