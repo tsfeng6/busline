@@ -29,22 +29,22 @@
         "description": "覆盖中国 340+ 城市的公交线路网可视化地图，支持全国公交线路与站点搜索、城市线网探索、首末班时间轴与巴士猜线。"
       }
     </script>
+    <style>
+      @keyframes busline-spin { to { transform: rotate(360deg); } }
+      .busline-loader { width: 22px; height: 22px; border-radius: 9999px; border: 2px solid rgba(59, 107, 145, .2); border-top-color: #3b6b91; animation: busline-spin .8s linear infinite; }
+    </style>
   </head>
   <body>
     <div id="root">
-      <main style="max-width:760px;margin:48px auto;padding:0 20px;font-family:system-ui,-apple-system,sans-serif;color:#162743;line-height:1.7">
-        <h1>巴士线路图（Busline）— 全国城市公交线路网地图</h1>
-        <p>巴士线路图是一个覆盖中国 340 多个地级市及直辖区域的公交线路网可视化地图平台，帮助乘客与公交爱好者直观查看城市公交走向、站点分布与首末班运营时间。</p>
-        <h2>核心功能</h2>
-        <ul>
-          <li>全国公交搜索：支持按城市、线路号、站点名称快速检索全国公交线路与站点。</li>
-          <li>城市线网探索：按数字常规线、区域线路、字母字头、功能专线分类浏览整城公交网络。</li>
-          <li>运营时间轴：按时间维度动态查看各时段在运营的公交线路覆盖情况。</li>
-          <li>站点通达度与换乘查看：点击任意道路或公交站即可查看途经线路、首末班时间与直达范围。</li>
-          <li><a href="https://busline.cc/game/">巴士猜线</a>：根据城市公交线网轮廓与站点线索猜城市、猜线路的地理小游戏。</li>
-        </ul>
-        <p>已收录北京、上海、广州、深圳、天津、重庆、杭州、南京、成都、武汉、西安、郑州、苏州、青岛、长沙、沈阳、大连、厦门、济南、太原、石家庄、合肥、福州、昆明、哈尔滨、长春、南昌、贵阳、南宁、海口、拉萨、乌鲁木齐等全国 340+ 城市公交线网。</p>
-      </main>
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f1e7;font-family:system-ui,-apple-system,sans-serif;color:#162743">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:32px">
+          <img src="/favicon.svg?v=5.5.1" alt="巴士线路图" style="width:56px;height:56px" />
+          <div style="font-size:18px;font-weight:800;letter-spacing:.02em">巴士线路图</div>
+          <div style="font-size:12px;color:#64748b">正在加载全国公交线网…</div>
+          <div class="busline-loader" aria-hidden="true"></div>
+        </div>
+      </div>
+      <noscript><div style="text-align:center;padding:24px;color:#162743">请启用 JavaScript 以使用巴士线路图。</div></noscript>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

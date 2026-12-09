@@ -1625,6 +1625,7 @@ export default function App() {
   editorLineStatusRef.current = editorLineStatus;
   const [editorVersion, setEditorVersion] = useState(0);
   const [editorDrafts, setEditorDrafts] = useState<EditorDraft[]>([]);
+  const [editorLineLoading, setEditorLineLoading] = useState(false);
   const [draftPreviews, setDraftPreviews] = useState<DraftPreview[]>([]);
   useEffect(() => {
     if (!editorPage) setDraftPreviews([]);
@@ -4387,6 +4388,7 @@ export default function App() {
     const city = editQuery.get('city') || '';
     const intent = editQuery.get('report');
     const report = intent === 'suspended' || intent === 'deleted' ? intent : undefined;
+    setEditorLineLoading(true);
     try {
       const target = await routeEditRequest<EditableLine>('/line?' + new URLSearchParams({
         city, id: editQuery.get('id') || '', name: editQuery.get('name') || '',
@@ -4414,6 +4416,8 @@ export default function App() {
       if (!signal?.aborted && isEditPath(window.location.pathname) && window.location.search === editorSearch) {
         alert(error instanceof Error ? error.message : '无法读取线路。');
       }
+    } finally {
+      setEditorLineLoading(false);
     }
   };
 
@@ -6955,6 +6959,15 @@ export default function App() {
         drafts={editorDrafts} submitting={editorSubmitting} submitNotice={editorSubmitNotice} onSubmitDrafts={sendEditorDrafts}
         onRemoveDraft={id => setEditorDrafts(drafts => drafts.filter(draft => draft.localId !== id))}
         onPreviewDrafts={setDraftPreviews} />}
+      {editorPage && editorLineLoading && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-m3-surface/45 backdrop-blur-md pointer-events-auto" role="status" aria-live="polite">
+          <div className="flex flex-col items-center gap-3 rounded-3xl border border-m3-outline-variant/40 bg-m3-surface/95 px-8 py-6 shadow-2xl">
+            <Loader2 className="h-7 w-7 animate-spin text-m3-primary" />
+            <p className="text-sm font-black text-m3-on-surface">正在打开线路…</p>
+            {editQuery.get('name') && <p className="max-w-[16rem] truncate text-xs font-semibold text-m3-secondary">{editQuery.get('name')}</p>}
+          </div>
+        </div>
+      )}
       {!editorPage && cityDataNotice && !isSearching && <div role="status" className="absolute top-24 left-4 sm:left-6 z-30 max-w-sm rounded-2xl bg-m3-surface/95 border border-m3-outline-variant/40 p-4 shadow-lg flex items-center gap-3">
         <div className="text-xs text-slate-600"><p className="font-bold text-slate-800 mb-1">{cityDataNotice}</p>本站暂未收录该城市的公交线路。</div>
         <button type="button" aria-label="关闭城市数据提示" onClick={() => setCityDataNotice(null)} className="text-slate-400"><X className="w-4 h-4" /></button>
