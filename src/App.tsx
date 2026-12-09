@@ -1646,9 +1646,7 @@ export default function App() {
   useEffect(() => {
     selectedPointIdxRef.current = selectedPointIdx;
   }, [selectedPointIdx]);
-  const pointDragRequestRef = useRef(0);
   const lastPointDragAtRef = useRef(0);
-
   const [cutStartIdx, setCutStartIdx] = useState<number | null>(null);
   const cutStartIdxRef = useRef<number | null>(cutStartIdx);
   useEffect(() => {
@@ -3982,7 +3980,6 @@ export default function App() {
           fromId: currFrom.id,
           toId: currTo.id,
           path,
-          mode,
         };
         setUndoStack(u => [...u, { points: snapPoints, edges: snapEdges, selectedIdx: selectedPointIdxRef.current }]);
         setRedoStack([]);
@@ -4192,7 +4189,6 @@ export default function App() {
         fromId: currFrom.id,
         toId: newNode.id,
         path,
-        mode,
       };
 
       setUndoStack(u => [...u, { points: snapPoints, edges: snapEdges, selectedIdx: selectedPointIdxRef.current }]);
@@ -4276,7 +4272,6 @@ export default function App() {
   const handleDeletePointAtIndex = (targetIdx: number) => {
     const target = drawnPoints[targetIdx];
     if (!target) return;
-    pointDragRequestRef.current++;
     setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
     setRedoStack([]);
     const { graph: next, nextSelectedId } = removeNodeAndIncidentEdges(
@@ -4318,47 +4313,13 @@ export default function App() {
     const movedIdx = nextPoints.findIndex(p => p.id === node.id);
     setSelectedPointIdx(movedIdx >= 0 ? movedIdx : null);
 
-    const incident = edges.filter(edge => edge.fromId === node.id || edge.toId === node.id);
-    const request = ++pointDragRequestRef.current;
-    if (!incident.length) { showDrawingHint('已移动节点'); return; }
-
-    let completed = 0, failed = 0;
-    const finish = () => {
-      completed++;
-      if (completed < incident.length || request !== pointDragRequestRef.current) return;
-      showDrawingHint(failed ? '已移动节点，部分路段无法重新规划，已用直线连接' : '已移动节点并重新连接两侧路段');
-    };
-
-    for (const edge of incident) {
-      const otherId = edge.fromId === node.id ? edge.toId : edge.fromId;
-      const other = points.find(point => point.id === otherId);
-      if (!other) { failed++; finish(); continue; }
-      const mode: 'snap' | 'straight' = edge.mode ?? (edge.path.length > 2 ? 'snap' : 'straight');
-      void new Promise<void>(resolve => {
-        routeBetweenCoords({ lng, lat }, { lng: other.lng, lat: other.lat }, mode, coords => {
-          if (request !== pointDragRequestRef.current) { resolve(); return; }
-          const current = drawnPointsRef.current.find(point => point.id === node.id);
-          if (!current || Math.abs(current.lng - lng) > 1e-7 || Math.abs(current.lat - lat) > 1e-7) { resolve(); return; }
-          let path = coords && coords.length >= 2
-            ? coords.map(point => ({ lng: point.lng, lat: point.lat }))
-            : [{ lng, lat }, { lng: other.lng, lat: other.lat }];
-          if (!coords || coords.length < 2) failed++;
-          if (edge.fromId !== node.id) path.reverse();
-          const start = edge.fromId === node.id ? { lng, lat } : { lng: other.lng, lat: other.lat };
-          const end = edge.fromId === node.id ? { lng: other.lng, lat: other.lat } : { lng, lat };
-          if (path[0].lng !== start.lng || path[0].lat !== start.lat) path.unshift(start);
-          const tail = path[path.length - 1];
-          if (tail.lng !== end.lng || tail.lat !== end.lat) path.push(end);
-          setDrawnEdges(curr => curr.map(item => item.id === edge.id ? { ...item, path, mode } : item));
-          resolve();
-        });
-      }).then(finish);
-    }
-  }, [routeBetweenCoords, showDrawingHint]);
+    const nextEdges = edges.filter(edge => edge.fromId !== node.id && edge.toId !== node.id);
+    setDrawnEdges(nextEdges);
+    showDrawingHint(nextEdges.length !== edges.length ? '已移动节点，并断开与相邻点的连接' : '已移动节点');
+  }, [showDrawingHint]);
 
   const handleUndo = () => {
     if (undoStack.length === 0) return;
-    pointDragRequestRef.current++;
     const prev = undoStack[undoStack.length - 1];
     setUndoStack(u => u.slice(0, -1));
     setRedoStack(r => [...r, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
@@ -4369,7 +4330,6 @@ export default function App() {
 
   const handleRedo = () => {
     if (redoStack.length === 0) return;
-    pointDragRequestRef.current++;
     const next = redoStack[redoStack.length - 1];
     setRedoStack(r => r.slice(0, -1));
     setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
@@ -4380,7 +4340,6 @@ export default function App() {
 
   const startEditorDrawing = (target?: EditableLine, report?: 'suspended' | 'deleted', draft?: EditorDraft) => {
     if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
-    pointDragRequestRef.current++;
     // The search selection highlight no longer matches once the editor graph takes over.
     if (activeBusLinePolylineRef.current && lineGroupRef.current) {
       lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
