@@ -410,7 +410,7 @@ export function classifyCityLines(lines: BusLine[]): ExploreRouteGroup[] {
 
 // --- Administrative district classification ---
 
-function toRing(rawRing: any[]): PolygonRing | null {
+export function toRing(rawRing: any[]): PolygonRing | null {
   const points: [number, number][] = [];
   let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
   for (let i = 0; i < rawRing.length; i++) {
@@ -427,7 +427,7 @@ function toRing(rawRing: any[]): PolygonRing | null {
   return points.length >= 3 ? { points, minLng, minLat, maxLng, maxLat } : null;
 }
 
-function pointInRing(lng: number, lat: number, ring: PolygonRing): boolean {
+export function pointInRing(lng: number, lat: number, ring: PolygonRing): boolean {
   if (lng < ring.minLng || lng > ring.maxLng || lat < ring.minLat || lat > ring.maxLat) return false;
   let inside = false;
   const pts = ring.points;

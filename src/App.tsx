@@ -1,3 +1,4 @@
+import { findMapCity, loadMapCityBoundaries } from './utils/mapCityBoundaries';
 import { createPortal } from 'react-dom';
 import type { RankedPuzzle } from './utils/rankedGame';
 import { isGameAnswerCorrect } from './utils/gameAnswers';
@@ -2827,8 +2828,10 @@ export default function App() {
       const position=gpsToMap([location.coords.longitude,location.coords.latitude]);
       // The game lobby follows the city/province containing the user's
       // accepted location; if it cannot resolve one, its defaults stay Beijing.
-      void loadPublishedCities().then(catalog => {
-        const matched = catalog.find(city => cityTouchesRadius(city, position, 0));
+      void Promise.all([loadMapCityBoundaries(), loadPublishedCities()]).then(([boundaries, catalog]) => {
+        if (request !== locationRequestRef.current) return;
+        const city = findMapCity(boundaries, position);
+        const matched = catalog.find(entry => entry.city === city?.name);
         if (!matched) return;
         setGameCity(matched.city);
         setGameProvince(matched.province);
@@ -5103,12 +5106,19 @@ export default function App() {
         setActiveBusLine(null);
         setSelectedStop(null);
         setSelectedSegmentLines(null);
+        const boundaries = await loadMapCityBoundaries().catch(() => []);
+        if (version !== searchVersionRef.current || map !== mapRef.current) return;
+        const sameCity = (name?: string) => name?.replace(/市$/, '') === local.city.replace(/市$/, '');
+        const boundary = boundaries.find(entry => sameCity(entry.name));
         if (local.bounds && AMap?.Bounds) {
           const [west, south, east, north] = local.bounds;
-          map.setBounds(new AMap.Bounds([west, south], [east, north]), false, [60, 40, 60, 40]);
-        } else {
-          map.setZoomAndCenter(12, local.center);
+          const center: Point = [(west + east) / 2, (south + north) / 2];
+          if (!boundary || sameCity(findMapCity(boundaries, center)?.name)) {
+            map.setBounds(new AMap.Bounds([west, south], [east, north]), false, [60, 40, 60, 40]);
+            return;
+          }
         }
+        map.setZoomAndCenter(12, boundary?.center ?? local.center);
         return;
       }
       if (local.type === 'busline') {
@@ -5329,8 +5339,8 @@ export default function App() {
         city = namedCity.city;
         query = qualified[2];
       } else if (!city) {
-        city = catalog.filter(entry => cityTouchesRadius(entry, center, 0))
-          .sort((a, b) => distanceMeters(a.center, center) - distanceMeters(b.center, center))[0]?.city ?? '';
+        const boundaries = await loadMapCityBoundaries().catch(() => []);
+        city = findMapCity(boundaries, center)?.name ?? '';
       }
     }
     const shared = city ? await cityDataCache.get(city) : null;
@@ -5496,25 +5506,16 @@ export default function App() {
       mapRef.current = map;
       setMapInstance(map);
 
-      // Use Busline's published extent data for automatic search scope.
-      let cities: PublishedCity[] = [];
+      let boundaries: Awaited<ReturnType<typeof loadMapCityBoundaries>> | undefined;
       const updateMapCity = () => {
-        const center = getLatLng(map.getCenter());
-        let match: PublishedCity | undefined;
-        let nearest = Infinity;
-        for (const city of cities) {
-          if (!cityTouchesRadius(city, center, 0)) continue;
-          const distance = distanceMeters(city.center, center);
-          if (distance >= nearest) continue;
-          match = city;
-          nearest = distance;
-        }
-        if (match) setCurrentCity(match.city);
+        if (!boundaries) return;
+        const city = findMapCity(boundaries, getLatLng(map.getCenter()));
+        setCurrentCity(city?.name ?? '全国');
       };
-      if (!gamePage && sharedCityDataEnabled) {
-        void loadPublishedCities().then(list => {
+      if (!gamePage) {
+        void loadMapCityBoundaries().then(data => {
           if (disposed) return;
-          cities = list;
+          boundaries = data;
           updateMapCity();
         }).catch(() => {});
       }
@@ -5542,6 +5543,7 @@ export default function App() {
 
       map.on('zoomend', () => {
         syncVisibleStopsRef.current();
+        updateMapCity();
         const newZoom = map.getZoom();
         setZoomLevel((prevZoom) => {
           return newZoom;
