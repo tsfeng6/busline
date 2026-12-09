@@ -71,7 +71,7 @@ function markResolvedAncestors(db: DatabaseSync, orderId: string, now: number) {
 
 
 
-function merge(base: CityDataset | null, approval: Approval, items: Change[]): CityDataset {
+export function merge(base: CityDataset | null, approval: Approval, items: Change[]): CityDataset {
   const lines = [...(base?.lines ?? [])];
   const byFingerprint = new Map<string, number[]>();
   const byId = new Map<string, number[]>();
@@ -103,6 +103,11 @@ function merge(base: CityDataset | null, approval: Approval, items: Change[]): C
       if (index === undefined || matches?.length !== 1) {
         const sameId = byId.get(line.id) ?? [];
         if (sameId.length === 1) index = sameId[0];
+      }
+      if (index === undefined) {
+        // The direction is already absent from the published data, so the deletion is satisfied.
+        const sameName = lines.some(existing => key(existing.name) === key(line.name));
+        if (!sameName) continue;
       }
       if (index === undefined || changed.has(index) || deleted.has(index))
         throw new MergeConflict(`线路基准已变化或方向不明确（${line.name}），请重新打开线路后提交。`);

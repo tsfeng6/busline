@@ -745,3 +745,18 @@ test('pending route edits share an edit pool and later submissions supersede old
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('deleting an already absent direction is treated as satisfied', async () => {
+  const { merge } = await import('../scripts/publish-route-edits');
+  const { lineHash } = await import('../src/server/routeEditBaseline');
+  const dataset = {
+    schemaVersion: 1, city: '上海市', scope: 'city', coverage: 'observed', retrievalComplete: false, filtered: false,
+    capturedAt: new Date().toISOString(), lines: [baseLine], stops: baseLine.via_stops,
+  } as never;
+  const approval = { id: 'test-order', city: '上海市', mode: 'mixed', revision: '', capturedAt: Date.now() };
+  const gone = { ...baseLine, id: 'gone-route', name: '已删除线路(甲--乙)' };
+  const skipped = merge(dataset, approval, [{ kind: 'deleted', before: 'missing', line: JSON.stringify(gone) }] as never);
+  assert.equal(skipped.lines.length, 1);
+  const removed = merge(dataset, approval, [{ kind: 'deleted', before: lineHash(baseLine), line: JSON.stringify(baseLine) }] as never);
+  assert.equal(removed.lines.length, 0);
+});
