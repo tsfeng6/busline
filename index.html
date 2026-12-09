@@ -31,18 +31,13 @@
     </script>
     <style>
       @keyframes busline-spin { to { transform: rotate(360deg); } }
-      .busline-loader { width: 22px; height: 22px; border-radius: 9999px; border: 2px solid rgba(59, 107, 145, .2); border-top-color: #3b6b91; animation: busline-spin .8s linear infinite; }
+      .busline-loader { width: 32px; height: 32px; border-radius: 9999px; border: 3px solid rgba(59, 107, 145, .2); border-top-color: #3b6b91; animation: busline-spin .8s linear infinite; }
     </style>
   </head>
   <body>
     <div id="root">
-      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f1e7;font-family:system-ui,-apple-system,sans-serif;color:#162743">
-        <div style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:32px">
-          <img src="/favicon.svg?v=5.5.1" alt="巴士线路图" style="width:56px;height:56px" />
-          <div style="font-size:18px;font-weight:800;letter-spacing:.02em">巴士线路图</div>
-          <div style="font-size:12px;color:#64748b">正在加载全国公交线网…</div>
-          <div class="busline-loader" aria-hidden="true"></div>
-        </div>
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f1e7">
+        <div class="busline-loader" role="status" aria-label="加载中"></div>
       </div>
       <noscript><div style="text-align:center;padding:24px;color:#162743">请启用 JavaScript 以使用巴士线路图。</div></noscript>
     </div>
