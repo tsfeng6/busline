@@ -54,6 +54,22 @@ function restoreSupersededOrders(db: DatabaseSync, orderId: string, now: number)
   }
 }
 
+function markResolvedAncestors(db: DatabaseSync, orderId: string, now: number) {
+  const resolved: string[] = [];
+  let frontier = [orderId];
+  while (frontier.length) {
+    const rows = db.prepare(`SELECT id FROM edit_orders WHERE superseded_by IN (${frontier.map(() => '?').join(',')}) AND state='merged'`)
+      .all(...frontier) as { id: string }[];
+    frontier = rows.map(row => row.id).filter(id => !resolved.includes(id));
+    resolved.push(...frontier);
+  }
+  if (resolved.length) {
+    db.prepare(`UPDATE edit_orders SET state='published',updated=? WHERE id IN (${resolved.map(() => '?').join(',')}) AND state='merged'`)
+      .run(now, ...resolved);
+  }
+}
+
+
 
 function merge(base: CityDataset | null, approval: Approval, items: Change[]): CityDataset {
   const lines = [...(base?.lines ?? [])];
@@ -239,7 +255,10 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
         try {
           const result = db.prepare("UPDATE edit_orders SET state='published',updated=? WHERE id=? AND state='approved'").run(Date.now(), approval.id);
           db.prepare('UPDATE edit_submission_details SET publication_error=NULL WHERE order_id=?').run(approval.id);
-          if (result.changes) clearPoolForOrder(db, approval);
+          if (result.changes) {
+            clearPoolForOrder(db, approval);
+            markResolvedAncestors(db, approval.id, Date.now());
+          }
           if (purgedRouteKeys.size) {
             const cKey = cityDataKey(approval.city);
             for (const rk of purgedRouteKeys) {
@@ -300,7 +319,10 @@ export function markRoutePublicationPublished(root: string, approval: Pick<Appro
     try {
       const result = db.prepare("UPDATE edit_orders SET state='published',updated=? WHERE id=? AND state='approved'").run(Date.now(), approval.id);
       db.prepare('UPDATE edit_submission_details SET publication_error=NULL WHERE order_id=?').run(approval.id);
-      if (result.changes) clearPoolForOrder(db, approval);
+      if (result.changes) {
+        clearPoolForOrder(db, approval);
+        markResolvedAncestors(db, approval.id, Date.now());
+      }
       if (approval.mode === 'replace') {
         db.prepare('DELETE FROM edit_city_replacements WHERE order_id=?').run(approval.id);
         db.prepare('INSERT OR IGNORE INTO edit_change_history(order_id,city,approved_at) VALUES(?,?,?)')

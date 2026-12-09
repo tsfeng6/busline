@@ -172,8 +172,8 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.equal(city.lines[1].communityAdded, true);
     assert.ok(city.lines.every(line => !line.creatorNickname));
     const { result: { orders } } = await api('/orders');
-    assert.equal(orders.filter((order: { state: string }) => order.state === 'published').length, 2);
-    assert.equal(orders.filter((order: { state: string }) => order.state === 'merged').length, 1);
+    assert.equal(orders.filter((order: { state: string }) => order.state === 'published').length, 3);
+    assert.equal(orders.filter((order: { state: string }) => order.state === 'merged').length, 0);
     assert.equal(orders.filter((order: { state: string }) => order.state === 'conflict').length, 0);
     const sameNumber = await create({ ...original.lines[0], id: 'new-direction', name: '1路(甲--新站)' });
     const { result: details } = await api('/orders/' + sameNumber, undefined, 'owner');
