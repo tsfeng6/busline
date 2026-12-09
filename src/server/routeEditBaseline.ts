@@ -184,6 +184,13 @@ export class RouteEditBaseline {
     return { city, revision: manifest?.snapshotId ?? hash(active), hasHashes: needHashes, byId, byName, byTarget, byBaseName, readPart };
   }
 
+  findReturnedTarget(catalog: Catalog, target: string, before: string): string | undefined {
+    if (catalog.byTarget.has(target)) return target;
+    if (!before) return undefined;
+    const candidates = [...catalog.byTarget.values()].filter(entry => entry.hashes && hash(entry.hashes) === before);
+    return candidates.length === 1 ? candidates[0].target : undefined;
+  }
+
   compare(catalog: Catalog, line: BusLine, target?: string, action?: 'delete', options?: { skipSuspended?: boolean }): RouteDelta {
     const named = catalog.byName.get(key(line.name)) ?? [];
     const identified = line.id ? catalog.byId.get(line.id) ?? [] : [];

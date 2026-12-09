@@ -377,6 +377,39 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(personal.order.reviewerName, '测试用户');
     assert.equal(personal.order.authorName, '测试用户');
     assert.deepEqual(personal.evidence, []);
+    const returned = '/returned-drafts';
+    const returnedLine = `${returned}/${rejected}/${itemId}`;
+    assert.equal((await request('', returned)).status, 401);
+    assert.equal((await request('owner', returnedLine)).status, 404);
+    assert.equal((await request('reviewer', returnedLine)).status, 404);
+    const queued = await request('author', returned).then(r => r.json());
+    assert.equal(queued.drafts.length, 3);
+    assert.ok(queued.drafts.every((draft: { rejectionReason: string }) => draft.rejectionReason === '请补发车公告'));
+    const restored = await request('author', returnedLine).then(r => r.json());
+    assert.deepEqual(restored.line.path, second.path);
+    assert.deepEqual(restored.line.via_stops.map((stop: { name: string }) => stop.name), ['甲', '乙']);
+    assert.equal(restored.reason, '公告');
+    assert.deepEqual(restored.photos, ['data:image/png;base64,iVBORw0KGgo=']);
+    const returnedModification = queued.drafts.find((draft: { kind: string }) => draft.kind === 'modified');
+    const restoredModification = await request('author', `${returned}/${rejected}/${returnedModification.itemId}`).then(r => r.json());
+    assert.equal(restoredModification.target, changes[1].target);
+    assert.equal(restoredModification.line.stime, '06:10');
+    const retryDraft = async (subject: 'author' | 'tagged') => (await request(subject, '/orders', 'POST', { city: '上海', mode: 'mixed' }).then(r => r.json())).id;
+    const resubmitItem = { line: { ...restored.line, etime: '22:00' }, reason: '已补充公告', source: restored.source };
+    const foreignDraft = await retryDraft('tagged');
+    assert.equal((await request('tagged', `/orders/${foreignDraft}/items/${randomUUID()}`, 'PUT', resubmitItem)).status, 404);
+    const retry = await retryDraft('author');
+    const racingRetry = await retryDraft('author');
+    for (const draftId of [retry, racingRetry]) {
+      assert.equal((await request('author', `/orders/${draftId}/items/${randomUUID()}`, 'PUT', resubmitItem)).status, 200);
+    }
+    assert.equal((await request('author', returnedLine)).status, 200);
+    assert.equal((await request('author', `/orders/${retry}/submit`, 'POST')).status, 200);
+    assert.equal((await request('author', `/orders/${racingRetry}/submit`, 'POST')).status, 404);
+    assert.equal((await request('author', returnedLine)).status, 404);
+    assert.equal((await request('author', returned).then(r => r.json())).drafts.length, 2);
+    assert.equal((await request('author', `/orders/${rejected}`).then(r => r.json())).order.state, 'rejected');
+
     assert.equal((await request('owner', '/admin/applications/' + applicationId, 'POST', { decision: 'approved' })).status, 200);
     assert.deepEqual((await request('author', '/me').then(r => r.json())).reviewerCities, ['上海']);
 

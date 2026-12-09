@@ -308,6 +308,14 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       before TEXT, reason TEXT NOT NULL, line TEXT NOT NULL,
       PRIMARY KEY(order_id,item_id), UNIQUE(order_id,target)
     );
+    CREATE INDEX IF NOT EXISTS edit_rejected_author ON edit_orders(author, updated DESC, id DESC) WHERE state='rejected';
+    CREATE TABLE IF NOT EXISTS edit_resubmission_items (
+      order_id TEXT NOT NULL, item_id TEXT NOT NULL, source_order TEXT NOT NULL, source_item TEXT NOT NULL,
+      PRIMARY KEY(order_id,item_id), UNIQUE(order_id,source_order,source_item),
+      FOREIGN KEY(order_id,item_id) REFERENCES edit_items(order_id,item_id) ON DELETE CASCADE,
+      FOREIGN KEY(source_order,source_item) REFERENCES edit_items(order_id,item_id)
+    );
+    CREATE INDEX IF NOT EXISTS edit_resubmission_source ON edit_resubmission_items(source_order,source_item);
     CREATE TABLE IF NOT EXISTS edit_replacements (
       order_id TEXT NOT NULL, item_id TEXT NOT NULL, target TEXT NOT NULL, before TEXT NOT NULL,
       PRIMARY KEY(order_id,item_id), UNIQUE(order_id,target),
@@ -865,6 +873,49 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ revision: catalog.revision, changes: lines.map(line => baseline.compare(catalog, proposed(city, line), undefined, undefined, { skipSuspended: true })) });
   }));
 
+  const alreadyResubmitted = `SELECT 1 FROM edit_resubmission_items r JOIN edit_orders next ON next.id=r.order_id
+    WHERE r.source_order=o.id AND r.source_item=i.item_id AND next.state!='draft'`;
+  const returnedItem = (orderId: unknown, itemId: unknown, user: User) => {
+    const row = typeof orderId === 'string' && idPattern.test(orderId) && typeof itemId === 'string' && idPattern.test(itemId)
+      && one(`SELECT i.*, o.city, o.decision FROM edit_orders o JOIN edit_items i ON i.order_id=o.id
+        WHERE o.id=? AND i.item_id=? AND o.author=? AND o.state='rejected' AND NOT EXISTS (${alreadyResubmitted})`,
+      orderId, itemId, user.id);
+    if (!row) throw fail(404, '没有可重新修改的线路。');
+    return row;
+  };
+
+  router.get('/returned-drafts', route((req, res, user) => {
+    const offset = Number(req.query.offset ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) throw fail(400, '分页无效。');
+    const rows = db.prepare(`SELECT o.id AS orderId,i.item_id AS itemId,o.city,i.name,o.decision AS rejectionReason,i.kind
+      FROM edit_orders o JOIN edit_items i ON i.order_id=o.id
+      WHERE o.author=? AND o.state='rejected' AND NOT EXISTS (${alreadyResubmitted})
+      ORDER BY o.updated DESC,o.id DESC,i.rowid LIMIT 31 OFFSET ?`).all(user.id, offset);
+    res.json({ drafts: rows.slice(0,30), next: rows.length > 30 ? offset + 30 : null });
+  }));
+
+  router.get('/returned-drafts/:id/:item', route(async (req, res, user) => {
+    const { id, item } = req.params;
+    const initial = returnedItem(id, item, user);
+    const catalog = await baseline.get(initial.city);
+    const row = returnedItem(id, item, user);
+    const line = JSON.parse(row.line);
+    // Target identifiers depend on the published part order. Match the original
+    // direction by its saved fingerprint when its identifier has moved.
+    const target = row.target ? baseline.findReturnedTarget(catalog, row.target, row.before) : undefined;
+    const folder = join(evidenceRoot, row.order_id);
+    let photos: string[] = [];
+    try {
+      photos = readdirSync(folder).filter(file => evidenceName.test(file)
+        && (file.startsWith(row.item_id + '_') || !file.includes('_')))
+        .sort((a, b) => Number(b.includes('_')) - Number(a.includes('_'))).slice(0, 5)
+        .map(file => `data:${media(file)};base64,${readFileSync(join(folder, file)).toString('base64')}`);
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    res.json({ city: row.city, line, target, missingTarget: Boolean(row.target && !target),
+      action: row.kind === 'deleted' ? 'delete' : undefined, revision: target ? catalog.revision : undefined,
+      reason: row.reason, photos, rejectionReason: row.decision, source: { orderId: id, itemId: item } });
+  }));
+
   router.post('/orders', route(async (req, res, user) => {
     const city = cityKey(req.body?.city), mode = req.body?.mode;
     if (!['batch', 'draw', 'edit', 'mixed'].includes(mode)) throw fail(400, '提交类型无效。');
@@ -876,7 +927,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.status(201).json({ id });
   }));
 
-  async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown; action?: unknown }[]) {
+  async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown; action?: unknown; source?: { orderId?: unknown; itemId?: unknown } }[]) {
     const order = draftOf(req, user);
     if (!Array.isArray(items) || !items.length || items.length > 32 || (['draw', 'edit'].includes(order.mode) && items.length > 1))
       throw fail(400, '提交条目数量无效。');
@@ -898,6 +949,15 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         if (order.mode === 'batch' && !reason) throw fail(400, '批量新增和修改每条都需要理由。');
         const line = proposed(order.city, input.line);
         const target = typeof input.target === 'string' ? input.target : undefined;
+        const source = input.source;
+        if (source !== undefined) {
+          const previous = returnedItem(source?.orderId, source?.itemId, user);
+          if (previous.city !== order.city || (previous.target
+            ? baseline.findReturnedTarget(catalog, previous.target, previous.before) !== target || !target
+            : Boolean(target))) throw fail(409, '原线路已更新，请重新打开退回的线路。');
+          if (one('SELECT 1 FROM edit_resubmission_items WHERE order_id=? AND source_order=? AND source_item=? AND item_id!=?',
+            order.id, previous.order_id, previous.item_id, item)) throw fail(409, '退回线路不能重复提交。');
+        }
         const action = input.action === 'delete' ? 'delete' : undefined;
         if (order.mode === 'edit' && !target) throw fail(400, '请选择要修改的线路方向。');
         if (!['edit','mixed'].includes(order.mode) && target) throw fail(400, '该提交方式不支持指定替换目标。');
@@ -920,6 +980,9 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
           throw fail(409, '一次提交只能修改同一方向一次。');
         write.run(order.id, item, delta.target ?? null, delta.name ?? line.name, delta.kind, JSON.stringify(delta.fields),
           delta.before ?? null, reason, JSON.stringify(line));
+        db.prepare('DELETE FROM edit_resubmission_items WHERE order_id=? AND item_id=?').run(order.id, item);
+        if (source) db.prepare('INSERT INTO edit_resubmission_items VALUES(?,?,?,?)')
+          .run(order.id, item, source.orderId as string, source.itemId as string);
         return { item, kind: delta.kind, fields: delta.fields };
       });
       if (one('SELECT count(*) AS count FROM edit_items WHERE order_id=?', order.id)!.count > 10000)
@@ -936,6 +999,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ items: await writeItems(req, user, req.body?.items) });
   }));
 
+  const evidenceName = /^(?:[a-f0-9-]{36}_)?[a-f0-9-]{36}\.(?:jpeg|png|webp)$/i;
   const media = (name: string) => name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
   router.post('/orders/:id/evidence', route((req, res, user) => {
     const order = draftOf(req, user), photo = req.body?.image;
@@ -970,7 +1034,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const order = orderFor(req.params.id);
     mayReadOrder(order, user, role);
     const file = String(req.params.file);
-    if (!['draft', 'pending'].includes(order.state) || !/^(?:[a-f0-9-]{36}_)?[a-f0-9-]{36}\.(?:jpeg|png|webp)$/i.test(file))
+    if (!['draft', 'pending'].includes(order.state) || !evidenceName.test(file))
       throw fail(404, '图片已过期。');
     try {
       const data = readFileSync(join(evidenceRoot, order.id, file));
@@ -987,6 +1051,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (!one('SELECT 1 FROM edit_items WHERE order_id=? LIMIT 1', order.id)) throw fail(400, '请先添加要提交的线路。');
     db.exec('BEGIN IMMEDIATE');
     try {
+      const sources = db.prepare('SELECT source_order,source_item FROM edit_resubmission_items WHERE order_id=?').all(order.id);
+      for (const source of sources) returnedItem(source.source_order, source.source_item, user);
       const result = db.prepare("UPDATE edit_orders SET state='pending',updated=? WHERE id=? AND state='draft'").run(Date.now(), order.id);
       if (!result.changes) throw fail(409, '已送审。');
       db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only) VALUES(?,?,?)')
@@ -1132,7 +1198,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       }
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
-    for (const order of orders) {
+    if (decision === 'approved') for (const order of orders) {
       try { rmSync(join(evidenceRoot, order.id), { recursive: true, force: true }); }
       catch (error) { console.error('Could not remove review evidence', order.id, error); }
     }

@@ -41,7 +41,14 @@ export function* routeEditChunks<T>(items: T[]) {
   if (batch.length) yield batch;
 }
 
-export type RouteSubmissionItem = { line: BusLine; target?: string; action?: 'delete'; reason: string; photos?: string[] };
+type ReturnedSource = { orderId: string; itemId: string };
+export type RouteSubmissionItem = { line: BusLine; target?: string; action?: 'delete'; reason: string; photos?: string[]; source?: ReturnedSource };
+export type EditorDraft = RouteSubmissionItem & {
+  localId: string; city: string; revision?: string; rejectionReason?: string; missingTarget?: boolean;
+};
+export type ReturnedDraft = ReturnedSource & {
+  city: string; name: string; rejectionReason: string; kind: 'new' | 'modified' | 'deleted';
+};
 
 export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'batch' | 'mixed',
   items: RouteSubmissionItem[], revision?: string, evidence: string[] = [], signal?: AbortSignal) {

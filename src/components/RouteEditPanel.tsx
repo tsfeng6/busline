@@ -4,7 +4,7 @@ import { importFormats, makeCityImportDataset, type CityImportFormat, type CityI
 import { detectImportCity, makeImportCityLookup } from '../utils/cityImportDetection';
 import { loadPublishedCities } from '../utils/publishedTransit';
 import type { PublishedCity } from '../utils/localTransit';
-import { routeEditChunks, routeEditFields, routeEditRequest, routeEditStates, submitRouteEdit, type EditDelta, type EditItem, type EditOrder, type RouteEditUser, type RouteSubmissionItem } from '../utils/routeEditClient';
+import { routeEditChunks, routeEditFields, routeEditRequest, routeEditStates, submitRouteEdit, type EditDelta, type EditItem, type EditOrder, type RouteEditUser, type RouteSubmissionItem, type EditorDraft, type ReturnedDraft } from '../utils/routeEditClient';
 import type { BusLine } from '../types';
 
 const button = 'workspace-control rounded-xl px-3 py-2 text-sm font-bold bg-m3-primary-container text-m3-on-primary-container disabled:opacity-40';
@@ -281,15 +281,63 @@ const primary = 'workspace-control editor-primary inline-flex min-h-10 items-cen
 const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
 
 export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, onOpenLine, version, tab, onTab, onComparison,
-  tools, editing, editorName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft }: {
+  tools, editing, editorName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, accountId }: {
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; onOpenLine?: () => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
-  drafts: (RouteSubmissionItem & { localId: string; city: string })[];
+  drafts: EditorDraft[];
+  accountId?: string; onEditDraft: (draft: EditorDraft) => void;
   submitting: boolean; submitNotice: string; onSubmitDrafts: () => Promise<void>; onRemoveDraft: (id: string) => void;
   tools: ReactNode; editing: boolean; editorName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [drawer, setDrawer] = useState<'import' | 'orders' | 'drafts' | 'application'>();
+  const [returnedPage, setReturnedPage] = useState<{ drafts: ReturnedDraft[]; next: number | null }>();
+  const [returnedOffset, setReturnedOffset] = useState(0);
+  const [returnedError, setReturnedError] = useState('');
+  const [openingDraft, setOpeningDraft] = useState(false);
+  const [returnedRefresh, setReturnedRefresh] = useState(0);
+  const loadDraft = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setReturnedPage(undefined);
+    setReturnedOffset(0);
+    setReturnedError('');
+    setOpeningDraft(false);
+    return () => loadDraft.current?.abort();
+  }, [accountId]);
+  useEffect(() => {
+    if (!accountId) return;
+    const controller = new AbortController();
+    routeEditRequest<{ drafts: ReturnedDraft[]; next: number | null }>(
+      '/returned-drafts?offset=' + returnedOffset, undefined, controller.signal,
+    ).then(result => {
+      if (controller.signal.aborted) return;
+      if (!result.drafts.length && returnedOffset > 0) setReturnedOffset(Math.max(0, returnedOffset - 30));
+      else setReturnedPage(result);
+      setReturnedError('');
+    }).catch(error => { if (!controller.signal.aborted) setReturnedError(errorMessage(error)); });
+    return () => controller.abort();
+  }, [accountId, returnedOffset, version, returnedRefresh]);
+
+  const reopenDraft = (draft: EditorDraft) => { setDrawer(undefined); onEditDraft(draft); };
+  const editReturned = async (row: ReturnedDraft) => {
+    const controller = new AbortController();
+    loadDraft.current?.abort();
+    loadDraft.current = controller;
+    setOpeningDraft(true);
+    setReturnedError('');
+    try {
+      const draft = await routeEditRequest<Omit<EditorDraft, 'localId'>>(
+        `/returned-drafts/${row.orderId}/${row.itemId}`, undefined, controller.signal,
+      );
+      if (!controller.signal.aborted) reopenDraft({ ...draft, localId: row.orderId + ':' + row.itemId });
+    } catch (error) {
+      if (!controller.signal.aborted) setReturnedError(errorMessage(error));
+    } finally {
+      if (!controller.signal.aborted) setOpeningDraft(false);
+    }
+  };
+  const returnedDrafts = returnedPage?.drafts.filter(row =>
+    !drafts.some(draft => draft.source?.orderId === row.orderId && draft.source.itemId === row.itemId)) ?? [];
   const [importOpened, setImportOpened] = useState(false);
   const [ordersLoading, setOrdersLoading] = useState(false);
   useEffect(() => {
@@ -563,7 +611,10 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
         </div>
         {!signedIn && !loading && <button className={primary + ' shrink-0'} onClick={onSignIn}>登录</button>}
         {signedIn && !editing && <div className="editor-dock-actions">
-          {!!drafts.length && <button className={primary} onClick={() => setDrawer('drafts')}>待提交 · {drafts.length}</button>}
+          <button className={drafts.length || returnedDrafts.length ? primary : secondary}
+            onClick={() => { setReturnedOffset(0); setReturnedRefresh(value => value + 1); setDrawer('drafts'); }}>
+            待提交{drafts.length ? ` · ${drafts.length}` : ''}{returnedDrafts.length ? ' · 有退回' : ''}
+          </button>
           <button className={drafts.length ? secondary : primary} onClick={onOpenLine || onDraw} disabled={!mapReady}><PencilLine size={16}/>{onOpenLine ? '打开线路' : '绘制新线路'}</button>
           {onOpenLine && <button className={secondary} onClick={onDraw} disabled={!mapReady}>新建</button>}
           <button className={secondary} onClick={() => { setImportOpened(true); setDrawer('import'); }}><FileUp size={16}/>批量导入</button>
@@ -574,12 +625,12 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
       {message && !drawer && <p role="status" className="editor-feedback">{message}</p>}
     </section>}
     <dialog ref={dialog} className="workspace-dialog editor-dialog" aria-labelledby="editor-dialog-title"
-      onCancel={event => { event.preventDefault(); if (!busy) setDrawer(undefined); }}
-      onClick={event => { if (event.currentTarget === event.target && !busy) setDrawer(undefined); }}>
+      onCancel={event => { event.preventDefault(); if (!busy && !openingDraft) setDrawer(undefined); }}
+      onClick={event => { if (event.currentTarget === event.target && !busy && !openingDraft) setDrawer(undefined); }}>
       <div className="editor-dialog-inner">
         <header className="editor-dialog-heading">
           <h2 id="editor-dialog-title" className="text-lg font-bold">{drawer === 'orders' ? '我的提交' : drawer === 'drafts' ? '待提交线路' : drawer === 'application' ? '申请成为审核员' : '批量导入'}</h2>
-          <button type="button" aria-label="关闭" title="关闭" className={secondary + ' workspace-icon'} disabled={busy} onClick={() => setDrawer(undefined)}><X size={17}/></button>
+          <button type="button" aria-label="关闭" title="关闭" className={secondary + ' workspace-icon'} disabled={busy || openingDraft} onClick={() => setDrawer(undefined)}><X size={17}/></button>
         </header>
         <div className="p-4 sm:p-5">
           {drawer === 'application' && signedIn && user && !user.canManage &&
@@ -588,12 +639,35 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
             <ul className="divide-y divide-m3-outline-variant">{drafts.map(draft => <li key={draft.localId} className="flex items-start justify-between gap-2 py-2">
               <div className="min-w-0"><strong className="break-words">{draft.line.name}</strong>
                 <p className="text-xs">{draft.city} · {draft.action === 'delete' ? '删除（不存在线路）' : draft.line.suspended ? '停运线路' : draft.target ? '修改' : '新增'} · {draft.photos?.length ?? 0} 张图片</p>
+                {draft.source && <p className="break-words whitespace-pre-wrap text-sm text-m3-error">已被驳回，请重新修改{draft.rejectionReason && ` · ${draft.rejectionReason}`}</p>}
+                {draft.missingTarget && <p className="text-sm text-m3-error">原线路方向已无法匹配，仍可查看和编辑绘制内容。</p>}
                 {!!draft.reason && <p className="break-words whitespace-pre-wrap text-sm">{draft.reason}</p>}
               </div>
-              <button className={secondary} aria-label={`移除 ${draft.line.name}`} title="移除" disabled={submitting} onClick={() => onRemoveDraft(draft.localId)}><X size={16}/></button>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <button className={secondary} disabled={submitting || openingDraft || !mapReady || editing} onClick={() => reopenDraft(draft)}>继续修改</button>
+                <button className={secondary} aria-label={`移除 ${draft.line.name}`} title="移除" disabled={submitting || openingDraft}
+                  onClick={() => onRemoveDraft(draft.localId)}><X size={16}/></button>
+              </div>
+            </li>)}
+            {returnedDrafts.map(row => <li key={row.orderId + ':' + row.itemId} className="flex flex-wrap items-start justify-between gap-2 py-2">
+              <div className="min-w-0">
+                <strong className="break-words">{row.name}</strong>
+                <p className="text-xs">{row.city}</p>
+                <p className="break-words whitespace-pre-wrap text-sm text-m3-error">已被驳回，请重新修改{row.rejectionReason && ` · ${row.rejectionReason}`}</p>
+              </div>
+              <button className={secondary} disabled={submitting || openingDraft || !mapReady || editing}
+                onClick={() => void editReturned(row)}>继续修改</button>
             </li>)}</ul>
+            {!returnedPage && !returnedError && <p role="status" className="editor-feedback">正在读取退回线路…</p>}
+            {returnedPage && !returnedPage.drafts.length && !drafts.length && <p className="editor-empty">暂无待提交线路。</p>}
+            {returnedError && <p role="alert" className="editor-feedback">{returnedError}</p>}
+            {(returnedOffset > 0 || returnedPage?.next != null) && <div className="flex gap-2">
+              <button className={secondary} disabled={!returnedOffset || openingDraft} onClick={() => setReturnedOffset(Math.max(0, returnedOffset - 30))}>上一页退回线路</button>
+              <button className={secondary} disabled={returnedPage?.next == null || openingDraft}
+                onClick={() => returnedPage?.next != null && setReturnedOffset(returnedPage.next)}>下一页退回线路</button>
+            </div>}
             {submitNotice && <p role="status" className="editor-feedback">{submitNotice}</p>}
-            {!!drafts.length && <button className={primary} disabled={submitting} onClick={() => void onSubmitDrafts()}>{submitting ? '正在提交…' : '提交审核'}</button>}
+            {!!drafts.length && <button className={primary} disabled={submitting || openingDraft || editing} onClick={() => void onSubmitDrafts()}>{submitting ? '正在提交…' : '提交审核'}</button>}
           </div>}
           {signedIn && importOpened && <div hidden={drawer !== 'import'}><BatchImport onSent={() => setRefresh(value => value + 1)} /></div>}
           {drawer === 'orders' && <div className="space-y-2">
