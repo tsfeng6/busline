@@ -2234,10 +2234,6 @@ export default function App() {
 
   // Status check & approved lines fetch
   const fetchApprovedLines = async () => {
-    if (!showUserSubmittedData) {
-      setApprovedUserLines([]);
-      return;
-    }
     try {
       let list: any[] = [];
       if (isFirebaseEnabled()) {
@@ -2253,7 +2249,7 @@ export default function App() {
         list = data || [];
       }
 
-      setApprovedUserLines(list);
+      setApprovedUserLines(showUserSubmittedData ? list : []);
 
       // Load user submitted lines into fetchedLinesCache
       list.forEach((ul: any) => {
@@ -2269,6 +2265,7 @@ export default function App() {
           creatorNickname: ul.creatorNickname
         } as any);
       });
+      setCacheUpdateTick(value => value + 1);
     } catch (err) {
       console.error('Failed to fetch approved user lines:', err);
       // Clean fallback from localStorage if backend is purely offline or unreachable
@@ -2281,7 +2278,7 @@ export default function App() {
           console.error(e);
         }
       }
-      setApprovedUserLines(list);
+      setApprovedUserLines(showUserSubmittedData ? list : []);
       list.forEach((ul: any) => {
         fetchedLinesCache.current.set(ul.name, {
           id: ul.id,
@@ -2295,6 +2292,7 @@ export default function App() {
           creatorNickname: ul.creatorNickname
         } as any);
       });
+      setCacheUpdateTick(value => value + 1);
     }
   };
 
@@ -2389,9 +2387,7 @@ export default function App() {
 
   // Periodic triggers or initial trigger
   useEffect(() => {
-    if (showUserSubmittedData) {
-      fetchApprovedLines();
-    }
+    void fetchApprovedLines();
   }, [showUserSubmittedData]);
 
   useEffect(() => {
