@@ -15,7 +15,6 @@ export type DrawnEdge = {
   fromId: string;
   toId: string;
   path: LatLngPoint[];
-  mode?: 'snap' | 'straight';
 };
 
 export type DrawingGraph = {
@@ -96,7 +95,6 @@ export function graphFromBusLine(line: BusLine): DrawingGraph {
         fromId: prevNode.id,
         toId: id,
         path: slice.length >= 2 ? slice : [{ lng: prevNode.lng, lat: prevNode.lat }, { lng, lat }],
-        mode: slice.length > 2 ? 'snap' : 'straight',
       });
     }
     previous = index;
@@ -118,7 +116,6 @@ export function graphFromBusLine(line: BusLine): DrawingGraph {
       fromId: lastNode.id,
       toId: endNode.id,
       path: slice.length >= 2 ? slice : [{ lng: lastNode.lng, lat: lastNode.lat }, { lng: endNode.lng, lat: endNode.lat }],
-      mode: slice.length > 2 ? 'snap' : 'straight',
     });
   }
 

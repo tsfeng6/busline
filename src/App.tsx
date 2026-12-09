@@ -1646,7 +1646,7 @@ export default function App() {
   useEffect(() => {
     selectedPointIdxRef.current = selectedPointIdx;
   }, [selectedPointIdx]);
-  const lastPointDragAtRef = useRef(0);
+
   const [cutStartIdx, setCutStartIdx] = useState<number | null>(null);
   const cutStartIdxRef = useRef<number | null>(cutStartIdx);
   useEffect(() => {
@@ -3993,7 +3993,6 @@ export default function App() {
   const handleDrawingNodeClick = useCallback(
     (idx: number) => {
       if (isRoutingRef.current || editorLineStatusRef.current === 'deleted') return;
-      if (Date.now() - lastPointDragAtRef.current < 300) return;
       const points = drawnPointsRef.current;
       const edges = drawnEdgesRef.current;
       const targetNode = points[idx];
@@ -4292,31 +4291,6 @@ export default function App() {
     }
     showDrawingHint(target.isStop ? `已删除点「${target.name || '未命名站点'}」及其相连线段` : '已删除选中节点及其相连线段');
   };
-
-  const handlePointDragEnd = useCallback((pointIdx: number, marker: any) => {
-    const node = drawnPointsRef.current[pointIdx];
-    if (!node) return;
-    const position = marker.getPosition?.();
-    const lng = Number(position?.getLng ? position.getLng() : position?.lng);
-    const lat = Number(position?.getLat ? position.getLat() : position?.lat);
-    lastPointDragAtRef.current = Date.now();
-    if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
-    if (Math.abs(node.lng - lng) < 1e-7 && Math.abs(node.lat - lat) < 1e-7) return;
-
-    const points = drawnPointsRef.current;
-    const edges = drawnEdgesRef.current;
-    const nextPoints = points.map(p => p.id === node.id ? { ...p, lng, lat } : p);
-    setUndoStack(u => [...u, { points, edges, selectedIdx: selectedPointIdxRef.current }]);
-    setRedoStack([]);
-    drawnPointsRef.current = nextPoints;
-    setDrawnPoints(nextPoints);
-    const movedIdx = nextPoints.findIndex(p => p.id === node.id);
-    setSelectedPointIdx(movedIdx >= 0 ? movedIdx : null);
-
-    const nextEdges = edges.filter(edge => edge.fromId !== node.id && edge.toId !== node.id);
-    setDrawnEdges(nextEdges);
-    showDrawingHint(nextEdges.length !== edges.length ? '已移动节点，并断开与相邻点的连接' : '已移动节点');
-  }, [showDrawingHint]);
 
   const handleUndo = () => {
     if (undoStack.length === 0) return;
@@ -5038,15 +5012,12 @@ export default function App() {
               </div>
             </div>
           `,
-          zIndex: isCutPicked || isSelected ? 105 : 95,
-          draggable: !isCutMode,
-          cursor: isCutMode ? 'pointer' : 'move',
+          zIndex: isCutPicked || isSelected ? 105 : 95
         });
 
         marker.on('click', () => {
           handleDrawingNodeClick(idx);
         });
-        marker.on('dragend', () => handlePointDragEnd(idx, marker));
 
         markers.push(marker);
       } else {
@@ -5059,15 +5030,12 @@ export default function App() {
               <div class="w-1 h-1 rounded-full bg-white"></div>
             </div>
           `,
-          zIndex: isCutPicked || isSelected ? 102 : 90,
-          draggable: !isCutMode,
-          cursor: isCutMode ? 'pointer' : 'move',
+          zIndex: isCutPicked || isSelected ? 102 : 90
         });
 
         marker.on('click', () => {
           handleDrawingNodeClick(idx);
         });
-        marker.on('dragend', () => handlePointDragEnd(idx, marker));
 
         markers.push(marker);
       }
@@ -5075,7 +5043,7 @@ export default function App() {
 
     drawingGroupRef.current.addOverlays([...polylines, ...markers]);
 
-  }, [drawnPoints, drawnEdges, isDrawingMode, selectedPointIdx, cutStartIdx, mapInstance, reviewing, editorLineStatus, drawingSubMode, handleDrawingNodeClick, handlePointDragEnd]);
+  }, [drawnPoints, drawnEdges, isDrawingMode, selectedPointIdx, cutStartIdx, mapInstance, reviewing, editorLineStatus, drawingSubMode, handleDrawingNodeClick]);
 
   useEffect(() => {
     const map = mapInstance;
