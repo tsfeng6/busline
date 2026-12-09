@@ -1241,15 +1241,27 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   router.get('/orders/:id/items/:item', route(async (req, res, user, role) => {
     const order = orderFor(req.params.id);
     mayReadOrder(order, user, role);
-    const item = one(`SELECT i.line,i.name,i.kind,i.target,r.target AS replacement,r.before AS replacementBefore
+    const item = one(`SELECT i.line,i.name,i.kind,i.target,i.before,i.reason,
+      r.target AS replacement,r.before AS replacementBefore
       FROM edit_items i LEFT JOIN edit_replacements r USING(order_id,item_id)
       WHERE i.order_id=? AND i.item_id=?`, order.id, String(req.params.item));
     if (!item) throw fail(404, '提交条目不存在。');
     const catalog = await baseline.get(order.city);
     const proposedLine = JSON.parse(item.line);
-    const entry = item.replacement
-      ? catalog.byTarget.get(item.replacement)
-      : catalog.revision === order.revision && item.target ? catalog.byTarget.get(item.target) : undefined;
+    const replacementTarget = item.replacement
+      ? (catalog.byTarget.has(item.replacement)
+        ? item.replacement
+        : baseline.findReturnedTarget(catalog, item.replacement, item.replacementBefore || ''))
+      : undefined;
+    let entry = replacementTarget ? catalog.byTarget.get(replacementTarget) : undefined;
+    if (!entry && item.target) {
+      const target = baseline.findReturnedTarget(catalog, item.target, item.before || '');
+      entry = target ? catalog.byTarget.get(target) : undefined;
+    }
+    if (!entry && proposedLine?.id) {
+      const sameId = catalog.byId.get(proposedLine.id) ?? [];
+      if (sameId.length === 1) entry = sameId[0];
+    }
     const valid = entry && (!item.replacement ||
       baseline.compare(catalog, proposedLine, entry.target).before === item.replacementBefore);
     const old = valid ? (await catalog.readPart(entry.part)).lines[entry.index] : null;
