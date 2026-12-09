@@ -66,6 +66,22 @@ sudo systemctl start busline-data
 
 用户提交审核后，已有线路的修改和删除会写入 `edit_pool`，保存该线路当前最新的待审版本。其他人打开同一线路时会自动载入池中的版本。后提交的待审修改会合并取代前一份待审修改：前者标记为「已合并」，后者被驳回后前者恢复待审。审核页按「线上已发布版本 → 池中最新版本」对比；审核通过并完成发布后，对应线路的池记录自动清除。新增线路仍走原有审核流程，不进入修改池。
 
+### 定期清理
+
+`scripts/cleanup-storage.ts` 负责每日/每周清理，发布进行中或已批准队列非空时自动跳过：
+
+- 每日 04:30：删除旧瓦片临时目录；前端 release 只保留当前和上一份；nginx access 日志超过 200MB 时轮转；删除 7 天前已发布的批量 `edit_items`。
+- 每周日 05:00：清空各城市历史快照、把 `snapshots` 的 git 历史压缩成当前一份、VACUUM 数据库。
+
+安装定时器：
+
+```bash
+sudo install -m 0644 deploy/tokyo/busline-cleanup-daily.service deploy/tokyo/busline-cleanup-daily.timer \
+  deploy/tokyo/busline-cleanup-weekly.service deploy/tokyo/busline-cleanup-weekly.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now busline-cleanup-daily.timer busline-cleanup-weekly.timer
+```
+
 ## 账号、成绩与头像
 
 生产账号服务运行在东京的 `/srv/busline-local-accounts`。该服务包含 PostgreSQL、Auth、PostgREST 和头像存储，仅通过回环地址 `127.0.0.1:8790` 接受站内调用。浏览器访问主域名的 `/account-gateway/`，微信公众号继续使用 `upload.busline.cc/wechat/callback`。
