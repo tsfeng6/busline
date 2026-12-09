@@ -51,8 +51,13 @@ export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBase
       AND o.updated > coalesce((SELECT max(updated) FROM edit_orders WHERE city=o.city AND mode='replace' AND state='published'),0)
   `;
   const hasSubmission = db.prepare('SELECT 1 ' + candidates + ' LIMIT 1');
-  const submissions = db.prepare('SELECT i.line,o.author,d.author_name AS submittedName,u.nickname ' + candidates +
+  const submissions = db.prepare('SELECT i.line,o.author,o.updated,d.author_name AS submittedName,u.nickname ' + candidates +
     ' ORDER BY o.updated DESC,o.created DESC,o.id DESC,i.rowid DESC');
+  db.exec(`CREATE TABLE IF NOT EXISTS route_amap_attribution_overrides (
+    city TEXT NOT NULL, line_id TEXT NOT NULL, through INTEGER NOT NULL,
+    PRIMARY KEY(city,line_id)
+  ) WITHOUT ROWID`);
+  const override = db.prepare('SELECT through FROM route_amap_attribution_overrides WHERE city=? AND line_id=?');
   const profile = contributorProfiles(env);
   const amap = { type: 'amap' } as const;
   return async (city: string, id: string, name: string): Promise<RouteDataSource> => {
@@ -65,6 +70,8 @@ export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBase
     for (const row of submissions.iterate(city, current.line.name)) {
       const proposal = JSON.parse(String(row.line)) as BusLine;
       if ((!current.uniqueName && proposal.id !== current.line.id) || JSON.stringify(fingerprints(proposal)) !== signature) continue;
+      const through = override.get(city, current.line.id)?.through;
+      if (through !== undefined && Number(row.updated) <= Number(through)) return amap;
       contributor = { author: String(row.author), name: String(row.nickname || row.submittedName || '线路贡献者') };
       break;
     }

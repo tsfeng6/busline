@@ -621,6 +621,10 @@ test('public attribution identifies the latest contributor to the currently publ
     assert.deepEqual(await source(edited), credit);
     assert.deepEqual(await source(edited), credit);
     assert.equal(profileCalls, 1);
+    db.prepare('INSERT INTO route_amap_attribution_overrides(city,line_id,through) VALUES(?,?,?)').run('上海', edited.id, 40);
+    assert.deepEqual(await source(edited), { type: 'amap' });
+    add(profileId, 45, edited);
+    assert.deepEqual(await source(edited), credit);
     db.prepare("INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,'上海','replace','revision','published',50,50)")
       .run(randomUUID(), older);
     assert.deepEqual(await source(edited), { type: 'amap' });
