@@ -296,6 +296,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
   const [returnedError, setReturnedError] = useState('');
   const [openingDraft, setOpeningDraft] = useState(false);
   const [returnedRefresh, setReturnedRefresh] = useState(0);
+  const [dismissing, setDismissing] = useState('');
   const loadDraft = useRef<AbortController | null>(null);
   useEffect(() => {
     setReturnedPage(undefined);
@@ -334,6 +335,22 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
       if (!controller.signal.aborted) setReturnedError(errorMessage(error));
     } finally {
       if (!controller.signal.aborted) setOpeningDraft(false);
+    }
+  };
+  const dismissReturned = async (row: ReturnedDraft) => {
+    const key = row.orderId + ':' + row.itemId;
+    setDismissing(key);
+    setReturnedError('');
+    try {
+      await routeEditRequest(`/returned-drafts/${row.orderId}/${row.itemId}/dismiss`, { method: 'POST' });
+      setReturnedPage(current => current ? {
+        ...current,
+        drafts: current.drafts.filter(item => item.orderId !== row.orderId || item.itemId !== row.itemId),
+      } : current);
+    } catch (error) {
+      setReturnedError(errorMessage(error));
+    } finally {
+      setDismissing('');
     }
   };
   const returnedDrafts = returnedPage?.drafts.filter(row =>
@@ -655,8 +672,13 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
                 <p className="text-xs">{row.city}</p>
                 <p className="break-words whitespace-pre-wrap text-sm text-m3-error">已被驳回，请重新修改{row.rejectionReason && ` · ${row.rejectionReason}`}</p>
               </div>
-              <button className={secondary} disabled={submitting || openingDraft || !mapReady || editing}
-                onClick={() => void editReturned(row)}>继续修改</button>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <button className={secondary} disabled={submitting || openingDraft || dismissing === row.orderId + ':' + row.itemId || !mapReady || editing}
+                  onClick={() => void editReturned(row)}>继续修改</button>
+                <button className={secondary} aria-label={`移除 ${row.name}`} title="从待提交中移除"
+                  disabled={submitting || openingDraft || dismissing === row.orderId + ':' + row.itemId}
+                  onClick={() => void dismissReturned(row)}><X size={16}/></button>
+              </div>
             </li>)}</ul>
             {!returnedPage && !returnedError && <p role="status" className="editor-feedback">正在读取退回线路…</p>}
             {returnedPage && !returnedPage.drafts.length && !drafts.length && <p className="editor-empty">暂无待提交线路。</p>}

@@ -322,6 +322,14 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       author TEXT NOT NULL,
       created INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS edit_returned_dismissals (
+      order_id TEXT NOT NULL,
+      item_id TEXT NOT NULL,
+      author TEXT NOT NULL,
+      dismissed_at INTEGER NOT NULL,
+      PRIMARY KEY(order_id,item_id,author),
+      FOREIGN KEY(order_id,item_id) REFERENCES edit_items(order_id,item_id) ON DELETE CASCADE
+    );
     CREATE INDEX IF NOT EXISTS edit_pool_target ON edit_pool(city,target,created DESC);
     CREATE INDEX IF NOT EXISTS edit_pool_order ON edit_pool(order_id);
     CREATE INDEX IF NOT EXISTS edit_rejected_author ON edit_orders(author, updated DESC, id DESC) WHERE state='rejected';
@@ -942,10 +950,12 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   const alreadyResubmitted = `SELECT 1 FROM edit_resubmission_items r JOIN edit_orders next ON next.id=r.order_id
     WHERE r.source_order=o.id AND r.source_item=i.item_id AND next.state!='draft'`;
+  const notDismissed = `NOT EXISTS (SELECT 1 FROM edit_returned_dismissals x
+    WHERE x.order_id=o.id AND x.item_id=i.item_id AND x.author=o.author)`;
   const returnedItem = (orderId: unknown, itemId: unknown, user: User) => {
     const row = typeof orderId === 'string' && idPattern.test(orderId) && typeof itemId === 'string' && idPattern.test(itemId)
       && one(`SELECT i.*, o.city, o.decision FROM edit_orders o JOIN edit_items i ON i.order_id=o.id
-        WHERE o.id=? AND i.item_id=? AND o.author=? AND o.state='rejected' AND NOT EXISTS (${alreadyResubmitted})`,
+        WHERE o.id=? AND i.item_id=? AND o.author=? AND o.state='rejected' AND NOT EXISTS (${alreadyResubmitted}) AND ${notDismissed}`,
       orderId, itemId, user.id);
     if (!row) throw fail(404, '没有可重新修改的线路。');
     return row;
@@ -956,7 +966,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (!Number.isSafeInteger(offset) || offset < 0) throw fail(400, '分页无效。');
     const rows = db.prepare(`SELECT o.id AS orderId,i.item_id AS itemId,o.city,i.name,o.decision AS rejectionReason,i.kind
       FROM edit_orders o JOIN edit_items i ON i.order_id=o.id
-      WHERE o.author=? AND o.state='rejected' AND NOT EXISTS (${alreadyResubmitted})
+      WHERE o.author=? AND o.state='rejected' AND NOT EXISTS (${alreadyResubmitted}) AND ${notDismissed}
       ORDER BY o.updated DESC,o.id DESC,i.rowid LIMIT 31 OFFSET ?`).all(user.id, offset);
     res.json({ drafts: rows.slice(0,30), next: rows.length > 30 ? offset + 30 : null });
   }));
@@ -987,6 +997,13 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ city: row.city, line, target, base, missingTarget: Boolean(row.target && !target),
       action: row.kind === 'deleted' ? 'delete' : undefined, revision: target ? catalog.revision : undefined,
       reason: row.reason, photos, rejectionReason: row.decision, source: { orderId: id, itemId: item } });
+  }));
+
+  router.post('/returned-drafts/:id/:item/dismiss', route((req, res, user) => {
+    const row = returnedItem(req.params.id, req.params.item, user);
+    db.prepare(`INSERT OR IGNORE INTO edit_returned_dismissals(order_id,item_id,author,dismissed_at)
+      VALUES(?,?,?,?)`).run(row.order_id, row.item_id, user.id, Date.now());
+    res.json({ dismissed: true });
   }));
 
   router.post('/orders', route(async (req, res, user) => {
