@@ -4314,6 +4314,12 @@ export default function App() {
 
   const startEditorDrawing = (target?: EditableLine, report?: 'suspended' | 'deleted', draft?: EditorDraft) => {
     if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
+    // The search selection highlight no longer matches once the editor graph takes over.
+    if (activeBusLinePolylineRef.current && lineGroupRef.current) {
+      lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
+    }
+    activeBusLinePolylineRef.current = null;
+    setActiveBusLine(null);
     const initial = draft ?? target;
     const initialGraph = initial ? graphFromBusLine(initial.line) : { nodes: [], edges: [], startNodeId: null };
     setEditorTarget(initial ? { ...initial, draft, originalPoints: initialGraph.nodes, originalEdges: initialGraph.edges } : null);
