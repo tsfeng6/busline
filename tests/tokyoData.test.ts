@@ -156,8 +156,8 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     const modified = await create({ ...original.lines[0], stime: '06:30' }, target);
     const conflict = await create({ ...original.lines[0], stime: '06:45' }, target);
     const added = await create({ ...original.lines[0], id: 'new-route', name: '11路' });
-    // Both approvals are checked together. Each line is revalidated against the latest published baseline.
-    await api('/orders/review', { ids: [modified, conflict, added] }, 'owner');
+    // The later edit supersedes the earlier pending one; only the latest pending edit needs review.
+    await api('/orders/review', { ids: [conflict, added] }, 'owner');
     await assert.rejects(drainRoutePublications(root, undefined, async () => { throw Error('Publishing interrupted'); }), /Publishing interrupted/);
     const live = join(root, 'current', 'city-data', 'v1', '广州');
     assert.deepEqual(JSON.parse(await readFile(join(live, 'latest.json'), 'utf8')), JSON.parse(JSON.stringify(original)));
@@ -173,8 +173,8 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.ok(city.lines.every(line => !line.creatorNickname));
     const { result: { orders } } = await api('/orders');
     assert.equal(orders.filter((order: { state: string }) => order.state === 'published').length, 2);
-    assert.equal(orders.filter((order: { state: string }) => order.state === 'conflict').length, 1);
-    assert.ok(orders.find((order: { state: string }) => order.state === 'conflict').publicationError);
+    assert.equal(orders.filter((order: { state: string }) => order.state === 'merged').length, 1);
+    assert.equal(orders.filter((order: { state: string }) => order.state === 'conflict').length, 0);
     const sameNumber = await create({ ...original.lines[0], id: 'new-direction', name: '1路(甲--新站)' });
     const { result: details } = await api('/orders/' + sameNumber, undefined, 'owner');
     assert.equal(details.items[0].sameName, 1);

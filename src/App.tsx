@@ -1614,7 +1614,7 @@ export default function App() {
     for (const overlay of roadOverlaysRef.current) overlay.setOptions(paint);
     communityRoutesRef.current?.setOptions({ strokeOpacity: paint.strokeOpacity });
   }, [foregroundTransit, lineThickness]);
-  const [editorTarget, setEditorTarget] = useState<(Omit<EditableLine, 'target' | 'revision'> & { target?: string; revision?: string; draft?: EditorDraft; originalPoints: DrawnNode[]; originalEdges: DrawnEdge[] }) | null>(null);
+  const [editorTarget, setEditorTarget] = useState<(Omit<EditableLine, 'target' | 'revision'> & { target?: string; revision?: string; base?: string; draft?: EditorDraft; originalPoints: DrawnNode[]; originalEdges: DrawnEdge[] }) | null>(null);
   const [editorLineStatus, setEditorLineStatus] = useState<'normal' | 'suspended' | 'deleted'>('normal');
   const [applyToAllDirections, setApplyToAllDirections] = useState(true);
   const editorLineStatusRef = useRef(editorLineStatus);
@@ -4353,6 +4353,9 @@ export default function App() {
       if (signal?.aborted || !isEditPath(window.location.pathname) || window.location.search !== editorSearch) return;
       setEditorTab('draw');
       startEditorDrawing(target, report);
+      if (target.pool) {
+        showDrawingHint(`该线路已有待审修改${target.pool.authorName ? `（${target.pool.authorName}）` : ''}，已载入最新版本，提交后会与它合并。`);
+      }
       if (report) {
         setShowDrawNotice(false);
         setSubmitCity(target.line.city || city || currentCity);
@@ -4580,6 +4583,7 @@ export default function App() {
             localId: crypto.randomUUID(),
             city: siblingCity,
             revision: sibling.revision || editorTarget.revision,
+            base: sibling.baseHash || editorTarget.base,
             line: siblingLine,
             target: sibling.target,
             action,
@@ -4602,7 +4606,8 @@ export default function App() {
           return;
         }
         nextDrafts.push({
-          ...previousDraft, localId: previousDraft?.localId ?? crypto.randomUUID(), city, revision: editorTarget?.revision, line,
+          ...previousDraft, localId: previousDraft?.localId ?? crypto.randomUUID(), city, revision: editorTarget?.revision,
+          base: editorTarget?.baseHash ?? editorTarget?.base ?? previousDraft?.base, line,
           target, action, reason: submitDataSourceText, photos: submitDataSourceImages,
         });
       }

@@ -30,12 +30,39 @@ const ratingRouteKey = (value: unknown) =>
 const stopKey = (stop: CityDataset['stops'][number]) => `${key(stop.name)}:${stop.location.lng.toFixed(6)},${stop.location.lat.toFixed(6)}`;
 class MergeConflict extends Error {}
 
+function clearPoolForOrder(db: DatabaseSync, approval: Pick<Approval, 'id' | 'city' | 'mode'>) {
+  if (approval.mode === 'replace') {
+    db.prepare('DELETE FROM edit_pool WHERE city=?').run(approval.city);
+    return;
+  }
+  const targets = db.prepare('SELECT DISTINCT target FROM edit_items WHERE order_id=? AND target IS NOT NULL').all(approval.id) as { target: string }[];
+  for (const row of targets) {
+    const own = db.prepare(`SELECT rowid AS pool_row FROM edit_pool
+      WHERE order_id=? AND city=? AND target=? ORDER BY rowid LIMIT 1`).get(approval.id, approval.city, row.target) as { pool_row: number } | undefined;
+    if (!own) continue;
+    db.prepare('DELETE FROM edit_pool WHERE city=? AND target=? AND rowid<=?').run(approval.city, row.target, own.pool_row);
+  }
+}
+
+function restoreSupersededOrders(db: DatabaseSync, orderId: string, now: number) {
+  const rows = db.prepare(`SELECT o.id,
+    (SELECT publish_requested FROM edit_submission_details WHERE order_id=o.id) AS publish_requested
+    FROM edit_orders o WHERE o.superseded_by=? AND o.state='merged'`).all(orderId) as { id: string; publish_requested: number | null }[];
+  for (const row of rows) {
+    db.prepare("UPDATE edit_orders SET state=?,superseded_by=NULL,updated=? WHERE id=? AND state='merged'")
+      .run(row.publish_requested != null ? 'approved' : 'pending', now, row.id);
+  }
+}
+
+
 function merge(base: CityDataset | null, approval: Approval, items: Change[]): CityDataset {
   const lines = [...(base?.lines ?? [])];
   const byFingerprint = new Map<string, number[]>();
+  const byId = new Map<string, number[]>();
   lines.forEach((line, index) => {
     const fingerprint = hash(fingerprints(line));
     byFingerprint.set(fingerprint, [...(byFingerprint.get(fingerprint) ?? []), index]);
+    byId.set(line.id, [...(byId.get(line.id) ?? []), index]);
   });
   const ids = new Set(lines.map(line => line.id));
   const names = new Set(lines.map(line => key(line.name)));
@@ -56,8 +83,12 @@ function merge(base: CityDataset | null, approval: Approval, items: Change[]): C
       additions.push({ ...updated, communityAdded: approval.mode !== 'batch' });
     } else if (item.kind === 'deleted') {
       const matches = item.before ? byFingerprint.get(item.before) : undefined;
-      const index = matches?.[0];
-      if (index === undefined || matches?.length !== 1 || changed.has(index) || deleted.has(index))
+      let index = matches?.[0];
+      if (index === undefined || matches?.length !== 1) {
+        const sameId = byId.get(line.id) ?? [];
+        if (sameId.length === 1) index = sameId[0];
+      }
+      if (index === undefined || changed.has(index) || deleted.has(index))
         throw new MergeConflict(`线路基准已变化或方向不明确（${line.name}），请重新打开线路后提交。`);
       deleted.add(index);
       const previous = lines[index];
@@ -65,8 +96,12 @@ function merge(base: CityDataset | null, approval: Approval, items: Change[]): C
     } else {
       for (const stop of via) affectedStops.add(stopKey(stop));
       const matches = item.before ? byFingerprint.get(item.before) : undefined;
-      const index = matches?.[0];
-      if (index === undefined || matches?.length !== 1 || changed.has(index) || deleted.has(index))
+      let index = matches?.[0];
+      if (index === undefined || matches?.length !== 1) {
+        const sameId = byId.get(line.id) ?? [];
+        if (sameId.length === 1) index = sameId[0];
+      }
+      if (index === undefined || changed.has(index) || deleted.has(index))
         throw new MergeConflict(`线路基准已变化或方向不明确（${line.name}），请重新打开线路后提交。`);
       changed.add(index);
       const previous = lines[index];
@@ -202,8 +237,9 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
         await publish(root);
         db.exec('BEGIN IMMEDIATE');
         try {
-          db.prepare("UPDATE edit_orders SET state='published',updated=? WHERE id=? AND state='approved'").run(Date.now(), approval.id);
+          const result = db.prepare("UPDATE edit_orders SET state='published',updated=? WHERE id=? AND state='approved'").run(Date.now(), approval.id);
           db.prepare('UPDATE edit_submission_details SET publication_error=NULL WHERE order_id=?').run(approval.id);
+          if (result.changes) clearPoolForOrder(db, approval);
           if (purgedRouteKeys.size) {
             const cKey = cityDataKey(approval.city);
             for (const rk of purgedRouteKeys) {
@@ -233,6 +269,8 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
         try {
           db.prepare("UPDATE edit_orders SET state='conflict',updated=? WHERE id=?").run(Date.now(), approval.id);
           db.prepare('UPDATE edit_submission_details SET publication_error=? WHERE order_id=?').run(error.message, approval.id);
+          restoreSupersededOrders(db, approval.id, Date.now());
+          db.prepare('DELETE FROM edit_pool WHERE order_id=?').run(approval.id);
           if (approval.mode === 'replace') db.prepare('DELETE FROM edit_city_replacements WHERE order_id=?').run(approval.id);
           db.prepare('DELETE FROM edit_change_history WHERE order_id=?').run(approval.id);
           db.exec('COMMIT');
@@ -260,8 +298,9 @@ export function markRoutePublicationPublished(root: string, approval: Pick<Appro
   try {
     db.exec('BEGIN IMMEDIATE');
     try {
-      db.prepare("UPDATE edit_orders SET state='published',updated=? WHERE id=? AND state='approved'").run(Date.now(), approval.id);
+      const result = db.prepare("UPDATE edit_orders SET state='published',updated=? WHERE id=? AND state='approved'").run(Date.now(), approval.id);
       db.prepare('UPDATE edit_submission_details SET publication_error=NULL WHERE order_id=?').run(approval.id);
+      if (result.changes) clearPoolForOrder(db, approval);
       if (approval.mode === 'replace') {
         db.prepare('DELETE FROM edit_city_replacements WHERE order_id=?').run(approval.id);
         db.prepare('INSERT OR IGNORE INTO edit_change_history(order_id,city,approved_at) VALUES(?,?,?)')
@@ -392,6 +431,8 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
         try {
           db.prepare("UPDATE edit_orders SET state='conflict',updated=? WHERE id=?").run(Date.now(), approval.id);
           db.prepare('UPDATE edit_submission_details SET publication_error=? WHERE order_id=?').run(error.message, approval.id);
+          restoreSupersededOrders(db, approval.id, Date.now());
+          db.prepare('DELETE FROM edit_pool WHERE order_id=?').run(approval.id);
           if (approval.mode === 'replace') db.prepare('DELETE FROM edit_city_replacements WHERE order_id=?').run(approval.id);
           db.prepare('DELETE FROM edit_change_history WHERE order_id=?').run(approval.id);
           db.exec('COMMIT');

@@ -28,6 +28,17 @@ export function fingerprints(line: BusLine): Fingerprints {
   };
 }
 
+export function lineHash(line: BusLine) {
+  return hash(fingerprints(line));
+}
+
+export function compareLine(base: BusLine, line: BusLine, target: string, action?: 'delete'): RouteDelta {
+  if (action === 'delete') return { kind: 'deleted', name: base.name, fields: ['status'], target, before: lineHash(base) };
+  const next = fingerprints(line), current = fingerprints(base);
+  const changed = fields.filter(field => next[field] !== current[field]);
+  return { kind: changed.length ? 'modified' : 'unchanged', name: line.name, fields: changed, target, before: lineHash(base) };
+}
+
 export function normalizeProposedRoute(city: string, value: unknown) {
   const line = value as BusLine;
   if (!line || typeof line.name !== 'string' || !line.name.trim() || !Array.isArray(line.via_stops) || line.via_stops.length < 2

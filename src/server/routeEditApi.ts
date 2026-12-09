@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { lineBaseIdentity } from '../utils/lineIdentity';
 import { accountBackendUrl } from '../utils/accountBackend';
 import { cityDataKey } from '../utils/cityDataset';
-import { RouteEditBaseline, normalizeProposedRoute } from './routeEditBaseline';
+import type { BusLine } from '../types';
+import { RouteEditBaseline, compareLine, lineHash, normalizeProposedRoute, type RouteDelta } from './routeEditBaseline';
 import { NationalSearchService } from './searchIndex';
 import { clearCityHistorySnapshots, deleteCitySnapshot, getCitySnapshotDetail, listCitySnapshots, restoreCitySnapshot } from './citySnapshots';
 import { createRouteAttribution } from './routeAttribution';
@@ -20,7 +21,7 @@ const allowedMethods = new Set(['GET', 'HEAD']);
 type User = { id: string; nickname: string };
 type DirectoryUser = User & { createdAt?: string };
 type Role = { admin: boolean; cities: string[]; suspended: boolean };
-type Order = { id: string; author: string; city: string; mode: string; revision: string; state: string };
+type Order = { id: string; author: string; city: string; mode: string; revision: string; state: string; superseded_by?: string | null };
 type Row = Record<string, any>;
 const nameKey = (name: string) => name.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 const digest = (value: string) => createHash('sha256').update(value).digest();
@@ -231,7 +232,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     CREATE TABLE IF NOT EXISTS edit_orders (
       id TEXT PRIMARY KEY, author TEXT NOT NULL REFERENCES edit_users(id), city TEXT NOT NULL,
       mode TEXT NOT NULL, revision TEXT NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL,
-      updated INTEGER NOT NULL, reviewer TEXT, decision TEXT
+      updated INTEGER NOT NULL, reviewer TEXT, decision TEXT, superseded_by TEXT
     );
     CREATE TABLE IF NOT EXISTS edit_submission_details (
       order_id TEXT PRIMARY KEY REFERENCES edit_orders(id) ON DELETE CASCADE,
@@ -309,6 +310,20 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       before TEXT, reason TEXT NOT NULL, line TEXT NOT NULL,
       PRIMARY KEY(order_id,item_id), UNIQUE(order_id,target)
     );
+    CREATE TABLE IF NOT EXISTS edit_pool (
+      id TEXT PRIMARY KEY,
+      city TEXT NOT NULL,
+      target TEXT NOT NULL,
+      name TEXT NOT NULL,
+      action TEXT NOT NULL,
+      line TEXT NOT NULL,
+      order_id TEXT NOT NULL REFERENCES edit_orders(id) ON DELETE CASCADE,
+      item_id TEXT NOT NULL,
+      author TEXT NOT NULL,
+      created INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS edit_pool_target ON edit_pool(city,target,created DESC);
+    CREATE INDEX IF NOT EXISTS edit_pool_order ON edit_pool(order_id);
     CREATE INDEX IF NOT EXISTS edit_rejected_author ON edit_orders(author, updated DESC, id DESC) WHERE state='rejected';
     CREATE TABLE IF NOT EXISTS edit_resubmission_items (
       order_id TEXT NOT NULL, item_id TEXT NOT NULL, source_order TEXT NOT NULL, source_item TEXT NOT NULL,
@@ -344,10 +359,24 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       ) WHERE position>5
     );
   `);
+  const orderColumns = db.prepare('PRAGMA table_info(edit_orders)').all() as { name: string }[];
+  if (!orderColumns.some(column => column.name === 'superseded_by'))
+    db.exec('ALTER TABLE edit_orders ADD COLUMN superseded_by TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS edit_orders_superseded ON edit_orders(superseded_by)');
   const notifications = createAccountNotifications(db);
   const routeAttribution = createRouteAttribution(db, baseline, env);
   const isBanned = (id: string) => Boolean(one('SELECT 1 FROM account_bans WHERE user_id=?', id));
   const one = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as Row | undefined;
+  const poolFor = (city: string, target: string) => {
+    const row = one(`SELECT p.*, u.nickname AS author_name FROM edit_pool p
+      LEFT JOIN edit_users u ON u.id=p.author WHERE p.city=? AND p.target=?
+      ORDER BY p.created DESC,p.rowid DESC LIMIT 1`, city, target);
+    if (!row) return null;
+    try {
+      const line = JSON.parse(String(row.line)) as BusLine;
+      return { row, line, hash: lineHash(line) };
+    } catch { return null; }
+  };
   const readRole = (id: string): Role => {
     const row = one('SELECT admin,cities,suspended FROM edit_users WHERE id=?', id);
     return { admin: row?.admin === 1, cities: row ? JSON.parse(row.cities) : [], suspended: row?.suspended === 1 };
@@ -871,7 +900,24 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const catalog = await baseline.get(city, { needHashes: false });
     const result = await baseline.route(catalog, String(req.query.id ?? ''), String(req.query.name ?? ''));
     if (!result) throw fail(404, '无法确定要编辑的线路方向。');
-    return res.json({ ...result, revision: catalog.revision });
+    const overlay = (line: BusLine, target: string, lineCity: string) => {
+      const pool = poolFor(lineCity, target);
+      const next = pool ? pool.line : line;
+      return {
+        line: next,
+        baseHash: lineHash(next),
+        pool: pool ? {
+          orderId: String(pool.row.order_id), itemId: String(pool.row.item_id),
+          authorName: pool.row.author_name ?? '', updated: Number(pool.row.created), action: String(pool.row.action),
+        } : undefined,
+      };
+    };
+    const main = overlay(result.line, result.target, city);
+    const siblings = result.siblings.map(sibling => ({
+      ...sibling,
+      ...overlay(sibling.line, sibling.target, sibling.city ? cityKey(sibling.city) : city),
+    }));
+    return res.json({ ...result, line: main.line, baseHash: main.baseHash, pool: main.pool, siblings, revision: catalog.revision });
   }));
 
   function proposed(city: string, input: unknown) {
@@ -883,7 +929,15 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const lines = req.body?.lines;
     if (!Array.isArray(lines) || !lines.length || lines.length > 32) throw fail(400, '每组比对可包含 1 到 32 个方向。');
     const catalog = await baseline.get(city);
-    res.json({ revision: catalog.revision, changes: lines.map(line => baseline.compare(catalog, proposed(city, line), undefined, undefined, { skipSuspended: true })) });
+    res.json({ revision: catalog.revision, changes: lines.map(line => {
+      const parsed = proposed(city, line);
+      const delta = baseline.compare(catalog, parsed, undefined, undefined, { skipSuspended: true });
+      if (delta.target && (delta.kind === 'modified' || delta.kind === 'deleted')) {
+        const pool = poolFor(city, delta.target);
+        if (pool) return compareLine(pool.line, parsed, delta.target);
+      }
+      return delta;
+    }) });
   }));
 
   const alreadyResubmitted = `SELECT 1 FROM edit_resubmission_items r JOIN edit_orders next ON next.id=r.order_id
@@ -924,7 +978,13 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         .sort((a, b) => Number(b.includes('_')) - Number(a.includes('_'))).slice(0, 5)
         .map(file => `data:${media(file)};base64,${readFileSync(join(folder, file)).toString('base64')}`);
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-    res.json({ city: row.city, line, target, missingTarget: Boolean(row.target && !target),
+    let base: string | undefined;
+    if (target) {
+      const entry = catalog.byTarget.get(target);
+      base = poolFor(row.city, target)?.hash
+        ?? (entry ? lineHash((await catalog.readPart(entry.part)).lines[entry.index]) : undefined);
+    }
+    res.json({ city: row.city, line, target, base, missingTarget: Boolean(row.target && !target),
       action: row.kind === 'deleted' ? 'delete' : undefined, revision: target ? catalog.revision : undefined,
       reason: row.reason, photos, rejectionReason: row.decision, source: { orderId: id, itemId: item } });
   }));
@@ -940,7 +1000,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.status(201).json({ id });
   }));
 
-  async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown; action?: unknown; source?: { orderId?: unknown; itemId?: unknown } }[]) {
+  async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown; action?: unknown; base?: unknown; source?: { orderId?: unknown; itemId?: unknown } }[]) {
     const order = draftOf(req, user);
     if (!Array.isArray(items) || !items.length || items.length > 32 || (['draw', 'edit'].includes(order.mode) && items.length > 1))
       throw fail(400, '提交条目数量无效。');
@@ -976,9 +1036,19 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         if (!['edit','mixed'].includes(order.mode) && target) throw fail(400, '该提交方式不支持指定替换目标。');
         if (action === 'delete' && (!target || !['edit', 'mixed'].includes(order.mode)))
           throw fail(400, '仅支持对已有线路提交不存在删除。');
-        const delta = order.mode === 'draw' || (order.mode === 'mixed' && !target)
-          ? { kind: 'new' as const, name: line.name, fields: [], target: undefined, before: undefined }
+        let delta: RouteDelta = order.mode === 'draw' || (order.mode === 'mixed' && !target)
+          ? { kind: 'new', name: line.name, fields: [], target: undefined, before: undefined }
           : baseline.compare(catalog, line, target, action, { skipSuspended: order.mode === 'batch' });
+        if (delta.target && ['modified', 'deleted', 'unchanged'].includes(delta.kind)) {
+          const pool = poolFor(order.city, delta.target);
+          if (pool) {
+            if (typeof input.base === 'string' && input.base !== pool.hash)
+              throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
+            delta = compareLine(pool.line, line, delta.target, action);
+          } else if (typeof input.base === 'string' && delta.before && input.base !== delta.before) {
+            throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
+          }
+        }
         if (delta.kind === 'new') {
           const key = nameKey(line.name);
           if (newNames.has(key) && newNames.get(key) !== item) throw fail(409, '同一方向不能重复提交。');
@@ -1066,7 +1136,28 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     try {
       const sources = db.prepare('SELECT source_order,source_item FROM edit_resubmission_items WHERE order_id=?').all(order.id);
       for (const source of sources) returnedItem(source.source_order, source.source_item, user);
-      const result = db.prepare("UPDATE edit_orders SET state='pending',updated=? WHERE id=? AND state='draft'").run(Date.now(), order.id);
+      const now = Date.now();
+      const pooled = db.prepare(`SELECT item_id,target,name,kind,line,before FROM edit_items
+        WHERE order_id=? AND target IS NOT NULL AND kind IN ('modified','deleted') ORDER BY rowid`).all(order.id) as Row[];
+      for (const [index, item] of pooled.entries()) {
+        const pool = poolFor(order.city, String(item.target));
+        if (pool && item.before !== pool.hash)
+          throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
+        if (pool && pool.row.order_id !== order.id) {
+          const owner = one('SELECT state FROM edit_orders WHERE id=?', String(pool.row.order_id));
+          if (owner?.state === 'pending') {
+            db.prepare("UPDATE edit_orders SET state='merged',superseded_by=?,updated=? WHERE id=? AND state='pending'")
+              .run(order.id, now, String(pool.row.order_id));
+          }
+        }
+        db.prepare('DELETE FROM edit_pool WHERE order_id=? AND item_id=?').run(order.id, String(item.item_id));
+        db.prepare(`INSERT INTO edit_pool(id,city,target,name,action,line,order_id,item_id,author,created)
+          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(
+          `${order.id}:${item.item_id}`, order.city, String(item.target), String(item.name),
+          item.kind === 'deleted' ? 'delete' : 'modify', String(item.line), order.id, String(item.item_id),
+          user.id, now + index);
+      }
+      const result = db.prepare("UPDATE edit_orders SET state='pending',updated=? WHERE id=? AND state='draft'").run(now, order.id);
       if (!result.changes) throw fail(409, '已送审。');
       db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only) VALUES(?,?,?)')
         .run(order.id, user.nickname || '未设置昵称', Number(restricted(order)));
@@ -1207,6 +1298,15 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
           db.prepare(`DELETE FROM edit_change_history WHERE city=? AND order_id NOT IN (
             SELECT order_id FROM edit_change_history WHERE city=? ORDER BY approved_at DESC,order_id DESC LIMIT 5
           )`).run(order.city, order.city);
+        } else {
+          const superseded = db.prepare(`SELECT o.id,
+            (SELECT publish_requested FROM edit_submission_details WHERE order_id=o.id) AS publish_requested
+            FROM edit_orders o WHERE o.superseded_by=? AND o.state='merged'`).all(order.id) as Row[];
+          for (const row of superseded) {
+            db.prepare("UPDATE edit_orders SET state=?,superseded_by=NULL,updated=? WHERE id=? AND state='merged'")
+              .run(row.publish_requested != null ? 'approved' : 'pending', reviewedAt, row.id);
+          }
+          db.prepare('DELETE FROM edit_pool WHERE order_id=?').run(order.id);
         }
       }
       db.exec('COMMIT');
