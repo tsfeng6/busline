@@ -6363,8 +6363,8 @@ export default function App() {
     if (info) {
       return { 
         name: info.name.split('(')[0].trim(), 
-        start: (info.start_stop || '始发站').trim(), 
-        end: (info.end_stop || '终点站').trim()
+        start: (info.start_stop || info.via_stops?.[0]?.name || '始发站').trim(), 
+        end: (info.end_stop || info.via_stops?.[info.via_stops.length - 1]?.name || '终点站').trim()
       };
     }
 
@@ -6384,6 +6384,35 @@ export default function App() {
       return !(info.start === '-' && directed.has(info.name.replace('路', '').trim()));
     });
   })();
+
+  const parseLineInfoRef = useRef(parseLineInfo);
+  parseLineInfoRef.current = parseLineInfo;
+  const directionFetchRef = useRef(new Set<string>());
+  useEffect(() => {
+    const raw = (selectedStop ? selectedStop.lines : selectedSegmentLines) || [];
+    if (!raw.length) return;
+    for (const line of raw) {
+      const info = parseLineInfoRef.current(line);
+      if (info.start !== '-' && info.end !== '-') continue;
+      const route = selectedStop?.publishedRoutes?.get(line)
+        || selectedViewportRoutesRef.current.find(candidate => candidate.name === line);
+      const city = route?.city || selectedStop?.city || currentCity;
+      if (!city || city === '全国') continue;
+      const id = route?.id || '';
+      const key = `${city}|${id}|${line}`;
+      if (directionFetchRef.current.has(key)) continue;
+      directionFetchRef.current.add(key);
+      const qs = new URLSearchParams({ city, id, name: line });
+      fetch(`/route-editor/search/line?${qs}`, { signal: AbortSignal.timeout(8000) })
+        .then(response => response.ok ? response.json() : null)
+        .then(data => {
+          if (!data?.line) return;
+          fetchedLinesCache.current.set(data.line.name, data.line);
+          setCacheUpdateTick(value => value + 1);
+        })
+        .catch(() => { /* keep the key to avoid a fetch loop */ });
+    }
+  }, [selectedStop, selectedSegmentLines, currentCity]);
 
   const geometryDebug = import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugGeometry');
   const isAnswering = showMinigameModal && gameState === 'playing';
