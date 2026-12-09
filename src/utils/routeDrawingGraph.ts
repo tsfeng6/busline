@@ -321,3 +321,90 @@ export function serializeDrawingGraph(
 
   return { polyline, stops };
 }
+
+/** Clear stop metadata on a single node while preserving the node and its incident edges. */
+export function clearStopAtNode(graph: DrawingGraph, nodeId: string): DrawingGraph {
+  const idx = graph.nodes.findIndex(n => n.id === nodeId);
+  if (idx === -1 || !graph.nodes[idx].isStop) return graph;
+  const nodes = graph.nodes.map((n, i) => (i === idx ? { ...n, isStop: false, name: '' } : n));
+  return { ...graph, nodes };
+}
+
+/** Delete a node and remove all edges incident to it (disconnecting its former neighbors). */
+export function removeNodeAndIncidentEdges(
+  graph: DrawingGraph,
+  nodeId: string,
+): { graph: DrawingGraph; nextSelectedId: string | null } {
+  if (!graph.nodes.some(n => n.id === nodeId)) {
+    return { graph, nextSelectedId: graph.startNodeId };
+  }
+  const neighborIds: string[] = [];
+  const nextEdges: DrawnEdge[] = [];
+  for (const edge of graph.edges) {
+    if (edge.fromId === nodeId) {
+      neighborIds.push(edge.toId);
+    } else if (edge.toId === nodeId) {
+      neighborIds.push(edge.fromId);
+    } else {
+      nextEdges.push(edge);
+    }
+  }
+  const nextNodes = graph.nodes.filter(n => n.id !== nodeId);
+  const validIds = new Set(nextNodes.map(n => n.id));
+  const nextSelectedId =
+    neighborIds.find(id => validIds.has(id)) ??
+    (graph.startNodeId && validIds.has(graph.startNodeId) ? graph.startNodeId : null) ??
+    (nextNodes.length > 0 ? nextNodes[nextNodes.length - 1].id : null);
+
+  return {
+    graph: { nodes: nextNodes, edges: nextEdges, startNodeId: nextSelectedId },
+    nextSelectedId,
+  };
+}
+
+/** Return indices of stop nodes ordered along the drawn path from top to bottom. */
+export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[]): number[] {
+  if (!nodes.length) return [];
+  const indexById = new Map<string, number>();
+  const adj = new Map<string, DrawnEdge[]>();
+  nodes.forEach((n, idx) => {
+    indexById.set(n.id, idx);
+    adj.set(n.id, []);
+  });
+  for (const edge of edges) {
+    adj.get(edge.fromId)?.push(edge);
+    adj.get(edge.toId)?.push(edge);
+  }
+
+  const visited = new Set<string>();
+  const orderedIndices: number[] = [];
+
+  const walkFrom = (startId: string) => {
+    let currId: string | null = startId;
+    while (currId && !visited.has(currId)) {
+      visited.add(currId);
+      const idx = indexById.get(currId);
+      if (idx !== undefined && nodes[idx].isStop) orderedIndices.push(idx);
+      const nextEdge = (adj.get(currId) ?? []).find(e => {
+        const other = e.fromId === currId ? e.toId : e.fromId;
+        return !visited.has(other);
+      });
+      if (!nextEdge) break;
+      currId = nextEdge.fromId === currId ? nextEdge.toId : nextEdge.fromId;
+    }
+  };
+
+  // First traverse open chains starting from their earliest degree-1 endpoint
+  for (const n of nodes) {
+    if (!visited.has(n.id) && (adj.get(n.id)?.length ?? 0) === 1) {
+      walkFrom(n.id);
+    }
+  }
+  // Then traverse any closed loops or isolated nodes in insertion order
+  for (const n of nodes) {
+    if (!visited.has(n.id)) {
+      walkFrom(n.id);
+    }
+  }
+  return orderedIndices;
+}
