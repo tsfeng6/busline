@@ -457,6 +457,20 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('reviewer', `/orders/${own}/review`, 'POST', { decision: 'approved' })).status, 403);
     assert.equal((await request('owner', '/orders/review', 'POST', { ids: [own] })).status, 200);
 
+    const beijing = join(root, 'release', 'city-data', 'v1', '北京');
+    await mkdir(beijing, { recursive: true });
+    await writeFile(join(beijing, 'latest.json'), JSON.stringify({
+      city: '北京市', lines: [{ ...baseLine, city: '北京市' }],
+    }));
+    const apply = (subject: 'author' | 'tagged' | 'owner', city: string) =>
+      request(subject, '/applications', 'POST', { city, email: 'test@example.invalid', reason: '持续记录公交线路' });
+    assert.equal((await apply('tagged', '上海')).status, 201);
+    assert.equal((await apply('tagged', '北京')).status, 201);
+    assert.equal((await apply('tagged', '北京市')).status, 409);
+    assert.equal((await apply('author', '上海')).status, 409);
+    assert.equal((await apply('author', '北京')).status, 201);
+    assert.equal((await apply('owner', '北京')).status, 409);
+
 
   } finally {
     server.close();
