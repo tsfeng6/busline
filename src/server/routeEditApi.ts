@@ -10,6 +10,7 @@ import { cityDataKey } from '../utils/cityDataset';
 import { RouteEditBaseline, normalizeProposedRoute } from './routeEditBaseline';
 import { NationalSearchService } from './searchIndex';
 import { clearCityHistorySnapshots, deleteCitySnapshot, getCitySnapshotDetail, listCitySnapshots, restoreCitySnapshot } from './citySnapshots';
+import { createRouteAttribution } from './routeAttribution';
 import { createAccountNotifications } from './accountNotifications';
 import { ServerBusPlanner } from './serverBusPlanner';
 
@@ -344,6 +345,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     );
   `);
   const notifications = createAccountNotifications(db);
+  const routeAttribution = createRouteAttribution(db, baseline, env);
   const isBanned = (id: string) => Boolean(one('SELECT 1 FROM account_bans WHERE user_id=?', id));
   const one = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as Row | undefined;
   const readRole = (id: string): Role => {
@@ -852,6 +854,17 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       daily,
     });
   }));
+
+  router.get('/line/source', async (req, res, next) => {
+    try {
+      const city = cityKey(req.query.city);
+      const id = typeof req.query.id === 'string' ? req.query.id : '';
+      const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+      if (!name || name.length > 200 || id.length > 200) throw fail(400, '线路信息无效。');
+      const source = await routeAttribution(city, id, name);
+      res.set('Cache-Control', 'public, max-age=120').json(source);
+    } catch (error) { next(error); }
+  });
 
   router.get('/line', route(async (req, res) => {
     const city = cityKey(req.query.city);

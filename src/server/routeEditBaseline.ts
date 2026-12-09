@@ -220,11 +220,24 @@ export class RouteEditBaseline {
       target: match.target, before: hash(matchHashes) };
   }
 
-  async route(catalog: Catalog, id: string, name: string) {
+  private matchRoute(catalog: Catalog, id: string, name: string) {
+    const named = catalog.byName.get(key(name)) ?? [];
     const identified = (catalog.byId.get(id) ?? []).filter(line => key(line.name) === key(name));
-    const matches = identified.length ? identified : catalog.byName.get(key(name)) ?? [];
-    if (matches.length !== 1) return null;
-    const { part, index, target } = matches[0];
+    const matches = identified.length ? identified : named;
+    return matches.length === 1 ? { entry: matches[0], uniqueName: named.length === 1 } : null;
+  }
+
+  async publishedDirection(catalog: Catalog, id: string, name: string) {
+    const match = this.matchRoute(catalog, id, name);
+    if (!match) return null;
+    const { part, index } = match.entry;
+    return { line: (await catalog.readPart(part)).lines[index], uniqueName: match.uniqueName };
+  }
+
+  async route(catalog: Catalog, id: string, name: string) {
+    const match = this.matchRoute(catalog, id, name);
+    if (!match) return null;
+    const { part, index, target } = match.entry;
     const partCache = new Map<number, { lines: BusLine[] }>();
     const read = async (partIndex: number) => {
       let loaded = partCache.get(partIndex);

@@ -1,0 +1,75 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { BusLine } from '../types';
+import type { RouteDataSource } from '../utils/routeEditClient';
+import { accountBackendUrl } from '../utils/accountBackend';
+import { fingerprints, type RouteEditBaseline } from './routeEditBaseline';
+
+type Profile = { name?: string; avatarUrl?: string };
+
+function contributorProfiles(env: NodeJS.ProcessEnv) {
+  const local = env.BUSLINE_LOCAL_ACCOUNTS === 'true';
+  const origin = accountBackendUrl(env.SUPABASE_URL, local);
+  const key = env.ROUTE_DIRECTORY_SECRET || env.SUPABASE_SERVICE_ROLE_KEY;
+  const cache = new Map<string, { expires: number; profile: Promise<Profile> }>();
+  const read = async (id: string): Promise<Profile> => {
+    if (!origin || !key) return {};
+    const params = new URLSearchParams({ id: 'eq.' + id, select: 'display_name,avatar_path,avatar_url', limit: '1' });
+    const response = await fetch(`${origin}/rest/v1/game_profiles?${params}`, {
+      headers: { apikey: key, ...(key.startsWith('eyJ') ? { Authorization: 'Bearer ' + key } : {}) },
+      redirect: 'error', signal: AbortSignal.timeout(2500),
+    });
+    if (!response.ok) return {};
+    const [profile] = await response.json();
+    if (!profile) return {};
+    let avatarUrl: string | undefined;
+    if (profile.avatar_path === id + '/avatar.webp' || profile.avatar_path === id + '/avatar.jpeg') {
+      const gateway = local ? '/account-gateway' : origin;
+      avatarUrl = `${gateway}/storage/v1/object/public/game-avatars/${profile.avatar_path}`;
+    } else if (typeof profile.avatar_url === 'string' && /^https:\/\/(?:[\w-]+\.)*qlogo\.cn\//i.test(profile.avatar_url)) {
+      avatarUrl = profile.avatar_url;
+    }
+    return { name: typeof profile.display_name === 'string' ? profile.display_name.trim().slice(0, 60) : undefined, avatarUrl };
+  };
+  return (id: string): Promise<Profile> => {
+    const cached = cache.get(id);
+    if (cached && cached.expires > Date.now()) return cached.profile;
+    const entry = { expires: Date.now() + 120_000, profile: read(id).catch(() => ({})) };
+    cache.delete(id);
+    cache.set(id, entry);
+    if (cache.size > 256) cache.delete(cache.keys().next().value!);
+    return entry.profile;
+  };
+}
+
+export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBaseline, env: NodeJS.ProcessEnv) {
+  // Search by published city and exact direction name before reading a city snapshot.
+  db.exec("CREATE INDEX IF NOT EXISTS edit_attribution_name ON edit_items(name,order_id) WHERE kind IN ('modified','new')");
+  const candidates = `
+    FROM edit_items i JOIN edit_orders o ON o.id=i.order_id
+    JOIN edit_users u ON u.id=o.author LEFT JOIN edit_submission_details d ON d.order_id=o.id
+    WHERE o.city=? AND i.name=? AND o.state='published' AND i.kind IN ('modified','new')
+      AND o.updated > coalesce((SELECT max(updated) FROM edit_orders WHERE city=o.city AND mode='replace' AND state='published'),0)
+  `;
+  const hasSubmission = db.prepare('SELECT 1 ' + candidates + ' LIMIT 1');
+  const submissions = db.prepare('SELECT i.line,o.author,d.author_name AS submittedName,u.nickname ' + candidates +
+    ' ORDER BY o.updated DESC,o.created DESC,o.id DESC,i.rowid DESC');
+  const profile = contributorProfiles(env);
+  const amap = { type: 'amap' } as const;
+  return async (city: string, id: string, name: string): Promise<RouteDataSource> => {
+    if (!hasSubmission.get(city, name)) return amap;
+    const catalog = await baseline.get(city, { needHashes: false });
+    const current = await baseline.publishedDirection(catalog, id, name);
+    if (!current?.line) return amap;
+    const signature = JSON.stringify(fingerprints(current.line));
+    let contributor: { author: string; name: string } | undefined;
+    for (const row of submissions.iterate(city, current.line.name)) {
+      const proposal = JSON.parse(String(row.line)) as BusLine;
+      if ((!current.uniqueName && proposal.id !== current.line.id) || JSON.stringify(fingerprints(proposal)) !== signature) continue;
+      contributor = { author: String(row.author), name: String(row.nickname || row.submittedName || '线路贡献者') };
+      break;
+    }
+    if (!contributor) return amap;
+    const publicProfile = await profile(contributor.author);
+    return { type: 'contributor', name: publicProfile.name || contributor.name, avatarUrl: publicProfile.avatarUrl };
+  };
+}

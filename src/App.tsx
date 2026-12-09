@@ -44,6 +44,7 @@ import { TimelineBar } from './components/TimelineBar';
 import { isLineOperating, updateTimelineVisibility, type TimelineOverlayEntry } from './utils/timeline';
 import { getOperatingHours } from './utils/operatingHours';
 import { OperatingHours } from './components/OperatingHours';
+import { RouteSourceBadge } from './components/RouteSourceBadge';
 import { RouteRatingSection } from './components/RouteRatingSection';
 import { RouteCommentsSection } from './components/RouteCommentsSection';
 import { FeedbackModal } from './components/FeedbackModal';
@@ -8999,16 +9000,13 @@ export default function App() {
                     </div>
                   </div>
 
-                  {activeBusLine.isUserSubmitted && activeBusLine.creatorNickname && (
-                    <p className="text-[10px] text-[#9C7A97] font-bold leading-none">
-                      绘制者：{activeBusLine.creatorNickname}
-                    </p>
-                  )}
-
                   <p className="text-xs text-slate-600 font-semibold truncate">
                     {lineInfo.start !== '-' ? `${lineInfo.start} → ${lineInfo.end}` : '环线 / 方向未知'}
                   </p>
                   <OperatingHours align="left" first={activeBusLine.stime} last={activeBusLine.etime} description={activeBusLine.scheduleDescription} />
+                  <RouteSourceBadge key={editParams.toString()} city={activeBusLine.city || currentCity}
+                    id={activeBusLine.id} name={activeBusLine.name} lookup={routeEditorEnabled}
+                    legacyCreator={activeBusLine.isUserSubmitted ? activeBusLine.creatorNickname || '线路贡献者' : undefined} />
                   {routeEditorEnabled && (
                     <div className="flex flex-wrap gap-2 pt-1">
                       <a href={'/edit/?' + editParams + '&report=suspended'} onClick={followEditorLink}

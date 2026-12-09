@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -565,6 +566,68 @@ test('batch updates ignore already-suspended routes even when incoming bundle ch
   } finally {
     server.close();
     await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test('public attribution identifies the latest contributor to the currently published direction', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'route-attribution-api-'));
+  const directory = join(root, 'release', 'city-data', 'v1', '上海');
+  await mkdir(directory, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  const edited = { ...baseLine, stime: '06:10' };
+  const opposite = { ...baseLine, id: 'opposite', name: '1路(乙--甲)' };
+  await writeFile(join(directory, 'latest.json'), JSON.stringify({ city: '上海市', lines: [edited, opposite] }));
+  const config = { SUPABASE_URL: 'http://127.0.0.1:8790', BUSLINE_LOCAL_ACCOUNTS: 'true', ROUTE_DIRECTORY_SECRET: 'profile-test-key' };
+  const realFetch = globalThis.fetch;
+  const profileId = randomUUID();
+  let profileCalls = 0;
+  t.mock.method(globalThis, 'fetch', (input: string, init?: RequestInit) => {
+    if (!input.startsWith(config.SUPABASE_URL + '/rest/v1/game_profiles')) return realFetch(input, init);
+    assert.equal(new URL(input).searchParams.get('id'), 'eq.' + profileId);
+    profileCalls++;
+    return Promise.resolve(Response.json([{ display_name: '当前昵称', avatar_path: profileId + '/avatar.webp' }]));
+  });
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, config));
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const older = randomUUID();
+  const add = (author: string, when: number, line: BusLine, state = 'published') => {
+    const order = randomUUID();
+    db.prepare('INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,?,?,?,?,?,?)')
+      .run(order, author, '上海', 'mixed', 'revision', state, when, when);
+    db.prepare(`INSERT INTO edit_items(order_id,item_id,name,kind,fields,reason,line) VALUES(?,?,?,?,?,?,?)`)
+      .run(order, randomUUID(), line.name, 'modified', '["schedule"]', '', JSON.stringify(line));
+  };
+  const source = async (line: BusLine) => {
+    const params = new URLSearchParams({ city: '上海', id: line.id, name: line.name });
+    const response = await realFetch(`http://127.0.0.1:${address.port}/route-editor/line/source?${params}`);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  try {
+    for (const id of [older, profileId]) db.prepare('INSERT INTO edit_users(id,nickname) VALUES(?,?)').run(id,'提交时的昵称');
+    add(older, 10, edited);
+    add(profileId, 20, edited);
+    add(older, 30, edited, 'pending');
+    add(older, 40, { ...edited, stime: '06:20' });
+    assert.deepEqual(await source(opposite), { type: 'amap' });
+    const credit = { type: 'contributor', name: '当前昵称', avatarUrl: '/account-gateway/storage/v1/object/public/game-avatars/' + profileId + '/avatar.webp' };
+    assert.deepEqual(await source(edited), credit);
+    assert.deepEqual(await source(edited), credit);
+    assert.equal(profileCalls, 1);
+    db.prepare("INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,'上海','replace','revision','published',50,50)")
+      .run(randomUUID(), older);
+    assert.deepEqual(await source(edited), { type: 'amap' });
+  } finally {
+    server.close();
+    await once(server,'close');
+    db.close();
     await rm(root, { recursive: true, force: true });
   }
 });
