@@ -66,7 +66,7 @@ async function report(entry: Upload, state: string, message: string, result?: un
 function publishInChild() {
   return new Promise<void>((resolve, reject) => {
     const script = fileURLToPath(new URL('./tokyo-city-data.ts', import.meta.url));
-    const publisher = execFile(process.execPath, ['--max-old-space-size=960', '--import', 'tsx', script, 'publish'],
+    const publisher = execFile(process.execPath, ['--max-old-space-size=1792', '--import', 'tsx', script, 'publish'],
       error => { if (error) reject(error); else resolve(); });
     publisher.stdout?.pipe(process.stdout);
     publisher.stderr?.pipe(process.stderr);
@@ -79,7 +79,7 @@ function prepareRoutePublicationsInChild() {
   return new Promise<PreparedRouteOrder[]>((resolvePromise, reject) => {
     const script = fileURLToPath(new URL('./publish-route-edits.ts', import.meta.url));
     let prepared: PreparedRouteOrder[] = [];
-    const worker = spawn(process.execPath, ['--max-old-space-size=960', '--import', 'tsx', script, 'prepare', root, repo], {
+    const worker = spawn(process.execPath, ['--max-old-space-size=1792', '--import', 'tsx', script, 'prepare', root, repo], {
       env,
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });
