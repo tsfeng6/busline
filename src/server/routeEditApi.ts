@@ -10,6 +10,7 @@ import { cityDataKey } from '../utils/cityDataset';
 import { RouteEditBaseline, normalizeProposedRoute } from './routeEditBaseline';
 import { NationalSearchService } from './searchIndex';
 import { clearCityHistorySnapshots, deleteCitySnapshot, getCitySnapshotDetail, listCitySnapshots, restoreCitySnapshot } from './citySnapshots';
+import { createAccountNotifications } from './accountNotifications';
 import { ServerBusPlanner } from './serverBusPlanner';
 
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -334,6 +335,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       ) WHERE position>5
     );
   `);
+  const notifications = createAccountNotifications(db);
+  const isBanned = (id: string) => Boolean(one('SELECT 1 FROM account_bans WHERE user_id=?', id));
   const one = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as Row | undefined;
   const readRole = (id: string): Role => {
     const row = one('SELECT admin,cities,suspended FROM edit_users WHERE id=?', id);
@@ -384,7 +387,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     catalog.byBaseName.get(lineBaseIdentity(name)) ?? [];
 
   router.use(express.json({ limit: '10mb' }));
-  const route = (fn: (req: Request, res: Response, user: User, role: Role, next: express.NextFunction) => unknown) => (req: Request, res: Response, next: express.NextFunction) => {
+  const route = (fn: (req: Request, res: Response, user: User, role: Role, next: express.NextFunction) => unknown, inbox = false) => (req: Request, res: Response, next: express.NextFunction) => {
     res.set('Cache-Control', 'no-store');
     void Promise.resolve().then(async () => {
       if (!allowedMethods.has(req.method) && req.get('Origin') !== origin) throw fail(403, '此来源不允许提交。');
@@ -395,7 +398,10 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         WHERE excluded.nickname!='' AND edit_users.nickname!=excluded.nickname`)
         .run(user.id, user.nickname);
       const role = readRole(user.id);
-      if (!owners.has(user.id) && role.suspended) throw fail(403, '该账号已暂停线路编辑和审核。');
+      if (!inbox && !owners.has(user.id)) {
+        if (isBanned(user.id)) throw fail(403, '该账号已封禁，详情请查看通知。');
+        if (role.suspended) throw fail(403, '该账号已暂停线路编辑和审核。');
+      }
       return fn(req, res, user, role, next);
     }).catch(next);
   };
@@ -487,6 +493,34 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
     if (!amapKeys.remove(String(req.params.id))) throw fail(409, '请先切换到其他 Key，再移除当前 Key。');
     res.json({ keys: amapKeys.list() });
+  }));
+
+  router.get('/notifications/unread', route((_req, res, user) =>
+    res.json({ unread: notifications.unread(user.id) }), true));
+
+  router.get('/notifications', route((req, res, user) => {
+    const before = req.query.before === undefined ? undefined : Number(req.query.before);
+    if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw fail(400, '通知分页无效。');
+    res.json(notifications.list(user.id, before));
+  }, true));
+
+  router.post('/notifications/read', route((req, res, user) => {
+    const id = req.body?.id;
+    if (id !== undefined && (!Number.isSafeInteger(id) || id < 1)) throw fail(400, '通知编号无效。');
+    if (id === undefined && req.body?.all !== true) throw fail(400, '请选择要标记的通知。');
+    res.json({ unread: notifications.markRead(user.id, id) });
+  }, true));
+
+  router.get('/admin/notification-templates', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    res.json({ templates: notifications.templates() });
+  }));
+
+  router.put('/admin/notification-templates/:type', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    if (!notifications.saveTemplate(String(req.params.type), req.body?.title, req.body?.body))
+      throw fail(400, '请填写标题和正文，并使用该模板支持的变量。标题最多 100 字，正文最多 2000 字。');
+    res.json({ saved: true });
   }));
 
   const ratingRouteKey = (value: unknown) => {
@@ -1086,6 +1120,9 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
           ON CONFLICT(order_id) DO UPDATE SET reviewer_name=excluded.reviewer_name,publish_requested=excluded.publish_requested`)
           .run(order.id, one('SELECT nickname FROM edit_users WHERE id=?', order.author)?.nickname || '未设置昵称',
             Number(restricted(order)), user.nickname || '未设置昵称', decision === 'approved' ? reviewedAt : null);
+        notifications.send(order.author, decision === 'approved' ? 'route_approved' : 'route_rejected', {
+          city: order.city, reference: order.id, reason: decision === 'rejected' ? note : '', sender: user.id,
+        });
         if (decision === 'approved') {
           db.prepare('INSERT INTO edit_change_history(order_id,city,approved_at) VALUES(?,?,?)').run(order.id, order.city, reviewedAt);
           db.prepare(`DELETE FROM edit_change_history WHERE city=? AND order_id NOT IN (
@@ -1171,17 +1208,24 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
     const status = req.body?.decision;
     if (status !== 'approved' && status !== 'rejected') throw fail(400, '请输入有效的审核结果。');
+    const reason = cleanReason(req.body?.reason ?? '');
+    if (status === 'rejected' && !reason) throw fail(400, '请填写驳回理由。');
     const application = one("SELECT author,city FROM reviewer_applications WHERE id=? AND status='pending'", String(req.params.id));
     if (!application) throw fail(409, '该申请已经处理。');
     db.exec('BEGIN IMMEDIATE');
     try {
       if (status === 'approved') {
         const role = readRole(application.author);
-        if (role.suspended) throw fail(409, '该账号已暂停线路编辑与审核。');
+        if (role.suspended || isBanned(application.author)) throw fail(409, '该账号当前无法获得审核权限。');
         db.prepare('UPDATE edit_users SET admin=1,cities=? WHERE id=?')
           .run(JSON.stringify([...new Set([...role.cities, application.city])]),application.author);
       }
-      db.prepare('UPDATE reviewer_applications SET status=? WHERE id=?').run(status,String(req.params.id));
+      const result = db.prepare("UPDATE reviewer_applications SET status=? WHERE id=? AND status='pending'")
+        .run(status, String(req.params.id));
+      if (!result.changes) throw fail(409, '该申请已经处理。');
+      notifications.send(application.author, status === 'approved' ? 'reviewer_approved' : 'reviewer_rejected', {
+        city: application.city, reference: String(req.params.id), reason: status === 'rejected' ? reason : '', sender: user.id,
+      });
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
     res.json({ status });
@@ -1789,27 +1833,58 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const search = String(req.query.q ?? '').slice(0, 80).trim().toLowerCase();
     const accountRows = await readDirectory?.();
     if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
-    const local = db.prepare('SELECT id,nickname,admin,cities,suspended FROM edit_users').all() as Row[];
+    const local = db.prepare(`SELECT u.id,u.nickname,u.admin,u.cities,u.suspended,b.user_id IS NOT NULL AS banned
+      FROM edit_users u LEFT JOIN account_bans b ON b.user_id=u.id`).all() as Row[];
     const localById = new Map(local.map(row => [row.id, row]));
     const accounts: DirectoryUser[] = accountRows ?? local.map(row => ({ id: row.id, nickname: row.nickname }));
     const users = accounts.map(account => {
       const row = localById.get(account.id);
       return { ...account, nickname: row?.nickname || account.nickname, admin: row?.admin === 1,
-        suspended: !owners.has(account.id) && row?.suspended === 1, cities: JSON.parse(row?.cities ?? '[]') as string[], owner: owners.has(account.id) };
+        banned: !owners.has(account.id) && row?.banned === 1, suspended: !owners.has(account.id) && row?.suspended === 1, cities: JSON.parse(row?.cities ?? '[]') as string[], owner: owners.has(account.id) };
     });
-    const reviewers = users.filter(row => row.owner || (row.admin && !row.suspended && row.cities.length > 0)).length;
+    const reviewers = users.filter(row => row.owner || (row.admin && !row.suspended && !row.banned && row.cities.length > 0)).length;
     const suspended = users.filter(row => row.suspended).length;
     const pending = Number(one("SELECT count(*) AS total FROM edit_orders WHERE state='pending'")?.total ?? 0);
     const waitingPublication = Number(one("SELECT count(*) AS total FROM edit_orders WHERE state='approved'")?.total ?? 0);
     const filter = req.query.filter;
     const filtered = users.filter(row => (row.id.includes(search) || row.nickname.toLowerCase().includes(search) ||
       row.cities.some(city => city.toLowerCase().includes(search))) &&
-      (filter === 'reviewers' ? row.owner || (row.admin && !row.suspended && row.cities.length > 0) : filter !== 'suspended' || row.suspended));
+      (filter === 'reviewers' ? row.owner || (row.admin && !row.suspended && !row.banned && row.cities.length > 0) : filter === 'banned' ? row.banned : filter !== 'suspended' || row.suspended));
     filtered.sort((a, b) => Number(b.owner) - Number(a.owner) || a.nickname.localeCompare(b.nickname, 'zh-CN') || a.id.localeCompare(b.id));
     const lastPage = Math.max(1, Math.ceil(filtered.length / 20));
     const page = Math.max(1, Math.min(lastPage, Number.parseInt(String(req.query.page ?? ''), 10) || 1));
     res.json({ users: filtered.slice((page - 1) * 20, page * 20), page, lastPage, matches: filtered.length,
       directory: Boolean(accountRows), summary: { total: users.length, reviewers, suspended, pending, waitingPublication } });
+  }));
+
+  router.post('/admin/users/:id/moderation', route(async (req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const id = String(req.params.id).toLowerCase();
+    const action = req.body?.action;
+    if (!idPattern.test(id) || !['warn', 'ban', 'unban'].includes(action)) throw fail(400, '账号操作无效。');
+    if (owners.has(id)) throw fail(400, '不能对后台管理员执行此操作。');
+    const reason = action === 'unban' ? '' : cleanReason(req.body?.reason ?? '');
+    if (action !== 'unban' && !reason) throw fail(400, '请填写理由。');
+    const known = readDirectory ? (await readDirectory()).find(candidate => candidate.id === id)
+      : one('SELECT nickname FROM edit_users WHERE id=?', id);
+    if (!known) throw fail(404, '找不到此账号。');
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('INSERT OR IGNORE INTO edit_users(id,nickname) VALUES(?,?)').run(id, known.nickname);
+      if (action === 'unban') {
+        db.prepare('DELETE FROM account_bans WHERE user_id=?').run(id);
+      } else {
+        if (action === 'ban') {
+          const result = db.prepare('INSERT OR IGNORE INTO account_bans(user_id,created,administrator) VALUES(?,?,?)')
+            .run(id, Date.now(), user.id);
+          if (!result.changes) throw fail(409, '此账号已封禁。');
+        }
+        notifications.send(id, action === 'ban' ? 'account_banned' : 'account_warning', { reason, sender: user.id });
+      }
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    res.json({ banned: isBanned(id) });
   }));
 
   router.put('/admin/users/:id', route(async (req, res, user) => {

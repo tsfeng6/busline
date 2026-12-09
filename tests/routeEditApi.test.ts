@@ -380,6 +380,67 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('owner', '/admin/applications/' + applicationId, 'POST', { decision: 'approved' })).status, 200);
     assert.deepEqual((await request('author', '/me').then(r => r.json())).reviewerCities, ['上海']);
 
+    const templatesPath = '/admin/notification-templates';
+    const warningTemplate = templatesPath + '/account_warning';
+    const moderationPath = '/admin/users/' + ids.author + '/moderation';
+    const inbox = () => request('author', '/notifications').then(response => response.json());
+    assert.equal((await request('', '/notifications')).status, 401);
+    assert.equal((await request('reviewer', templatesPath)).status, 403);
+    assert.equal((await request('owner', templatesPath).then(response => response.json())).templates.length, 6);
+    assert.equal((await request('owner', warningTemplate, 'PUT', { title: '违规提醒', body: '{city}' })).status, 400);
+    assert.equal((await request('owner', warningTemplate, 'PUT', { title: '违规提醒', body: '请遵守社区规则。' })).status, 200);
+    assert.equal((await request('reviewer', moderationPath, 'POST', { action: 'warn', reason: '测试' })).status, 403);
+    assert.equal((await request('owner', '/admin/users/' + ids.owner + '/moderation', 'POST', { action: 'ban', reason: '测试' })).status, 400);
+    assert.equal((await request('owner', moderationPath, 'POST', { action: 'warn', reason: '请核对提交资料' })).status, 200);
+
+    const declinedApplication = await request('reviewer', '/applications', 'POST', {
+      city: '上海', email: 'reviewer@example.invalid', reason: '审核线路',
+    });
+    // Use an account without the existing Shanghai reviewer role.
+    assert.equal(declinedApplication.status, 409);
+    const newApplication = await request('tagged', '/applications', 'POST', {
+      city: '上海', email: 'tagged@example.invalid', reason: '审核线路',
+    });
+    assert.equal(newApplication.status, 201);
+    const decide = '/admin/applications/' + (await newApplication.json()).id;
+    assert.equal((await request('owner', decide, 'POST', { decision: 'rejected', reason: ' ' })).status, 400);
+    assert.equal((await request('owner', decide, 'POST', { decision: 'rejected', reason: '请补充审核经验' })).status, 200);
+    assert.equal((await request('owner', decide, 'POST', { decision: 'rejected', reason: '请补充审核经验' })).status, 409);
+    const taggedInbox = await request('tagged', '/notifications').then(response => response.json());
+    assert.equal(taggedInbox.messages.length, 1);
+    assert.equal(taggedInbox.messages[0].type, 'reviewer_rejected');
+    assert.equal(taggedInbox.messages[0].reason, '请补充审核经验');
+
+    const notices = await inbox();
+    assert.deepEqual(notices.messages.slice(0, 3).map((item: { type: string }) => item.type),
+      ['account_warning', 'reviewer_approved', 'route_rejected']);
+    const [warning, , rejection] = notices.messages;
+    assert.equal(warning.title, '违规提醒');
+    assert.equal(warning.reason, '请核对提交资料');
+    assert.equal(rejection.reference, rejected);
+    assert.equal(rejection.reason, '请补发车公告');
+    assert.ok(notices.messages.some((item: { type: string; reference: string }) => item.type === 'route_approved' && item.reference === id));
+    assert.equal((await request('owner', warningTemplate, 'PUT', { title: '新模板', body: '新文案' })).status, 200);
+    assert.equal((await inbox()).messages[0].title, '违规提醒');
+    const readPath = '/notifications/read';
+    assert.equal((await request('tagged', readPath, 'POST', { id: warning.id }).then(response => response.json())).unread, 1);
+    assert.equal((await inbox()).messages[0].readAt, null);
+    assert.equal((await request('author', readPath, 'POST', { id: warning.id }).then(response => response.json())).unread, notices.unread - 1);
+    assert.ok((await inbox()).messages[0].readAt);
+    assert.equal((await request('author', '/notifications?before=' + warning.id).then(response => response.json())).messages[0].type, 'reviewer_approved');
+
+    assert.equal((await request('owner', moderationPath, 'POST', { action: 'ban', reason: '重复违规' })).status, 200);
+    assert.equal((await request('owner', moderationPath, 'POST', { action: 'ban', reason: '重复违规' })).status, 409);
+    const bannedListing = await request('owner', '/admin/users?filter=banned').then(response => response.json());
+    assert.deepEqual(bannedListing.users.map((row: { id: string }) => row.id), [ids.author]);
+    assert.equal((await request('author', '/me')).status, 403);
+    const bannedNotice = (await inbox()).messages[0];
+    assert.equal(bannedNotice.type, 'account_banned');
+    assert.equal(bannedNotice.reason, '重复违规');
+    assert.equal((await request('author', readPath, 'POST', { all: true }).then(response => response.json())).unread, 0);
+    assert.equal((await request('owner', moderationPath, 'POST', { action: 'unban' })).status, 200);
+    assert.equal((await request('author', '/me')).status, 200);
+
     adminCookie = '';
     const lockedOwner = await request('owner', '/me').then(response => response.json());
     assert.equal(lockedOwner.adminUnlocked, false);

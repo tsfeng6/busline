@@ -1,6 +1,8 @@
 import express from 'express';
 import { accountBackendUrl } from '../src/utils/accountBackend';
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -47,6 +49,30 @@ export function createTokyoAccountGateway(env: NodeJS.ProcessEnv, storage: strin
   const config: NodeJS.ProcessEnv = { ...env, PUBLIC_APP_URL: 'https://busline.cc', PUBLIC_GATEWAY_URL: gatewayOrigin,
     DISABLE_ONLINE_TRANSIT_SEARCH: 'true' };
   const store = createAttemptStore(join(storage, 'admin-attempts'));
+  const bansPath = join(env.BUSLINE_DATA_ROOT || '/srv/busline-data', 'route-edits.sqlite');
+  let bansDb: DatabaseSync | undefined;
+  let banLookup: StatementSync | undefined;
+  let bansFile: { dev: number; ino: number } | undefined;
+  const isAccountBanned = (id: string) => {
+    let currentFile;
+    try { currentFile = statSync(bansPath); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    if (!currentFile || currentFile.dev !== bansFile?.dev || currentFile.ino !== bansFile?.ino) {
+      bansDb?.close();
+      bansDb = currentFile ? new DatabaseSync(bansPath, { readOnly: true }) : undefined;
+      bansFile = currentFile;
+      banLookup = undefined;
+    }
+    if (!bansDb) return false;
+    if (!banLookup) {
+      // During a rolling release the route editor may not have run its migration yet.
+      if (!bansDb.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='account_bans'").get()) return false;
+      banLookup = bansDb.prepare('SELECT 1 FROM account_bans WHERE user_id=?');
+    }
+    return Boolean(banLookup.get(id));
+  };
   app.get('/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ platform: 'tokyo', configured: Boolean(config.SUPABASE_URL && config.SUPABASE_ANON_KEY &&
@@ -101,7 +127,7 @@ export function createTokyoAccountGateway(env: NodeJS.ProcessEnv, storage: strin
         method: req.method, headers,
         body: req.method !== 'GET' && req.method !== 'HEAD' && req.body?.length
           ? new Uint8Array(req.body) : undefined,
-      }), config, store, transport, req.ip);
+      }), config, store, transport, req.ip, undefined, isAccountBanned);
       res.status(response.status);
       response.headers.forEach((value, name) => {
         if (name !== 'set-cookie') res.setHeader(name, value);

@@ -204,7 +204,7 @@ const REFRESH_COOKIE_MAX_AGE = 30 * 24 * 3600;
 type RefreshedSession = { accessToken: string; refreshToken?: string; expiresIn: number };
 const inFlightGatewayRefresh = new Map<string, Promise<RefreshedSession | null>>();
 
-async function handleGameGateway(request:Request,env:Env,rawJson:(data:unknown,status?:number)=>Response,transport:typeof fetch){
+async function handleGameGateway(request:Request,env:Env,rawJson:(data:unknown,status?:number)=>Response,transport:typeof fetch,isAccountBanned?: (id: string) => boolean){
   const url=new URL(request.url),path=url.pathname;
   const configured=!!env.SUPABASE_URL&&!!env.SUPABASE_ANON_KEY;
   if(!path.startsWith('/game-auth/')&&!path.startsWith('/game-runs')&&!path.startsWith('/ranked-game-runs')&&path!=='/contest-leaderboards'&&path!=='/contest-results'&&path!=='/game-profile'&&path!=='/game-profile/best-rank'&&path!=='/wechat/complete')return null;
@@ -329,6 +329,9 @@ async function handleGameGateway(request:Request,env:Env,rawJson:(data:unknown,s
     if (!uuid.test(account.id)) throw fail(401, '登录已失效，请重新登录。');
     return account;
   };
+  const checkAccountBan = (id: string) => {
+    if (isAccountBanned?.(id.toLowerCase())) throw fail(403, '该账号已封禁，详情请查看通知。');
+  };
   const signedIn = (token: string, account: ReturnType<typeof gameAccount>, refreshToken?: string, expiresIn?: number) => {
     const response = rawJson({signedIn: true, account});
     setSessionCookies(response, token, refreshToken, expiresIn);
@@ -408,6 +411,7 @@ async function handleGameGateway(request:Request,env:Env,rawJson:(data:unknown,s
     const input=await jsonBody(request,300000),displayName=String(input.displayName||'').trim(),avatarData=input.avatarData===undefined?undefined:String(input.avatarData);
     if(displayName.length<2||displayName.length>24)throw fail(400,'昵称须为 2–24 个字。');
     const user=await supabase('/auth/v1/user',{},true);let avatarPath:string|null=null;
+    checkAccountBan(String(user.id));
     if(avatarData){
       const matched=/^data:image\/(webp|jpeg);base64,([a-z0-9+/=]+)$/i.exec(avatarData);if(!matched)throw fail(400,'头像格式无效。');
       const bytes=Buffer.from(matched[2],'base64');if(bytes.length<64||bytes.length>180*1024)throw fail(400,'头像大小无效。');
@@ -422,6 +426,7 @@ async function handleGameGateway(request:Request,env:Env,rawJson:(data:unknown,s
   if(path==='/wechat/complete'&&request.method==='POST'){
     const input=await jsonBody(request,1024),token=String(input.token||'');
     if(!/^[A-Za-z0-9_-]{40,128}$/.test(token))throw fail(400,'注册链接无效或已过期。');
+    if (isAccountBanned) checkAccountBan((await authenticatedProfile(bearer, undefined, true)).id);
     await supabase('/rest/v1/rpc/complete_wechat_link_token',{method:'POST',body:JSON.stringify({p_token_hash:hash(token)})},true);
     return json({bound:true});
   }
@@ -471,6 +476,7 @@ async function handleGameGateway(request:Request,env:Env,rawJson:(data:unknown,s
     const serviceKey = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
     if (!serviceKey) throw fail(503, '排行榜暂不可用。');
     const { id: user } = await authenticatedProfile(bearer);
+    checkAccountBan(user);
     const input = await jsonBody(request, 2048);
     const scope = typeof input.scope === 'string' ? input.scope.trim() : '';
     if (!validContest(input.game, scope)) throw fail(400, '不存在这个竞赛项目。');
@@ -514,6 +520,7 @@ async function handleGameGateway(request:Request,env:Env,rawJson:(data:unknown,s
     const appOrigin = publicUrl(env.PUBLIC_APP_URL);
     if (!serviceKey || !appOrigin) throw fail(503, '服务端计分尚未配置。');
     const { id: user } = await authenticatedProfile(bearer);
+    checkAccountBan(user);
     const input = await jsonBody(request, rankedPath[2] === 'question' ? QUESTION_TICKET_LIMIT : rankedPath[2] === 'answer' ? 4096 : 2048);
     const runId = rankedPath[1] ?? null;
     const action = async (operation: string, payload = {}) => {
@@ -668,7 +675,7 @@ async function serial<T>(key:string,action:()=>Promise<T>):Promise<T>{
   const previous=tasks.get(key)||Promise.resolve();const task=previous.catch(()=>{}).then(action);tasks.set(key,task);
   try{return await task;}finally{if(tasks.get(key)===task)tasks.delete(key);}
 }
-export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadStore,transport:typeof fetch=fetch,clientIp='', localDispatch?: (entries: {id: string; city: string}[]) => Promise<Response>){
+export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadStore,transport:typeof fetch=fetch,clientIp='', localDispatch?: (entries: {id: string; city: string}[]) => Promise<Response>, isAccountBanned?: (id: string) => boolean){
   const destination = localDispatch ? '服务器' : 'GitHub';
   const origin=request.headers.get('Origin')||'';
   const allowed=(env.ALLOWED_ORIGINS||'https://busline.cc,https://www.busline.cc').split(',').map(x=>x.trim());
@@ -775,7 +782,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
       return json({success:true,sessionToken:adminSessionToken(now),expiresIn:6*60*60_000});
     }
     const wechatResponse=await handleWechatGateway(request,env,json,transport);if(wechatResponse)return wechatResponse;
-    const gameResponse=await handleGameGateway(request,env,json,transport);if(gameResponse)return gameResponse;
+    const gameResponse=await handleGameGateway(request,env,json,transport,isAccountBanned);if(gameResponse)return gameResponse;
     if((!localDispatch && !env.GITHUB_DISPATCH_TOKEN)||(env.CALLBACK_SECRET?.length||0)<32||(env.RATE_LIMIT_SALT?.length||0)<16)throw fail(503,'上传入口尚未配置完成。');
     const repo=env.GITHUB_REPO||'tsfeng6/busline',ref=env.GITHUB_WORKFLOW_REF||'main';
     if(!localDispatch && (!/^[\w.-]+\/[\w.-]+$/.test(repo)||!/^[-\w/]+$/.test(ref)))throw fail(503,'仓库配置无效。');

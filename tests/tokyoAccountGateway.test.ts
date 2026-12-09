@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -178,5 +179,44 @@ test('Tokyo account gateway stores 30-day refresh cookie and silently renews exp
     server.close();
     await once(server, 'close');
     await rm(state, { recursive: true, force: true });
+  }
+});
+
+
+test('Tokyo blocks ranked play and profile writes for a banned account while keeping login available', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'busline-gateway-ban-'));
+  const user = '11111111-1111-4111-8111-111111111111';
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+  db.exec('CREATE TABLE account_bans (user_id TEXT PRIMARY KEY)');
+  db.prepare('INSERT INTO account_bans VALUES(?)').run(user);
+  const server = createTokyoAccountGateway({
+    BUSLINE_DATA_ROOT: root, SUPABASE_URL: 'https://project.supabase.co',
+    SUPABASE_ANON_KEY: 'test-anon', SUPABASE_SERVICE_ROLE_KEY: 'test-service',
+  }, root, async input => {
+    const { pathname } = new URL(String(input));
+    if (pathname === '/rest/v1/rpc/current_game_profile') return Response.json({ id: user, display_name: '测试用户' });
+    if (pathname === '/auth/v1/user') return Response.json({ id: user });
+    if (pathname === '/rest/v1/rpc/ranked_game_action') return Response.json({ started: true });
+    throw Error('Unexpected upstream request: ' + pathname);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  const request = (path: string, body?: object) => fetch(`http://127.0.0.1:${port}${path}`, {
+    method: body ? 'POST' : 'GET', headers: { Origin: 'https://busline.cc',
+      Cookie: 'busline_game_session=test', 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  try {
+    assert.equal((await request('/game-auth/me')).status, 200);
+    assert.equal((await request('/ranked-game-runs', {})).status, 403);
+    assert.equal((await request('/contest-results', {})).status, 403);
+    assert.equal((await request('/game-profile', { displayName: '测试昵称' })).status, 403);
+    db.prepare('DELETE FROM account_bans WHERE user_id=?').run(user);
+    assert.equal((await request('/ranked-game-runs', { game: 'city' })).status, 201);
+  } finally {
+    server.close();
+    await once(server, 'close');
+    db.close();
+    await rm(root, { recursive: true, force: true });
   }
 });

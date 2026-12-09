@@ -1,11 +1,11 @@
 import { AdminAmapKeys } from './AdminAmapKeys';
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Globe, History, LayoutDashboard, LockKeyhole, MessageSquare, RefreshCw, RotateCcw, Route, Search, ShieldCheck, SlidersHorizontal, Star, Trash2, UserRound, Upload, Users, X } from 'lucide-react';
+import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, Bell, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Globe, History, LayoutDashboard, LockKeyhole, MessageSquare, RefreshCw, RotateCcw, Route, Search, ShieldCheck, SlidersHorizontal, Star, Trash2, UserRound, Upload, Users, X } from 'lucide-react';
 import { routeEditFields, routeEditRequest, routeEditStates, type EditItem, type EditOrder, type RouteEditUser } from '../utils/routeEditClient';
 
 import type { PublicationStatus } from '../server/routeEditApi';
 
-type ManagedUser = { id: string; nickname: string; admin: boolean; cities: string[]; suspended: boolean; owner: boolean; createdAt?: string };
+type ManagedUser = { id: string; nickname: string; admin: boolean; cities: string[]; suspended: boolean; banned: boolean; owner: boolean; createdAt?: string };
 type Listing = {
   users: ManagedUser[];
   page: number;
@@ -19,10 +19,10 @@ const primary = 'workspace-control inline-flex items-center justify-center gap-2
 const input = 'rounded-xl border border-[#ddd9cb] bg-white px-3 py-2 text-sm text-[#162743] outline-none focus-visible:border-[#346DB3] focus-visible:ring-3 focus-visible:ring-[#346DB3]/15';
 const panel = 'console-panel rounded-2xl border border-[#e5e0d3] bg-[#fffdf8]';
 function currentSection() {
-  const match = /^\/admin\/(users|orders|history|applications|city-replacement|visits|snapshots|ratings|feedback|amap-keys)(?:\/|$)/.exec(window.location.pathname);
+  const match = /^\/admin\/(users|orders|history|applications|city-replacement|visits|snapshots|ratings|feedback|amap-keys|notification-templates)(?:\/|$)/.exec(window.location.pathname);
   return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
 }
-const sectionTitles: Record<string, string> = { overview: '概览', visits: '访问记录', ratings: '评分与评论', feedback: '意见反馈', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-replacement': '整城覆盖', snapshots: '历史快照', 'amap-keys': '高德 Key' };
+const sectionTitles: Record<string, string> = { overview: '概览', visits: '访问记录', ratings: '评分与评论', feedback: '意见反馈', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-replacement': '整城覆盖', snapshots: '历史快照', 'amap-keys': '高德 Key', 'notification-templates': '通知模板' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
 
 type VisitorAnalytics = {
@@ -1289,42 +1289,149 @@ function AdminSnapshots({ revision }: { revision: number }) {
 }
 
 type ReviewerApplication = { id: string; nickname: string; city: string; email: string; reason: string };
-function AdminApplications({ revision, onChange }: { revision: number; onChange: () => void }) {
-  const [applications, setApplications] = useState<ReviewerApplication[]>([]);
+function ModerationDialog({ title, target, needsReason, onClose, onSubmit }: {
+  title: string; target: string; needsReason: boolean; onClose: () => void; onSubmit: (reason: string) => Promise<void>;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const modal = ref.current;
+    modal?.showModal();
+    return () => modal?.close();
+  }, []);
+  async function submit() {
+    setBusy(true); setError('');
+    try { await onSubmit(reason.trim()); onClose(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : '操作失败，请重试。'); }
+    finally { setBusy(false); }
+  }
+  return <dialog ref={ref} aria-labelledby="moderation-title"
+    onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}
+    className="workspace-dialog m-auto max-h-[88dvh] w-[min(92vw,30rem)] rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/45">
+    <form className="space-y-4 p-5" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <div><h2 id="moderation-title" className="text-lg font-bold">{title}</h2>
+        <p className="mt-1 break-all text-sm text-slate-600">{target}</p></div>
+      {needsReason && <label className="block space-y-1.5 text-sm font-semibold">
+        <span>理由（会随通知发送给该账号）</span>
+        <textarea className={input + ' block w-full'} rows={4} required maxLength={2000}
+          value={reason} onChange={event => setReason(event.target.value)} />
+      </label>}
+      {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+      <footer className="flex justify-end gap-2">
+        <button type="button" className={button} disabled={busy} onClick={onClose}>取消</button>
+        <button type="submit" className={primary} disabled={busy || (needsReason && !reason.trim())}>{busy ? '正在处理…' : title}</button>
+      </footer>
+    </form>
+  </dialog>;
+}
+
+type NoticeTemplate = { type: string; label: string; title: string; body: string; variables: string[] };
+
+function NotificationTemplates({ revision }: { revision: number }) {
+  const [templates, setTemplates] = useState<NoticeTemplate[]>([]);
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState('');
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    routeEditRequest<{ applications: ReviewerApplication[] }>('/admin/applications', undefined, controller.signal)
-      .then(result => { if (!controller.signal.aborted) setApplications(result.applications); })
-      .catch(error => { if (!controller.signal.aborted) setMessage(error.message); })
+    setLoading(true); setError('');
+    routeEditRequest<{ templates: NoticeTemplate[] }>('/admin/notification-templates', undefined, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setTemplates(result.templates); })
+      .catch(failure => { if (!controller.signal.aborted) setError(failure.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [revision]);
-  async function decide(id: string, decision: 'approved' | 'rejected') {
+  return <div className="space-y-4" aria-busy={loading}>
+    {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+    {loading && <p role="status" className="text-sm text-slate-600">正在读取通知模板…</p>}
+    {!loading && !error && <>
+      <p className="text-sm text-slate-600">模板用于之后发送的通知。审核或管理操作填写的理由会随通知显示。</p>
+      {templates.map(template => <NotificationTemplateForm key={template.type} template={template}/>)}
+    </>}
+  </div>;
+}
+
+function NotificationTemplateForm({ template }: { template: NoticeTemplate }) {
+  const [title, setTitle] = useState(template.title);
+  const [body, setBody] = useState(template.body);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  async function save() {
+    setBusy(true); setMessage(''); setError('');
+    try {
+      await routeEditRequest('/admin/notification-templates/' + template.type, { method: 'PUT', body: { title, body } });
+      setMessage('已保存。');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : '无法保存模板。'); }
+    finally { setBusy(false); }
+  }
+  return <form className={panel + ' space-y-3 p-4 sm:p-5'} onSubmit={event => { event.preventDefault(); void save(); }}>
+    <h2 className="font-bold">{template.label}</h2>
+    {template.variables.length > 0 && <p className="text-sm text-slate-600">
+      {template.variables.map(variable => variable === 'city' ? '{city} 城市' : '{reference} 提交编号').join('　')}
+    </p>}
+    <label className="block space-y-1 text-sm font-semibold">标题
+      <input required maxLength={100} className={input + ' block w-full'} value={title} onChange={event => { setTitle(event.target.value); setMessage(''); }} />
+    </label>
+    <label className="block space-y-1 text-sm font-semibold">正文
+      <textarea required maxLength={2000} rows={3} className={input + ' block w-full'} value={body} onChange={event => { setBody(event.target.value); setMessage(''); }} />
+    </label>
+    <div className="flex items-center gap-3">
+      <button className={primary} disabled={busy || !title.trim() || !body.trim()}>{busy ? '正在保存…' : '保存模板'}</button>
+      {message && <p role="status" className="text-sm text-slate-600">{message}</p>}
+      {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+    </div>
+  </form>;
+}
+
+function AdminApplications({ revision, onChange }: { revision: number; onChange: () => void }) {
+  const [applications, setApplications] = useState<ReviewerApplication[]>([]);
+  const [rejecting, setRejecting] = useState<ReviewerApplication>();
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState('');
+  const [loadError, setLoadError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setLoadError('');
+    routeEditRequest<{ applications: ReviewerApplication[] }>('/admin/applications', undefined, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setApplications(result.applications); })
+      .catch(error => { if (!controller.signal.aborted) setLoadError(error.message); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [revision]);
+  async function decide(id: string, decision: 'approved' | 'rejected', reason = '') {
     setBusy(true); setMessage('');
     try {
-      await routeEditRequest('/admin/applications/' + id, { method: 'POST', body: { decision } });
+      await routeEditRequest('/admin/applications/' + id, { method: 'POST', body: { decision, reason } });
       setApplications(rows => rows.filter(row => row.id !== id));
       setMessage(decision === 'approved' ? '已授予该城市的审核权限。' : '已拒绝申请。');
       onChange();
-    } catch (error) { setMessage(error instanceof Error ? error.message : '无法处理申请。'); }
+    } catch (error) {
+      if (decision === 'rejected') throw error;
+      setMessage(error instanceof Error ? error.message : '无法处理申请。');
+    }
     finally { setBusy(false); }
   }
   return <section className={panel + ' divide-y divide-slate-200'}>
     {message && <p role="status" className="p-4 text-sm text-slate-700">{message}</p>}
-    {!applications.length && <p className="p-5 text-sm text-slate-600">{loading ? '正在读取申请…' : '暂无待处理的申请。'}</p>}
-    {applications.map(row => <article className="space-y-3 p-4 sm:p-5" key={row.id}>
+    {loading && <p role="status" className="p-5 text-sm text-slate-600">正在读取申请…</p>}
+    {loadError && <p role="alert" className="p-5 text-sm text-red-800">无法读取审核员申请。{loadError}</p>}
+    {!loading && !loadError && !applications.length && <p className="p-5 text-sm text-slate-600">暂无待处理的申请。</p>}
+    {!loading && !loadError && applications.map(row => <article className="space-y-3 p-4 sm:p-5" key={row.id}>
       <div><h2 className="font-bold">{row.nickname || '未设置昵称'} · {row.city}</h2>
         <a className="break-all text-sm font-medium text-[#346DB3] hover:underline" href={`mailto:${row.email}`}>{row.email}</a></div>
       <p className="whitespace-pre-wrap break-words text-sm">{row.reason}</p>
       <div className="flex gap-2">
         <button type="button" className={primary} disabled={busy} onClick={() => void decide(row.id, 'approved')}>授予审核权限</button>
-        <button type="button" className={button} disabled={busy} onClick={() => void decide(row.id, 'rejected')}>拒绝申请</button>
+        <button type="button" className={button} disabled={busy} onClick={() => setRejecting(row)}>拒绝申请</button>
       </div>
     </article>)}
+    {rejecting && <ModerationDialog title="驳回申请" target={`${rejecting.nickname || '未设置昵称'} · ${rejecting.city}`}
+      needsReason onClose={() => setRejecting(undefined)} onSubmit={reason => decide(rejecting.id, 'rejected', reason)}/>}
+
   </section>;
 }
 
@@ -1580,6 +1687,8 @@ function EditPermissions({ user, busy, error, onClose, onSave }: {
   </dialog>;
 }
 
+const moderationLabels = { warn: '发送违规通知', ban: '封禁账号', unban: '解除封禁' } as const;
+
 export function RouteAdminPage() {
   const [section, setSection] = useState(currentSection);
   const [account, setAccount] = useState<RouteEditUser>();
@@ -1590,6 +1699,7 @@ export function RouteAdminPage() {
   const [criteria, setCriteria] = useState(() => ({ query: '', filter, page: 1 }));
   const [listing, setListing] = useState<Listing>();
   const [editing, setEditing] = useState<ManagedUser>();
+  const [moderation, setModeration] = useState<{ user: ManagedUser; action: keyof typeof moderationLabels }>();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -1711,6 +1821,8 @@ export function RouteAdminPage() {
           <a className={navClass(section === 'feedback')} aria-current={section === 'feedback' ? 'page' : undefined} href="/admin/feedback/"><MessageSquare size={17}/>意见反馈</a>
           <a className={navClass(section === 'amap-keys')} aria-current={section === 'amap-keys' ? 'page' : undefined} href="/admin/amap-keys/"><LockKeyhole size={17}/>高德 Key</a>
           <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="/admin/users/"><Users size={17}/>用户管理</a>
+          <a className={navClass(section === 'notification-templates')} aria-current={section === 'notification-templates' ? 'page' : undefined}
+            href="/admin/notification-templates/"><Bell size={17}/>通知模板</a>
           <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={17}/>审核队列</a>
           <a className={navClass(section === 'applications')} aria-current={section === 'applications' ? 'page' : undefined} href="/admin/applications/"><ShieldCheck size={17}/>审核员申请</a>
           <a className={navClass(section === 'city-replacement')} aria-current={section === 'city-replacement' ? 'page' : undefined}
@@ -1756,6 +1868,7 @@ export function RouteAdminPage() {
           {section === 'feedback' && <AdminFeedback revision={revision}/>}
           {section === 'city-replacement' && <AdminCityReplacement/>}
           {section === 'snapshots' && <AdminSnapshots revision={revision}/>}
+          {section === 'notification-templates' && <NotificationTemplates revision={revision}/>}
           {section === 'applications' && <AdminApplications revision={revision} onChange={() => setRevision(value => value + 1)}/> }
           {(section === 'orders' || section === 'history') && <AdminOrders history={section === 'history'} revision={revision} />}
           {section === 'users' && <section className={panel}>
@@ -1767,7 +1880,7 @@ export function RouteAdminPage() {
               <select aria-label="筛选账号" className={input} value={filter} onChange={event => {
                 const value = event.target.value;
                 setFilter(value); setCriteria({ query: query.trim(), filter: value, page: 1 });
-              }}><option value="">全部账号</option><option value="reviewers">可审核</option><option value="suspended">已暂停</option></select>
+              }}><option value="">全部账号</option><option value="reviewers">可审核</option><option value="suspended">已暂停</option><option value="banned">已封禁</option></select>
               <button className={primary}>搜索</button>
             </form>
             <div className="console-table-wrap">
@@ -1780,10 +1893,15 @@ export function RouteAdminPage() {
                     <td className="px-4 py-3"><strong className="font-semibold">{label(user)}</strong><span className="mt-1 block break-all font-mono text-[11px] text-slate-500">{user.id}</span></td>
                     <td data-label="角色" className="px-4 py-3">{[user.owner && '后台管理员', user.admin && '审核管理员'].filter(Boolean).join('、') || '普通用户'}</td>
                     <td data-label="审核城市" className="max-w-72 px-4 py-3"><div className="flex flex-wrap gap-1">{user.owner ? <span className="rounded-md bg-[#dceaff] px-2 py-0.5 text-xs font-semibold text-[#193b69]">全部城市</span> : user.cities.length ? user.cities.map(city => <span key={city} className="rounded-md bg-[#f4efde] px-2 py-0.5 text-xs text-[#162743]">{city}</span>) : '—'}</div></td>
-                    <td data-label="状态" className="px-4 py-3"><span className="console-badge" data-status={user.suspended ? 'pending' : 'published'}>{user.suspended ? '已暂停' : '正常'}</span></td>
-                    <td className="px-4 py-3"><button className={button + " workspace-icon"} aria-label="编辑权限" title="编辑权限" onClick={() => {
+                    <td data-label="状态" className="px-4 py-3"><span className="console-badge" data-status={user.banned ? 'rejected' : user.suspended ? 'pending' : 'published'}>{user.banned ? '已封禁' : user.suspended ? '已暂停' : '正常'}</span></td>
+                    <td className="px-4 py-3"><div className="flex flex-wrap items-center gap-2"><button className={button + " workspace-icon"} aria-label="编辑权限" title="编辑权限" onClick={() => {
                       setMessage(''); setError(''); setEditing(user);
-                    }}><SlidersHorizontal size={17}/></button></td>
+                    }}><SlidersHorizontal size={17}/></button>
+                    {!user.owner && <>
+                      <button className={button} onClick={() => setModeration({ user, action: 'warn' })}>违规通知</button>
+                      <button className={button + (user.banned ? '' : ' text-red-700')}
+                        onClick={() => setModeration({ user, action: user.banned ? 'unban' : 'ban' })}>{user.banned ? '解除封禁' : '封禁'}</button>
+                    </>}</div></td>
                   </tr>)}
                   {!listing?.users.length && <tr><td colSpan={5} className="px-4 py-12 text-center text-slate-500">{loading ? '正在读取账号…' : listing ? '没有找到匹配的账号。' : error ? '无法读取账号列表。' : '正在准备账号列表…'}</td></tr>}
                 </tbody>
@@ -1801,6 +1919,15 @@ export function RouteAdminPage() {
         </>
       </main>
     </div>
+    {moderation && <ModerationDialog title={moderationLabels[moderation.action]}
+      target={`${label(moderation.user)} · ${moderation.user.id}`} needsReason={moderation.action !== 'unban'}
+      onClose={() => setModeration(undefined)} onSubmit={async reason => {
+        await routeEditRequest('/admin/users/' + moderation.user.id + '/moderation', {
+          method: 'POST', body: { action: moderation.action, reason },
+        });
+        setMessage(moderation.action === 'warn' ? '已发送违规通知。' : moderation.action === 'ban' ? '已封禁并发送通知。' : '已解除封禁。');
+        setRevision(value => value + 1);
+      }}/>}
     {editing && <EditPermissions user={editing} busy={busy} error={error} onClose={() => { setEditing(undefined); setError(''); }} onSave={updated => void save(updated)} />}
   </div>;
 }
