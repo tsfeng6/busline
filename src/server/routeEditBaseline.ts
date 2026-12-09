@@ -269,32 +269,6 @@ export class RouteEditBaseline {
         target: entry.target,
       })),
     );
-    const bounds = pathBounds(line.path);
-    if (sameBase.length && bounds) {
-      const selfKey = cityDataKey(catalog.city);
-      const neighbors = (await this.overviewCities())
-        .filter(other => other.bounds && cityDataKey(other.city) !== selfKey && boundsOverlap(bounds, other.bounds))
-        .slice(0, 6);
-      await Promise.all(neighbors.map(async neighbor => {
-        try {
-          const otherCatalog = await this.get(neighbor.city, { needHashes: false });
-          const candidates = (otherCatalog.byBaseName.get(baseName) ?? []).slice(0, 8);
-          if (!candidates.length) return;
-          for (const entry of candidates) {
-            const loaded = await otherCatalog.readPart(entry.part);
-            const otherLine = loaded.lines[entry.index];
-            const otherBounds = pathBounds(otherLine.path);
-            if (!otherBounds || !boundsOverlap(bounds, otherBounds)) continue;
-            siblings.push({
-              line: otherLine,
-              target: entry.target,
-              city: neighbor.city,
-              revision: otherCatalog.revision,
-            });
-          }
-        } catch { /* ignore unreadable neighbor */ }
-      }));
-    }
     return { line, target, siblings };
   }
 }
