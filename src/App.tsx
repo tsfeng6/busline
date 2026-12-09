@@ -29,7 +29,7 @@ import { cityDataCache } from './utils/spatialLoader';
 import { lazyTimelineRoute } from './utils/lazyTimelineRoute';
 import { lazyStopMarker, viewportStopMarkers, syncLazyMarkers, clearStopMarkerGroup } from './utils/lazyStopMarker';
 import { RouteRenderIndex, offsetRoutePath, type RenderRoute } from './utils/routeRenderIndex';
-import { RouteEditPanel, type EditorTab, type RouteComparison } from './components/RouteEditPanel';
+import { RouteEditPanel, type DraftPreview, type EditorTab, type RouteComparison } from './components/RouteEditPanel';
 import { routeEditRequest, submitRouteEdit, type EditableLine, type EditorDraft } from './utils/routeEditClient';
 import { CityDataPanel } from './components/CityDataPanel';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
@@ -349,6 +349,8 @@ export default function App() {
   const activeRawMarkersRef = useRef<any[]>([]);
   const roadStopsDataRef = useRef<Map<string, any>>(new Map());
   const activeBusLinePolylineRef = useRef<any | null>(null);
+  const draftPreviewGroupRef = useRef<any>(null);
+  const draftPreviewFitRef = useRef('');
 
   const searchVersionRef = useRef<number>(0);
   const aggregateVersionRef = useRef(0);
@@ -1623,6 +1625,47 @@ export default function App() {
   editorLineStatusRef.current = editorLineStatus;
   const [editorVersion, setEditorVersion] = useState(0);
   const [editorDrafts, setEditorDrafts] = useState<EditorDraft[]>([]);
+  const [draftPreviews, setDraftPreviews] = useState<DraftPreview[]>([]);
+  useEffect(() => {
+    if (!editorPage) setDraftPreviews([]);
+  }, [editorPage]);
+  useEffect(() => {
+    const map = mapInstance;
+    const AMap = (window as any).AMap;
+    if (!map || !AMap) return;
+    if (!draftPreviewGroupRef.current) {
+      draftPreviewGroupRef.current = new AMap.OverlayGroup();
+      map.add(draftPreviewGroupRef.current);
+    }
+    draftPreviewGroupRef.current.clearOverlays();
+    draftPreviewFitRef.current = '';
+    if (!draftPreviews.length) return;
+    const overlays: any[] = [];
+    const polylines: any[] = [];
+    for (const preview of draftPreviews) {
+      const path = preview.line.path || [];
+      if (path.length < 2) continue;
+      const polyline = new AMap.Polyline({
+        path, strokeColor: preview.color, strokeWeight: 6, strokeOpacity: 0.95,
+        isOutline: true, outlineColor: '#ffffff', borderWeight: 1.5, zIndex: 120,
+        lineJoin: 'round', lineCap: 'round',
+      });
+      polylines.push(polyline);
+      overlays.push(polyline);
+      for (const stop of preview.line.via_stops || []) {
+        overlays.push(new AMap.CircleMarker({
+          center: [stop.location.lng, stop.location.lat], radius: 4,
+          fillColor: preview.color, fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 1.5, zIndex: 121,
+        }));
+      }
+    }
+    draftPreviewGroupRef.current.addOverlays(overlays);
+    const key = draftPreviews.map(preview => preview.id).join('|');
+    if (key !== draftPreviewFitRef.current && polylines.length) {
+      draftPreviewFitRef.current = key;
+      map.setFitView(polylines, false, [60, 60, 160, 60]);
+    }
+  }, [draftPreviews, mapInstance]);
   const [editorSubmitting, setEditorSubmitting] = useState(false);
   const [editorSubmitNotice, setEditorSubmitNotice] = useState('');
   const openedEditorLine = useRef('');
@@ -6910,7 +6953,8 @@ export default function App() {
         accountName={gameAccount?.displayName} mapReady={Boolean(mapInstance)} linkedRouteName={editQuery.get('name')}
         accountId={gameAccount?.id} onEditDraft={draft => startEditorDrawing(undefined, undefined, draft)}
         drafts={editorDrafts} submitting={editorSubmitting} submitNotice={editorSubmitNotice} onSubmitDrafts={sendEditorDrafts}
-        onRemoveDraft={id => setEditorDrafts(drafts => drafts.filter(draft => draft.localId !== id))} />}
+        onRemoveDraft={id => setEditorDrafts(drafts => drafts.filter(draft => draft.localId !== id))}
+        onPreviewDrafts={setDraftPreviews} />}
       {!editorPage && cityDataNotice && !isSearching && <div role="status" className="absolute top-24 left-4 sm:left-6 z-30 max-w-sm rounded-2xl bg-m3-surface/95 border border-m3-outline-variant/40 p-4 shadow-lg flex items-center gap-3">
         <div className="text-xs text-slate-600"><p className="font-bold text-slate-800 mb-1">{cityDataNotice}</p>本站暂未收录该城市的公交线路。</div>
         <button type="button" aria-label="关闭城市数据提示" onClick={() => setCityDataNotice(null)} className="text-slate-400"><X className="w-4 h-4" /></button>
