@@ -362,6 +362,14 @@ export function removeNodeAndIncidentEdges(
   };
 }
 
+export function swapDrawingStopNames(nodes: DrawnNode[], firstId: string, secondId: string): DrawnNode[] {
+  const first = nodes.find(node => node.id === firstId && node.isStop);
+  const second = nodes.find(node => node.id === secondId && node.isStop);
+  if (!first || !second || first.name === second.name) return nodes;
+  return nodes.map(node => node === first ? { ...node, name: second.name }
+    : node === second ? { ...node, name: first.name } : node);
+}
+
 /** Return indices of stop nodes ordered along the drawn path from top to bottom. */
 export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[]): number[] {
   if (!nodes.length) return [];

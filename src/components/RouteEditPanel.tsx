@@ -407,6 +407,9 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
   const [orders, setOrders] = useState<EditOrder[]>([]);
   const [history, setHistory] = useState<EditOrder[]>([]);
   const [open, setOpen] = useState<ReviewData>();
+  const reviewDetailsHeading = useRef<HTMLHeadingElement>(null);
+  const reviewDetailsScroller = useRef<HTMLDivElement>(null);
+  const reviewQueueTrigger = useRef<HTMLButtonElement>(null);
   const [offset, setOffset] = useState(0);
   const [listOffset, setListOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -465,6 +468,15 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
     const timer = window.setInterval(() => setRefresh(value => value + 1), 12000);
     return () => window.clearInterval(timer);
   }, [signedIn, drawer, tab]);
+  const reviewOrderId = tab === 'review' ? open?.order.id : undefined;
+  useEffect(() => {
+    if (reviewOrderId) reviewDetailsHeading.current?.focus({ preventScroll: true });
+  }, [reviewOrderId]);
+
+  function backToReviewQueue() {
+    setOpen(undefined); setMessage(''); clearItem();
+    requestAnimationFrame(() => reviewQueueTrigger.current?.focus({ preventScroll: true }));
+  }
   function clearItem() {
     setItem(undefined); setComparison(undefined); onComparison(null);
   }
@@ -482,6 +494,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
     try {
       const data = await routeEditRequest<ReviewData>(`/orders/${id}?${query}`);
       setOpen(data); setOffset(page);
+      if (tab === 'review') reviewDetailsScroller.current?.scrollTo(0, 0);
       if (tab === 'review' && data.items[0]) await preview(data.order, data.items[0]);
     } catch (error) { setMessage(errorMessage(error)); }
     finally { setBusy(false); }
@@ -512,13 +525,18 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
       checked={selectedOrders.includes(order.id)} disabled={busy} onChange={event =>
         setSelectedOrders(ids => event.target.checked ? [...ids, order.id] : ids.filter(id => id !== order.id))}/>}
     <button key={order.id} className="workspace-control editor-order"
-    aria-pressed={open?.order.id === order.id} disabled={busy} onClick={() => { setKind(''); setField(''); setNote(''); void detail(order.id); }}>
+    aria-pressed={open?.order.id === order.id} disabled={busy} onClick={event => {
+      if (tab === 'review') reviewQueueTrigger.current = event.currentTarget;
+      setKind(''); setField(''); setNote(''); void detail(order.id);
+    }}>
     <span><strong className="block">{order.city}</strong><span className="text-xs text-m3-secondary">{order.count} 个方向</span></span>
     <span className="text-xs font-semibold text-m3-secondary">{routeEditStates[order.state]}</span>
   </button></div>);
-  const details = open && <div className="workspace-enter space-y-2 border-t border-m3-outline-variant pt-3">
-    <div className="flex items-center justify-between gap-2"><strong>{open.order.city} · {routeEditStates[open.order.state]}</strong>
-      <button className={button} disabled={busy} onClick={() => { setOpen(undefined); clearItem(); }}>关闭</button></div>
+  const details = open && <div className={tab === 'review' ? 'space-y-2' : 'workspace-enter space-y-2 border-t border-m3-outline-variant pt-3'}>
+    {tab === 'draw' && <div className="flex items-center justify-between gap-2">
+      <strong>{open.order.city} · {routeEditStates[open.order.state]}</strong>
+      <button className={button} disabled={busy} onClick={() => { setOpen(undefined); clearItem(); }}>关闭</button>
+    </div>}
     {open.order.authorName && <p className="text-sm">提交者 · {open.order.authorName}</p>}
     {open.order.reviewerName && <p className="text-sm">审核员 · {open.order.reviewerName}</p>}
     {open.order.decision && <p className="break-words whitespace-pre-wrap text-sm">{open.order.state === 'rejected' ? '驳回理由' : '审核意见'} · {open.order.decision}</p>}
@@ -618,31 +636,49 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
         </button>
       </div>
     </header>
-    {tab === 'review' && (currentCity || user?.canManage) ? <aside className="editor-review workspace-enter" aria-label="审核队列">
-      <div className="editor-review-heading">
-        <label className="text-xs font-bold text-m3-secondary" htmlFor="route-review-city">审核城市</label>
-        <select id="route-review-city" className={input} value={currentCity} disabled={busy} onChange={event => { resetSelection(); setCity(event.target.value); }}>
-          {user?.canManage && <option value="">全部城市</option>}
-          {cities.map(value => <option key={value}>{value}</option>)}</select>
-      </div>
-      <div className="space-y-2 p-3 sm:p-4">
-        {user?.canManage && catalogError && <p role="alert" className="editor-feedback">{catalogError}</p>}
-        {message && <p className="editor-feedback" role="status">{message}</p>}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-sm font-bold"><ClipboardList size={16}/>审核队列</h2>
-          {user && !user.canManage && <button type="button" className={secondary} onClick={() => setDrawer('application')}>申请其他城市</button>}
-          {!!selectedOrders.length && <button type="button" className={primary} disabled={busy} onClick={() => void approveSelection()}>批准所选 · {selectedOrders.length}</button>}
+    {tab === 'review' && (currentCity || user?.canManage) ? <aside className="editor-review editor-review-split workspace-enter flex flex-col" aria-label={open ? '审核详情' : '审核队列'}>
+      <div hidden={Boolean(open)} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="editor-review-heading">
+          <label className="text-xs font-bold text-m3-secondary" htmlFor="route-review-city">审核城市</label>
+          <select id="route-review-city" className={input} value={currentCity} disabled={busy} onChange={event => { resetSelection(); setCity(event.target.value); }}>
+            {user?.canManage && <option value="">全部城市</option>}
+            {cities.map(value => <option key={value}>{value}</option>)}</select>
         </div>
-        {orderButtons.length ? orderButtons : <p className="editor-empty">{ordersLoading ? '正在读取…' : '暂无待审核线路。'}</p>}
-        {(listOffset > 0 || hasMore) && <div className="flex gap-2">
-          <button className={button} disabled={busy || !listOffset} onClick={() => { setOpen(undefined); clearItem(); setSelectedOrders([]); setListOffset(listOffset - 50); }}>上一批</button>
-          <button className={button} disabled={busy || !hasMore} onClick={() => { setOpen(undefined); clearItem(); setSelectedOrders([]); setListOffset(listOffset + 50); }}>下一批</button>
-        </div>}
-        {details}
-        {!!history.length && <details className="border-t border-m3-outline-variant pt-3"><summary className="cursor-pointer text-sm font-bold">最近变更</summary>
-          {history.map(record => <button key={record.id} className={button + ' mt-1 w-full text-left'} disabled={busy} onClick={() => { setKind(''); setField(''); void detail(record.id); }}>
-            {new Date(record.updated).toLocaleString('zh-CN')} · {record.count} 个方向{record.reviewerName ? ' · ' + record.reviewerName : ''}</button>)}</details>}
+        <div className="space-y-2 p-3 sm:p-4">
+          {user?.canManage && catalogError && <p role="alert" className="editor-feedback">{catalogError}</p>}
+          {message && <p className="editor-feedback" role="status">{message}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-bold"><ClipboardList size={16}/>审核队列</h2>
+            {user && !user.canManage && <button type="button" className={secondary} onClick={() => setDrawer('application')}>申请其他城市</button>}
+            {!!selectedOrders.length && <button type="button" className={primary} disabled={busy} onClick={() => void approveSelection()}>批准所选 · {selectedOrders.length}</button>}
+          </div>
+          {orderButtons.length ? orderButtons : <p className="editor-empty">{ordersLoading ? '正在读取…' : '暂无待审核线路。'}</p>}
+          {(listOffset > 0 || hasMore) && <div className="flex gap-2">
+            <button className={button} disabled={busy || !listOffset} onClick={() => { setOpen(undefined); clearItem(); setSelectedOrders([]); setListOffset(listOffset - 50); }}>上一批</button>
+            <button className={button} disabled={busy || !hasMore} onClick={() => { setOpen(undefined); clearItem(); setSelectedOrders([]); setListOffset(listOffset + 50); }}>下一批</button>
+          </div>}
+          {!!history.length && <details className="border-t border-m3-outline-variant pt-3"><summary className="cursor-pointer text-sm font-bold">最近变更</summary>
+            {history.map(record => <button key={record.id} className={button + ' mt-1 w-full text-left'} disabled={busy} onClick={event => {
+              reviewQueueTrigger.current = event.currentTarget;
+              setKind(''); setField(''); setNote(''); void detail(record.id);
+            }}>
+              {new Date(record.updated).toLocaleString('zh-CN')} · {record.count} 个方向{record.reviewerName ? ' · ' + record.reviewerName : ''}</button>)}</details>}
+        </div>
       </div>
+      {open && <>
+        <div className="editor-review-heading shrink-0">
+          <button type="button" className={secondary + ' justify-self-start'} disabled={busy} onClick={backToReviewQueue}>
+            <ArrowLeft size={15}/>返回审核队列
+          </button>
+          <h2 ref={reviewDetailsHeading} tabIndex={-1} className="break-words text-sm font-bold">
+            {open.order.city} · {routeEditStates[open.order.state]}
+          </h2>
+        </div>
+        <div key={open.order.id} ref={reviewDetailsScroller} className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3 sm:p-4">
+          {message && <p className="editor-feedback" role="status">{message}</p>}
+          {details}
+        </div>
+      </>}
     </aside> : tab === 'review' ? <aside className="editor-review workspace-enter flex flex-col items-center justify-center p-6 text-center" aria-label="审核队列">
       <div className="mx-auto flex max-w-[240px] flex-col items-center gap-3">
         <span className="grid h-12 w-12 place-items-center rounded-2xl bg-m3-primary-container text-m3-primary">

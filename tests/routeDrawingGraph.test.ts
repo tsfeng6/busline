@@ -7,6 +7,7 @@ import {
   pickDrawingEdge,
   removeNodeAndIncidentEdges,
   serializeDrawingGraph,
+  swapDrawingStopNames,
   type DrawingGraph,
 } from '../src/utils/routeDrawingGraph';
 
@@ -95,4 +96,16 @@ test('a stop added to a curved and reversed edge follows the route order and ret
   assert.deepEqual(serialized.polyline.filter(point => reversed.some(old => old.lng === point.lng && old.lat === point.lat)), reversed.toReversed());
   const alreadyAtStop = insertStopOnDrawingEdge(graph, { edgeId: 'e1', segmentIndex: 0, ratio: 0 }, { id: 'duplicate', name: '重复' });
   assert.equal(alreadyAtStop, graph);
+});
+
+test('swapping stop names keeps the nodes and route geometry in place', () => {
+  const graph = sampleGraph();
+  const nodes = swapDrawingStopNames(graph.nodes, 'n1', 'n3');
+  const before = serializeDrawingGraph(graph);
+  const after = serializeDrawingGraph({ ...graph, nodes });
+  assert.ok('polyline' in before && 'polyline' in after);
+  assert.deepEqual(after.polyline, before.polyline);
+  assert.deepEqual(after.stops.map(stop => stop.name), ['站点3', '站点2', '站点1']);
+  assert.deepEqual(after.stops.map(stop => stop.location), before.stops.map(stop => stop.location));
+  assert.equal(swapDrawingStopNames(nodes, 'n1', 'missing'), nodes);
 });

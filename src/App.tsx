@@ -63,7 +63,7 @@ import {
   getLineCacheStats,
   saveLinesToCache,
 } from './utils/lineCache';
-import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Play, Pause, Settings, Scissors, MousePointer2, Layers, UserRound, MessageSquarePlus } from 'lucide-react';
+import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, GripVertical, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Play, Pause, Settings, Scissors, MousePointer2, Layers, UserRound, MessageSquarePlus } from 'lucide-react';
 import {
   canConnectNodes,
   clearStopAtNode,
@@ -75,6 +75,7 @@ import {
   pickDrawingEdge,
   removeNodeAndIncidentEdges,
   serializeDrawingGraph,
+  swapDrawingStopNames,
   type DrawingEdgePosition,
   type DrawnEdge,
   type DrawnNode,
@@ -1663,6 +1664,9 @@ export default function App() {
   ) & { x: number; y: number }>();
   const [stationInsertion, setStationInsertion] = useState<DrawingEdgePosition>();
   const drawingMenuRef = useRef<HTMLDivElement>(null);
+  const [swapSource, setSwapSource] = useState<string>();
+  const [swapTarget, setSwapTarget] = useState<string>();
+  const stopDrag = useRef<{ id: string; x: number; y: number; moved: boolean } | null>(null);
   const [editorStopsOpen, setEditorStopsOpen] = useState<boolean>(() =>
     typeof window === 'undefined' ? true : window.innerWidth >= 768
   );
@@ -4281,6 +4285,26 @@ export default function App() {
     });
   }, [findDrawingEdge, routeBetweenCoords, showDrawingHint]);
 
+  const swapEditorStops = (first: string, second: string) => {
+    setSwapSource(undefined);
+    setSwapTarget(undefined);
+    if (isRoutingRef.current) return;
+    const next = swapDrawingStopNames(drawnPoints, first, second);
+    if (next === drawnPoints) return;
+    setUndoStack(stack => [...stack, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+    setRedoStack([]);
+    setDrawnPoints(next);
+    showDrawingHint('已互换两站站名');
+  };
+
+  const pickStationName = (id: string) => {
+    if (swapSource && swapSource !== id) swapEditorStops(swapSource, id);
+    else setSwapSource(swapSource === id ? undefined : id);
+  };
+
+  const stopAtPointer = (event: React.PointerEvent<HTMLButtonElement>) =>
+    document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-swap-stop]')?.getAttribute('data-swap-stop');
+
   const handleAddStopAtSelected = () => {
     if (selectedPointIdx === null) return;
     const pt = drawnPoints[selectedPointIdx];
@@ -4445,6 +4469,8 @@ export default function App() {
     setSelectedEdgeId(null);
     setDrawingMenu(undefined);
     setStationInsertion(undefined);
+    setSwapSource(undefined);
+    setSwapTarget(undefined);
     setDrawingHint('');
     setDrawnPoints(initialGraph.nodes);
     setDrawnEdges(initialGraph.edges);
@@ -7421,7 +7447,8 @@ export default function App() {
                           return (
                             <div
                               key={point.id || pointIdx}
-                              className={`relative rounded-xl transition-colors ${
+                              data-swap-stop={point.id}
+                              className={`relative rounded-xl transition-colors ${swapTarget === point.id || swapSource === point.id ? 'outline outline-2 outline-offset-[-2px] outline-m3-primary' : ''} ${
                                 isSelected
                                   ? 'bg-m3-primary-container/65 ring-1 ring-m3-primary/30'
                                   : 'hover:bg-m3-surface-container/70'
@@ -7460,6 +7487,40 @@ export default function App() {
                                   <span className={`truncate text-xs ${isSelected ? 'font-extrabold text-m3-on-primary-container' : 'font-semibold text-slate-800'}`}>
                                     {point.name || `站点${orderPos + 1}`}
                                   </span>
+                                </button>
+                                <button type="button" title="拖到另一站互换站名，也可依次点选两站"
+                                  aria-label={`选择互换站名 · ${point.name}`} aria-pressed={swapSource === point.id}
+                                  className="workspace-control touch-none shrink-0 cursor-grab rounded-lg p-1.5 text-slate-500 hover:bg-white/80 active:cursor-grabbing"
+                                  onPointerDown={event => {
+                                    if (event.button !== 0 || !event.isPrimary) return;
+                                    stopDrag.current = { id: point.id, x: event.clientX, y: event.clientY, moved: false };
+                                    event.currentTarget.setPointerCapture(event.pointerId);
+                                  }}
+                                  onPointerMove={event => {
+                                    const drag = stopDrag.current;
+                                    if (!event.isPrimary || drag?.id !== point.id) return;
+                                    if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+                                    drag.moved = true;
+                                    setSwapSource(point.id);
+                                    setSwapTarget(stopAtPointer(event) || undefined);
+                                  }}
+                                  onPointerUp={event => {
+                                    const drag = stopDrag.current;
+                                    if (!event.isPrimary || drag?.id !== point.id) return;
+                                    stopDrag.current = null;
+                                    if (!drag.moved) { pickStationName(point.id); return; }
+                                    const target = stopAtPointer(event);
+                                    if (target) swapEditorStops(point.id, target);
+                                    else { setSwapSource(undefined); setSwapTarget(undefined); }
+                                  }}
+                                  onLostPointerCapture={() => {
+                                    if (stopDrag.current?.id !== point.id) return;
+                                    stopDrag.current = null;
+                                    setSwapSource(undefined);
+                                    setSwapTarget(undefined);
+                                  }}
+                                  onClick={event => { if (event.detail === 0) pickStationName(point.id); }}>
+                                  <GripVertical size={14} aria-hidden="true" />
                                 </button>
                                 <button
                                   type="button"
