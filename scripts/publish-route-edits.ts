@@ -4,17 +4,18 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import type { PublicationActivity } from '../src/server/routeEditApi';
-import { fingerprints } from '../src/server/routeEditBaseline';
+import { compareLine, fingerprints } from '../src/server/routeEditBaseline';
 import type { BusLine } from '../src/types';
 import { cityDataKey, cityDatasetExpiresAt, type CityDataset } from '../src/utils/cityDataset';
-import { CITY_BVPK_FORMAT, resolveCityStorage } from '../src/utils/cityBvpk';
+import { CITY_BVPK_FORMAT, cityBvpkManifest, cityBvpkPartPath, resolveCityStorage } from '../src/utils/cityBvpk';
 import { readCityImport } from '../src/utils/cityFileImport';
 import type { ImportCrs } from '../src/utils/cityImportFormats';
-import { packCitySnapshot, readNodeCityBvpkPart } from './city-bvpk-files';
+import { openNodeBvpk, packCitySnapshot, readNodeCityBvpkPart, verifyNodeCityBvpkPart } from './city-bvpk-files';
+import { appliedContributions, contributionPath, publishedDirectionIds, recordedContributions, signContributionSnapshot, verifyContributionFile, type AppliedContribution, type SignedContributionManifest } from './city-contributions';
 import { commitTokyoSnapshot, git, optionalRead, publishTokyoData } from './tokyo-city-data';
 
 type Approval = { id: string; city: string; mode: string; revision: string; capturedAt: number };
-type Change = { kind: 'new' | 'modified' | 'deleted'; before: string | null; line: string };
+type Change = { kind: 'new' | 'modified' | 'deleted'; before: string | null; line: string; itemId?: string };
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const key = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 const ratingRouteKey = (value: unknown) =>
@@ -71,7 +72,7 @@ function markResolvedAncestors(db: DatabaseSync, orderId: string, now: number) {
 
 
 
-export function merge(base: CityDataset | null, approval: Approval, items: Change[]): CityDataset {
+export function merge(base: CityDataset | null, approval: Approval, items: Change[], applied = new Map<string, AppliedContribution>()): CityDataset {
   const lines = [...(base?.lines ?? [])];
   const byFingerprint = new Map<string, number[]>();
   const byId = new Map<string, number[]>();
@@ -97,6 +98,7 @@ export function merge(base: CityDataset | null, approval: Approval, items: Chang
       ids.add(line.id);
       names.add(key(line.name));
       additions.push({ ...updated, communityAdded: approval.mode !== 'batch' });
+      if (item.itemId) applied.set(item.itemId, { line: additions.at(-1)!, fields: ['name', 'geometry', 'stops', 'schedule', 'status'] });
     } else if (item.kind === 'deleted') {
       const matches = item.before ? byFingerprint.get(item.before) : undefined;
       let index = matches?.[0];
@@ -129,6 +131,7 @@ export function merge(base: CityDataset | null, approval: Approval, items: Chang
       if (approval.mode === 'batch' && previous.suspended) continue;
       for (const stop of previous.via_stops ?? []) affectedStops.add(stopKey(stop));
       lines[index] = { ...updated, id: previous.id, communityAdded: previous.communityAdded };
+      if (item.itemId) applied.set(item.itemId, { line: lines[index], fields: compareLine(previous, lines[index], previous.id).fields });
     }
   }
   const surviving = lines.filter((_, index) => !deleted.has(index));
@@ -180,6 +183,9 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
         const metadata = await read(`${prefix}/meta.json`);
         const purgedRouteKeys = new Set<string>();
         if (metadata?.routeReviewId !== approval.id) {
+          const applied = new Map<string, AppliedContribution>();
+          const latest = await read(`${prefix}/latest.json`);
+          let historical: ReturnType<typeof recordedContributions> = [];
           let dataset: CityDataset;
           if (approval.mode === 'replace') {
             const source = db.prepare('SELECT crs,bundle FROM edit_city_replacements WHERE order_id=?').get(approval.id) as
@@ -207,7 +213,6 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
               throw new MergeConflict('无法读取 Bundle 中的线路，请检查文件和坐标系后重新上传。');
             }
           } else {
-            const latest = await read(`${prefix}/latest.json`);
             const base = latest && await resolveCityStorage(latest, name => read(`${prefix}/${name}`),
               part => readNodeCityBvpkPart(part, async name => {
                 const bytes = await optionalRead(join(repo, prefix, name));
@@ -215,10 +220,13 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
                 return bytes;
               }));
             const items = db.prepare(`SELECT CASE WHEN r.target IS NOT NULL THEN 'modified' ELSE i.kind END AS kind,
-              coalesce(r.before,i.before) AS before,i.line FROM edit_items i
+              coalesce(r.before,i.before) AS before,i.line,i.item_id AS itemId FROM edit_items i
               LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
             if (!items.length) throw new MergeConflict('没有可发布的线路。');
-            dataset = merge(base, approval, items);
+            if (base && !latest?.contributions) {
+              historical = recordedContributions(db, approval.city, base.lines, Date.parse(base.capturedAt));
+            }
+            dataset = merge(base, approval, items, applied);
             const deletedKeys = new Set<string>();
             for (const item of items) {
               if (item.kind !== 'deleted') continue;
@@ -237,10 +245,24 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
           }
           const id = `${dataset.capturedAt.replace(/[:.]/g, '-')}-${hash(approval.id).slice(0,12)}`;
           const { files, manifest } = await packCitySnapshot(dataset, prefix, id);
+          const previous = await read(`${prefix}/contribution-latest.json`)
+            ?? cityBvpkManifest(latest) as SignedContributionManifest | null;
+          if (previous?.contributions) {
+            const ledger = await optionalRead(join(repo, prefix, contributionPath(previous.contributions)));
+            if (!ledger) throw Error('找不到上一版本的贡献清单。');
+            verifyContributionFile(previous, ledger);
+            historical = [];
+          }
+          const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, [
+            ...historical, ...appliedContributions(db, approval.id, applied),
+          ], previous?.contributions);
           try {
             await commitTokyoSnapshot(repo, [
               ...files,
-              { path: `${prefix}/latest.json`, content: JSON.stringify(manifest) },
+              ...(content ? [{ path: `${prefix}/${signed.contributions.path}`, content }] : []),
+              { path: `${prefix}/${receiptPath}`, content: JSON.stringify(signed) },
+              { path: `${prefix}/contribution-latest.json`, content: JSON.stringify(signed) },
+              { path: `${prefix}/latest.json`, content: JSON.stringify(signed) },
               { path: `${prefix}/meta.json`, content: JSON.stringify({
                 schemaVersion: 1, storage: CITY_BVPK_FORMAT, city: dataset.city, capturedAt: dataset.capturedAt,
                 expiresAt: cityDatasetExpiresAt(dataset), retrievalComplete: dataset.retrievalComplete,
@@ -364,6 +386,9 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
         const metadata = await read(`${prefix}/meta.json`);
         const purgedRouteKeys = new Set<string>();
         if (metadata?.routeReviewId !== approval.id) {
+          const applied = new Map<string, AppliedContribution>();
+          const latest = await read(`${prefix}/latest.json`);
+          let historical: ReturnType<typeof recordedContributions> = [];
           let dataset: CityDataset;
           if (approval.mode === 'replace') {
             const source = db.prepare('SELECT crs,bundle FROM edit_city_replacements WHERE order_id=?').get(approval.id) as
@@ -391,7 +416,6 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
               throw new MergeConflict('无法读取 Bundle 中的线路，请检查文件和坐标系后重新上传。');
             }
           } else {
-            const latest = await read(`${prefix}/latest.json`);
             const base = latest && await resolveCityStorage(latest, name => read(`${prefix}/${name}`),
               part => readNodeCityBvpkPart(part, async name => {
                 const bytes = await optionalRead(join(repo, prefix, name));
@@ -399,10 +423,13 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
                 return bytes;
               }));
             const items = db.prepare(`SELECT CASE WHEN r.target IS NOT NULL THEN 'modified' ELSE i.kind END AS kind,
-              coalesce(r.before,i.before) AS before,i.line FROM edit_items i
+              coalesce(r.before,i.before) AS before,i.line,i.item_id AS itemId FROM edit_items i
               LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
             if (!items.length) throw new MergeConflict('没有可发布的线路。');
-            dataset = merge(base, approval, items);
+            if (base && !latest?.contributions) {
+              historical = recordedContributions(db, approval.city, base.lines, Date.parse(base.capturedAt));
+            }
+            dataset = merge(base, approval, items, applied);
             const deletedKeys = new Set<string>();
             for (const item of items) {
               if (item.kind !== 'deleted') continue;
@@ -421,10 +448,24 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
           }
           const id = `${dataset.capturedAt.replace(/[:.]/g, '-')}-${hash(approval.id).slice(0,12)}`;
           const { files, manifest } = await packCitySnapshot(dataset, prefix, id);
+          const previous = await read(`${prefix}/contribution-latest.json`)
+            ?? cityBvpkManifest(latest) as SignedContributionManifest | null;
+          if (previous?.contributions) {
+            const ledger = await optionalRead(join(repo, prefix, contributionPath(previous.contributions)));
+            if (!ledger) throw Error('找不到上一版本的贡献清单。');
+            verifyContributionFile(previous, ledger);
+            historical = [];
+          }
+          const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, [
+            ...historical, ...appliedContributions(db, approval.id, applied),
+          ], previous?.contributions);
           try {
             await commitTokyoSnapshot(repo, [
               ...files,
-              { path: `${prefix}/latest.json`, content: JSON.stringify(manifest) },
+              ...(content ? [{ path: `${prefix}/${signed.contributions.path}`, content }] : []),
+              { path: `${prefix}/${receiptPath}`, content: JSON.stringify(signed) },
+              { path: `${prefix}/contribution-latest.json`, content: JSON.stringify(signed) },
+              { path: `${prefix}/latest.json`, content: JSON.stringify(signed) },
               { path: `${prefix}/meta.json`, content: JSON.stringify({
                 schemaVersion: 1, storage: CITY_BVPK_FORMAT, city: dataset.city, capturedAt: dataset.capturedAt,
                 expiresAt: cityDatasetExpiresAt(dataset), retrievalComplete: dataset.retrievalComplete,
@@ -470,12 +511,61 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
   return prepared;
 }
 
+export async function backfillContributionSnapshots(root: string, repo = join(root, 'snapshots')) {
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'), { readOnly: true });
+  try {
+    const cities = db.prepare("SELECT DISTINCT city FROM edit_orders WHERE state='published' AND mode!='replace' ORDER BY city")
+      .all() as { city: string }[];
+    const files: { path: string; content: Buffer | string }[] = [];
+    for (const { city } of cities) {
+      const prefix = `city-data/v1/${cityDataKey(city)}`;
+      const ids = publishedDirectionIds(db, city);
+      const read = async (path: string) => JSON.parse((await optionalRead(join(repo, prefix, path)))?.toString() ?? 'null');
+      const history = await read('history.json');
+      const paths = ['latest.json', ...(Array.isArray(history) ? history
+        .filter(record => /^[\dTZ-]+-[a-f0-9]{12}$/.test(record.id)).map(record => `history/${record.id}.json`) : [])];
+      for (const path of paths) {
+        const pointer = await read(path);
+        const manifest = cityBvpkManifest(pointer);
+        if (!manifest || pointer.contributions) continue;
+        const matching: BusLine[] = [];
+        for (const part of manifest.parts) {
+          if (!part.lineCount) continue;
+          const bytes = await optionalRead(join(repo, prefix, cityBvpkPartPath(part)));
+          if (!bytes) throw Error('找不到待核对的城市分片。');
+          verifyNodeCityBvpkPart(part, bytes);
+          const pack = await openNodeBvpk(bytes);
+          pack.metadata.lines.forEach((line, index) => {
+            if (ids.has(line.id)) matching.push(pack.route(index));
+          });
+        }
+        const events = recordedContributions(db, city, matching, Date.parse(manifest.header.capturedAt));
+        if (!events.length) continue;
+        const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, events);
+        const receipt = JSON.stringify(signed);
+        if (!content) throw Error('回补未生成贡献文件。');
+        files.push({ path: `${prefix}/${signed.contributions.path}`, content },
+          { path: `${prefix}/${receiptPath}`, content: receipt },
+          { path: `${prefix}/${path}`, content: receipt });
+        if (path === 'latest.json' && !await read('contribution-latest.json')) {
+          files.push({ path: `${prefix}/contribution-latest.json`, content: receipt });
+        }
+        console.log(`${city} ${path}: ${events.length} verified historical contributions`);
+      }
+    }
+    if (files.length) await commitTokyoSnapshot(repo, files);
+    return files.length;
+  } finally { db.close(); }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const mode = process.argv[2] === 'prepare' ? 'prepare' : 'drain';
-  const offset = mode === 'prepare' ? 3 : 2;
+  const mode = process.argv[2];
+  const offset = mode === 'prepare' || mode === 'backfill-contributions' ? 3 : 2;
   const root = resolve(process.argv[offset] || process.env.BUSLINE_DATA_ROOT || '/srv/busline-data');
   const repo = resolve(process.argv[offset + 1] || join(root, 'snapshots'));
-  if (mode === 'prepare') {
+  if (mode === 'backfill-contributions') {
+    console.log(`Contribution backfill files: ${await backfillContributionSnapshots(root, repo)}`);
+  } else if (mode === 'prepare') {
     const orders = await prepareRoutePublications(root, repo, (phase, cities) => {
       process.send?.({ type: 'progress', phase, cities });
     });

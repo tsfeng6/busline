@@ -99,7 +99,9 @@ test('migrates published data and batch uploads update the independent source an
 
 test('approved directions publish once through the Tokyo BVPK pipeline and retry safely', { timeout: 40000 }, async () => {
   const { createRouteEditApi } = await import('../src/server/routeEditApi');
-  const { drainRoutePublications } = await import('../scripts/publish-route-edits');
+  const { backfillContributionSnapshots, drainRoutePublications } = await import('../scripts/publish-route-edits');
+  const { verifyContributionFile, visitContributionChain } = await import('../scripts/city-contributions');
+  const { contributionVersion } = await import('../src/utils/contributionAgreement');
   const { readNodeCityBvpkPart } = await import('../scripts/city-bvpk-files');
   const { resolveCityStorage } = await import('../src/utils/cityBvpk');
   const { randomUUID } = await import('node:crypto');
@@ -149,7 +151,9 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
       const { result } = await api('/orders', { city: '广州', mode: 'mixed' });
       const path = '/orders/' + result.id;
       await api(path + '/items', { items: [{ id: randomUUID(), line, target, reason: '公告' }] }, 'author', 'PUT');
-      await api(path + '/submit', {});
+      await api(path + '/submit', {
+        contribution: { accepted: true, version: contributionVersion, source: 'operator', sourceNote: 'Private evidence reference' },
+      });
       return result.id as string;
     };
     const { result: { target } } = await api('/line?city=广州&id=line&name=1路');
@@ -171,6 +175,30 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.ok(['06:30','06:45'].includes(city.lines[0].stime ?? ''));
     assert.equal(city.lines[1].communityAdded, true);
     assert.ok(city.lines.every(line => !line.creatorNickname));
+    const ledgerBytes = await readFile(join(live, manifest.contributions.path));
+    const readEvents = async (pointer: typeof manifest) => {
+      const events: ReturnType<typeof verifyContributionFile>['events'] = [];
+      await visitContributionChain(pointer, async reference => {
+        const bytes = await readFile(join(live, reference.path));
+        events.push(...JSON.parse(bytes.toString()).events);
+        return bytes;
+      });
+      return events;
+    };
+    const events = await readEvents(manifest);
+    assert.deepEqual(events.map(event => [event.directionId, event.operation]).sort(), [
+      ['line', 'modified'], ['line', 'modified'], ['new-route', 'new'],
+    ]);
+    assert.equal(new Set(events.map(event => event.id)).size, 3);
+    assert.ok(events.every(event => event.contributor === 'author' && event.source === 'operator'
+      && event.agreementVersion === contributionVersion));
+    assert.ok(!ledgerBytes.includes(ids.author) && !ledgerBytes.includes('Private evidence reference'));
+    assert.throws(() => verifyContributionFile(manifest, Buffer.concat([ledgerBytes, Buffer.from(' ')])), /摘要/);
+    assert.throws(() => verifyContributionFile({
+      ...manifest, header: { ...manifest.header, expiresAt: '' },
+    }, ledgerBytes), /签名/);
+    assert.equal(await backfillContributionSnapshots(root), 0, 'an already signed snapshot stays immutable');
+
     const { result: { orders } } = await api('/orders');
     assert.equal(orders.filter((order: { state: string }) => order.state === 'published').length, 3);
     assert.equal(orders.filter((order: { state: string }) => order.state === 'merged').length, 0);
@@ -191,6 +219,14 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     const overwritten = await readCity();
     assert.deepEqual(overwritten.lines.map(line => line.name), ['1路(甲--新站)', '11路']);
     assert.equal(overwritten.lines[0].id, 'line');
+    const nextManifest = JSON.parse(await readFile(join(live, 'latest.json'), 'utf8'));
+    const nextLedger = verifyContributionFile(nextManifest, await readFile(join(live, nextManifest.contributions.path)));
+    assert.equal(nextLedger.events.length, 1, 'the next receipt stores only the new contribution');
+    assert.equal(nextLedger.events[0].operation, 'modified');
+    assert.equal(nextLedger.events[0].directionId, 'line');
+    assert.equal(nextLedger.previous?.sha256, manifest.contributions.sha256);
+    assert.equal((await readEvents(nextManifest)).length, 4);
+    assert.equal(nextManifest.contributions.publicKey, manifest.contributions.publicKey);
 
     const bundle = `throw new Error('must never execute');
       window.MANIFEST={files:[{id:'whole',category:'overlay/bus'}]};

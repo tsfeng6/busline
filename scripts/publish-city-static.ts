@@ -12,6 +12,7 @@ import { cityDataKey } from '../src/utils/cityDataset';
 import {CityOverviewTiles,LOW_ZOOM_MAX,TILE_MIN_ZOOM,TILE_MAX_ZOOM,TILE_PIXEL_RATIO,serializeTileRecords,tileZoom} from './city-overview-tiles';
 import {cityOverviewPNG} from './city-overview-png';
 import { cityThumbnail, overviewTileLocation, validTileIndex, type CityOverview } from '../src/utils/cityOverview';
+import { contributionPath, visitContributionChain, type SignedContributionManifest } from './city-contributions';
 import { cityBvpkManifest, cityBvpkPartPath, resolveCityStorage } from '../src/utils/cityBvpk';
 import { readNodeCityBvpkPart, verifyNodeCityBvpkPart } from './city-bvpk-files';
 import { TransitTilePublisher } from './transit-tiles';
@@ -236,6 +237,10 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     writtenPaths.add(path);
     newPlannerBytes += typeof content === 'string' ? Buffer.byteLength(content) : content.byteLength;
   };
+  const optionalRead = (path: string) => readFile(path).catch(error => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
   const copy = async (path: string, content: string | Uint8Array) => {
     if (copied.has(path)) return;
     bytes += typeof content==='string'?Buffer.byteLength(content):content.byteLength;
@@ -244,6 +249,25 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     await writeAtomic(destination, content);
     copied.add(path);
     writtenPaths.add(path);
+  };
+  const copyContributionReceipt = async (prefix: string, content: string) => {
+    const signed = JSON.parse(content) as SignedContributionManifest;
+    if (!signed.contributions) return;
+    if (!cityBvpkManifest(signed)) throw Error('贡献清单缺少有效的城市快照。');
+    const filesToCopy: { path: string; ledger: Buffer }[] = [];
+    let head = true;
+    await visitContributionChain(signed, async reference => {
+      const path = `${prefix}/${contributionPath(reference)}`;
+      const destination = join(output, path);
+      // Previously published immutable ancestors are already present in an incremental build.
+      if (!head && existsSync(destination)) return;
+      head = false;
+      const ledger = sourceBytes(path);
+      filesToCopy.push({ path, ledger });
+      return ledger;
+    });
+    for (const { path, ledger } of filesToCopy.reverse()) await copy(path, ledger);
+    await copy(`${prefix}/contributions/${signed.snapshotId}.manifest.json`, content);
   };
   const snapshot = async (prefix: string, path: string, id?: string) => {
     const content = source(path), parsed = JSON.parse(content);
@@ -261,6 +285,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
         verifyNodeCityBvpkPart(descriptor, bytes);
         await copy(partPath, bytes);
       }
+      await copyContributionReceipt(prefix, content);
       await copy(path, content);
       return parsed;
     }
@@ -312,7 +337,14 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     }
     // Git object ids are content hashes.  Coupling this to snapshotId catches an
     // accidental mutable snapshot without loading an unchanged legacy dataset.
-    const fingerprint = `${currentId ?? 'legacy'}:${git(['rev-parse', `${commit}:${file}`]).trim()}:timeline-v1`;
+    const currentPointer = source(file);
+    const currentManifest = JSON.parse(currentPointer);
+    const hasContributions = Boolean(currentManifest?.contributions);
+    const { contributions: _ledger, ...geometryManifest } = hasContributions ? currentManifest : {};
+    const geometryObject = hasContributions
+      ? execFileSync('git', ['hash-object', '--stdin'], { cwd: repo, input: JSON.stringify(geometryManifest), encoding: 'utf8' }).trim()
+      : git(['rev-parse', `${commit}:${file}`]).trim();
+    const fingerprint = `${currentId ?? 'legacy'}:${geometryObject}:timeline-v1`;
     const cached=cachedLayers.get(city);
     const previous = previousCities[city];
     const contributionDir = publicationCacheDir ? join(publicationCacheDir, 'transit', city) : '';
@@ -339,6 +371,10 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     const unchanged = Boolean(publicationCacheDir && restored && previous?.fingerprint === fingerprint && existsSync(contributionDir) && cached?.id === fingerprint);
     cities++;
     if (unchanged) {
+      if (hasContributions && !(await optionalRead(join(output, file)))?.equals(Buffer.from(currentPointer))) {
+        await copyContributionReceipt(prefix, currentPointer);
+        await copy(file, currentPointer);
+      }
       reused++;
       overviews.push(cached.overview);
       if (previous.planner && (!previous.planner.tiles.length || existsSync(join(output, PLANNER_TILES_BASE, city, previous.planner.revision)))) {
@@ -430,12 +466,19 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       await rm(join(tileCache,city),{recursive:true,force:true});
     }
     await removeOutput(`city-data/v1/thumbnails/${city}-geo-v3.png`);
-    if (!unchanged && files.has(historyPath)) {
+    if (files.has(historyPath)) {
       const text = source(historyPath), records = JSON.parse(text);
-      await copy(historyPath, text);
+      if (!unchanged) await copy(historyPath, text);
       if (Array.isArray(records)) for (const record of records) {
         if (!snapshotId.test(record.id || '')) throw Error('Invalid city history identity');
-        await snapshot(prefix, `${prefix}/history/${record.id}.json`, record.id); historySnapshots++;
+        const archive = `${prefix}/history/${record.id}.json`;
+        if (unchanged) {
+          const stored = source(archive);
+          if (!JSON.parse(stored)?.contributions || (await optionalRead(join(output, archive)))?.equals(Buffer.from(stored))) continue;
+          await copyContributionReceipt(prefix, stored);
+          await copy(archive, stored);
+        } else await snapshot(prefix, archive, record.id);
+        historySnapshots++;
       }
     }
     if (resume) {
