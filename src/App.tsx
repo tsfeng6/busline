@@ -6469,6 +6469,21 @@ export default function App() {
     allMapStopsRef.current = new Map(roadStopsDataRef.current);
   };
 
+  const closeStopOrSegment = () => {
+    const hadSegmentLines = selectedSegmentLines !== null;
+    setSelectedStop(null);
+    setSelectedSegmentLines(null);
+    setSelectionPos(null);
+    setSelectedSegmentName(null);
+    setSelectedSegmentAddress(null);
+    if (hadSegmentLines && roadStopsDataRef.current.size > 0) {
+      allMapStopsRef.current = new Map(roadStopsDataRef.current);
+      if (mapInstance && (window as any).AMap) {
+        syncStopMarkersToMap(mapInstance, (window as any).AMap);
+      }
+    }
+  };
+
   const previewRouteDirection = (line: BusLine) => {
     const map = mapRef.current;
     const AMap = (window as any).AMap;
@@ -8923,20 +8938,7 @@ export default function App() {
             >
               <div className="backdrop-blur-xl bg-m3-surface/98 border border-m3-outline-variant/40 p-3.5 md:p-5 rounded-[1.75rem] shadow-xl w-full max-h-[54dvh] md:w-[340px] md:max-h-[calc(100vh-200px)] overflow-hidden flex flex-col relative select-none">
                 <button 
-                  onClick={() => {
-                    const hadSegmentLines = selectedSegmentLines !== null;
-                    setSelectedStop(null);
-                    setSelectedSegmentLines(null);
-                    setSelectionPos(null);
-                    setSelectedSegmentName(null);
-                    setSelectedSegmentAddress(null);
-                    if (hadSegmentLines && roadStopsDataRef.current.size > 0) {
-                      allMapStopsRef.current = new Map(roadStopsDataRef.current);
-                      if (mapInstance && (window as any).AMap) {
-                        syncStopMarkersToMap(mapInstance, (window as any).AMap);
-                      }
-                    }
-                  }}
+                  onClick={closeStopOrSegment}
                   type="button"
                   className="absolute top-3 right-3 w-7 h-7 flex items-center justify-center rounded-full bg-m3-surface-container text-m3-outline hover:text-m3-primary hover:bg-m3-primary-container transition-all shadow-xs z-10 select-none"
                 >
@@ -9074,8 +9076,8 @@ export default function App() {
 
         {!editorPage && !plannerMapMode && !isAnswering && !stationConnectivityCard && routeFamily && <RouteFamilyWindow key={routeFamily.city + ':' + routeFamily.name}
           family={routeFamily} signedIn={Boolean(gameAccount)} onPreview={previewRouteDirection}
-          renderStops={renderDirectionStops} onClose={() => setRouteFamily(undefined)}
-          onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
+          renderStops={renderDirectionStops} onClose={() => { closeActiveLine(); closeStopOrSegment(); }}
+          onSignIn={() => { setRouteFamily(undefined); setSettingsTab('profile'); setShowSettings(true); }}
           onEdit={routeEditorEnabled && routeFamily.city !== '全国' ? event => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
             event.preventDefault();

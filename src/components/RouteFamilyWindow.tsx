@@ -53,7 +53,6 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit,
     return () => controller.abort();
   }, [selected]);
 
-  const requireSignIn = () => { onClose(); onSignIn(); };
   return <aside aria-labelledby="route-family-title"
     className="workspace-enter pointer-events-auto fixed bottom-[var(--busline-dock-clearance)] left-4 right-4 z-[55] md:top-[80px] md:bottom-auto md:right-auto md:w-[340px]"
     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
@@ -86,7 +85,7 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit,
           </button>)}
         </div>
         <RouteRatingSection city={family.city} routeName={family.name} signedIn={signedIn} suspended={suspended}
-          onRequireSignIn={requireSignIn} onCommentCountChange={setCommentCount} onRatingSaved={() => setRatingRevision(value => value + 1)} />
+          onRequireSignIn={onSignIn} onCommentCountChange={setCommentCount} onRatingSaved={() => setRatingRevision(value => value + 1)} />
         <div className="grid grid-cols-2 border-b border-m3-outline-variant/35 bg-m3-surface-container-low px-3">
           <button type="button" aria-pressed={tab === 'stops'} onClick={() => setTab('stops')}
             className={`py-2 text-sm font-bold ${tab === 'stops' ? 'border-b-2 border-m3-primary text-m3-primary' : 'text-m3-secondary'}`}>
@@ -99,7 +98,7 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit,
         </div>
         {tab === 'comments' ? <RouteCommentsSection city={family.city} routeName={family.name}
           signedIn={signedIn} suspended={suspended} ratingRevision={ratingRevision}
-          onRequireSignIn={requireSignIn} onTotalChange={setCommentCount}/> : <div className="min-h-16 px-4 py-3">
+          onRequireSignIn={onSignIn} onTotalChange={setCommentCount}/> : <div className="min-h-16 px-4 py-3">
           {detailError ? <p role="alert" className="text-sm text-m3-error">{detailError}</p> :
             !detail ? <p role="status" className="text-sm text-m3-secondary">{selected ? '正在读取站点…' : '请选择方向查看站点。'}</p> :
             !detail.via_stops?.length ? <p className="text-sm text-m3-secondary">暂无站点。</p> :
