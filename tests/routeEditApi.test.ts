@@ -840,6 +840,43 @@ test('deleting an already absent direction is treated as satisfied', async () =>
   assert.equal(removed.lines.length, 0);
 });
 
+test('public city contributors include published submitters and reviewers once', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'public-contributors-'));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => null));
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+  const addUser = db.prepare('INSERT INTO edit_users(id,nickname) VALUES(?,?)');
+  addUser.run(ids.author, '提交者');
+  addUser.run(ids.reviewer, '审核员');
+  addUser.run(ids.tagged, '未发布用户');
+  const addOrder = db.prepare(`INSERT INTO edit_orders(id,author,reviewer,city,mode,revision,state,created,updated)
+    VALUES(?,?,?,?,'mixed','test',?,1,1)`);
+  addOrder.run(randomUUID(), ids.author, ids.reviewer, '玉林', 'published');
+  addOrder.run(randomUUID(), ids.reviewer, ids.reviewer, '玉林', 'published');
+  addOrder.run(randomUUID(), ids.tagged, ids.reviewer, '玉林', 'pending');
+  addOrder.run(randomUUID(), ids.tagged, ids.reviewer, '北京', 'published');
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  const endpoint = `http://127.0.0.1:${port}/route-editor/public-contributors`;
+  try {
+    const list = await fetch(endpoint + '?' + new URLSearchParams({ city: '玉林市' }));
+    assert.equal(list.status, 200);
+    const { contributors } = await list.json();
+    assert.deepEqual(new Set(contributors.map((person: { name: string }) => person.name)), new Set(['提交者', '审核员']));
+    assert.equal(contributors.length, 2);
+    const profile = await fetch(endpoint + '/' + ids.reviewer);
+    assert.equal(profile.status, 200);
+    assert.deepEqual((await profile.json()).cities, [{ city: '北京', count: 1 }, { city: '玉林', count: 2 }]);
+    assert.equal((await fetch(endpoint + '/' + inactiveId)).status, 404);
+  } finally {
+    db.close();
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a route family lists all its directions and resolves their stops with or without the search index', async t => {
   const root = await mkdtemp(join(tmpdir(), 'route-directions-'));
   t.after(() => rm(root, { recursive: true, force: true }));

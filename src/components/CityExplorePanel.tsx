@@ -1,7 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  ArrowLeft,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -19,6 +18,8 @@ import {
   X,
 } from 'lucide-react';
 import type { BusLine } from '../types';
+import { ContributorAvatar, type PublicContributor } from './PublicContributorPage';
+import { routeEditRequest } from '../utils/routeEditClient';
 import { formatTimelineMinute } from '../utils/timeline';
 import {
   leafGroupIds,
@@ -78,6 +79,51 @@ function filterRoutes(routes: ExploreRouteEntry[], q: string): ExploreRouteEntry
   return routes.filter(
     r => r.baseName.toLowerCase().includes(q) || r.directions.some(d => d.name.toLowerCase().includes(q)),
   );
+}
+
+function CityContributors({ city }: { city: string }) {
+  const [people, setPeople] = useState<PublicContributor[]>([]);
+  const [offset, setOffset] = useState(0);
+  const [next, setNext] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    const query = new URLSearchParams({ city, offset: String(offset) });
+    routeEditRequest<{ contributors: PublicContributor[]; next: number | null }>('/public-contributors?' + query, undefined, controller.signal)
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setPeople(previous => offset ? [...previous, ...result.contributors.filter(person => !previous.some(saved => saved.id === person.id))]
+          : result.contributors);
+        setNext(result.next);
+      })
+      .catch(() => { if (!controller.signal.aborted) setError('暂时无法读取贡献者。'); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [city, offset, retry]);
+
+  if (!people.length && !loading && !error) return null;
+  return <div aria-label="贡献者（排名不分先后）" className="mb-4 space-y-2 border-b border-m3-outline-variant/55 pb-3">
+    {!!people.length && <ul className="flex flex-wrap gap-2">
+      {people.map(person => <li key={person.id}>
+        <a href={'/?' + new URLSearchParams({ contributor: person.id })} target="_blank" rel="noopener"
+          title={person.name} aria-label={'查看 ' + person.name + ' 的个人主页'}
+          className="workspace-control block rounded-full ring-1 ring-m3-outline-variant hover:ring-2 hover:ring-m3-primary">
+          <ContributorAvatar person={person} className="h-8 w-8" />
+        </a>
+      </li>)}
+    </ul>}
+    {loading && <p role="status" className="text-xs text-m3-secondary">正在加载贡献者…</p>}
+    {error && <button type="button" className="text-xs font-semibold text-m3-primary" onClick={() => setRetry(value => value + 1)}>
+      {error} 重试
+    </button>}
+    {next !== null && !loading && !error && <button type="button" className="text-xs font-semibold text-m3-primary" onClick={() => setOffset(next)}>
+      更多贡献者
+    </button>}
+  </div>;
 }
 
 export function CityExplorePanel({
@@ -248,32 +294,7 @@ export function CityExplorePanel({
     >
       {/* A 处：城市名称 */}
       <header className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-m3-outline-variant/80 bg-m3-surface px-3 py-2.5 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.14)]">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              if (view !== 'overview') {
-                onSelectLine(null);
-                onViewChange('overview');
-              } else {
-                onClose();
-              }
-            }}
-            aria-label={view === 'overview' ? '返回地图' : '返回概览'}
-            title={view === 'overview' ? '返回地图' : '返回概览'}
-            className="workspace-control grid h-9 w-9 shrink-0 place-items-center rounded-full bg-m3-surface-container text-m3-primary hover:bg-m3-primary-container"
-          >
-            <ArrowLeft size={18} />
-          </button>
-          <div className="flex min-w-0 items-baseline gap-1.5">
-            <h1 className="truncate text-lg font-black tracking-tight text-m3-on-surface">
-              {view === 'overview' ? shortName : view === 'routes' ? `${shortName} · 探索线路` : `${shortName} · 时间轴`}
-            </h1>
-            {view === 'overview' && city !== shortName && (
-              <span className="truncate text-[11px] font-semibold text-m3-secondary">{city}</span>
-            )}
-          </div>
-        </div>
+        <h1 className="min-w-0 truncate px-1 text-xl font-black tracking-tight text-m3-on-surface">{shortName}</h1>
         <button
           type="button"
           onClick={onClose}
@@ -285,6 +306,11 @@ export function CityExplorePanel({
         </button>
       </header>
 
+      {view !== 'overview' && <div className="flex shrink-0 items-center justify-between px-1">
+        <span className="text-xs font-bold text-m3-secondary">{view === 'routes' ? '探索线路' : '时间轴'}</span>
+        <button type="button" onClick={() => { onSelectLine(null); onViewChange('overview'); }}
+          className="workspace-control rounded-lg bg-m3-surface-container px-2 py-1 text-xs font-bold text-m3-primary">城市概览</button>
+      </div>}
       {/* 主体内容区 */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <AnimatePresence mode="wait" initial={false}>
@@ -346,15 +372,43 @@ export function CityExplorePanel({
                 )}
               </section>
 
-              {/* C 处：近期改动（最多五个） */}
+              <button
+                type="button"
+                disabled={loading || totalDirections === 0}
+                onClick={() => onViewChange('routes')}
+                className="workspace-control group flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-m3-primary/35 bg-m3-primary px-4 py-3 text-left text-white shadow-[0_8px_20px_-8px_rgba(52,109,179,0.55)] hover:bg-[#285489] disabled:opacity-50"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/15">
+                    <Layers size={18} />
+                  </span>
+                  <span className="text-sm font-black tracking-tight">探索线路</span>
+                </div>
+                <ChevronRight size={18} className="shrink-0 transition-transform group-hover:translate-x-0.5" />
+              </button>
+
+              <button
+                type="button"
+                disabled={loading || totalDirections === 0}
+                onClick={() => onViewChange('timeline')}
+                className="workspace-control group flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 px-4 py-3 text-left text-m3-on-surface shadow-[0_6px_18px_-8px_rgba(22,39,67,0.12)] hover:border-m3-primary/50 hover:bg-m3-primary-container/45 disabled:opacity-50"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-m3-primary-container text-m3-primary">
+                    <Clock size={18} />
+                  </span>
+                  <span className="text-sm font-black tracking-tight">时间轴</span>
+                </div>
+                <ChevronRight size={18} className="shrink-0 text-m3-secondary transition-transform group-hover:translate-x-0.5 group-hover:text-m3-primary" />
+              </button>
               <section
-                aria-label="近期改动"
+                aria-label="更动"
                 className="flex-1 rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/96 p-4 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.10)]"
               >
                 <div className="mb-3 flex items-center justify-between">
                   <h2 className="flex items-center gap-1.5 text-xs font-bold text-m3-secondary">
                     <History className="h-3.5 w-3.5 text-m3-primary" />
-                    近期改动
+                    更动
                   </h2>
                   {displayHistory.length > 0 && (
                     <span className="text-[10px] font-semibold text-m3-secondary/80">
@@ -363,6 +417,7 @@ export function CityExplorePanel({
                   )}
                 </div>
 
+                <CityContributors key={city} city={city} />
                 {historyLoading ? (
                   <div className="flex items-center justify-center py-6 text-xs text-m3-secondary">
                     <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin text-m3-primary" />
@@ -434,44 +489,13 @@ export function CityExplorePanel({
                         <span className="relative z-10 h-2.5 w-2.5 rounded-full border-2 border-m3-surface bg-m3-primary" />
                       </div>
                       <div className="pl-1.5">
-                        <p className="text-[11px] text-m3-secondary">暂无近期改动</p>
+                        <p className="text-[11px] text-m3-secondary">暂无已发布的更动</p>
                       </div>
                     </div>
                   </div>
                 )}
               </section>
 
-              {/* D 处：探索线路（极简，无副标题） */}
-              <button
-                type="button"
-                disabled={loading || totalDirections === 0}
-                onClick={() => onViewChange('routes')}
-                className="workspace-control group flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-m3-primary/35 bg-m3-primary px-4 py-3 text-left text-white shadow-[0_8px_20px_-8px_rgba(52,109,179,0.55)] hover:bg-[#285489] disabled:opacity-50"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/15">
-                    <Layers size={18} />
-                  </span>
-                  <span className="text-sm font-black tracking-tight">探索线路</span>
-                </div>
-                <ChevronRight size={18} className="shrink-0 transition-transform group-hover:translate-x-0.5" />
-              </button>
-
-              {/* E 处：时间轴（极简，无副标题） */}
-              <button
-                type="button"
-                disabled={loading || totalDirections === 0}
-                onClick={() => onViewChange('timeline')}
-                className="workspace-control group flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-m3-outline-variant/80 bg-m3-surface/96 px-4 py-3 text-left text-m3-on-surface shadow-[0_6px_18px_-8px_rgba(22,39,67,0.12)] hover:border-m3-primary/50 hover:bg-m3-primary-container/45 disabled:opacity-50"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-m3-primary-container text-m3-primary">
-                    <Clock size={18} />
-                  </span>
-                  <span className="text-sm font-black tracking-tight">时间轴</span>
-                </div>
-                <ChevronRight size={18} className="shrink-0 text-m3-secondary transition-transform group-hover:translate-x-0.5 group-hover:text-m3-primary" />
-              </button>
             </motion.div>
           )}
 

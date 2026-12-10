@@ -13,7 +13,7 @@ import type { BusLine } from '../types';
 import { RouteEditBaseline, compareLine, lineHash, normalizeProposedRoute, type RouteDelta } from './routeEditBaseline';
 import { NationalSearchService } from './searchIndex';
 import { clearCityHistorySnapshots, deleteCitySnapshot, getCitySnapshotDetail, listCitySnapshots, restoreCitySnapshot } from './citySnapshots';
-import { createRouteAttribution } from './routeAttribution';
+import { contributorProfiles, createRouteAttribution } from './routeAttribution';
 import { createAccountNotifications } from './accountNotifications';
 import { ServerBusPlanner } from './serverBusPlanner';
 
@@ -2097,6 +2097,49 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       }
       if (!line) throw fail(404, '未找到该线路。');
       res.json({ line });
+    } catch (error) { next(error); }
+  });
+
+  const publicContributorProfile = contributorProfiles(env);
+  const publicCityContributors = db.prepare(`
+    WITH people(id) AS (
+      SELECT author FROM edit_orders WHERE city=? AND state='published'
+      UNION
+      SELECT reviewer FROM edit_orders WHERE city=? AND state='published' AND reviewer IS NOT NULL
+    )
+    SELECT people.id, u.nickname FROM people LEFT JOIN edit_users u ON u.id=people.id
+    ORDER BY people.id LIMIT ? OFFSET ?
+  `);
+  const publicContributorCities = db.prepare(`
+    SELECT city, count(*) AS count FROM edit_orders
+    WHERE state='published' AND (author=? OR reviewer=?) GROUP BY city ORDER BY city
+  `);
+  const publicContributorName = db.prepare('SELECT nickname FROM edit_users WHERE id=?');
+  const publicContributor = async (id: string, nickname?: string) => {
+    const profile = await publicContributorProfile(id);
+    return { id, name: profile.name || nickname || '线路贡献者', avatarUrl: profile.avatarUrl };
+  };
+
+  router.get('/public-contributors', async (req, res, next) => {
+    try {
+      const city = cityKey(req.query.city);
+      const offset = Math.max(0, Math.min(10000, Number.parseInt(String(req.query.offset), 10) || 0));
+      const limit = 24;
+      const rows = publicCityContributors.all(city, city, limit + 1, offset) as { id: string; nickname?: string }[];
+      const contributors = await Promise.all(rows.slice(0, limit).map(row => publicContributor(row.id, row.nickname)));
+      res.set('Cache-Control', 'public, max-age=60').json({ contributors, next: rows.length > limit ? offset + limit : null });
+    } catch (error) { next(error); }
+  });
+
+  router.get('/public-contributors/:id', async (req, res, next) => {
+    try {
+      const id = req.params.id;
+      if (!idPattern.test(id)) throw fail(404, '未找到贡献者。');
+      const cities = publicContributorCities.all(id, id);
+      if (!cities.length) throw fail(404, '未找到贡献者。');
+      const user = publicContributorName.get(id);
+      const contributor = await publicContributor(id, typeof user?.nickname === 'string' ? user.nickname : undefined);
+      res.set('Cache-Control', 'public, max-age=60').json({ ...contributor, cities });
     } catch (error) { next(error); }
   });
 
