@@ -1597,6 +1597,8 @@ export default function App() {
   const editorLineStatusRef = useRef(editorLineStatus);
   editorLineStatusRef.current = editorLineStatus;
   const [editorVersion, setEditorVersion] = useState(0);
+  const nextNewLineNumber = useRef(1);
+  const restoreEditorInfo = useRef<(() => void) | null>(null);
   const [editorDrafts, setEditorDrafts] = useState<EditorDraft[]>([]);
   const [editorLineLoading, setEditorLineLoading] = useState(false);
   const [draftPreviews, setDraftPreviews] = useState<DraftPreview[]>([]);
@@ -4454,16 +4456,45 @@ export default function App() {
     }
     activeBusLinePolylineRef.current = null;
     setActiveBusLine(null);
-    const initial = draft ?? target;
-    const initialGraph = initial ? graphFromBusLine(initial.line) : { nodes: [], edges: [], startNodeId: null };
-    setEditorTarget(initial ? { ...initial, draft, originalPoints: initialGraph.nodes, originalEdges: initialGraph.edges } : null);
-    setEditorLineStatus(report ?? (draft?.action === 'delete' ? 'deleted' : initial?.line.suspended ? 'suspended' : 'normal'));
-    setApplyToAllDirections(!draft && !editQuery.has('family'));
-    setSubmitLineName(initial?.line.name || '');
-    setSubmitDataSourceText(draft?.reason || '');
-    setSubmitDataSourceImages(draft?.photos ?? []);
-    setEditorFirst(initial?.line.stime || ''); setEditorLast(initial?.line.etime || '');
-    if (draft?.line.path.length) mapInstance?.setZoomAndCenter(15, draft.line.path[0]);
+    let entry = draft;
+    if (!entry) {
+      const localId = crypto.randomUUID();
+      const city = target?.line.city || editQuery.get('city') || currentCity;
+      let line = target?.line;
+      if (!line) {
+        let name = `新线路${nextNewLineNumber.current++}`;
+        while (editorDrafts.some(item => item.line.name === name)) name = `新线路${nextNewLineNumber.current++}`;
+        line = { id: localId, name, city, path: [], stops: [], via_stops: [] };
+      }
+      entry = {
+        localId, city, line, target: target?.target, base: target?.baseHash, revision: target?.revision,
+        reason: '', workspace: { changed: !target || Boolean(report), incomplete: !target,
+          originalSuspended: target?.line.suspended, siblings: target?.siblings, applyToAll: Boolean(report) && !editQuery.has('family') },
+      };
+    }
+    const initialGraph = entry.workspace?.graph ?? graphFromBusLine(entry.line);
+    setEditorDrafts(drafts => drafts.some(item => item.localId === entry.localId) ? drafts : [...drafts, entry]);
+    setEditorTarget({ ...entry, draft: entry, siblings: target?.siblings ?? entry.workspace?.siblings,
+      originalPoints: initialGraph.nodes, originalEdges: initialGraph.edges });
+    setEditorLineStatus(report ?? (entry.action === 'delete' ? 'deleted' : entry.line.suspended ? 'suspended' : 'normal'));
+    setApplyToAllDirections(report ? !editQuery.has('family') : entry.workspace?.applyToAll ?? false);
+    restoreEditorInfo.current = null;
+    setSubmitCity(entry.city);
+    setSubmitDistrict(entry.line.district || '');
+    setSubmitLineName(entry.line.name);
+    setSubmitDataSourceText(entry.reason);
+    setSubmitDataSourceImages(entry.photos ?? []);
+    setEditorFirst(entry.line.stime || ''); setEditorLast(entry.line.etime || '');
+    const AMap = (window as any).AMap;
+    if (mapInstance && AMap && entry.line.path.length > 1) {
+      const [west, south, east, north] = entry.line.path.reduce(
+        ([w, s, e, n], [lng, lat]) => [Math.min(w, lng), Math.min(s, lat), Math.max(e, lng), Math.max(n, lat)],
+        [Infinity, Infinity, -Infinity, -Infinity]);
+      mapInstance.setBounds(new AMap.Bounds([west, south], [east, north]), false, [48, 48, 48, 48]);
+    } else if (initialGraph.nodes.length) {
+      const first = initialGraph.nodes[0];
+      mapInstance?.setZoomAndCenter(15, [first.lng, first.lat]);
+    }
     setIsDrawingMode(true);
     setDrawingSubMode('snap');
     setSelectedEdgeId(null);
@@ -4476,7 +4507,8 @@ export default function App() {
     setDrawnEdges(initialGraph.edges);
     setUndoStack([]);
     setRedoStack([]);
-    setSelectedPointIdx(initialGraph.nodes.length > 0 ? initialGraph.nodes.length - 1 : null);
+    const startIndex = initialGraph.nodes.findIndex(node => node.id === initialGraph.startNodeId);
+    setSelectedPointIdx(startIndex >= 0 ? startIndex : null);
     setShowExitConfirm(false); setIsBoxSelectMode(false); setBoxSelectedStops([]);
   };
 
@@ -4484,80 +4516,58 @@ export default function App() {
   const editorFamilyName = editorPage && !reviewing ? editQuery.get('family') || undefined : undefined;
   const editorFamilyCity = editQuery.get('city') || undefined;
   const editorDirections = useRouteDirections(editorFamilyCity, editorFamilyName);
-  const currentEditorDirection = editorTarget ? directionKey(editorTarget.line) : editQuery.get('id') || editQuery.get('name');
   const editedDraft = (direction: Pick<RouteDirection, 'city' | 'id' | 'name'>) => editorDrafts.find(draft => draft.target
     && draft.city.trim().replace(/市$/, '') === direction.city.trim().replace(/市$/, '')
     && (direction.id ? draft.line.id === direction.id : draft.line.name === direction.name));
-  const editorDirectionDirty = Boolean(isDrawingMode && editorTarget && (
+  const workspaceRouteChanged = Boolean(isDrawingMode && editorTarget && (
     editorTarget.originalPoints !== drawnPoints || editorTarget.originalEdges !== drawnEdges
-    || (editorTarget.line.stime || '') !== editorFirst || (editorTarget.line.etime || '') !== editorLast
-    || editorTarget.line.name !== submitLineName
-    || (editorTarget.draft?.reason || '') !== submitDataSourceText
-    || submitDataSourceImages.length !== (editorTarget.draft?.photos?.length || 0)
-    || submitDataSourceImages.some((image, index) => image !== editorTarget.draft?.photos?.[index])
+    || (editorTarget.line.stime || '').trim() !== editorFirst.trim() || (editorTarget.line.etime || '').trim() !== editorLast.trim()
+    || editorTarget.line.name !== submitLineName.trim()
     || editorLineStatus !== (editorTarget.draft?.action === 'delete' ? 'deleted' : editorTarget.line.suspended ? 'suspended' : 'normal')
   ));
 
-  const openEditorLine = async (signal?: AbortSignal) => {
-    const city = editQuery.get('city') || '';
-    const intent = editQuery.get('report');
-    const report = intent === 'suspended' || intent === 'deleted' ? intent : undefined;
+  const openWorkspaceDirection = async (
+    direction: Pick<RouteDirection, 'city' | 'id' | 'name'>,
+    report?: 'suspended' | 'deleted', signal?: AbortSignal,
+  ) => {
+    if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
+    if (editorSubmitting || isRoutingRef.current) return;
+    const existing = editedDraft(direction);
+    if (existing && !report) { openWorkspaceDraft(existing); return; }
     setEditorLineLoading(true);
     try {
       const target = await routeEditRequest<EditableLine>('/line?' + new URLSearchParams({
-        city, id: editQuery.get('id') || '', name: editQuery.get('name') || '',
+        city: direction.city, id: direction.id, name: direction.name,
       }), undefined, signal);
-      if (signal?.aborted || !isEditPath(window.location.pathname) || window.location.search !== editorSearch) return;
+      if (signal?.aborted || !isEditPath(window.location.pathname)) return;
+      const draft = editorDrafts.find(item => item.target === target.target &&
+        item.city.trim().replace(/市$/, '') === direction.city.trim().replace(/市$/, ''));
+      saveActiveWorkspace();
       setEditorTab('draw');
-      const cityKey = (target.line.city || city).trim().replace(/市$/, '');
-      const draft = !report && editorDrafts.find(item =>
-        item.target === target.target && item.city.trim().replace(/市$/, '') === cityKey);
-      startEditorDrawing(target, report, draft || undefined);
+      startEditorDrawing(target, report, draft);
       if (target.pool) {
         showDrawingHint(`该线路已有待审修改${target.pool.authorName ? `（${target.pool.authorName}）` : ''}，已载入最新版本，提交后会与它合并。`);
       }
-      if (report) {
-        setShowDrawNotice(false);
-        setSubmitCity(target.line.city || city || currentCity);
-        setSubmitDistrict('');
-        setShowSubmitModal(true);
-      }
-      const AMap = (window as any).AMap;
-      if (mapInstance && AMap && target.line.path.length > 1) {
-        const [west, south, east, north] = target.line.path.reduce(
-          ([w, s, e, n], [lng, lat]) => [Math.min(w, lng), Math.min(s, lat), Math.max(e, lng), Math.max(n, lat)],
-          [Infinity, Infinity, -Infinity, -Infinity]);
-        mapInstance.setBounds(new AMap.Bounds([west, south], [east, north]), false, [48, 48, 48, 48]);
-      }
+      if (report) { setShowDrawNotice(false); setShowSubmitModal(true); }
     } catch (error) {
-      if (!signal?.aborted && isEditPath(window.location.pathname) && window.location.search === editorSearch) {
-        alert(error instanceof Error ? error.message : '无法读取线路。');
+      if (!signal?.aborted && isEditPath(window.location.pathname)) {
+        setEditorSubmitNotice(error instanceof Error ? error.message : '无法读取线路。');
       }
-    } finally {
-      setEditorLineLoading(false);
-    }
-  };
-
-  const selectEditorDirection = (direction: RouteDirection) => {
-    if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
-    if (isDrawingMode && currentEditorDirection === directionKey(direction)) return;
-    if (editorDirectionDirty && !window.confirm('当前方向还有未保存的修改。放弃这些修改并切换方向？')) return;
-    const params = new URLSearchParams({ city: direction.city, family: editorFamilyName || fullContestRouteName(direction.name),
-      id: direction.id, name: direction.name });
-    const search = '?' + params.toString();
-    if (search === editorSearch) { void openEditorLine(); return; }
-    window.history.replaceState(null, '', '/edit/' + search);
-    setEditorSearch(search);
+    } finally { setEditorLineLoading(false); }
   };
 
   useEffect(() => {
-    if (!editorPage || reviewing || !gameAccount || !mapInstance || !editQuery.has('name') || openedEditorLine.current === editorSearch) return;
+    const name = editQuery.get('name');
+    if (!editorPage || reviewing || !gameAccount || !mapInstance || !name || openedEditorLine.current === editorSearch) return;
     const controller = new AbortController();
     openedEditorLine.current = editorSearch;
-    void openEditorLine(controller.signal);
+    const report = editQuery.get('report');
+    let pending = true;
+    void openWorkspaceDirection({ city: editQuery.get('city') || currentCity, id: editQuery.get('id') || '', name },
+      report === 'suspended' || report === 'deleted' ? report : undefined, controller.signal).finally(() => { pending = false; });
     return () => {
       controller.abort();
-      if (openedEditorLine.current === editorSearch) openedEditorLine.current = '';
+      if (pending && openedEditorLine.current === editorSearch) openedEditorLine.current = '';
     };
   }, [editorPage, reviewing, gameAccount, mapInstance, editorSearch, editQuery]);
 
@@ -4617,9 +4627,9 @@ export default function App() {
   const drawingCompleteError = useMemo(() => {
     if (editorLineStatus === 'deleted') return '';
     const preserveGeometry = Boolean(
-      editorPage && editorTarget && editorTarget.originalPoints === drawnPoints && editorTarget.originalEdges === drawnEdges,
+      editorPage && editorTarget && !editorTarget.draft?.workspace?.graph && editorTarget.originalPoints === drawnPoints && editorTarget.originalEdges === drawnEdges,
     );
-    if (preserveGeometry && editorTarget) return '';
+    if (preserveGeometry && editorTarget && editorTarget.line.path.length >= 2 && (editorTarget.line.via_stops?.length ?? 0) >= 2) return '';
     const res = serializeDrawingGraph({
       nodes: drawnPoints,
       edges: drawnEdges,
@@ -4630,7 +4640,71 @@ export default function App() {
     return '';
   }, [editorLineStatus, editorPage, editorTarget, drawnPoints, drawnEdges, selectedPointIdx]);
 
+  const workspaceSnapshot = (): EditorDraft | undefined => {
+    const entry = isDrawingMode ? editorTarget?.draft : undefined;
+    if (!entry || !editorTarget) return;
+    const original = entry.line;
+    const graphChanged = editorTarget.originalPoints !== drawnPoints || editorTarget.originalEdges !== drawnEdges;
+    const graph = { nodes: drawnPoints, edges: drawnEdges,
+      startNodeId: selectedPointIdx === null ? null : drawnPoints[selectedPointIdx]?.id ?? null };
+    const action = editorLineStatus === 'deleted' && (entry.target || entry.missingTarget) ? 'delete' : undefined;
+    const serialized = graphChanged && !action ? serializeDrawingGraph(graph) : undefined;
+    const line: BusLine = {
+      ...original, name: submitLineName.trim(), city: submitCity.trim(), district: submitDistrict.trim(),
+      stime: editorFirst.trim(), etime: editorLast.trim(), suspended: editorLineStatus === 'suspended' || undefined,
+      scheduleDescription: (original.stime || '') !== editorFirst.trim() || (original.etime || '') !== editorLast.trim()
+        ? undefined : original.scheduleDescription,
+    };
+    if (serialized && 'polyline' in serialized) {
+      line.path = serialized.polyline.map(point => [point.lng, point.lat]);
+      line.via_stops = serialized.stops;
+    }
+    const changed = (entry.workspace?.changed ?? true) || workspaceRouteChanged;
+    return { ...entry, action, line, city: line.city || '', reason: submitDataSourceText, photos: submitDataSourceImages,
+      workspace: { ...entry.workspace, graph: graphChanged || entry.workspace?.graph ? graph : undefined,
+        incomplete: Boolean(drawingCompleteError || !line.city || line.city === '全国' || !line.name),
+        changed, siblings: editorTarget.siblings, applyToAll: applyToAllDirections } };
+  };
+
+  const saveActiveWorkspace = () => {
+    const next = workspaceSnapshot();
+    if (next) setEditorDrafts(drafts => drafts.map(draft => draft.localId === next.localId ? next : draft));
+    return next;
+  };
+
+  const openWorkspaceDraft = (draft: EditorDraft, info = false) => {
+    if (isRoutingRef.current || editorSubmitting) return;
+    if (!isDrawingMode || editorTarget?.draft?.localId !== draft.localId) {
+      saveActiveWorkspace();
+      startEditorDrawing(undefined, undefined, draft);
+      restoreEditorInfo.current = null;
+    } else if (info) {
+      const before = { submitCity, submitDistrict, submitLineName, editorFirst, editorLast,
+        submitDataSourceText, submitDataSourceImages, applyToAllDirections };
+      restoreEditorInfo.current = () => {
+        setSubmitCity(before.submitCity); setSubmitDistrict(before.submitDistrict); setSubmitLineName(before.submitLineName);
+        setEditorFirst(before.editorFirst); setEditorLast(before.editorLast); setSubmitDataSourceText(before.submitDataSourceText);
+        setSubmitDataSourceImages(before.submitDataSourceImages); setApplyToAllDirections(before.applyToAllDirections);
+      };
+    }
+    if (info) setShowSubmitModal(true);
+  };
+
+  const saveWorkspaceInfo = () => {
+    if (!submitLineName.trim()) { alert('请填写线路名称。'); return; }
+    if (!submitCity.trim() || submitCity.trim() === '全国') { alert('请填写线路所在城市。'); return; }
+    if (editorDrafts.some(draft => draft.localId !== editorTarget?.draft?.localId && !draft.target && !editorTarget?.target
+      && draft.city === submitCity.trim() && draft.line.name === submitLineName.trim())) {
+      alert('工作区已有同名的新线路。');
+      return;
+    }
+    saveActiveWorkspace();
+    restoreEditorInfo.current = null;
+    setShowSubmitModal(false);
+  };
+
   const handleOpenSubmitDialog = () => {
+    if (editorPage && editorTarget?.draft) { openWorkspaceDraft(editorTarget.draft, true); return; }
     if (drawingCompleteError) {
       showDrawingHint(drawingCompleteError);
       return;
@@ -4669,16 +4743,8 @@ export default function App() {
     const lineName = submitLineName.trim();
     const nickname = editorPage ? gameAccount?.displayName || gameAccount?.id || '' : submitUserNickname.trim();
 
-    if (editorPage) {
-      if (!nickname) {
-        alert('请先登录后再提交。');
-        return;
-      }
-      if (!lineName) {
-        alert('请填写线路名称。');
-        return;
-      }
-    } else if (!lineName || !nickname) {
+    if (editorPage) { saveWorkspaceInfo(); return; }
+    if (!lineName || !nickname) {
       alert('全部文本字段（线路名称、绘图者昵称）均为必填项！');
       return;
     }
@@ -4720,81 +4786,6 @@ export default function App() {
       dataSourceImage: submitDataSourceImages.length > 0 ? JSON.stringify(submitDataSourceImages) : null,
       timestamp: Date.now()
     };
-
-    if (editorPage) {
-      if (!gameAccount) { alert('请先登录。'); return; }
-      const original = editorTarget?.line;
-      const city = original?.city || submitCity;
-      const line: BusLine = {
-        ...original, id: original?.id || crypto.randomUUID(), name: lineName, city, stops: [],
-        path: preserveGeometry && original ? original.path : fullPolyline.map(p => [p.lng, p.lat]),
-        via_stops: preserveGeometry && original ? original.via_stops : stops,
-        stime: editorFirst.trim(), etime: editorLast.trim(),
-        suspended: editorLineStatus === 'suspended' ? true : undefined,
-      };
-      if (!city.trim() || line.via_stops.length < 2 || line.via_stops.some(stop => !stop.name?.trim())) {
-        alert('请填写城市，并为线路设置至少两个有名称的站点。');
-        return;
-      }
-      const target = editorTarget?.target;
-      const previousDraft = editorTarget?.draft;
-      const action = editorLineStatus === 'deleted' && (target || previousDraft?.missingTarget) ? 'delete' as const : undefined;
-      const isUnsuspending = Boolean(original?.suspended && editorLineStatus === 'normal');
-      const siblingDrafts: typeof editorDrafts = [];
-      if (applyToAllDirections && editorTarget?.siblings?.length && (editorLineStatus === 'suspended' || editorLineStatus === 'deleted' || isUnsuspending)) {
-        for (const sibling of editorTarget.siblings) {
-          const siblingCity = sibling.city || sibling.line.city || city;
-          if (editorDrafts.some(draft => draft.city === siblingCity && draft.target === sibling.target)) continue;
-          if (editorLineStatus === 'suspended' && sibling.line.suspended) continue;
-          if (isUnsuspending && !sibling.line.suspended) continue;
-          const siblingLine: BusLine = {
-            ...sibling.line,
-            city: siblingCity,
-            stops: [],
-            suspended: editorLineStatus === 'suspended' ? true : undefined,
-          };
-          siblingDrafts.push({
-            localId: crypto.randomUUID(),
-            city: siblingCity,
-            revision: sibling.revision || editorTarget.revision,
-            base: sibling.baseHash || editorTarget.base,
-            line: siblingLine,
-            target: sibling.target,
-            action,
-            reason: submitDataSourceText,
-            photos: submitDataSourceImages,
-          });
-        }
-      }
-      const selfUnchanged = Boolean(
-        original && !action && preserveGeometry
-        && line.name === original.name
-        && (line.stime || '') === (original.stime || '')
-        && (line.etime || '') === (original.etime || '')
-        && Boolean(line.suspended) === Boolean(original.suspended)
-      );
-      const nextDrafts: typeof editorDrafts = [];
-      if (!selfUnchanged || !siblingDrafts.length) {
-        if (editorDrafts.some(draft => draft.localId !== previousDraft?.localId && draft.city === city && (target ? draft.target === target : draft.line.name === line.name))) {
-          alert('该方向已在待提交列表中。');
-          return;
-        }
-        nextDrafts.push({
-          ...previousDraft, localId: previousDraft?.localId ?? crypto.randomUUID(), city, revision: editorTarget?.revision,
-          base: editorTarget?.baseHash ?? editorTarget?.base ?? previousDraft?.base, line,
-          target, action, reason: submitDataSourceText, photos: submitDataSourceImages,
-        });
-      }
-      nextDrafts.push(...siblingDrafts);
-      setEditorDrafts(drafts => {
-        const updates = new Map(nextDrafts.map(draft => [draft.localId, draft]));
-        const existing = new Set(drafts.map(draft => draft.localId));
-        return [...drafts.map(draft => updates.get(draft.localId) ?? draft), ...nextDrafts.filter(draft => !existing.has(draft.localId))];
-      });
-      setEditorSubmitNotice('');
-      setShowSubmitModal(false); setIsDrawingMode(false); setEditorTarget(null); setEditorLineStatus('normal'); setDrawnPoints([]);
-      return;
-    }
 
     // Save locally
     const updatedHistory = [submissionData, ...historicalSubmissions];
@@ -5469,7 +5460,6 @@ export default function App() {
     const cityHint = currentCity === '全国' ? '' : currentCity;
 
     // 1. Primary path: lightweight server-side national SQLite index (no multi-MB city download)
-    const stopsOnly = editorPageRef.current;
     try {
       const qs = new URLSearchParams({
         q: rawQuery,
@@ -5478,13 +5468,12 @@ export default function App() {
         lat: center[1].toFixed(4),
       });
       if (cityHint) qs.set('city', cityHint);
-      if (stopsOnly) qs.set('type', 'busstop');
       const res = await fetch(`/route-editor/search?${qs}`, { signal: AbortSignal.timeout(6000) });
       if (res.ok) {
         const data = (await res.json()) as { results?: any[] };
         if (Array.isArray(data.results)) {
           const mapped: BuslineSearchResult[] = data.results
-            .filter(item => !stopsOnly || item.type === 'busstop')
+            .filter(item => !editorPageRef.current || item.type === 'busstop' || item.type === 'busline')
             .map(item => {
             if (item.type === 'city') {
               return {
@@ -5549,7 +5538,7 @@ export default function App() {
         .map(line => ({ ...line, isUserSubmitted: true }))
       : [];
     const fallback = searchBuslineData(query, city, shared ? [shared] : [], userLines, isLineNameBlockedRef, center);
-    return stopsOnly ? fallback.filter(item => item.type === 'busstop') : fallback;
+    return editorPageRef.current ? fallback.filter(item => item.type !== 'city') : fallback;
   };
 
   const selectBuslineSearchResult = async (result: BuslineSearchResult) => {
@@ -5563,6 +5552,9 @@ export default function App() {
       if (result.type === 'busstop') {
         setEditorSearchedStop({ name: result.name, location: result.location });
         map.setZoomAndCenter(17, result.location);
+      }
+      if (result.type === 'busline') {
+        await openWorkspaceDirection({ city: result.city || currentCity, id: result.id || result.line?.id || '', name: result.name });
       }
       return;
     }
@@ -6751,32 +6743,82 @@ export default function App() {
     setIsDrawingMode(false); setDrawnPoints([]); setDrawnEdges([]); setUndoStack([]); setRedoStack([]);
     setSelectedPointIdx(null); setEditorTarget(null); setEditorLineStatus('normal'); setDrawingSubMode('snap'); setDrawingHint(''); setShowExitConfirm(false);
   };
-  const sendEditorDrafts = async () => {
-    if (editorSubmitting || !editorDrafts.length || !gameAccount) return;
+  const activeWorkspace = editorTarget?.draft?.localId;
+  const workspaceRows = editorDrafts.map(draft => draft.localId !== activeWorkspace ? draft : {
+    ...draft,
+    line: { ...draft.line, name: submitLineName, stime: editorFirst, etime: editorLast,
+      suspended: editorLineStatus === 'suspended',
+      scheduleDescription: (draft.line.stime || '') !== editorFirst || (draft.line.etime || '') !== editorLast
+        ? undefined : draft.line.scheduleDescription },
+    action: editorLineStatus === 'deleted' ? 'delete' as const : undefined,
+    workspace: { ...draft.workspace, changed: (draft.workspace?.changed ?? true) || workspaceRouteChanged,
+      incomplete: Boolean(drawingCompleteError || !submitCity.trim() || submitCity === '全国' || !submitLineName.trim()) },
+  });
+  const readyWorkspaceRows = workspaceRows.filter(draft => (draft.workspace?.changed ?? true) && !draft.workspace?.incomplete && !draft.missingTarget);
+  const beginWorkspaceLine = () => {
+    if (isRoutingRef.current || editorSubmitting) return;
+    saveActiveWorkspace();
+    startEditorDrawing();
+  };
+  const removeWorkspaceLine = (id: string) => {
+    if (editorSubmitting || isRoutingRef.current) return;
+    const draft = editorDrafts.find(entry => entry.localId === id);
+    if (draft && (draft.workspace?.changed || draft.source || (id === activeWorkspace && workspaceRouteChanged))
+      && !window.confirm(`移除「${draft.line.name}」及工作区里的修改？`)) return;
+    if (id === activeWorkspace) endEditorDrawing();
+    setEditorDrafts(drafts => drafts.filter(entry => entry.localId !== id));
+  };
+  const sendEditorDrafts = async (all: boolean) => {
+    if (editorSubmitting || !gameAccount || isRoutingRef.current) return;
+    const fresh = saveActiveWorkspace();
+    const workspace = editorDrafts.map(draft => draft.localId === fresh?.localId ? fresh : draft);
+    const ready = workspace.filter(draft => (draft.workspace?.changed ?? true) && !draft.workspace?.incomplete && !draft.missingTarget);
+    const active = ready.find(draft => draft.localId === activeWorkspace);
+    const selected = all ? ready : active ? [active] : ready.length === 1 && !activeWorkspace ? ready : [];
+    if (!selected.length) return;
     setEditorSubmitting(true);
     setEditorSubmitNotice('');
-    const groups = new Map<string, typeof editorDrafts>();
-    for (const draft of editorDrafts) {
+    const additions: EditorDraft[] = [];
+    for (const draft of selected) {
+      if (!draft.workspace?.applyToAll) continue;
+      const suspended = Boolean(draft.line.suspended);
+      if (!draft.action && suspended === Boolean(draft.workspace.originalSuspended)) continue;
+      for (const sibling of draft.workspace.siblings ?? []) {
+        const city = sibling.city || sibling.line.city || draft.city;
+        if (workspace.concat(additions).some(entry => entry.target === sibling.target
+          && entry.city.trim().replace(/市$/, '') === city.trim().replace(/市$/, ''))) continue;
+        if (!draft.action && Boolean(sibling.line.suspended) === suspended) continue;
+        additions.push({
+          localId: crypto.randomUUID(), city, target: sibling.target, revision: sibling.revision ?? draft.revision,
+          base: sibling.baseHash, line: { ...sibling.line, city, suspended: suspended || undefined },
+          action: draft.action, reason: draft.reason, photos: draft.photos,
+        });
+      }
+    }
+    if (additions.length) setEditorDrafts(drafts => [...drafts, ...additions]);
+    const groups = new Map<string, EditorDraft[]>();
+    for (const draft of [...selected, ...additions]) {
       const city = draft.city.trim().replace(/市$/, '');
-      const group = groups.get(city) ?? [];
-      group.push(draft);
-      groups.set(city, group);
+      groups.set(city, [...(groups.get(city) ?? []), draft]);
     }
     const failures: string[] = [];
+    let sentCount = 0;
     try {
       for (const [city, drafts] of groups) {
         try {
-          if (drafts.some(draft => draft.missingTarget)) throw Error('有线路的原方向已无法匹配，请先从待提交列表移除该方向再提交其他线路。');
           const revisions = new Set(drafts.flatMap(draft => draft.revision ? [draft.revision] : []));
-          await submitRouteEdit(city, 'mixed', drafts, revisions.values().next().value);
+          await submitRouteEdit(city, 'mixed', drafts.map(({ line, target, action, base, reason, photos, source }) =>
+            ({ line, target, action, base, reason, photos, source })), revisions.values().next().value);
           const sent = new Set(drafts.map(draft => draft.localId));
           setEditorDrafts(current => current.filter(draft => !sent.has(draft.localId)));
+          if (activeWorkspace && sent.has(activeWorkspace)) endEditorDrawing();
+          sentCount += sent.size;
           setEditorVersion(value => value + 1);
         } catch (error) {
           failures.push(`${city} · ${error instanceof Error ? error.message : '提交失败。'}`);
         }
       }
-      setEditorSubmitNotice(failures.length ? failures.join('；') : '已加入审核队列。');
+      setEditorSubmitNotice(failures.length ? failures.join('；') : `已提交 ${sentCount} 个线路方向审核。`);
     } finally { setEditorSubmitting(false); }
   };
   const isEditorDeleted = editorLineStatus === 'deleted';
@@ -6882,9 +6924,9 @@ export default function App() {
       <div className="ml-auto inline-flex items-center gap-1.5">
         <button type="button" className={groupIconBtn + ' bg-m3-surface-container/75 border border-m3-outline-variant/50'} onClick={openNoticeManually} disabled={isEditorDeleted} aria-label="绘制帮助" title="绘制帮助"><Info size={16}/></button>
         <button type="button" className="workspace-control rounded-xl bg-m3-primary px-3.5 py-2 text-xs font-bold text-m3-on-primary shadow-sm disabled:opacity-40"
-          onClick={handleOpenSubmitDialog} disabled={Boolean(drawingCompleteError)} title={drawingCompleteError || '加入待提交'}>加入待提交</button>
+          onClick={handleOpenSubmitDialog} disabled={editorSubmitting}>线路信息</button>
         {showExitConfirm ? <>
-          <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={endEditorDrawing}>放弃</button>
+          <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={() => { if (activeWorkspace) removeWorkspaceLine(activeWorkspace); else endEditorDrawing(); }}>放弃</button>
           <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={() => setShowExitConfirm(false)}>继续</button>
         </> : <button type="button" className={groupIconBtn + ' bg-m3-surface-container/75 border border-m3-outline-variant/50'} onClick={() => drawnPoints.length ? setShowExitConfirm(true) : endEditorDrawing()} aria-label="退出编辑" title="退出编辑"><X size={16}/></button>}
       </div>
@@ -6892,7 +6934,7 @@ export default function App() {
   </>;
   if (!gamePage) return (
     <div className={'busline-map flex h-dvh w-full flex-col overflow-hidden bg-m3-surface-container-low font-sans text-slate-900 relative selection:bg-m3-primary/20' + (editorPage ? ' editor-workspace' : '')}
-      data-editor-family={editorFamilyName ? 'true' : undefined}
+      data-editor-family={editorPage && !reviewing ? 'true' : undefined}
       data-editor-state={editorPage ? reviewing ? 'review' : isDrawingMode ? 'editing' : gameAccount ? 'ready' : 'guest' : undefined}>
       {geometryDebug && mapInstance && <GeometryDebugPanel map={mapInstance} />}
       {/* Global API Quota / Error Banner */}
@@ -7235,37 +7277,27 @@ export default function App() {
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
       {editorPage && <RouteEditPanel signedIn={Boolean(gameAccount)} loading={gameAuthLoading}
-        onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onBack={exitEditor} onDraw={() => startEditorDrawing()}
-        onOpenLine={editQuery.has('name') ? () => void openEditorLine() : undefined} version={editorVersion}
+        onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onBack={() => { saveActiveWorkspace(); exitEditor(); }} onDraw={beginWorkspaceLine} version={editorVersion}
         tab={editorTab} onTab={setEditorTab} onComparison={pair => { setReviewComparison(pair); setReviewView('both'); }}
-        tools={editorTools} editing={isDrawingMode} editorName={editorTarget?.line.name} familyName={editorFamilyName}
+        tools={editorTools} editing={isDrawingMode} editorName={submitLineName} familyName={editorFamilyName}
         accountName={gameAccount?.displayName} mapReady={Boolean(mapInstance)} linkedRouteName={editQuery.get('name')}
-        accountId={gameAccount?.id} onEditDraft={draft => startEditorDrawing(undefined, undefined, draft)}
-        drafts={editorDrafts} submitting={editorSubmitting} submitNotice={editorSubmitNotice} onSubmitDrafts={sendEditorDrafts}
-        onRemoveDraft={id => setEditorDrafts(drafts => drafts.filter(draft => draft.localId !== id))}
-        onPreviewDrafts={setDraftPreviews} />}
-      {editorFamilyName && <aside className="editor-review editor-family-directions" aria-label="线路方向">
-        <div className="editor-review-heading">
-          <h2 className="truncate text-sm font-extrabold">{editorFamilyName}</h2>
-          <p className="text-xs font-semibold text-m3-secondary">线路方向</p>
-        </div>
-        <div className="space-y-2 p-3">
+        accountId={gameAccount?.id} onEditDraft={openWorkspaceDraft}
+        drafts={workspaceRows} activeDraftId={activeWorkspace} readyDraftIds={readyWorkspaceRows.map(draft => draft.localId)}
+        submitting={editorSubmitting} submitNotice={editorSubmitNotice} onSubmitDrafts={sendEditorDrafts}
+        onEditInfo={draft => openWorkspaceDraft(draft, true)} onRemoveDraft={removeWorkspaceLine}
+        onPreviewDrafts={setDraftPreviews}
+        directions={editorFamilyName && <div className="space-y-2 border-t border-m3-outline-variant pt-2">
+          <h3 className="truncate text-xs font-bold text-m3-secondary">{editorFamilyName} · 可添加方向</h3>
           {editorDirections.error && <button type="button" className="text-xs font-semibold text-m3-primary"
-            onClick={editorDirections.retry}>重新读取线路方向</button>}
-          {!editorDirections.directions && !editorDirections.error && <p role="status" className="editor-empty">正在读取方向…</p>}
-          {editorDirections.directions?.length === 0 && <p className="editor-empty">暂无可编辑方向。</p>}
-          {editorDirections.directions?.map(direction => {
-            const current = directionKey(direction) === currentEditorDirection;
-            const changed = Boolean(editedDraft(direction) || (current && editorDirectionDirty));
-            return <button type="button" key={directionKey(direction)} className="editor-order workspace-control"
-              aria-pressed={current} disabled={editorLineLoading || editorSubmitting || !mapInstance}
-              onClick={() => selectEditorDirection(direction)}>
-              <span className="min-w-0 break-words font-semibold">{directionLabel(direction)}</span>
-              {changed && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">已修改</span>}
-            </button>;
-          })}
-        </div>
-      </aside>}
+            onClick={editorDirections.retry}>重新读取方向</button>}
+          {!editorDirections.directions && !editorDirections.error && <p role="status" className="text-xs">正在读取方向…</p>}
+          {editorDirections.directions?.filter(direction => !editedDraft(direction)).map(direction =>
+            <button type="button" key={directionKey(direction)} className="editor-order workspace-control"
+              disabled={editorLineLoading || editorSubmitting || !mapInstance}
+              onClick={() => void openWorkspaceDirection(direction)}>
+              <span className="min-w-0 break-words font-semibold">{directionLabel(direction)}</span><Plus size={14} className="shrink-0"/>
+            </button>)}
+        </div>} />}
       {editorPage && editorLineLoading && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-m3-surface/45 backdrop-blur-md pointer-events-auto" role="status" aria-label="加载中">
           <Loader2 className="h-8 w-8 animate-spin text-m3-primary" />
@@ -7331,7 +7363,7 @@ export default function App() {
                       }
                     }
                   }}
-                  placeholder="搜索公交站点…"
+                  placeholder="搜索公交线路或站点…"
                   aria-label="在编辑地图中搜索公交站点"
                   className="h-full min-w-0 flex-1 border-none bg-transparent text-sm font-medium text-slate-800 outline-none placeholder:text-[#66768D]"
                 />
@@ -7371,10 +7403,10 @@ export default function App() {
                   className="mt-1.5 max-h-[18rem] overflow-y-auto overscroll-contain rounded-2xl border border-m3-outline-variant/60 bg-m3-surface/98 py-1 shadow-xl backdrop-blur-xl"
                 >
                   {suggestionsLoading && <p role="status" className="px-4 py-2.5 text-xs text-slate-500">正在查找…</p>}
-                  {!suggestionsLoading && suggestions.length === 0 && <p role="status" className="px-4 py-2.5 text-xs text-slate-500">{suggestionsError || '暂无匹配公交站点。'}</p>}
-                  {suggestions.filter((tip): tip is Extract<BuslineSearchResult, { type: 'busstop' }> => tip.type === 'busstop').map(tip => (
+                  {!suggestionsLoading && suggestions.length === 0 && <p role="status" className="px-4 py-2.5 text-xs text-slate-500">{suggestionsError || '暂无匹配线路或站点。'}</p>}
+                  {suggestions.filter((tip): tip is Extract<BuslineSearchResult, { type: 'busstop' | 'busline' }> => tip.type !== 'city').map(tip => (
                     <button
-                      key={'ed:stop:' + tip.city + ':' + tip.name + ':' + tip.location.join(',')}
+                      key={'ed:' + tip.type + ':' + tip.city + ':' + tip.name + ':' + (tip.type === 'busstop' ? tip.location.join(',') : tip.id || '')}
                       type="button"
                       role="option"
                       aria-selected={false}
@@ -7392,7 +7424,8 @@ export default function App() {
                         )}
                       </div>
                       <span className="truncate text-[10px] font-medium text-slate-500">
-                        {tip.sampleLines ? `途经 ${tip.sampleLines}` : tip.city}
+                        {tip.type === 'busline' ? [tip.city, '加入工作区'].filter(Boolean).join(' · ')
+                          : tip.sampleLines ? `途经 ${tip.sampleLines}` : tip.city}
                       </span>
                     </button>
                   ))}
@@ -8099,7 +8132,7 @@ export default function App() {
             <div className={`bg-slate-900 border border-slate-700 px-6 py-6 rounded-[2.5rem] shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
               <div className="flex items-center gap-2">
                 <span className={`w-2 h-2 rounded-full ${editorLineStatus === 'deleted' ? 'bg-red-500' : editorLineStatus === 'suspended' ? 'bg-slate-400' : 'bg-emerald-500 animate-pulse'}`} />
-                <h3 className="text-base font-black tracking-tight">提交线路</h3>
+                <h3 className="text-base font-black tracking-tight">{editorPage ? '线路信息与证明材料' : '提交线路'}</h3>
                 {editorPage && editorLineStatus === 'suspended' && (
                   <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-700">停运线路</span>
                 )}
@@ -8107,12 +8140,10 @@ export default function App() {
                   <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">不存在线路 · 审核后删除</span>
                 )}
               </div>
-              <p className="text-xs text-slate-400">
-                {editorPage ? '保存到待提交列表后，可以继续绘制其他线路。' : '核对线路信息后提交审核。'}
-              </p>
+              {!editorPage && <p className="text-xs text-slate-400">核对线路信息后提交审核。</p>}
 
               {editorPage && editorTarget?.siblings && editorTarget.siblings.length > 0 && (() => {
-                const isUnsuspending = Boolean(editorTarget.line.suspended && editorLineStatus === 'normal');
+                const isUnsuspending = Boolean(editorTarget.draft?.workspace?.originalSuspended && editorLineStatus === 'normal');
                 const eligible = editorLineStatus === 'deleted'
                   ? editorTarget.siblings
                   : editorLineStatus === 'suspended'
@@ -8149,7 +8180,7 @@ export default function App() {
                     <input
                       type="text"
                       value={submitCity}
-                      readOnly={editorPage && Boolean(editorTarget)}
+                      readOnly={editorPage && Boolean(editorTarget?.target)}
                       onChange={e => setSubmitCity(e.target.value)}
                       className="px-3 py-2 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none text-xs font-bold w-full"
                     />
@@ -8287,7 +8318,11 @@ export default function App() {
 
               <div className="flex justify-end gap-3 mt-2">
                 <button
-                  onClick={() => setShowSubmitModal(false)}
+                  onClick={() => {
+                    restoreEditorInfo.current?.();
+                    restoreEditorInfo.current = null;
+                    setShowSubmitModal(false);
+                  }}
                   className="px-4 py-2 border border-slate-700 rounded-xl hover:bg-slate-800 text-xs text-slate-300 font-bold"
                 >
                   取消
@@ -8296,7 +8331,7 @@ export default function App() {
                   onClick={handleSubmitSubmission}
                   className="px-5 py-2 rounded-xl bg-emerald-600 border border-emerald-500 hover:bg-emerald-500 text-xs text-white font-black shadow-lg shadow-emerald-500/15"
                 >
-                  {editorPage ? '加入待提交' : '提交'}
+                  {editorPage ? '保存' : '提交'}
                 </button>
               </div>
             </div>

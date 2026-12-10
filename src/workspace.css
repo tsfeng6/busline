@@ -203,12 +203,13 @@
 .editor-zoom button { display: grid; }
 
 .editor-workspace[data-editor-family="true"] {
-  --editor-family-height: clamp(6rem, 20dvh, 10rem);
+  --editor-family-height: clamp(10.5rem, 27dvh, 13.75rem);
   --editor-rail: clamp(14rem, 21vw, 17rem);
 }
 .editor-workspace[data-editor-family="true"] .editor-map-frame {
   bottom: calc(var(--editor-inset) + var(--editor-gap) * 2 + var(--editor-family-height) + var(--editor-dock));
 }
+.editor-workspace-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
 .editor-family-directions {
   bottom: calc(var(--editor-inset) + var(--editor-dock) + var(--editor-gap));
   height: var(--editor-family-height);

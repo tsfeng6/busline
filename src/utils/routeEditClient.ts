@@ -1,4 +1,5 @@
 import type { BusLine } from '../types';
+import type { DrawingGraph } from './routeDrawingGraph';
 
 export type RouteDirection = {
   id: string; name: string; city: string; startStop?: string; endStop?: string;
@@ -62,6 +63,10 @@ type ReturnedSource = { orderId: string; itemId: string };
 export type RouteSubmissionItem = { line: BusLine; target?: string; action?: 'delete'; base?: string; reason: string; photos?: string[]; source?: ReturnedSource };
 export type EditorDraft = RouteSubmissionItem & {
   localId: string; city: string; revision?: string; rejectionReason?: string; missingTarget?: boolean;
+  workspace?: {
+    graph?: DrawingGraph; changed: boolean; incomplete: boolean;
+    siblings?: EditableLine['siblings']; originalSuspended?: boolean; applyToAll?: boolean;
+  };
 };
 export type ReturnedDraft = ReturnedSource & {
   city: string; name: string; rejectionReason: string; kind: 'new' | 'modified' | 'deleted';
