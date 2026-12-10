@@ -35,6 +35,7 @@ import { CityDataPanel } from './components/CityDataPanel';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
 import { lineBaseIdentity, matchesReturnedLine } from './utils/lineIdentity';
 import { expandSavedStationCoverage, extractCoverageStops, findCoveragePath, segmentGridKeys, type CoveragePathLeg, type CoverageReachableStop, type StationCoverageDepth } from './utils/stationCoverage';
+import { stopNameKey } from './utils/stopIdentity';
 import { joinLineSegments } from './utils/mapPerformance';
 import { searchBuslineData, type BuslineSearchResult } from './utils/buslineSearch';
 import { BusPlanner } from './components/BusPlanner';
@@ -2930,11 +2931,7 @@ export default function App() {
     if (!name) return '';
     const cached = stopNameNormalizeCache.get(name);
     if (cached !== undefined) return cached;
-    const res = name
-      .replace(/\(.*?\)|（.*?）/g, '') // remove parenthesized annotations
-      .replace(/\[.*?\]|【.*?】/g, '')
-      .replace(/(公交站|汽车站|车站)$/g, '') // only strip generic station suffix at end
-      .trim();
+    const res = stopNameKey(name);
     stopNameNormalizeCache.set(name, res);
     return res;
   }, [stopNameNormalizeCache]);
@@ -3605,9 +3602,8 @@ export default function App() {
   };
 
   const fetchStopDetails = async (name: string, location: [number, number], city: string, publishedOnly: boolean | BusLine = false): Promise<any> => {
-    const normalized = (value: string) => value.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').replace(/\s*-\s*\d+$/, '').trim();
-    const cleanStopName = normalized(name);
-    const matchesStop = (stop: any) => normalized(stop?.name || '') === cleanStopName
+    const cleanStopName = stopNameKey(name);
+    const matchesStop = (stop: any) => stopNameKey(stop?.name) === cleanStopName
       && distanceMeters(getLatLng(stop.location), location) <= 500;
 
     // A viewport tile can contain only the routes available in its currently
@@ -3714,11 +3710,10 @@ export default function App() {
     }
     if (selected) {
       const selectedLocation = getLatLng(selected.location);
-      const normalizeStopName = (value: string) => value.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').replace(/\s*-\s*\d+$/, '').trim();
-      const targetName = normalizeStopName(selected.name || '');
+      const targetName = stopNameKey(selected.name);
       const mergedTileLines = new Set<string>(selected.lines || []);
       for (const candidate of layer.stops()) {
-        if (normalizeStopName(candidate.name || '') !== targetName) continue;
+        if (stopNameKey(candidate.name) !== targetName) continue;
         if (distanceMeters(getLatLng(candidate.location), selectedLocation) > 500) continue;
         for (const routeName of candidate.lines || []) mergedTileLines.add(routeName);
       }

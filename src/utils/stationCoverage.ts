@@ -2,9 +2,10 @@ import type { BusLine } from '../types';
 import type { CityDataset } from './cityDataset';
 import { lineBaseIdentity, matchesLineQuery } from './lineIdentity';
 import { distanceMeters, type Point, type PublishedCity } from './localTransit';
+import { stopNameKey } from './stopIdentity';
 
 const stationCache = new Map<string, { time: number; lines: string[] }>();
-const cleanName = (name: string) => name.replace(/\(.*?\)|（.*?）/g, '').replace(/公交站/g, '').trim();
+const cleanName = stopNameKey;
 
 /** Cross-check POI address labels against the transit station dataset. */
 export async function discoverStationLines(AMap: any, city: string, stops: any[], cancelled: () => boolean): Promise<string[]> {
@@ -75,9 +76,7 @@ type SavedRoute = { key: string; line: BusLine; stops: SavedStation[] };
 
 const transferRadius = 100;
 
-function stationKey(name: string) {
-  return name.normalize('NFKC').replace(/\([^)]*\)/g, '').replace(/\s+/g, '').replace(/(?:公交车站|公交站)$/, '');
-}
+const stationKey = stopNameKey;
 
 function indexSavedCity(data: CityDataset) {
   const stations = new Map<string, { location: Point; route: SavedRoute }[]>();
