@@ -912,13 +912,25 @@ test('station renames select all nearby directions across cities and submit atom
     assert.equal(preview.status, 200);
     const report = await preview.json();
     assert.deepEqual(report.cities, [{ city: '上海', directions: 2 }, { city: '苏州', directions: 1 }]);
-    const changes = { ...station, newName: '第四中学', version: report.version };
+    const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
+    const changes = { ...station, newName: '第四中学', version: report.version, reason: '站牌已更新', photos: [photo] };
+    assert.equal((await run('', { ...changes, reason: ' ' })).status, 400);
+    assert.equal((await run('', { ...changes, photos: ['data:text/plain;base64,dGVzdA=='] })).status, 400);
     assert.equal((await run('', { ...changes, version: 'stale' })).status, 409);
     const submission = await run('', changes);
     assert.equal(submission.status, 201);
     const result = await submission.json();
     assert.equal(result.directions, 3);
     assert.equal(result.orders.length, 2);
+    for (const order of result.orders) {
+      const url = `http://127.0.0.1:${port}/route-editor/orders/${order}`;
+      const details = await fetch(url).then(response => response.json());
+      assert.ok(details.items.every((item: { reason: string }) => item.reason === changes.reason));
+      assert.equal(details.evidence.length, 1);
+      const evidence = await fetch(url + '/evidence/' + details.evidence[0]);
+      assert.equal(evidence.headers.get('content-type'), 'image/png');
+      assert.deepEqual(Buffer.from(await evidence.arrayBuffer()), Buffer.from(photo.split(',')[1], 'base64'));
+    }
     assert.equal((await run('', changes)).status, 409);
     const rows = db.prepare("SELECT o.state,i.fields,i.line FROM edit_items i JOIN edit_orders o ON o.id=i.order_id").all();
     assert.equal(rows.length, 3);

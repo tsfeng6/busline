@@ -42,6 +42,18 @@ function cleanReason(reason: unknown) {
   return reason.trim();
 }
 
+function decodeReviewPhoto(photo: unknown) {
+  if (typeof photo !== 'string' || photo.length > 1500000) throw fail(400, '每张审核图片最多 1 MB。');
+  const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(photo);
+  if (!match) throw fail(400, '审核图片须为 JPEG、PNG 或 WebP。');
+  const bytes = Buffer.from(match[2], 'base64');
+  const correctType = match[1] === 'jpeg' ? bytes.subarray(0,3).equals(Buffer.from([255,216,255]))
+    : match[1] === 'png' ? bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
+    : bytes.subarray(0,4).toString('ascii') === 'RIFF' && bytes.subarray(8,12).toString('ascii') === 'WEBP';
+  if (!correctType || bytes.length > 1024 ** 2) throw fail(400, '请使用有效且不超过 1 MB 的图片。');
+  return { bytes, extension: match[1] };
+}
+
 export function canReviewCity(role: Role, city: string) {
   return !role.suspended && role.admin && role.cities.includes(cityKey(city));
 }
@@ -966,7 +978,12 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (!stopNameKey(newName) || newName.length > 100 || /[\u0000-\u001f\u007f]/u.test(newName)) {
       throw fail(400, '请输入有效的站名，最多 100 字。');
     }
-    const { station, groups, version } = await stationPlan(req.body);
+    const reason = cleanReason(req.body?.reason ?? '');
+    if (!reason) throw fail(400, '请填写修改理由。');
+    const inputPhotos: unknown = req.body?.photos ?? [];
+    if (!Array.isArray(inputPhotos) || inputPhotos.length > 5) throw fail(400, '最多上传五张审核图片。');
+    const photos = inputPhotos.map(decodeReviewPhoto);
+    const { groups, version } = await stationPlan(req.body);
     if (req.body?.version !== version) throw fail(409, '站点线路已更新，请重新确认后提交。');
     const ready = groups.map(group => ({
       ...group,
@@ -980,7 +997,6 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     })).filter(group => group.changes.length);
     if (!ready.length) throw fail(400, '站名没有变化。');
     const now = Date.now();
-    const reason = `站点更名：${station.name} → ${newName}`;
     const orders: string[] = [];
     const insertOrder = db.prepare("INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,?,'mixed',?,'pending',?,?)");
     const insertDetails = db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only) VALUES(?,?,?)');
@@ -1004,9 +1020,22 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
           insertPool.run(id + ':' + itemId, group.city, item.target, item.lineName, item.data, id, itemId, user.id, now);
         }
         orders.push(id);
+        if (photos.length) {
+          const folder = join(evidenceRoot, id);
+          mkdirSync(folder, { recursive: true, mode: 0o700 });
+          for (const { bytes, extension } of photos) {
+            writeFileSync(join(folder, randomUUID() + '.' + extension), bytes, { mode: 0o600, flag: 'wx' });
+          }
+        }
       }
       db.exec('COMMIT');
-    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    } catch (error) {
+      db.exec('ROLLBACK');
+      if (photos.length) for (const id of orders) {
+        rmSync(join(evidenceRoot, id), { recursive: true, force: true });
+      }
+      throw error;
+    }
     res.status(201).json({ orders, directions: ready.reduce((count, group) => count + group.changes.length, 0) });
   }));
 
@@ -1185,14 +1214,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   const media = (name: string) => name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
   router.post('/orders/:id/evidence', route((req, res, user) => {
     const order = draftOf(req, user), photo = req.body?.image;
-    if (typeof photo !== 'string' || photo.length > 1500000) throw fail(400, '每张审核图片最多 1 MB。');
-    const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(photo);
-    if (!match) throw fail(400, '审核图片须为 JPEG、PNG 或 WebP。');
-    const bytes = Buffer.from(match[2], 'base64');
-    const correctType = match[1] === 'jpeg' ? bytes.subarray(0,3).equals(Buffer.from([255,216,255]))
-      : match[1] === 'png' ? bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
-      : bytes.subarray(0,4).toString('ascii') === 'RIFF' && bytes.subarray(8,12).toString('ascii') === 'WEBP';
-    if (!correctType || bytes.length > 1024 ** 2) throw fail(400, '请使用有效且不超过 1 MB 的图片。');
+    const { bytes, extension } = decodeReviewPhoto(photo);
     const folder = join(evidenceRoot, order.id);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const item = req.body?.item;
@@ -1203,7 +1225,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const files = readdirSync(folder);
     if (files.filter(file => item ? file.startsWith(prefix) : !file.includes('_')).length >= 5 || files.length >= 500)
       throw fail(400, '每条线路最多上传五张审核图片，一次提交最多五百张。');
-    const name = prefix + randomUUID() + '.' + match[1];
+    const name = prefix + randomUUID() + '.' + extension;
     writeFileSync(join(folder, name), bytes, { mode: 0o600, flag: 'wx' });
     res.status(201).json({ name });
   }));
