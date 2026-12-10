@@ -5183,6 +5183,7 @@ export default function App() {
   };
 
   const handleManualSearch = async (item: any) => {
+    setRouteFamily(undefined);
     dismissSearchSuggestions();
     setShowTimeline(false);
     setTimelineAvailable(false);
@@ -6447,7 +6448,86 @@ export default function App() {
     return { name: lineStr.trim(), start: '-', end: '-' };
   };
 
-  const routeFamilyMapSelection = JSON.stringify([selectedStop?.key, selectedSegmentLines, selectionPos, activeBusLine?.id]);
+  const closeActiveLine = () => {
+    setRouteFamily(undefined);
+    setActiveBusLine(null);
+    dismissSearchSuggestions();
+    setSearchQuery('');
+    setSuggestions([]);
+    setShowSuggestions(false);
+    if (lineGroupRef.current && activeBusLinePolylineRef.current) {
+      try {
+        lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
+      } catch (e) {}
+      activeBusLinePolylineRef.current = null;
+    }
+    if (!roadOverlaysRef.current.length) {
+      displayedLineNamesRef.current = [];
+      setTimelineAvailable(false);
+    }
+    activeRawMarkersRef.current = roadStopMarkersRef.current;
+    allMapStopsRef.current = new Map(roadStopsDataRef.current);
+  };
+
+  const previewRouteDirection = (line: BusLine) => {
+    const map = mapRef.current;
+    const AMap = (window as any).AMap;
+    if (!map || !AMap) return;
+    setShowTimeline(false);
+    renderBusLine(line, AMap, map);
+  };
+
+  const renderDirectionStops = (line: BusLine & { buslineOnly?: boolean }) => (
+    <div className="relative flex flex-col pl-1">
+      <div className="absolute left-[9px] top-3 bottom-3 w-0.5 bg-m3-outline-variant/35" />
+      {(line.via_stops || []).map((stop, idx) => {
+        const isSelected = selectedStop?.name === stop.name;
+        const count = stopCountCacheRef.current.get(`${stop.location.lng},${stop.location.lat}`) || 0;
+        const iconColor = getStopColor(count, '#346DB3');
+        return (
+          <button
+            type="button"
+            key={idx}
+            className="flex items-center gap-3 py-1.5 relative cursor-pointer group rounded-lg text-left hover:bg-m3-primary-container/25 px-1 -mx-1 transition"
+            onClick={async () => {
+              if (!mapRef.current) return;
+              closeActiveLine();
+              mapRef.current.setCenter([stop.location.lng, stop.location.lat]);
+              mapRef.current.setZoom(17);
+              setSelectionPos([stop.location.lng, stop.location.lat]);
+              setSelectedStop({
+                name: stop.name,
+                address: t('loadingDetails'),
+                lines: [],
+                city: currentCity
+              });
+              const details = await fetchStopDetails(stop.name, [stop.location.lng, stop.location.lat], line.city || currentCity, line.buslineOnly ? line : undefined);
+              if (details) {
+                setSelectedStop({ ...details, city: currentCity });
+              } else {
+                setSelectedStop({
+                  name: stop.name,
+                  address: '',
+                  lines: [line.name.split('(')[0]],
+                  city: currentCity,
+                  isBusStop: true
+                });
+              }
+            }}
+          >
+            <div className="flex items-center shrink-0">
+              <div className="w-[13px] h-[13px] rounded-full border-2 border-white shadow-xs z-10" style={{ backgroundColor: iconColor, boxShadow: `0 0 0 1px ${iconColor}4D` }} />
+            </div>
+            <span className={`text-xs font-bold leading-snug truncate ${isSelected ? 'text-m3-primary font-black' : 'text-slate-700 group-hover:text-m3-primary'}`}>
+              {stop.name}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const routeFamilyMapSelection = JSON.stringify([selectedStop?.key, selectedSegmentLines, selectionPos]);
   useEffect(() => { setRouteFamily(undefined); }, [routeFamilyMapSelection]);
 
   const cardLineGroups = (() => {
@@ -8993,7 +9073,8 @@ export default function App() {
         </AnimatePresence>
 
         {!editorPage && !plannerMapMode && !isAnswering && !stationConnectivityCard && routeFamily && <RouteFamilyWindow key={routeFamily.city + ':' + routeFamily.name}
-          family={routeFamily} signedIn={Boolean(gameAccount)} onClose={() => setRouteFamily(undefined)}
+          family={routeFamily} signedIn={Boolean(gameAccount)} onPreview={previewRouteDirection}
+          renderStops={renderDirectionStops} onClose={() => setRouteFamily(undefined)}
           onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
           onEdit={routeEditorEnabled && routeFamily.city !== '全国' ? event => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -9109,25 +9190,6 @@ export default function App() {
           {!editorPage && activeBusLine && !routeFamily && !plannerMapMode && !isAnswering && !stationConnectivityCard && (() => {
             const lineInfo = parseLineInfo(activeBusLine.name);
             const hasBackList = Boolean(selectedStop || selectedSegmentLines);
-            const closeActiveLine = () => {
-              setActiveBusLine(null);
-              dismissSearchSuggestions();
-              setSearchQuery('');
-              setSuggestions([]);
-              setShowSuggestions(false);
-              if (lineGroupRef.current && activeBusLinePolylineRef.current) {
-                try {
-                  lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
-                } catch (e) {}
-                activeBusLinePolylineRef.current = null;
-              }
-              if (!roadOverlaysRef.current.length) {
-                displayedLineNamesRef.current = [];
-                setTimelineAvailable(false);
-              }
-              activeRawMarkersRef.current = roadStopMarkersRef.current;
-              allMapStopsRef.current = new Map(roadStopsDataRef.current);
-            };
             const stopCount = activeBusLine.via_stops?.length ?? 0;
             const editParams = new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name });
             const followEditorLink = (event: React.MouseEvent<HTMLAnchorElement>) => {
@@ -9237,52 +9299,7 @@ export default function App() {
                 </div>
 
                 <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar px-4 py-3 overscroll-contain">
-                  <div className="relative flex flex-col pl-1">
-                    <div className="absolute left-[9px] top-3 bottom-3 w-0.5 bg-m3-outline-variant/35" />
-                    {(activeBusLine.via_stops || []).map((stop: any, idx: number) => {
-                      const isSelected = selectedStop?.name === stop.name;
-                      const count = stopCountCacheRef.current.get(`${stop.location.lng},${stop.location.lat}`) || 0;
-                      const iconColor = getStopColor(count, '#346DB3');
-                      return (
-                        <div
-                          key={idx}
-                          className="flex items-center gap-3 py-1.5 relative cursor-pointer group rounded-lg hover:bg-m3-primary-container/25 px-1 -mx-1 transition"
-                          onClick={async () => {
-                            if (!mapRef.current) return;
-                            closeActiveLine();
-                            mapRef.current.setCenter([stop.location.lng, stop.location.lat]);
-                            mapRef.current.setZoom(17);
-                            setSelectionPos([stop.location.lng, stop.location.lat]);
-                            setSelectedStop({
-                              name: stop.name,
-                              address: t('loadingDetails'),
-                              lines: [],
-                              city: currentCity
-                            });
-                            const details = await fetchStopDetails(stop.name, [stop.location.lng, stop.location.lat], activeBusLine.city || currentCity, activeBusLine.buslineOnly ? activeBusLine : undefined);
-                            if (details) {
-                              setSelectedStop({ ...details, city: currentCity });
-                            } else {
-                              setSelectedStop({
-                                name: stop.name,
-                                address: '',
-                                lines: [activeBusLine.name.split('(')[0]],
-                                city: currentCity,
-                                isBusStop: true
-                              });
-                            }
-                          }}
-                        >
-                          <div className="flex items-center shrink-0">
-                            <div className="w-[13px] h-[13px] rounded-full border-2 border-white shadow-xs z-10" style={{ backgroundColor: iconColor, boxShadow: `0 0 0 1px ${iconColor}4D` }} />
-                          </div>
-                          <span className={`text-xs font-bold leading-snug truncate ${isSelected ? 'text-m3-primary font-black' : 'text-slate-700 group-hover:text-m3-primary'}`}>
-                            {stop.name}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  {renderDirectionStops(activeBusLine)}
                 </div>
               </div>
             </motion.div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Edit3, X } from 'lucide-react';
 import type { BusLine } from '../types';
 import { routeEditRequest, type RouteDirection } from '../utils/routeEditClient';
@@ -9,10 +9,14 @@ import { directionKey, directionLabel, useRouteDirections } from './useRouteDire
 
 export type RouteFamily = { city: string; name: string; local: RouteDirection[]; initial?: BusLine };
 
-export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit }: {
+export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit, onPreview, renderStops }: {
   family: RouteFamily; signedIn: boolean; onSignIn: () => void; onClose: () => void;
+  onPreview: (line: BusLine) => void;
+  renderStops: (line: BusLine) => ReactNode;
   onEdit?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
+  const preview = useRef(onPreview);
+  useEffect(() => { preview.current = onPreview; }, [onPreview]);
   const heading = useRef<HTMLHeadingElement>(null);
   const { directions: published, error, retry } = useRouteDirections(family.city, family.name);
   const directions = published?.length ? [
@@ -39,7 +43,12 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit 
     const controller = new AbortController();
     const query = new URLSearchParams({ city: selected.city, id: selected.id, name: selected.name });
     routeEditRequest<{ line: BusLine }>('/search/line?' + query, undefined, controller.signal)
-      .then(({ line }) => { if (!controller.signal.aborted) setDetail(line); })
+      .then(({ line }) => {
+        if (controller.signal.aborted) return;
+        const direction = { ...line, buslineOnly: true };
+        setDetail(direction);
+        preview.current(direction);
+      })
       .catch(failure => { if (!controller.signal.aborted) setDetailError(failure.message); });
     return () => controller.abort();
   }, [selected]);
@@ -94,12 +103,7 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit 
           {detailError ? <p role="alert" className="text-sm text-m3-error">{detailError}</p> :
             !detail ? <p role="status" className="text-sm text-m3-secondary">{selected ? '正在读取站点…' : '请选择方向查看站点。'}</p> :
             !detail.via_stops?.length ? <p className="text-sm text-m3-secondary">暂无站点。</p> :
-            <ol className="space-y-1">
-              {detail.via_stops.map((stop, index) => <li key={index} className="flex items-center gap-2.5 py-1 text-sm">
-                <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-m3-primary-container text-[10px] font-bold text-m3-primary">{index + 1}</span>
-                <span className="break-words">{stop.name}</span>
-              </li>)}
-            </ol>}
+            renderStops(detail)}
         </div>}
       </div>
     </div>
