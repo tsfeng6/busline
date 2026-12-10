@@ -1,3 +1,5 @@
+export const stationGroupRadius = 500;
+
 /** Station identity for aggregating stops. Parenthesized qualifiers are part of
  * the name: "A" and "A(B)" are different stops even when they share coordinates. */
 export function stopNameKey(name: string | null | undefined): string {

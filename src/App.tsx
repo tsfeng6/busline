@@ -35,7 +35,9 @@ import { CityDataPanel } from './components/CityDataPanel';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
 import { lineBaseIdentity, matchesReturnedLine } from './utils/lineIdentity';
 import { expandSavedStationCoverage, extractCoverageStops, findCoveragePath, segmentGridKeys, type CoveragePathLeg, type CoverageReachableStop, type StationCoverageDepth } from './utils/stationCoverage';
-import { stopNameKey } from './utils/stopIdentity';
+import { stationGroupRadius, stopNameKey } from './utils/stopIdentity';
+import type { StationToRename } from './utils/stationRename';
+import { StationRenameDialog } from './components/StationRenameDialog';
 import { joinLineSegments } from './utils/mapPerformance';
 import { searchBuslineData, type BuslineSearchResult } from './utils/buslineSearch';
 import { BusPlanner } from './components/BusPlanner';
@@ -86,7 +88,7 @@ import { contests, gameNames, contestTagGroups, contestRules, contestPrompts, ty
 import { createSimulationQuestion } from './utils/simulationQuestion';
 import { drawContestQuestion } from './utils/contestDrawing';
 import { contestRouteColors } from './utils/contestRouteColors';
-import { contestRouteEndpoints } from './utils/contestRouteName';
+import { contestRouteEndpoints, fullContestRouteName } from './utils/contestRouteName';
 import { mountContestMap } from './utils/contestMap';
 import { createNetworkContestQuestion } from './utils/contestQuestions';
 
@@ -383,6 +385,8 @@ export default function App() {
     }
   }, [selectedSegmentLines]);
   const [selectedStop, setSelectedStop] = useState<any | null>(null);
+  const [stationRename, setStationRename] = useState<StationToRename>();
+  const [stationEditNotice, setStationEditNotice] = useState('');
   const [stationConnectivityCard, setStationConnectivityCard] = useState<{
     stop: { name: string; city: string; location: Point };
     depth: StationCoverageDepth;
@@ -2481,6 +2485,7 @@ export default function App() {
 
   const [baseMapVisible, setBaseMapVisible] = useState(true);
   const [selectionPos, setSelectionPos] = useState<[number, number] | null>(null);
+  useEffect(() => { setStationEditNotice(''); }, [selectedStop?.name, selectedStop?.city, selectionPos]);
   const [selectedSegmentName, setSelectedSegmentName] = useState<string | null>(null);
   const [selectedSegmentAddress, setSelectedSegmentAddress] = useState<string | null>(null);
   const [currentCity, setCurrentCity] = useState<string>('全国');
@@ -3604,7 +3609,7 @@ export default function App() {
   const fetchStopDetails = async (name: string, location: [number, number], city: string, publishedOnly: boolean | BusLine = false): Promise<any> => {
     const cleanStopName = stopNameKey(name);
     const matchesStop = (stop: any) => stopNameKey(stop?.name) === cleanStopName
-      && distanceMeters(getLatLng(stop.location), location) <= 500;
+      && distanceMeters(getLatLng(stop.location), location) <= stationGroupRadius;
 
     // A viewport tile can contain only the routes available in its currently
     // loaded area. Always consult the complete saved city snapshot as well,
@@ -3612,10 +3617,11 @@ export default function App() {
     const savedCity = await cityDataCache.get(city || currentCity).catch(() => null);
     if (typeof publishedOnly === 'object') {
       const buslineSearchLines = new Map([[publishedOnly.name, publishedOnly]]);
+      const cardRoutes: BusLine[] = [publishedOnly];
       for (const line of savedCity?.lines ?? []) {
-        if (!buslineSearchLines.has(line.name) && !isLineNameBlockedRef(line.name) && line.via_stops?.some(matchesStop)) {
-          buslineSearchLines.set(line.name, line);
-        }
+        if (isLineNameBlockedRef(line.name) || !line.via_stops?.some(matchesStop)) continue;
+        if (!buslineSearchLines.has(line.name)) buslineSearchLines.set(line.name, line);
+        if (line.id !== publishedOnly.id || line.name !== publishedOnly.name) cardRoutes.push(line);
       }
       const publishedRoutes = new Map<string, ViewportRoute>();
       for (const [name, line] of buslineSearchLines) {
@@ -3626,11 +3632,12 @@ export default function App() {
       }
       return {
         name, city, address: '', isBusStop: true, lines: [...buslineSearchLines.keys()],
-        publishedRoutes, buslineSearchLines, key: `tile:search:${city}:${location.join(',')}`,
+        publishedRoutes, buslineSearchLines, cardRoutes, key: `tile:search:${city}:${location.join(',')}`,
       };
     }
     const localLines = new Set<string>();
     const publishedRoutes = new Map<string, ViewportRoute>();
+    const cardRoutes: BusLine[] = [];
     for (const line of fetchedLinesCache.current.values()) {
       if (!isLineNameBlockedRef(line.name) && line.via_stops?.some(matchesStop)) localLines.add(line.name);
     }
@@ -3638,6 +3645,7 @@ export default function App() {
       if (isLineNameBlockedRef(line.name) || !line.via_stops?.some(matchesStop)) continue;
       localLines.add(line.name);
       if (publishedOnly) {
+        cardRoutes.push(line);
         publishedRoutes.set(line.name, {
           city: line.city || city, id: line.id, name: line.name,
           stime: line.stime, etime: line.etime, scheduleDescription: line.scheduleDescription,
@@ -3649,7 +3657,7 @@ export default function App() {
         if (!isLineNameBlockedRef(line.name) && line.via_stops?.some(matchesStop)) localLines.add(line.name);
       }
     }
-    return localLines.size ? { name, address: '', lines: [...localLines], isBusStop: true, publishedRoutes } : null;
+    return localLines.size ? { name, address: '', lines: [...localLines], isBusStop: true, publishedRoutes, cardRoutes } : null;
   };
 
   const [addressLookup, setAddressLookup] = useState<{ point: Point; status: 'loading' | 'error' } | null>(null);
@@ -3714,7 +3722,7 @@ export default function App() {
       const mergedTileLines = new Set<string>(selected.lines || []);
       for (const candidate of layer.stops()) {
         if (stopNameKey(candidate.name) !== targetName) continue;
-        if (distanceMeters(getLatLng(candidate.location), selectedLocation) > 500) continue;
+        if (distanceMeters(getLatLng(candidate.location), selectedLocation) > stationGroupRadius) continue;
         for (const routeName of candidate.lines || []) mergedTileLines.add(routeName);
       }
       selectedViewportRoutesRef.current = [];
@@ -3739,7 +3747,7 @@ export default function App() {
             return {
               ...previous,
               lines: Array.from(new Set([...(previous.lines || []), ...(details.lines || [])])),
-              publishedRoutes: details.publishedRoutes,
+              publishedRoutes: details.publishedRoutes, cardRoutes: details.cardRoutes,
             };
           });
         });
@@ -5244,24 +5252,22 @@ export default function App() {
         setTopCard('stop');
         setSelectedStop({
           name: local.name, location: { lng: local.location[0], lat: local.location[1] },
-          city: local.city, isBusStop: true, lines: initialLines, publishedRoutes,
+          city: local.city, isBusStop: true, lines: initialLines, publishedRoutes, cardRoutes: [...lineMap.values()],
           buslineSearchLines: lineMap.size > 0 ? lineMap : undefined, key: stopKey,
         });
         setSelectionPos(local.location);
         map.setZoomAndCenter(17, local.location);
-        if (lineMap.size === 0) {
-          void fetchStopDetails(local.name, local.location, local.city, true).then(details => {
-            if (!details) return;
-            setSelectedStop((previous: any) => {
-              if (!previous || previous.key !== stopKey) return previous;
-              return {
-                ...previous,
-                lines: Array.from(new Set([...(details.lines || []), ...(previous.lines || [])])),
-                publishedRoutes: details.publishedRoutes,
-              };
-            });
+        void fetchStopDetails(local.name, local.location, local.city, true).then(details => {
+          if (!details) return;
+          setSelectedStop((previous: any) => {
+            if (!previous || previous.key !== stopKey) return previous;
+            return {
+              ...previous,
+              lines: Array.from(new Set([...(details.lines || []), ...(previous.lines || [])])),
+              publishedRoutes: details.publishedRoutes, cardRoutes: details.cardRoutes,
+            };
           });
-        }
+        });
       }
       return;
     }
@@ -6413,18 +6419,49 @@ export default function App() {
     return { name: lineStr.trim(), start: '-', end: '-' };
   };
 
-  const cardLines = (() => {
-    const raw = selectedStop ? selectedStop.lines : selectedSegmentLines || [];
-    const directed = new Set(raw
-      .map((line: string) => {
-        const info = parseLineInfo(line);
-        return info.start !== '-' && info.end !== '-' ? info.name.replace('路', '').trim() : null;
-      })
-      .filter((name: string | null): name is string => Boolean(name)));
-    return raw.filter((line: string) => {
+  const cardLineGroups = (() => {
+    type Direction = { key: string; line: string; info: ReturnType<typeof parseLineInfo>; route?: ViewportRoute; saved?: BusLine };
+    const directions = new Map<string, Direction>();
+    const byName = new Map<string, { route: ViewportRoute; saved?: BusLine }[]>();
+    const register = (route: ViewportRoute, saved?: BusLine) => {
+      const matches = byName.get(route.name) ?? [];
+      matches.push({ route, saved });
+      byName.set(route.name, matches);
+    };
+    if (selectedStop) {
+      for (const saved of (selectedStop.cardRoutes ?? []) as BusLine[]) {
+        register({ ...saved, city: saved.city || selectedStop.city || currentCity }, saved);
+      }
+    } else if (selectedSegmentLines) {
+      for (const route of selectedViewportRoutesRef.current) register(route);
+    }
+    const raw: string[] = selectedStop ? selectedStop.lines || [] : selectedSegmentLines || [];
+    const entries = [...new Set([...raw, ...byName.keys()])];
+    for (const line of entries) {
       const info = parseLineInfo(line);
-      return !(info.start === '-' && directed.has(info.name.replace('路', '').trim()));
-    });
+      const known = byName.get(line) ?? [{ route: selectedStop?.publishedRoutes?.get(line), saved: selectedStop?.buslineSearchLines?.get(line) }];
+      for (const { route, saved } of known) {
+        const key = JSON.stringify(route?.id ? [route.city, route.id, line] : [line, info.start, info.end]);
+        const start = saved?.start_stop || saved?.via_stops?.[0]?.name || info.start;
+        const end = saved?.end_stop || saved?.via_stops?.at(-1)?.name || info.end;
+        directions.set(key, { key, line, info: { ...info, start, end }, route, saved });
+      }
+    }
+    const groups = new Map<string, { key: string; name: string; directions: Direction[] }>();
+    for (const direction of directions.values()) {
+      const name = fullContestRouteName(direction.line) || direction.info.name;
+      const key = name.normalize('NFKC').replace(/\s+/g, '').replace(/路(?=\(|$)/, '').toUpperCase();
+      const group = groups.get(key) ?? { key, name, directions: [] };
+      group.directions.push(direction);
+      groups.set(key, group);
+    }
+    return [...groups.values()].map(group => {
+      // A bare search summary can borrow display endpoints from the cache.
+      // Keep the entries that actually identify a route direction when available.
+      const resolved = group.directions.filter(direction =>
+        direction.route?.id || direction.saved || contestRouteEndpoints(direction.line));
+      return resolved.length ? { ...group, directions: resolved } : group;
+    }).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
   })();
 
   const parseLineInfoRef = useRef(parseLineInfo);
@@ -8749,7 +8786,7 @@ export default function App() {
               className={`fixed bottom-[var(--busline-dock-clearance)] left-4 right-4 md:top-[80px] md:bottom-auto md:left-4 md:right-auto ${topCard === 'stop' ? 'z-[55]' : 'z-[45]'} pointer-events-auto`}
               onPointerDown={() => setTopCard('stop')}
             >
-              <div className="backdrop-blur-xl bg-m3-surface/98 border border-m3-outline-variant/40 p-3.5 md:p-5 rounded-[1.75rem] shadow-xl w-full md:w-[340px] md:max-h-[calc(100vh-200px)] overflow-hidden flex flex-col relative select-none">
+              <div className="backdrop-blur-xl bg-m3-surface/98 border border-m3-outline-variant/40 p-3.5 md:p-5 rounded-[1.75rem] shadow-xl w-full max-h-[54dvh] md:w-[340px] md:max-h-[calc(100vh-200px)] overflow-hidden flex flex-col relative select-none">
                 <button 
                   onClick={() => {
                     const hadSegmentLines = selectedSegmentLines !== null;
@@ -8771,17 +8808,29 @@ export default function App() {
                   <X className="w-3.5 h-3.5 text-m3-outline" />
                 </button>
 
-                <div className="mb-2 md:mb-5 pr-8">
+                {routeEditorEnabled && selectedStop && selectedStop.isBusStop !== false
+                  && (selectedStop.location || selectionPos) && (selectedStop.city || currentCity) !== '全国' && (
+                  <button type="button" aria-label="修改站名" title="修改站名"
+                    onClick={() => {
+                      if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
+                      const location = selectedStop.location ? getLatLng(selectedStop.location) : selectionPos;
+                      if (!location) return;
+                      setStationEditNotice('');
+                      setStationRename({ name: selectedStop.name, city: selectedStop.city || currentCity, location });
+                    }}
+                    className="workspace-control absolute right-11 top-3 z-10 grid h-7 w-7 place-items-center rounded-full bg-m3-primary-container text-m3-on-primary-container hover:bg-m3-primary hover:text-white">
+                    <Edit3 size={14} aria-hidden="true" />
+                  </button>
+                )}
+
+                <div className={`mb-2 md:mb-4 ${routeEditorEnabled && selectedStop?.isBusStop !== false && selectedStop ? 'pr-16' : 'pr-8'}`}>
                   <div className="flex items-center gap-2 mb-1">
                     <h3 className="text-base md:text-xl font-black text-slate-800 tracking-tight truncate">
                       {selectedStop ? selectedStop.name : (selectedSegmentName === "正在获取路段信息..." ? "当前位置" : (selectedSegmentName || "当前位置"))}
                     </h3>
-                    {((selectedStop && selectedStop.lines && selectedStop.lines.length > 0) || (selectedSegmentLines && selectedSegmentLines.length > 0 && selectedStop === null)) && (
-                      <div className="bg-m3-primary-container text-m3-on-primary-container px-2.5 py-0.5 rounded-full text-[9.5px]/none font-extrabold tracking-wider shrink-0 border border-m3-outline-variant/20 select-none">
-                        {new Set(cardLines.map((l: string) => {
-                          const info = parseLineInfo(l);
-                          return info.name.replace('路', '') + '|' + info.start + '|' + info.end;
-                        })).size} {t('lines')}
+                    {cardLineGroups.length > 0 && (
+                      <div className="shrink-0 rounded-full border border-m3-outline-variant/20 bg-m3-primary-container px-2.5 py-0.5 text-[9.5px] font-extrabold text-m3-on-primary-container">
+                        {cardLineGroups.length} {t('lines')}
                       </div>
                     )}
                     {selectedStop && (selectedStop.terminal || isTerminalStation(selectedStop)) && (
@@ -8823,7 +8872,7 @@ export default function App() {
                             depth: 0,
                           });
                         }}
-                        className="text-[9.5px] md:text-[11px] font-bold text-m3-primary hover:bg-m3-primary-container hover:text-m3-on-primary-container bg-m3-surface-container-high px-3 py-1 rounded-full border border-m3-outline-variant/30 shadow-xs transition-all absolute right-11 top-3 md:relative md:top-auto md:right-auto cursor-pointer"
+                        className="text-[9.5px] md:text-[11px] font-bold text-m3-primary hover:bg-m3-primary-container hover:text-m3-on-primary-container bg-m3-surface-container-high px-3 py-1 rounded-full border border-m3-outline-variant/30 shadow-xs transition-all shrink-0 cursor-pointer"
                       >
                         {t('connectivity')}
                       </button>
@@ -8836,96 +8885,54 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="overflow-x-auto md:overflow-y-auto custom-scrollbar flex-1 pb-1 md:pb-0 px-1 -mx-1 md:mx-0 md:pr-2 gap-1.5 md:gap-2.5 flex md:flex-col items-center md:items-stretch h-[52px] md:h-auto snap-x snap-mandatory">
-                  {Array.from(new Map(
-                    cardLines
-                      .map((line: string) => {
-                        const info = parseLineInfo(line);
-                        const cleanName = info.name.replace('路', '');
-                        return [`${cleanName}|${info.start}|${info.end}`, { line, info: { ...info, name: cleanName } }];
-                      })
-                  ).values())
-                  .sort((a: any, b: any) => a.info.name.localeCompare(b.info.name))
-                  .map(({ line, info }: any, idx: number) => {
-                    const { name, start, end } = info;
-                    const isUserSub = fetchedLinesCache.current.get(line)?.isUserSubmitted || approvedUserLines.some(ul => ul.name === line);
-                    const badgeText = name.replace('路', '');
-                    const stationRoute: ViewportRoute | undefined = selectedStop?.publishedRoutes?.get(line);
-                    const roadRoute = !selectedStop ? selectedViewportRoutesRef.current.find(route => route.name === line) : undefined;
-                    const viewportRoute = stationRoute ?? roadRoute;
-                    const schedule = (viewportRoute && (viewportRoute.stime || viewportRoute.etime) ? viewportRoute : undefined)
-                      || fetchedLinesCache.current.get(line)
-                      || viewportRoute
-                      || Array.from(fetchedLinesCache.current.values() as Iterable<BusLine>).find(candidate =>
-                      candidate.name.split(/[（(]/)[0].replace('路', '').trim() === name.replace('路', '').trim() && candidate.start_stop === start && candidate.end_stop === end)
-                      || timelineLines.find(candidate => candidate.name === line);
-                    const inactiveOnTimeline = showTimeline && !!schedule && isLineOperating(schedule, timelineMinute) === false;
-                    return (
-                      <div 
-                        key={line + idx}
-                        onClick={() => {
-                          const savedLine = selectedStop?.buslineSearchLines?.get(line) as BusLine | undefined;
-                          if (savedLine) {
-                            selectBuslineSearchResult({ type: 'busline', name: line, city: savedLine.city, line: savedLine });
-                            return;
-                          }
-                          void handleManualSearch({ name: line, type: 'busline', routeId: viewportRoute?.id,
-                            sourceCity: viewportRoute?.city || (selectedStop?.key?.startsWith('tile:') ? selectedStop.city : undefined) });
-                        }}
-                        className={`md:bg-m3-surface md:border md:border-m3-outline-variant/30 md:rounded-2xl md:p-3 bg-m3-surface-container-low rounded-2xl p-2.5 px-3 flex md:gap-3.5 gap-3 items-center md:hover:bg-m3-surface-container-high hover:border-m3-primary/30 transition-all group relative overflow-hidden shrink-0 cursor-pointer snap-center max-w-[220px] md:max-w-none md:w-auto md:h-[72px] border border-transparent shadow-xs ${inactiveOnTimeline ? 'opacity-45 grayscale' : ''}`}
-                      >
-                        <div className="hidden md:block absolute left-0 top-0 bottom-0 w-1 bg-m3-primary/0 md:group-hover:bg-m3-primary transition-all" />
-
-                        <div className="flex flex-col items-center select-none shrink-0 w-[60px] md:w-[68px]">
-                          <div className={`w-full h-8 md:h-[38px] md:bg-m3-surface-container-high md:text-m3-primary text-slate-800 font-extrabold flex items-center justify-center md:border md:border-m3-outline-variant/30 md:shadow-xs md:group-hover:bg-m3-primary md:group-hover:text-m3-on-primary md:rounded-xl transition-all bg-m3-surface-container-high/60 rounded-xl md:p-0 overflow-hidden px-1`}
-                          >
-                            <span className={`block w-full text-center truncate ${badgeText.length > 5 ? 'text-[9px] md:text-[10px]' : badgeText.length > 3 ? 'text-[11px] md:text-[12px]' : 'text-[13px] md:text-[14px]'}`}>
-                              {badgeText}
-                            </span>
-                          </div>
-                          {isUserSub && (
-                            <span className="text-[8.5px] font-black text-[#9C7A97] md:hidden mt-1.5 leading-none shrink-0 whitespace-nowrap px-2 py-0.5 rounded bg-[#F3ECF2] border border-[#E2D5E0]">
-                              用户添加
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="hidden md:flex flex-col min-w-0 flex-1 justify-center h-full">
-                          {isUserSub && (
-                            <div className="mb-1 text-left">
-                              <span className="px-1.5 py-0.5 rounded bg-[#F3ECF2] text-[9px] font-bold text-[#9C7A97] border border-[#E2D5E0] whitespace-nowrap inline-block leading-none">
-                                用户添加
-                              </span>
-                            </div>
-                          )}
-                          <div className="flex flex-col gap-1.5">
-                            {start !== '-' ? (
-                              <>
-                                <div className="flex items-center gap-2">
-                                  <div className="w-1.5 h-1.5 rounded-full bg-[#557EB3] shrink-0" />
-                                  <span className="text-[11px] font-bold text-slate-700 truncate leading-none">{start}</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <div className="w-1.5 h-1.5 rounded-full bg-[#B56666] shrink-0" />
-                                  <span className="text-[11px] font-medium text-slate-400 truncate leading-none">{end}</span>
-                                </div>
-                              </>
-                            ) : (
-                              <div className="text-[10px] font-medium text-slate-400 italic px-1">
-                                {t('noDirection')}
+                {stationEditNotice && selectedStop && <p role="status" className="mb-2 text-xs text-m3-primary">{stationEditNotice}</p>}
+                <div className="custom-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+                  {cardLineGroups.map(group => (
+                    <details key={group.key} className="group rounded-2xl border border-m3-outline-variant/40 bg-m3-surface shadow-xs">
+                      <summary className="workspace-control flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-2xl px-3 py-2 hover:bg-m3-surface-container-high [&::-webkit-details-marker]:hidden">
+                        <span className="min-w-0 flex-1 truncate text-sm font-extrabold text-m3-primary">{group.name}</span>
+                        <span className="shrink-0 text-xs text-m3-secondary">{group.directions.length} 个方向</span>
+                        <ChevronDown size={14} aria-hidden="true" className="shrink-0 text-m3-secondary group-open:rotate-180" />
+                      </summary>
+                      <ul className="divide-y divide-m3-outline-variant/35 border-t border-m3-outline-variant/35 px-2">
+                        {group.directions.map(({ key, line, info, route, saved }) => {
+                          const schedule = (route && (route.stime || route.etime) ? route : undefined)
+                            || fetchedLinesCache.current.get(line) || route || timelineLines.find(candidate => candidate.name === line);
+                          const inactive = showTimeline && !!schedule && isLineOperating(schedule, timelineMinute) === false;
+                          const isUserSub = saved?.isUserSubmitted || fetchedLinesCache.current.get(line)?.isUserSubmitted
+                            || approvedUserLines.some(userLine => userLine.name === line);
+                          return <li key={key}>
+                            <button type="button" className={`workspace-control flex min-h-12 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-m3-surface-container-high ${inactive ? 'opacity-45 grayscale' : ''}`}
+                              onClick={() => {
+                                if (saved) {
+                                  selectBuslineSearchResult({ type: 'busline', name: line, city: saved.city, line: saved });
+                                  return;
+                                }
+                                void handleManualSearch({ name: line, type: 'busline', routeId: route?.id,
+                                  sourceCity: route?.city || (selectedStop?.key?.startsWith('tile:') ? selectedStop.city : undefined) });
+                              }}>
+                              <div className="min-w-0 flex-1">
+                                <p className="break-words text-xs font-bold text-slate-700">{info.start === '-' ? t('noDirection') : `${info.start} → ${info.end}`}</p>
+                                {isUserSub && <p className="mt-0.5 text-[10px] font-bold text-[#9C7A97]">用户添加</p>}
                               </div>
-                            )}
-                          </div>
-                        </div>
-                        <div className="shrink-0"><OperatingHours compact first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} /></div>
-                      </div>
-                    );
-                  })}
+                              <div className="shrink-0"><OperatingHours compact first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} /></div>
+                            </button>
+                          </li>;
+                        })}
+                      </ul>
+                    </details>
+                  ))}
                 </div>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
+
+        {stationRename && <StationRenameDialog station={stationRename} onClose={() => setStationRename(undefined)}
+          onSubmitted={directions => {
+            setStationRename(undefined);
+            setStationEditNotice(`已提交 ${directions} 个线路方向的站名修改。`);
+          }} />}
 
         <AnimatePresence>
           {stationConnectivityCard && !plannerMapMode && !isAnswering && (
@@ -9140,16 +9147,23 @@ export default function App() {
                     id={activeBusLine.id} name={activeBusLine.name} lookup={routeEditorEnabled}
                     legacyCreator={activeBusLine.isUserSubmitted ? activeBusLine.creatorNickname || '线路贡献者' : undefined} />
                   {routeEditorEnabled && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      <a href={'/edit/?' + editParams + '&report=suspended'} onClick={followEditorLink}
-                        className="workspace-control inline-flex min-h-8 items-center gap-1.5 rounded-full bg-slate-200 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-300">
-                        <Pause size={13} aria-hidden="true" />报告停运
-                      </a>
-                      <a href={'/edit/?' + editParams + '&report=deleted'} onClick={followEditorLink}
-                        className="workspace-control inline-flex min-h-8 items-center gap-1.5 rounded-full bg-red-100 px-2.5 text-xs font-bold text-red-700 hover:bg-red-200">
-                        <AlertTriangle size={13} aria-hidden="true" />此线路从未存在
-                      </a>
-                    </div>
+                    <details key={editParams.toString()} className="group pt-1">
+                      <summary className="workspace-control inline-flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-full bg-m3-surface-container px-2.5 text-xs font-bold text-m3-secondary hover:bg-m3-primary-container hover:text-m3-primary [&::-webkit-details-marker]:hidden">
+                        <MessageSquarePlus size={13} aria-hidden="true" />
+                        反馈
+                        <ChevronDown size={12} aria-hidden="true" className="group-open:rotate-180" />
+                      </summary>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <a href={'/edit/?' + editParams + '&report=suspended'} onClick={followEditorLink}
+                          className="workspace-control inline-flex min-h-8 items-center gap-1.5 rounded-full bg-slate-200 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-300">
+                          <Pause size={13} aria-hidden="true" />报告停运
+                        </a>
+                        <a href={'/edit/?' + editParams + '&report=deleted'} onClick={followEditorLink}
+                          className="workspace-control inline-flex min-h-8 items-center gap-1.5 rounded-full bg-red-100 px-2.5 text-xs font-bold text-red-700 hover:bg-red-200">
+                          <AlertTriangle size={13} aria-hidden="true" />错误线路（删除）
+                        </a>
+                      </div>
+                    </details>
                   )}
                 </div>
 

@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { lineBaseIdentity } from '../utils/lineIdentity';
 import { accountBackendUrl } from '../utils/accountBackend';
 import { cityDataKey } from '../utils/cityDataset';
+import { renameStationOnLine, type StationToRename } from '../utils/stationRename';
+import { stopNameKey } from '../utils/stopIdentity';
 import type { BusLine } from '../types';
 import { RouteEditBaseline, compareLine, lineHash, normalizeProposedRoute, type RouteDelta } from './routeEditBaseline';
 import { NationalSearchService } from './searchIndex';
@@ -938,6 +940,76 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     try { return normalizeProposedRoute(city, input); }
     catch (error) { throw fail(400, error instanceof Error ? error.message : '线路数据无效。'); }
   }
+  async function stationPlan(input: any) {
+    const city = cityKey(input?.city);
+    const name = typeof input?.name === 'string' ? input.name.trim() : '';
+    const location = input?.location;
+    if (!stopNameKey(name) || name.length > 200 || !Array.isArray(location) || location.length !== 2
+      || !location.every(Number.isFinite) || Math.abs(location[0]) > 180 || Math.abs(location[1]) > 90) {
+      throw fail(400, '站点信息无效。');
+    }
+    const station: StationToRename = { city, name, location: [location[0], location[1]] };
+    const groups = await baseline.stationRoutes(station);
+    if (!groups.length) throw fail(404, '已收录线网中找不到这个站点。');
+    const version = digest(JSON.stringify(groups.map(group =>
+      [group.city, group.revision, group.lines.map(line => [line.target, line.indices])]))).toString('hex');
+    return { station, groups, version };
+  }
+
+  router.post('/station-rename/preview', route(async (req, res) => {
+    const { groups, version } = await stationPlan(req.body);
+    res.json({ version, cities: groups.map(group => ({ city: group.city, directions: group.lines.length })) });
+  }));
+
+  router.post('/station-rename', route(async (req, res, user) => {
+    const newName = typeof req.body?.newName === 'string' ? req.body.newName.trim() : '';
+    if (!stopNameKey(newName) || newName.length > 100 || /[\u0000-\u001f\u007f]/u.test(newName)) {
+      throw fail(400, '请输入有效的站名，最多 100 字。');
+    }
+    const { station, groups, version } = await stationPlan(req.body);
+    if (req.body?.version !== version) throw fail(409, '站点线路已更新，请重新确认后提交。');
+    const ready = groups.map(group => ({
+      ...group,
+      changes: group.lines.flatMap(({ line, target, indices }) => {
+        const proposedLine = renameStationOnLine(line, indices, newName);
+        if (proposedLine.name.length > 200) throw fail(400, '新站名会使部分线路名称超过 200 字，请缩短站名。');
+        const changed = compareLine(line, proposedLine, target);
+        return changed.kind === 'modified' ? [{ target, lineName: changed.name, fields: JSON.stringify(changed.fields),
+          before: changed.before!, data: JSON.stringify(proposedLine) }] : [];
+      }),
+    })).filter(group => group.changes.length);
+    if (!ready.length) throw fail(400, '站名没有变化。');
+    const now = Date.now();
+    const reason = `站点更名：${station.name} → ${newName}`;
+    const orders: string[] = [];
+    const insertOrder = db.prepare("INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,?,'mixed',?,'pending',?,?)");
+    const insertDetails = db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only) VALUES(?,?,?)');
+    const insertItem = db.prepare("INSERT INTO edit_items(order_id,item_id,target,name,kind,fields,before,reason,line) VALUES(?,?,?,?,'modified',?,?,?,?)");
+    const insertPool = db.prepare("INSERT INTO edit_pool(id,city,target,name,action,line,order_id,item_id,author,created) VALUES(?,?,?,?,'modify',?,?,?,?,?)");
+    const pending = db.prepare('SELECT 1 FROM edit_pool WHERE city=? AND target=? LIMIT 1');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!owners.has(user.id) && (isBanned(user.id) || readRole(user.id).suspended))
+        throw fail(403, '该账号无法提交线路修改。');
+      for (const group of ready) {
+        if (group.changes.some(item => pending.get(group.city, item.target))) {
+          throw fail(409, '部分方向已有待审修改。请等审核完成后，再一起提交该站的更名。');
+        }
+        const id = randomUUID();
+        insertOrder.run(id, user.id, group.city, group.revision, now, now);
+        insertDetails.run(id, user.nickname || '未设置昵称', Number(owners.has(user.id)));
+        for (const item of group.changes) {
+          const itemId = randomUUID();
+          insertItem.run(id, itemId, item.target, item.lineName, item.fields, item.before, reason, item.data);
+          insertPool.run(id + ':' + itemId, group.city, item.target, item.lineName, item.data, id, itemId, user.id, now);
+        }
+        orders.push(id);
+      }
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    res.status(201).json({ orders, directions: ready.reduce((count, group) => count + group.changes.length, 0) });
+  }));
+
   router.post('/preview', route(async (req, res) => {
     const city = cityKey(req.body?.city);
     const lines = req.body?.lines;

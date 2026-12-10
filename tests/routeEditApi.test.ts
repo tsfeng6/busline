@@ -838,3 +838,66 @@ test('deleting an already absent direction is treated as satisfied', async () =>
   const removed = merge(dataset, approval, [{ kind: 'deleted', before: lineHash(baseLine), line: JSON.stringify(baseLine) }] as never);
   assert.equal(removed.lines.length, 0);
 });
+
+test('station renames select all nearby directions across cities and submit atomically', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'station-rename-api-'));
+  const data = join(root, 'release', 'city-data', 'v1');
+  const nearby = [121.4, 31.2];
+  const originalStop = { id: 's1', name: '市四中', location: { lng: nearby[0], lat: nearby[1] } };
+  const via = [originalStop, ...baseLine.via_stops!];
+  const source = { ...baseLine, name: '2路(市四中--乙)', start_stop: '市四中', via_stops: via };
+  const returnDirection = { ...source, id: 'return', name: '2路(乙--市四中)', via_stops: [...via].reverse() };
+  const sameNameFarAway = { ...source, id: 'far', name: '9路(市四中--乙)',
+    via_stops: [{ ...originalStop, location: { lng: 121.43, lat: 31.2 } }, baseLine.via_stops![1]] };
+  const qualifier = { ...source, id: 'qualifier', name: '19路(市四中东门--乙)',
+    via_stops: [{ ...originalStop, name: '市四中(东门)' }, baseLine.via_stops![1]] };
+  const nearbyCity = { ...source, id: 'neighbor', city: '苏州市', name: '苏州公交2路(市四中--乙)' };
+  await mkdir(join(data, '上海'), { recursive: true });
+  await mkdir(join(data, '苏州'), { recursive: true });
+  await symlink('release', join(root, 'current'));
+  await writeFile(join(data, 'overview-map.json'), JSON.stringify({ cities: [
+    { city: '上海', bounds: [121.3, 31.1, 121.5, 31.3] },
+    { city: '苏州', bounds: [121.3, 31.1, 121.5, 31.3] },
+  ] }));
+  await writeFile(join(data, '上海', 'latest.json'), JSON.stringify({ city: '上海', lines: [source, returnDirection, sameNameFarAway, qualifier] }));
+  await writeFile(join(data, '苏州', 'latest.json'), JSON.stringify({ city: '苏州', lines: [nearbyCity] }));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => ({ id: ids.author, nickname: '站点测试' })));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  const run = (suffix: string, body: object) => fetch(`http://127.0.0.1:${port}/route-editor/station-rename${suffix}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body),
+  });
+  const station = { city: '上海市', name: '市四中(公交站)', location: nearby };
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+  try {
+    const preview = await run('/preview', station);
+    assert.equal(preview.status, 200);
+    const report = await preview.json();
+    assert.deepEqual(report.cities, [{ city: '上海', directions: 2 }, { city: '苏州', directions: 1 }]);
+    const changes = { ...station, newName: '第四中学', version: report.version };
+    assert.equal((await run('', { ...changes, version: 'stale' })).status, 409);
+    const submission = await run('', changes);
+    assert.equal(submission.status, 201);
+    const result = await submission.json();
+    assert.equal(result.directions, 3);
+    assert.equal(result.orders.length, 2);
+    assert.equal((await run('', changes)).status, 409);
+    const rows = db.prepare("SELECT o.state,i.fields,i.line FROM edit_items i JOIN edit_orders o ON o.id=i.order_id").all();
+    assert.equal(rows.length, 3);
+    for (const row of rows) {
+      assert.equal(row.state, 'pending');
+      assert.deepEqual(JSON.parse(String(row.fields)), ['name', 'stops']);
+      const line = JSON.parse(String(row.line));
+      assert.match(line.name, /第四中学/);
+      assert.ok(line.via_stops.some((stop: { name: string }) => stop.name === '第四中学'));
+      assert.deepEqual(line.path, baseLine.path);
+    }
+  } finally {
+    server.close();
+    await once(server, 'close');
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
