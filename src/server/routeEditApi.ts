@@ -1,4 +1,5 @@
 import { AmapKeyStore, amapKeyFormat, isAmapKeyKind } from './amapKeyStore';
+import { contributionSources, contributionVersion, requiresSourceNote, reviewerContributionVersion, reviewerCreditCutoff, type Contribution } from '../utils/contributionAgreement';
 import express, { type Request, type Response } from 'express';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,10 +8,13 @@ import { join } from 'node:path';
 import { lineBaseIdentity } from '../utils/lineIdentity';
 import { accountBackendUrl } from '../utils/accountBackend';
 import { cityDataKey } from '../utils/cityDataset';
-import { RouteEditBaseline, normalizeProposedRoute } from './routeEditBaseline';
+import { renameStationOnLine, type StationToRename } from '../utils/stationRename';
+import { stopNameKey } from '../utils/stopIdentity';
+import type { BusLine } from '../types';
+import { RouteEditBaseline, compareLine, lineHash, normalizeProposedRoute, type RouteDelta } from './routeEditBaseline';
 import { NationalSearchService } from './searchIndex';
 import { clearCityHistorySnapshots, deleteCitySnapshot, getCitySnapshotDetail, listCitySnapshots, restoreCitySnapshot } from './citySnapshots';
-import { createRouteAttribution } from './routeAttribution';
+import { contributorProfiles, createRouteAttribution } from './routeAttribution';
 import { createAccountNotifications } from './accountNotifications';
 import { ServerBusPlanner } from './serverBusPlanner';
 
@@ -20,7 +24,7 @@ const allowedMethods = new Set(['GET', 'HEAD']);
 type User = { id: string; nickname: string };
 type DirectoryUser = User & { createdAt?: string };
 type Role = { admin: boolean; cities: string[]; suspended: boolean };
-type Order = { id: string; author: string; city: string; mode: string; revision: string; state: string };
+type Order = { id: string; author: string; city: string; mode: string; revision: string; state: string; superseded_by?: string | null };
 type Row = Record<string, any>;
 const nameKey = (name: string) => name.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 const digest = (value: string) => createHash('sha256').update(value).digest();
@@ -37,6 +41,33 @@ function cookie(req: Request, name: string) {
 function cleanReason(reason: unknown) {
   if (typeof reason !== 'string' || reason.length > 2000) throw fail(400, '理由最多 2000 字。');
   return reason.trim();
+}
+
+function readContribution(input: unknown): Contribution {
+  if (!input || typeof input !== 'object' || !('accepted' in input) || input.accepted !== true
+    || !('version' in input) || input.version !== contributionVersion) {
+    throw fail(400, '请阅读并同意当前版本的贡献者协议后提交。');
+  }
+  const source = 'source' in input ? input.source : undefined;
+  const note = 'sourceNote' in input ? input.sourceNote : undefined;
+  if (typeof source !== 'string' || !Object.hasOwn(contributionSources, source))
+    throw fail(400, '请选择资料来源。');
+  const validSource = source as Contribution['source'];
+  if (typeof note !== 'string' || note.length > 500 || (requiresSourceNote(validSource) && !note.trim()))
+    throw fail(400, '请填写有效的来源说明，最多 500 字。');
+  return { accepted: true, version: contributionVersion, source: validSource, sourceNote: note.trim() };
+}
+
+function decodeReviewPhoto(photo: unknown) {
+  if (typeof photo !== 'string' || photo.length > 1500000) throw fail(400, '每张审核图片最多 1 MB。');
+  const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(photo);
+  if (!match) throw fail(400, '审核图片须为 JPEG、PNG 或 WebP。');
+  const bytes = Buffer.from(match[2], 'base64');
+  const correctType = match[1] === 'jpeg' ? bytes.subarray(0,3).equals(Buffer.from([255,216,255]))
+    : match[1] === 'png' ? bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
+    : bytes.subarray(0,4).toString('ascii') === 'RIFF' && bytes.subarray(8,12).toString('ascii') === 'WEBP';
+  if (!correctType || bytes.length > 1024 ** 2) throw fail(400, '请使用有效且不超过 1 MB 的图片。');
+  return { bytes, extension: match[1] };
 }
 
 export function canReviewCity(role: Role, city: string) {
@@ -214,6 +245,12 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   triggerSnapshotPublish?: (city: string) => Promise<void>) {
   const router = express.Router();
   const baseline = new RouteEditBaseline(root);
+  const warmCities = ['北京', '上海', '广州', '深圳', '成都', '杭州', '重庆', '武汉', '南京', '西安'];
+  void (async () => {
+    for (const city of warmCities) {
+      try { await baseline.get(city, { needHashes: false }); } catch { /* ignore warming failures */ }
+    }
+  })();
   const searchService = new NationalSearchService(root);
   const evidenceRoot = join(root, 'route-edit-evidence');
   const origin = new URL(env.BUSLINE_PUBLIC_ORIGIN || 'https://busline.cc').origin;
@@ -231,12 +268,20 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     CREATE TABLE IF NOT EXISTS edit_orders (
       id TEXT PRIMARY KEY, author TEXT NOT NULL REFERENCES edit_users(id), city TEXT NOT NULL,
       mode TEXT NOT NULL, revision TEXT NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL,
-      updated INTEGER NOT NULL, reviewer TEXT, decision TEXT
+      updated INTEGER NOT NULL, reviewer TEXT, decision TEXT, superseded_by TEXT
     );
     CREATE TABLE IF NOT EXISTS edit_submission_details (
       order_id TEXT PRIMARY KEY REFERENCES edit_orders(id) ON DELETE CASCADE,
       author_name TEXT NOT NULL, manager_only INTEGER NOT NULL,
       reviewer_name TEXT, publish_requested INTEGER, publication_error TEXT
+    );
+    CREATE TABLE IF NOT EXISTS edit_contributions (
+      order_id TEXT PRIMARY KEY REFERENCES edit_orders(id) ON DELETE CASCADE,
+      version TEXT NOT NULL, accepted_at INTEGER NOT NULL, source TEXT NOT NULL, source_note TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS edit_reviewer_contributions (
+      reviewer TEXT PRIMARY KEY REFERENCES edit_users(id) ON DELETE CASCADE,
+      version TEXT NOT NULL, accepted_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS edit_publication_queue ON edit_submission_details(publish_requested);
     CREATE TABLE IF NOT EXISTS reviewer_applications (
@@ -309,6 +354,28 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       before TEXT, reason TEXT NOT NULL, line TEXT NOT NULL,
       PRIMARY KEY(order_id,item_id), UNIQUE(order_id,target)
     );
+    CREATE TABLE IF NOT EXISTS edit_pool (
+      id TEXT PRIMARY KEY,
+      city TEXT NOT NULL,
+      target TEXT NOT NULL,
+      name TEXT NOT NULL,
+      action TEXT NOT NULL,
+      line TEXT NOT NULL,
+      order_id TEXT NOT NULL REFERENCES edit_orders(id) ON DELETE CASCADE,
+      item_id TEXT NOT NULL,
+      author TEXT NOT NULL,
+      created INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS edit_returned_dismissals (
+      order_id TEXT NOT NULL,
+      item_id TEXT NOT NULL,
+      author TEXT NOT NULL,
+      dismissed_at INTEGER NOT NULL,
+      PRIMARY KEY(order_id,item_id,author),
+      FOREIGN KEY(order_id,item_id) REFERENCES edit_items(order_id,item_id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS edit_pool_target ON edit_pool(city,target,created DESC);
+    CREATE INDEX IF NOT EXISTS edit_pool_order ON edit_pool(order_id);
     CREATE INDEX IF NOT EXISTS edit_rejected_author ON edit_orders(author, updated DESC, id DESC) WHERE state='rejected';
     CREATE TABLE IF NOT EXISTS edit_resubmission_items (
       order_id TEXT NOT NULL, item_id TEXT NOT NULL, source_order TEXT NOT NULL, source_item TEXT NOT NULL,
@@ -344,10 +411,37 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       ) WHERE position>5
     );
   `);
+  const orderColumns = db.prepare('PRAGMA table_info(edit_orders)').all() as { name: string }[];
+  if (!orderColumns.some(column => column.name === 'superseded_by'))
+    db.exec('ALTER TABLE edit_orders ADD COLUMN superseded_by TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS edit_orders_superseded ON edit_orders(superseded_by)');
+  const userColumns = db.prepare('PRAGMA table_info(edit_users)').all() as { name: string }[];
+  if (!userColumns.some(column => column.name === 'public_contributor_id'))
+    db.exec('ALTER TABLE edit_users ADD COLUMN public_contributor_id TEXT');
+  const publicContributorSecret = env.CONTRIBUTOR_PUBLIC_SECRET || env.ROUTE_DIRECTORY_SECRET
+    || env.SUPABASE_SERVICE_ROLE_KEY || 'busline-public-contributor-v1';
+  const publicContributorId = (id: string) =>
+    createHmac('sha256', publicContributorSecret).update(id).digest('base64url').slice(0, 22);
+  const missingPublicIds = db.prepare('SELECT id FROM edit_users WHERE public_contributor_id IS NULL').all() as { id: string }[];
+  if (missingPublicIds.length) {
+    const setPublicId = db.prepare('UPDATE edit_users SET public_contributor_id=? WHERE id=? AND public_contributor_id IS NULL');
+    for (const row of missingPublicIds) setPublicId.run(publicContributorId(row.id), row.id);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS edit_users_public_id ON edit_users(public_contributor_id)');
   const notifications = createAccountNotifications(db);
   const routeAttribution = createRouteAttribution(db, baseline, env);
   const isBanned = (id: string) => Boolean(one('SELECT 1 FROM account_bans WHERE user_id=?', id));
   const one = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as Row | undefined;
+  const poolFor = (city: string, target: string) => {
+    const row = one(`SELECT p.*, u.nickname AS author_name FROM edit_pool p
+      LEFT JOIN edit_users u ON u.id=p.author WHERE p.city=? AND p.target=?
+      ORDER BY p.created DESC,p.rowid DESC LIMIT 1`, city, target);
+    if (!row) return null;
+    try {
+      const line = JSON.parse(String(row.line)) as BusLine;
+      return { row, line, hash: lineHash(line) };
+    } catch { return null; }
+  };
   const readRole = (id: string): Role => {
     const row = one('SELECT admin,cities,suspended FROM edit_users WHERE id=?', id);
     return { admin: row?.admin === 1, cities: row ? JSON.parse(row.cities) : [], suspended: row?.suspended === 1 };
@@ -389,10 +483,10 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   const amapKeys = new AmapKeyStore(db);
 
-  const restricted = (order: Order) => owners.has(order.author) || readRole(order.author).admin
-    || one('SELECT manager_only FROM edit_submission_details WHERE order_id=?', order.id)?.manager_only === 1;
+  // Reviewers may review any submission in their cities, including their own; only owner edits stay manager-only.
+  const restricted = (order: Order) => owners.has(order.author);
   const mayReview = (order: Order, user: User, role: Role) =>
-    owners.has(user.id) || (order.author !== user.id && !restricted(order) && canReviewCity(role, order.city));
+    owners.has(user.id) || (!restricted(order) && canReviewCity(role, order.city));
   const sameName = (catalog: Awaited<ReturnType<typeof baseline.get>>, name: string) =>
     catalog.byBaseName.get(lineBaseIdentity(name)) ?? [];
 
@@ -871,27 +965,145 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const catalog = await baseline.get(city, { needHashes: false });
     const result = await baseline.route(catalog, String(req.query.id ?? ''), String(req.query.name ?? ''));
     if (!result) throw fail(404, '无法确定要编辑的线路方向。');
-    return res.json({ ...result, revision: catalog.revision });
+    const overlay = (line: BusLine, target: string, lineCity: string) => {
+      const pool = poolFor(lineCity, target);
+      const next = pool ? pool.line : line;
+      return {
+        line: next,
+        baseHash: lineHash(next),
+        pool: pool ? {
+          orderId: String(pool.row.order_id), itemId: String(pool.row.item_id),
+          authorName: pool.row.author_name ?? '', updated: Number(pool.row.created), action: String(pool.row.action),
+        } : undefined,
+      };
+    };
+    const main = overlay(result.line, result.target, city);
+    const siblings = result.siblings.map(sibling => ({
+      ...sibling,
+      ...overlay(sibling.line, sibling.target, sibling.city ? cityKey(sibling.city) : city),
+    }));
+    return res.json({ ...result, line: main.line, baseHash: main.baseHash, pool: main.pool, siblings, revision: catalog.revision });
   }));
 
   function proposed(city: string, input: unknown) {
     try { return normalizeProposedRoute(city, input); }
     catch (error) { throw fail(400, error instanceof Error ? error.message : '线路数据无效。'); }
   }
+  async function stationPlan(input: any) {
+    const city = cityKey(input?.city);
+    const name = typeof input?.name === 'string' ? input.name.trim() : '';
+    const location = input?.location;
+    if (!stopNameKey(name) || name.length > 200 || !Array.isArray(location) || location.length !== 2
+      || !location.every(Number.isFinite) || Math.abs(location[0]) > 180 || Math.abs(location[1]) > 90) {
+      throw fail(400, '站点信息无效。');
+    }
+    const station: StationToRename = { city, name, location: [location[0], location[1]] };
+    const groups = await baseline.stationRoutes(station);
+    if (!groups.length) throw fail(404, '已收录线网中找不到这个站点。');
+    const version = digest(JSON.stringify(groups.map(group =>
+      [group.city, group.revision, group.lines.map(line => [line.target, line.indices])]))).toString('hex');
+    return { station, groups, version };
+  }
+
+  router.post('/station-rename/preview', route(async (req, res) => {
+    const { groups, version } = await stationPlan(req.body);
+    res.json({ version, cities: groups.map(group => ({ city: group.city, directions: group.lines.length })) });
+  }));
+
+  const recordContribution = db.prepare(
+    'INSERT INTO edit_contributions(order_id,version,accepted_at,source,source_note) VALUES(?,?,?,?,?)');
+  router.post('/station-rename', route(async (req, res, user) => {
+    const contribution = readContribution(req.body?.contribution);
+    const newName = typeof req.body?.newName === 'string' ? req.body.newName.trim() : '';
+    if (!stopNameKey(newName) || newName.length > 100 || /[\u0000-\u001f\u007f]/u.test(newName)) {
+      throw fail(400, '请输入有效的站名，最多 100 字。');
+    }
+    const reason = cleanReason(req.body?.reason ?? '');
+    if (!reason) throw fail(400, '请填写修改理由。');
+    const inputPhotos: unknown = req.body?.photos ?? [];
+    if (!Array.isArray(inputPhotos) || inputPhotos.length > 5) throw fail(400, '最多上传五张审核图片。');
+    const photos = inputPhotos.map(decodeReviewPhoto);
+    const { groups, version } = await stationPlan(req.body);
+    if (req.body?.version !== version) throw fail(409, '站点线路已更新，请重新确认后提交。');
+    const ready = groups.map(group => ({
+      ...group,
+      changes: group.lines.flatMap(({ line, target, indices }) => {
+        const proposedLine = renameStationOnLine(line, indices, newName);
+        if (proposedLine.name.length > 200) throw fail(400, '新站名会使部分线路名称超过 200 字，请缩短站名。');
+        const changed = compareLine(line, proposedLine, target);
+        return changed.kind === 'modified' ? [{ target, lineName: changed.name, fields: JSON.stringify(changed.fields),
+          before: changed.before!, data: JSON.stringify(proposedLine) }] : [];
+      }),
+    })).filter(group => group.changes.length);
+    if (!ready.length) throw fail(400, '站名没有变化。');
+    const now = Date.now();
+    const orders: string[] = [];
+    const insertOrder = db.prepare("INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,?,'mixed',?,'pending',?,?)");
+    const insertDetails = db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only) VALUES(?,?,?)');
+    const insertItem = db.prepare("INSERT INTO edit_items(order_id,item_id,target,name,kind,fields,before,reason,line) VALUES(?,?,?,?,'modified',?,?,?,?)");
+    const insertPool = db.prepare("INSERT INTO edit_pool(id,city,target,name,action,line,order_id,item_id,author,created) VALUES(?,?,?,?,'modify',?,?,?,?,?)");
+    const pending = db.prepare('SELECT 1 FROM edit_pool WHERE city=? AND target=? LIMIT 1');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!owners.has(user.id) && (isBanned(user.id) || readRole(user.id).suspended))
+        throw fail(403, '该账号无法提交线路修改。');
+      for (const group of ready) {
+        if (group.changes.some(item => pending.get(group.city, item.target))) {
+          throw fail(409, '部分方向已有待审修改。请等审核完成后，再一起提交该站的更名。');
+        }
+        const id = randomUUID();
+        insertOrder.run(id, user.id, group.city, group.revision, now, now);
+        recordContribution.run(id, contribution.version, now, contribution.source, contribution.sourceNote);
+        insertDetails.run(id, user.nickname || '未设置昵称', Number(owners.has(user.id)));
+        for (const item of group.changes) {
+          const itemId = randomUUID();
+          insertItem.run(id, itemId, item.target, item.lineName, item.fields, item.before, reason, item.data);
+          insertPool.run(id + ':' + itemId, group.city, item.target, item.lineName, item.data, id, itemId, user.id, now);
+        }
+        orders.push(id);
+        if (photos.length) {
+          const folder = join(evidenceRoot, id);
+          mkdirSync(folder, { recursive: true, mode: 0o700 });
+          for (const { bytes, extension } of photos) {
+            writeFileSync(join(folder, randomUUID() + '.' + extension), bytes, { mode: 0o600, flag: 'wx' });
+          }
+        }
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      if (photos.length) for (const id of orders) {
+        rmSync(join(evidenceRoot, id), { recursive: true, force: true });
+      }
+      throw error;
+    }
+    res.status(201).json({ orders, directions: ready.reduce((count, group) => count + group.changes.length, 0) });
+  }));
+
   router.post('/preview', route(async (req, res) => {
     const city = cityKey(req.body?.city);
     const lines = req.body?.lines;
     if (!Array.isArray(lines) || !lines.length || lines.length > 32) throw fail(400, '每组比对可包含 1 到 32 个方向。');
     const catalog = await baseline.get(city);
-    res.json({ revision: catalog.revision, changes: lines.map(line => baseline.compare(catalog, proposed(city, line), undefined, undefined, { skipSuspended: true })) });
+    res.json({ revision: catalog.revision, changes: lines.map(line => {
+      const parsed = proposed(city, line);
+      const delta = baseline.compare(catalog, parsed, undefined, undefined, { skipSuspended: true });
+      if (delta.target && (delta.kind === 'modified' || delta.kind === 'deleted')) {
+        const pool = poolFor(city, delta.target);
+        if (pool) return compareLine(pool.line, parsed, delta.target);
+      }
+      return delta;
+    }) });
   }));
 
   const alreadyResubmitted = `SELECT 1 FROM edit_resubmission_items r JOIN edit_orders next ON next.id=r.order_id
     WHERE r.source_order=o.id AND r.source_item=i.item_id AND next.state!='draft'`;
+  const notDismissed = `NOT EXISTS (SELECT 1 FROM edit_returned_dismissals x
+    WHERE x.order_id=o.id AND x.item_id=i.item_id AND x.author=o.author)`;
   const returnedItem = (orderId: unknown, itemId: unknown, user: User) => {
     const row = typeof orderId === 'string' && idPattern.test(orderId) && typeof itemId === 'string' && idPattern.test(itemId)
       && one(`SELECT i.*, o.city, o.decision FROM edit_orders o JOIN edit_items i ON i.order_id=o.id
-        WHERE o.id=? AND i.item_id=? AND o.author=? AND o.state='rejected' AND NOT EXISTS (${alreadyResubmitted})`,
+        WHERE o.id=? AND i.item_id=? AND o.author=? AND o.state='rejected' AND NOT EXISTS (${alreadyResubmitted}) AND ${notDismissed}`,
       orderId, itemId, user.id);
     if (!row) throw fail(404, '没有可重新修改的线路。');
     return row;
@@ -902,7 +1114,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (!Number.isSafeInteger(offset) || offset < 0) throw fail(400, '分页无效。');
     const rows = db.prepare(`SELECT o.id AS orderId,i.item_id AS itemId,o.city,i.name,o.decision AS rejectionReason,i.kind
       FROM edit_orders o JOIN edit_items i ON i.order_id=o.id
-      WHERE o.author=? AND o.state='rejected' AND NOT EXISTS (${alreadyResubmitted})
+      WHERE o.author=? AND o.state='rejected' AND NOT EXISTS (${alreadyResubmitted}) AND ${notDismissed}
       ORDER BY o.updated DESC,o.id DESC,i.rowid LIMIT 31 OFFSET ?`).all(user.id, offset);
     res.json({ drafts: rows.slice(0,30), next: rows.length > 30 ? offset + 30 : null });
   }));
@@ -924,28 +1136,45 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         .sort((a, b) => Number(b.includes('_')) - Number(a.includes('_'))).slice(0, 5)
         .map(file => `data:${media(file)};base64,${readFileSync(join(folder, file)).toString('base64')}`);
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-    res.json({ city: row.city, line, target, missingTarget: Boolean(row.target && !target),
+    let base: string | undefined;
+    if (target) {
+      const entry = catalog.byTarget.get(target);
+      base = poolFor(row.city, target)?.hash
+        ?? (entry ? lineHash((await catalog.readPart(entry.part)).lines[entry.index]) : undefined);
+    }
+    res.json({ city: row.city, line, target, base, missingTarget: Boolean(row.target && !target),
       action: row.kind === 'deleted' ? 'delete' : undefined, revision: target ? catalog.revision : undefined,
       reason: row.reason, photos, rejectionReason: row.decision, source: { orderId: id, itemId: item } });
+  }));
+
+  router.post('/returned-drafts/:id/:item/dismiss', route((req, res, user) => {
+    const row = returnedItem(req.params.id, req.params.item, user);
+    db.prepare(`INSERT OR IGNORE INTO edit_returned_dismissals(order_id,item_id,author,dismissed_at)
+      VALUES(?,?,?,?)`).run(row.order_id, row.item_id, user.id, Date.now());
+    res.json({ dismissed: true });
   }));
 
   router.post('/orders', route(async (req, res, user) => {
     const city = cityKey(req.body?.city), mode = req.body?.mode;
     if (!['batch', 'draw', 'edit', 'mixed'].includes(mode)) throw fail(400, '提交类型无效。');
     const catalog = await baseline.get(city);
-    if (req.body.revision && req.body.revision !== catalog.revision) throw fail(409, '城市数据已更新，请重新比对。');
+    // Editor drafts carry a per-line base hash; writeItems validates that against
+    // the current catalog. Only batch imports need the whole-city revision gate.
+    if (mode !== 'mixed' && req.body.revision && req.body.revision !== catalog.revision)
+      throw fail(409, '城市数据已更新，请重新比对。');
     const id = randomUUID(), now = Date.now();
     db.prepare('INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,?,?,?,?,?,?)')
       .run(id, user.id, city, mode, catalog.revision, 'draft', now, now);
     res.status(201).json({ id });
   }));
 
-  async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown; action?: unknown; source?: { orderId?: unknown; itemId?: unknown } }[]) {
+  async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown; action?: unknown; base?: unknown; source?: { orderId?: unknown; itemId?: unknown } }[]) {
     const order = draftOf(req, user);
     if (!Array.isArray(items) || !items.length || items.length > 32 || (['draw', 'edit'].includes(order.mode) && items.length > 1))
       throw fail(400, '提交条目数量无效。');
     const catalog = await baseline.get(order.city);
-    if (catalog.revision !== order.revision) throw fail(409, '城市数据已更新，请重新比对。');
+    if (order.mode !== 'mixed' && catalog.revision !== order.revision)
+      throw fail(409, '城市数据已更新，请重新比对。');
     draftOf(req, user);
     if (readRole(user.id).suspended) throw fail(403, '该账号已暂停线路编辑。');
     const write = db.prepare(`INSERT INTO edit_items(order_id,item_id,target,name,kind,fields,before,reason,line) VALUES(?,?,?,?,?,?,?,?,?)
@@ -976,9 +1205,19 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         if (!['edit','mixed'].includes(order.mode) && target) throw fail(400, '该提交方式不支持指定替换目标。');
         if (action === 'delete' && (!target || !['edit', 'mixed'].includes(order.mode)))
           throw fail(400, '仅支持对已有线路提交不存在删除。');
-        const delta = order.mode === 'draw' || (order.mode === 'mixed' && !target)
-          ? { kind: 'new' as const, name: line.name, fields: [], target: undefined, before: undefined }
+        let delta: RouteDelta = order.mode === 'draw' || (order.mode === 'mixed' && !target)
+          ? { kind: 'new', name: line.name, fields: [], target: undefined, before: undefined }
           : baseline.compare(catalog, line, target, action, { skipSuspended: order.mode === 'batch' });
+        if (delta.target && ['modified', 'deleted', 'unchanged'].includes(delta.kind)) {
+          const pool = poolFor(order.city, delta.target);
+          if (pool) {
+            if (typeof input.base === 'string' && input.base !== pool.hash)
+              throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
+            delta = compareLine(pool.line, line, delta.target, action);
+          } else if (typeof input.base === 'string' && delta.before && input.base !== delta.before) {
+            throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
+          }
+        }
         if (delta.kind === 'new') {
           const key = nameKey(line.name);
           if (newNames.has(key) && newNames.get(key) !== item) throw fail(409, '同一方向不能重复提交。');
@@ -1016,14 +1255,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   const media = (name: string) => name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
   router.post('/orders/:id/evidence', route((req, res, user) => {
     const order = draftOf(req, user), photo = req.body?.image;
-    if (typeof photo !== 'string' || photo.length > 1500000) throw fail(400, '每张审核图片最多 1 MB。');
-    const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(photo);
-    if (!match) throw fail(400, '审核图片须为 JPEG、PNG 或 WebP。');
-    const bytes = Buffer.from(match[2], 'base64');
-    const correctType = match[1] === 'jpeg' ? bytes.subarray(0,3).equals(Buffer.from([255,216,255]))
-      : match[1] === 'png' ? bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
-      : bytes.subarray(0,4).toString('ascii') === 'RIFF' && bytes.subarray(8,12).toString('ascii') === 'WEBP';
-    if (!correctType || bytes.length > 1024 ** 2) throw fail(400, '请使用有效且不超过 1 MB 的图片。');
+    const { bytes, extension } = decodeReviewPhoto(photo);
     const folder = join(evidenceRoot, order.id);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const item = req.body?.item;
@@ -1034,7 +1266,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const files = readdirSync(folder);
     if (files.filter(file => item ? file.startsWith(prefix) : !file.includes('_')).length >= 5 || files.length >= 500)
       throw fail(400, '每条线路最多上传五张审核图片，一次提交最多五百张。');
-    const name = prefix + randomUUID() + '.' + match[1];
+    const name = prefix + randomUUID() + '.' + extension;
     writeFileSync(join(folder, name), bytes, { mode: 0o600, flag: 'wx' });
     res.status(201).json({ name });
   }));
@@ -1051,7 +1283,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       throw fail(404, '图片已过期。');
     try {
       const data = readFileSync(join(evidenceRoot, order.id, file));
-      res.set('X-Content-Type-Options', 'nosniff').type(media(file)).send(data);
+      res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' }).type(media(file)).send(data);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw fail(404, '图片已过期。');
       throw error;
@@ -1060,19 +1292,77 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.post('/orders/:id/submit', route(async (req, res, user) => {
     const order = draftOf(req, user);
-    if ((await baseline.get(order.city)).revision !== order.revision) throw fail(409, '城市数据已更新，请重新比对。');
+    const contribution = readContribution(req.body?.contribution);
+    const catalog = await baseline.get(order.city);
+    if (order.mode !== 'mixed' && catalog.revision !== order.revision)
+      throw fail(409, '城市数据已更新，请重新比对。');
     if (!one('SELECT 1 FROM edit_items WHERE order_id=? LIMIT 1', order.id)) throw fail(400, '请先添加要提交的线路。');
+    if (order.mode === 'mixed') {
+      const items = db.prepare(`SELECT target,kind,before FROM edit_items
+        WHERE order_id=? AND target IS NOT NULL AND kind IN ('modified','deleted')`).all(order.id) as
+        { target: string; kind: string; before: string | null }[];
+      for (const item of items) {
+        const target = String(item.target);
+        // A pending pool is the merge base; its own check below validates it.
+        if (poolFor(order.city, target)) continue;
+        const entry = catalog.byTarget.get(target);
+        if (!entry) {
+          if (item.kind === 'deleted') continue;
+          throw fail(409, '该线路已不存在，请重新打开线路后再提交。');
+        }
+        const current = lineHash((await catalog.readPart(entry.part)).lines[entry.index]);
+        if (item.before && current !== item.before)
+          throw fail(409, '该线路已有新的修改，请重新打开线路后再提交。');
+      }
+    }
     db.exec('BEGIN IMMEDIATE');
     try {
       const sources = db.prepare('SELECT source_order,source_item FROM edit_resubmission_items WHERE order_id=?').all(order.id);
       for (const source of sources) returnedItem(source.source_order, source.source_item, user);
-      const result = db.prepare("UPDATE edit_orders SET state='pending',updated=? WHERE id=? AND state='draft'").run(Date.now(), order.id);
+      const now = Date.now();
+      const pooled = db.prepare(`SELECT item_id,target,name,kind,line,before FROM edit_items
+        WHERE order_id=? AND target IS NOT NULL AND kind IN ('modified','deleted') ORDER BY rowid`).all(order.id) as Row[];
+      for (const [index, item] of pooled.entries()) {
+        const pool = poolFor(order.city, String(item.target));
+        if (pool && item.before !== pool.hash)
+          throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
+        if (pool && pool.row.order_id !== order.id) {
+          const owner = one('SELECT state FROM edit_orders WHERE id=?', String(pool.row.order_id));
+          if (owner?.state === 'pending') {
+            db.prepare("UPDATE edit_orders SET state='merged',superseded_by=?,updated=? WHERE id=? AND state='pending'")
+              .run(order.id, now, String(pool.row.order_id));
+          }
+        }
+        db.prepare('DELETE FROM edit_pool WHERE order_id=? AND item_id=?').run(order.id, String(item.item_id));
+        db.prepare(`INSERT INTO edit_pool(id,city,target,name,action,line,order_id,item_id,author,created)
+          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(
+          `${order.id}:${item.item_id}`, order.city, String(item.target), String(item.name),
+          item.kind === 'deleted' ? 'delete' : 'modify', String(item.line), order.id, String(item.item_id),
+          user.id, now + index);
+      }
+      const result = db.prepare("UPDATE edit_orders SET state='pending',updated=? WHERE id=? AND state='draft'").run(now, order.id);
       if (!result.changes) throw fail(409, '已送审。');
+      recordContribution.run(order.id, contribution.version, now, contribution.source, contribution.sourceNote);
       db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only) VALUES(?,?,?)')
         .run(order.id, user.nickname || '未设置昵称', Number(restricted(order)));
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
     res.json({ id: order.id, state: 'pending' });
+  }));
+
+  router.get('/reviewer-contribution', route((req, res, user) => {
+    const row = one('SELECT version,accepted_at AS acceptedAt FROM edit_reviewer_contributions WHERE reviewer=?', user.id);
+    res.json({ accepted: row?.version === reviewerContributionVersion, version: row?.version, acceptedAt: row?.acceptedAt });
+  }));
+
+  router.post('/reviewer-contribution', route((req, res, user) => {
+    if (req.body?.accepted !== true || req.body?.version !== reviewerContributionVersion)
+      throw fail(400, '请确认当前版本的审核贡献署名说明。');
+    const now = Date.now();
+    db.prepare(`INSERT INTO edit_reviewer_contributions(reviewer,version,accepted_at) VALUES(?,?,?)
+      ON CONFLICT(reviewer) DO UPDATE SET version=excluded.version,accepted_at=excluded.accepted_at`)
+      .run(user.id, reviewerContributionVersion, now);
+    res.json({ accepted: true, version: reviewerContributionVersion, acceptedAt: now });
   }));
 
   router.delete('/orders/:id', route((req, res, user) => {
@@ -1090,14 +1380,11 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       if (selected && !manager && !canReviewCity(role, selected)) throw fail(403, '你无权审核这个城市。');
       const cities = selected ? [selected] : role.cities;
       const scope = manager && !selected ? '' : ' AND o.city IN (' + cities.map(() => '?').join(',') + ')';
-      const restriction = manager ? '' : `AND o.author!=? AND NOT EXISTS (
-        SELECT 1 FROM edit_users u LEFT JOIN edit_submission_details d ON d.order_id=o.id
-        WHERE u.id=o.author AND (u.admin=1 OR d.manager_only=1 ${owners.size ? "OR u.id IN (" + [...owners].map(() => '?').join(',') + ")" : ""})
-      )`;
+      const restriction = manager || !owners.size ? '' : `AND o.author NOT IN (${[...owners].map(() => '?').join(',')})`;
       const offset = Math.max(0, Number.parseInt(String(req.query.offset), 10) || 0);
       const rows = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o
         WHERE o.state='pending' ${scope} ${restriction} ORDER BY updated DESC,id DESC LIMIT 51 OFFSET ?`)
-        .all(...(scope ? cities : []), ...(manager ? [] : [user.id, ...owners]), offset);
+        .all(...(scope ? cities : []), ...(manager ? [] : [...owners]), offset);
       return res.json({ orders: rows.slice(0, 50).map(shownOrder), hasMore: rows.length > 50 });
     }
     const rows = db.prepare(`SELECT o.*,(SELECT count(*) FROM edit_items WHERE order_id=o.id) AS count FROM edit_orders o
@@ -1123,22 +1410,35 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       try { evidence = readdirSync(join(evidenceRoot, order.id)); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     }
-    res.json({ order: shownOrder(order), canReview: mayReview(order, user, role), items, evidence,
+    const contribution = one('SELECT version,accepted_at AS acceptedAt,source,source_note AS sourceNote FROM edit_contributions WHERE order_id=?', order.id);
+    res.set('Cache-Control', 'private, no-store').json({ order: shownOrder(order), contribution, canReview: mayReview(order, user, role), items, evidence,
       total: one(`SELECT count(*) AS count FROM edit_items WHERE ${where}`, ...filters)?.count });
   }));
 
   router.get('/orders/:id/items/:item', route(async (req, res, user, role) => {
     const order = orderFor(req.params.id);
     mayReadOrder(order, user, role);
-    const item = one(`SELECT i.line,i.name,i.kind,i.target,r.target AS replacement,r.before AS replacementBefore
+    const item = one(`SELECT i.line,i.name,i.kind,i.target,i.before,i.reason,
+      r.target AS replacement,r.before AS replacementBefore
       FROM edit_items i LEFT JOIN edit_replacements r USING(order_id,item_id)
       WHERE i.order_id=? AND i.item_id=?`, order.id, String(req.params.item));
     if (!item) throw fail(404, '提交条目不存在。');
     const catalog = await baseline.get(order.city);
     const proposedLine = JSON.parse(item.line);
-    const entry = item.replacement
-      ? catalog.byTarget.get(item.replacement)
-      : catalog.revision === order.revision && item.target ? catalog.byTarget.get(item.target) : undefined;
+    const replacementTarget = item.replacement
+      ? (catalog.byTarget.has(item.replacement)
+        ? item.replacement
+        : baseline.findReturnedTarget(catalog, item.replacement, item.replacementBefore || ''))
+      : undefined;
+    let entry = replacementTarget ? catalog.byTarget.get(replacementTarget) : undefined;
+    if (!entry && item.target) {
+      const target = baseline.findReturnedTarget(catalog, item.target, item.before || '');
+      entry = target ? catalog.byTarget.get(target) : undefined;
+    }
+    if (!entry && proposedLine?.id) {
+      const sameId = catalog.byId.get(proposedLine.id) ?? [];
+      if (sameId.length === 1) entry = sameId[0];
+    }
     const valid = entry && (!item.replacement ||
       baseline.compare(catalog, proposedLine, entry.target).before === item.replacementBefore);
     const old = valid ? (await catalog.readPart(entry.part)).lines[entry.index] : null;
@@ -1207,6 +1507,15 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
           db.prepare(`DELETE FROM edit_change_history WHERE city=? AND order_id NOT IN (
             SELECT order_id FROM edit_change_history WHERE city=? ORDER BY approved_at DESC,order_id DESC LIMIT 5
           )`).run(order.city, order.city);
+        } else {
+          const superseded = db.prepare(`SELECT o.id,
+            (SELECT publish_requested FROM edit_submission_details WHERE order_id=o.id) AS publish_requested
+            FROM edit_orders o WHERE o.superseded_by=? AND o.state='merged'`).all(order.id) as Row[];
+          for (const row of superseded) {
+            db.prepare("UPDATE edit_orders SET state=?,superseded_by=NULL,updated=? WHERE id=? AND state='merged'")
+              .run(row.publish_requested != null ? 'approved' : 'pending', reviewedAt, row.id);
+          }
+          db.prepare('DELETE FROM edit_pool WHERE order_id=?').run(order.id);
         }
       }
       db.exec('COMMIT');
@@ -1819,6 +2128,17 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     } catch (error) { next(error); }
   });
 
+  router.get('/search/directions', async (req, res, next) => {
+    try {
+      const city = cityKey(req.query.city);
+      const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+      if (!name || name.length > 200) throw fail(400, '缺少线路名称。');
+      const indexed = searchService.getDirections(city, name);
+      const directions = indexed.length ? indexed : await baseline.directions(city, name);
+      res.set('Cache-Control', 'public, max-age=60').json({ directions });
+    } catch (error) { next(error); }
+  });
+
   router.get('/search/line', async (req, res, next) => {
     res.set('Cache-Control', 'public, max-age=60');
     try {
@@ -1826,9 +2146,110 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       const id = String(req.query.id ?? '').trim().slice(0, 120);
       const name = String(req.query.name ?? '').trim().slice(0, 200);
       if (!id && !name) throw fail(400, '缺少线路标识。');
-      const line = await searchService.getLineDetail(city, id, name);
+      let line = await searchService.getLineDetail(city, id, name);
+      if (!line && name) {
+        const catalog = await baseline.get(city, { needHashes: false }).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+          return null;
+        });
+        if (catalog) line = (await baseline.publishedDirection(catalog, id, name))?.line ?? null;
+      }
       if (!line) throw fail(404, '未找到该线路。');
       res.json({ line });
+    } catch (error) { next(error); }
+  });
+
+  const publicContributorProfile = contributorProfiles(env);
+  const publicCityContributors = db.prepare(`
+    WITH people(id, role) AS (
+      SELECT author, 'author' FROM edit_orders WHERE city=? AND state='published'
+      UNION
+      SELECT reviewer, 'reviewer' FROM edit_orders o WHERE city=? AND state='published' AND reviewer IS NOT NULL
+        AND (o.updated < ? OR EXISTS (SELECT 1 FROM edit_reviewer_contributions rc WHERE rc.reviewer=o.reviewer))
+    )
+    SELECT people.id, group_concat(DISTINCT people.role) AS roles, u.nickname, u.public_contributor_id
+    FROM people LEFT JOIN edit_users u ON u.id=people.id
+    GROUP BY people.id ORDER BY people.id LIMIT ? OFFSET ?
+  `);
+  const publicContributorCities = db.prepare(`
+    SELECT city, count(DISTINCT id) AS count,
+      sum(CASE WHEN author=? THEN 1 ELSE 0 END) AS authorCount,
+      sum(CASE WHEN reviewer=? THEN 1 ELSE 0 END) AS reviewerCount
+    FROM edit_orders
+    WHERE state='published' AND (author=? OR (reviewer=? AND (updated < ? OR EXISTS (
+      SELECT 1 FROM edit_reviewer_contributions rc WHERE rc.reviewer=edit_orders.reviewer
+    ))))
+    GROUP BY city ORDER BY city
+  `);
+  const setMissingPublicId = db.prepare('UPDATE edit_users SET public_contributor_id=? WHERE id=? AND public_contributor_id IS NULL');
+  const publicIdFor = (id: string, current?: string | null) => {
+    if (current) return String(current);
+    const next = publicContributorId(id);
+    setMissingPublicId.run(next, id);
+    return next;
+  };
+  const publicRoles = (roles: unknown) => String(roles ?? '').split(',').filter((role): role is 'author' | 'reviewer' =>
+    role === 'author' || role === 'reviewer').sort();
+  const publicContributor = async (id: string, nickname: string | undefined, publicId: string, roles: ('author' | 'reviewer')[]) => {
+    const profile = await publicContributorProfile(id);
+    const hasAvatar = profile.avatarUrl?.startsWith('https://') || profile.avatarUrl?.startsWith('/account-gateway/');
+    return { id: publicId, name: profile.name || nickname || '线路贡献者', roles,
+      avatarUrl: hasAvatar ? `/route-editor/public-contributors/${encodeURIComponent(publicId)}/avatar` : undefined };
+  };
+  const publicIdPattern = /^[A-Za-z0-9_-]{16,32}$/;
+
+  router.get('/public-contributors', async (req, res, next) => {
+    try {
+      const city = cityKey(req.query.city);
+      const offset = Math.max(0, Math.min(10000, Number.parseInt(String(req.query.offset), 10) || 0));
+      const limit = 24;
+      const rows = publicCityContributors.all(city, city, reviewerCreditCutoff, limit + 1, offset) as
+        { id: string; roles?: string; nickname?: string; public_contributor_id?: string | null }[];
+      const contributors = await Promise.all(rows.slice(0, limit).map(row => {
+        const publicId = publicIdFor(row.id, row.public_contributor_id);
+        return publicContributor(row.id, row.nickname, publicId, publicRoles(row.roles));
+      }));
+      res.set('Cache-Control', 'public, max-age=60').json({ contributors, next: rows.length > limit ? offset + limit : null });
+    } catch (error) { next(error); }
+  });
+
+  router.get('/public-contributors/:id/avatar', async (req, res, next) => {
+    try {
+      if (!publicIdPattern.test(req.params.id)) throw fail(404, '未找到贡献者。');
+      const user = one('SELECT id FROM edit_users WHERE public_contributor_id=?', req.params.id);
+      if (!user) throw fail(404, '未找到贡献者。');
+      const profile = await publicContributorProfile(String(user.id));
+      const accountOrigin = accountBackendUrl(env.SUPABASE_URL, env.BUSLINE_LOCAL_ACCOUNTS === 'true');
+      const target = profile.avatarUrl?.startsWith('/account-gateway/') && accountOrigin
+        ? accountOrigin + profile.avatarUrl.slice('/account-gateway'.length)
+        : profile.avatarUrl;
+      if (!target || !/^https?:\/\//i.test(target)) throw fail(404, '未找到头像。');
+      const response = await fetch(target, { redirect: 'error', signal: AbortSignal.timeout(8000) });
+      const type = response.headers.get('content-type') || '';
+      if (!response.ok || !type.startsWith('image/')) throw fail(404, '未找到头像。');
+      res.set('Content-Type', type);
+      res.set('Cache-Control', 'public, max-age=3600');
+      res.send(Buffer.from(await response.arrayBuffer()));
+    } catch (error) { next(error); }
+  });
+
+  router.get('/public-contributors/:id', async (req, res, next) => {
+    try {
+      const publicId = req.params.id;
+      if (!publicIdPattern.test(publicId)) throw fail(404, '未找到贡献者。');
+      const user = one('SELECT id,nickname FROM edit_users WHERE public_contributor_id=?', publicId);
+      if (!user) throw fail(404, '未找到贡献者。');
+      const cities = publicContributorCities.all(user.id, user.id, user.id, user.id, reviewerCreditCutoff)
+        .map(row => {
+          const authorCount = Number(row.authorCount) || 0, reviewerCount = Number(row.reviewerCount) || 0;
+          const roles = [...(authorCount ? ['author'] : []), ...(reviewerCount ? ['reviewer'] : [])] as ('author' | 'reviewer')[];
+          return { city: String(row.city), count: Number(row.count) || 0, roles };
+        }).filter(row => row.count > 0);
+      if (!cities.length) throw fail(404, '未找到贡献者。');
+      const roles = [...new Set(cities.flatMap(row => row.roles))].sort() as ('author' | 'reviewer')[];
+      const contributor = await publicContributor(String(user.id), typeof user.nickname === 'string' ? user.nickname : undefined,
+        publicId, roles);
+      res.set('Cache-Control', 'public, max-age=60').json({ ...contributor, cities });
     } catch (error) { next(error); }
   });
 

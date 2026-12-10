@@ -62,6 +62,26 @@ sudo systemctl start busline-data
 
 审核队列试运行会转交旧的文件上传入口。请在增量发布接入并完成验收后再对生产用户开启该开关。账号和成绩迁移独立进行。
 
+### 线路修改池
+
+用户提交审核后，已有线路的修改和删除会写入 `edit_pool`，保存该线路当前最新的待审版本。其他人打开同一线路时会自动载入池中的版本。后提交的待审修改会合并取代前一份待审修改：前者标记为「已合并」，后者被驳回后前者恢复待审。审核页按「线上已发布版本 → 池中最新版本」对比；审核通过并完成发布后，对应线路的池记录自动清除。新增线路仍走原有审核流程，不进入修改池。
+
+### 定期清理
+
+`scripts/cleanup-storage.ts` 负责每日/每周清理，发布进行中或已批准队列非空时自动跳过：
+
+- 每日 04:30：删除旧瓦片临时目录；前端 release 只保留当前和上一份；nginx access 日志超过 200MB 时轮转；删除 7 天前已发布的批量 `edit_items`。
+- 每周日 05:00：清空各城市历史快照、把 `snapshots` 的 git 历史压缩成当前一份、VACUUM 数据库。
+
+安装定时器：
+
+```bash
+sudo install -m 0644 deploy/tokyo/busline-cleanup-daily.service deploy/tokyo/busline-cleanup-daily.timer \
+  deploy/tokyo/busline-cleanup-weekly.service deploy/tokyo/busline-cleanup-weekly.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now busline-cleanup-daily.timer busline-cleanup-weekly.timer
+```
+
 ## 账号、成绩与头像
 
 生产账号服务运行在东京的 `/srv/busline-local-accounts`。该服务包含 PostgreSQL、Auth、PostgREST 和头像存储，仅通过回环地址 `127.0.0.1:8790` 接受站内调用。浏览器访问主域名的 `/account-gateway/`，微信公众号继续使用 `upload.busline.cc/wechat/callback`。
@@ -71,4 +91,19 @@ sudo systemctl start busline-data
 - `check-local-accounts.py compare` 接受原账号网关环境文件，对比两边账号和业务数据并同步头像。`smoke` 接受网关基地址，可另传线路编辑服务基地址，用临时账号验证登录和会话。
 - 生产网关及审核服务均设置 `BUSLINE_LOCAL_ACCOUNTS=true`、`SUPABASE_URL=http://127.0.0.1:8790`，并使用本机生成的密钥。审核服务的账号目录密钥在 `/etc/busline-route-directory.env`。数据库和头像文件均需纳入服务器备份。
 
-后台管理员登录后拥有所有城市的审核权限，也可以审核自己提交的线路。管理后台仍需管理员密钥解锁。普通城市审核员只可审核授权城市内其他用户提交的线路。
+后台管理员登录后拥有所有城市的审核权限，也可以审核自己提交的线路。管理后台仍需管理员密钥解锁。普通城市审核员可审核授权城市内的待审线路，包括自己提交的线路；顶层管理员账号的提交仍仅由管理员处理。
+
+## 城市快照贡献清单
+
+审核发布及东京上传的新 BVPK 快照会在清单中附上 `contributions`。客户端按城市目录解析其中的路径，校验原始 JSON 字节的 SHA-256，再用 Ed25519 验证签名。签名载荷是当前快照清单去掉 `contributions.signature` 后的紧凑 JSON，保留字段顺序，`publicKey` 为 Base64 编码的 SPKI DER。核对来源时应从 Busline 官方渠道取得并固定公钥，不能信任来路不明的清单所附公钥。每份贡献文件只记录新增条目，通过 `previous` 的路径和 SHA-256 引用旧记录。没有新贡献时直接复用已有文件。导出快照时应一起保留快照清单、分片和贡献链所引用的文件。
+
+`firstRecordedIn` 标注贡献首次入账的快照。后续快照可能收录同一线路过去的贡献，当前方向应结合其 ID、摘要及版本判断。`matchedHistoricalRecord` 表示与已有发布记录匹配的历史条目。`unknown` 表示没有可核实的送审来源。文件只包含公开署名和来源类别，协议签署时间、内部账号标识、理由及照片留在审核服务。
+
+签名私钥由发布服务生成在数据根目录的 `contribution-signing.pem`，权限为 0600。按发布密钥管理并备份，禁止加入数据 Git 仓库或静态目录。城市数据仓库保留旧清单及其贡献文件。旧快照可在暂停发布并取得发布锁后补记：
+
+```sh
+node --import tsx scripts/publish-route-edits.ts backfill-contributions /srv/busline-data
+node --import tsx scripts/tokyo-city-data.ts publish /srv/busline-data
+```
+
+补记只处理当前及保留的 BVPK 快照中能按方向 ID 与线路内容匹配的已发布记录。

@@ -117,6 +117,6 @@ test('actual onboarding navigation cannot skip consent, allows declining API, an
 });
 
 test('terms file has all seven sections',()=>{
- const terms=fs.readFileSync('src/content/busline-terms.md','utf8');assert.equal(terms.match(/^## /gm)?.length,7);assert.equal(terms.match(/^\d+\. /gm)?.length,24);
- assert.ok(terms.endsWith('最后更新日期：2026 年 11 月 17 日\n'));
+ const terms=fs.readFileSync('src/content/busline-terms.md','utf8');assert.equal(terms.match(/^## /gm)?.length,7);assert.equal(terms.match(/^\d+\. /gm)?.length,25);
+ assert.ok(terms.endsWith('最后更新日期：2026 年 12 月 10 日\n'));
 });

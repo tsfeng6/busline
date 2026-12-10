@@ -6,7 +6,7 @@ import { fingerprints, type RouteEditBaseline } from './routeEditBaseline';
 
 type Profile = { name?: string; avatarUrl?: string };
 
-function contributorProfiles(env: NodeJS.ProcessEnv) {
+export function contributorProfiles(env: NodeJS.ProcessEnv) {
   const local = env.BUSLINE_LOCAL_ACCOUNTS === 'true';
   const origin = accountBackendUrl(env.SUPABASE_URL, local);
   const key = env.ROUTE_DIRECTORY_SECRET || env.SUPABASE_SERVICE_ROLE_KEY;

@@ -1633,7 +1633,7 @@ function AdminOrders({ history, revision }: { history: boolean; revision: number
           {selected.reviewerName && <p className="text-sm">审核员：{selected.reviewerName}</p>}
         {selected.decision && <p className="whitespace-pre-wrap text-sm">审核意见：{selected.decision}</p>}
         {detail ? <><ul className="divide-y divide-slate-100">{detail.items.map(item => <li key={item.item_id} className="space-y-1 py-2 text-sm">
-          <strong>{item.kind === 'new' ? '新增' : '修改'} · {item.name}</strong>
+          <strong>{item.kind === 'new' ? '新增' : item.kind === 'deleted' ? '删除（不存在线路）' : '修改'} · {item.name}</strong>
           {!!item.sameName && <p className="text-amber-800">已有同名线路，请到审核地图核对方向。</p>}
           {!!item.fields.length && <p className="text-slate-600">{item.fields.map(field => routeEditFields[field]).join('、')}</p>}
           {item.reason && <p className="whitespace-pre-wrap text-slate-600">{item.reason}</p>}

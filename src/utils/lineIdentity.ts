@@ -1,6 +1,12 @@
+import { fullContestRouteName } from './contestRouteName';
+
 /** Ignore optional 路 and spacing, while retaining the district/prefix and variants. */
 export function lineBaseIdentity(name: string): string {
   return name.normalize('NFKC').split(/[（(#]/)[0].replace(/\s+/g, '').replace(/路$/, '').toUpperCase();
+}
+
+export function routeFamilyIdentity(name: string): string {
+  return fullContestRouteName(name).normalize('NFKC').replace(/\s+/g, '').replace(/路(?=\(|$)/, '').toUpperCase();
 }
 
 export function matchesLineQuery(query: string, name: string): boolean {

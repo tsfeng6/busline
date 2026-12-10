@@ -12,10 +12,10 @@ Environment=BUSLINE_DATA_ROOT=/srv/busline-data
 Environment=TMPDIR=/srv/busline-data/tmp
 ExecStart=/usr/bin/env node --import tsx scripts/tokyo-upload-server.ts
 # Leave memory and CPU time for Nginx while tiles are built.
-MemoryHigh=950M
-MemoryMax=1280M
-MemorySwapMax=512M
-CPUQuota=125%
+MemoryHigh=2560M
+MemoryMax=3072M
+MemorySwapMax=1G
+CPUQuota=200%
 Nice=8
 IOWeight=25
 Restart=on-failure

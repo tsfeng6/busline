@@ -1,4 +1,6 @@
 import express from 'express';
+import { contributionPath, signContributionSnapshot, verifyContributionFile, type SignedContributionManifest } from './city-contributions';
+import { cityBvpkManifest } from '../src/utils/cityBvpk';
 import { hasPendingRoutePublications, markRoutePublicationPublished } from './publish-route-edits';
 import { createRouteEditApi, type PublicationActivity, type PublicationStatus } from '../src/server/routeEditApi';
 import { execFile, spawn } from 'node:child_process';
@@ -66,7 +68,7 @@ async function report(entry: Upload, state: string, message: string, result?: un
 function publishInChild() {
   return new Promise<void>((resolve, reject) => {
     const script = fileURLToPath(new URL('./tokyo-city-data.ts', import.meta.url));
-    const publisher = execFile(process.execPath, ['--max-old-space-size=960', '--import', 'tsx', script, 'publish'],
+    const publisher = execFile(process.execPath, ['--max-old-space-size=1792', '--import', 'tsx', script, 'publish'],
       error => { if (error) reject(error); else resolve(); });
     publisher.stdout?.pipe(process.stdout);
     publisher.stderr?.pipe(process.stderr);
@@ -79,7 +81,7 @@ function prepareRoutePublicationsInChild() {
   return new Promise<PreparedRouteOrder[]>((resolvePromise, reject) => {
     const script = fileURLToPath(new URL('./publish-route-edits.ts', import.meta.url));
     let prepared: PreparedRouteOrder[] = [];
-    const worker = spawn(process.execPath, ['--max-old-space-size=960', '--import', 'tsx', script, 'prepare', root, repo], {
+    const worker = spawn(process.execPath, ['--max-old-space-size=1792', '--import', 'tsx', script, 'prepare', root, repo], {
       env,
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });
@@ -126,6 +128,27 @@ async function saveBatch(entries: Upload[]) {
         if (!bytes) throw Error('Stored snapshot part missing');
         return bytes;
       });
+      if (plan.result.saved) {
+        const historyPath = `${prepared.prefix}/history/${prepared.id}.json`;
+        const archive = plan.files.find(file => file.path === historyPath);
+        const manifest = archive && cityBvpkManifest(JSON.parse(String(archive.content)));
+        if (!manifest) throw Error('找不到新上传城市的快照。');
+        const ledgerPointer = `${prepared.prefix}/contribution-latest.json`;
+        const previous: SignedContributionManifest | null = await getJson(ledgerPointer);
+        if (previous) {
+          const previousFile = await read(`${prepared.prefix}/${contributionPath(previous.contributions)}`);
+          if (!previousFile) throw Error('找不到上一版本的贡献清单。');
+          verifyContributionFile(previous, previousFile);
+        }
+        const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, [], previous?.contributions);
+        const pointer = JSON.stringify(signed);
+        for (const file of plan.files) if (file.path === historyPath || file.path === `${prepared.prefix}/latest.json`) {
+          file.content = pointer;
+        }
+        if (content) plan.files.push({ path: `${prepared.prefix}/${signed.contributions.path}`, content });
+        plan.files.push({ path: `${prepared.prefix}/${receiptPath}`, content: pointer });
+        if (plan.result.promoted) plan.files.push({ path: ledgerPointer, content: pointer });
+      }
       try { await commitTokyoSnapshot(repo, plan.files); }
       catch (error) {
         // Restore tracked state and remove files from this failed attempt only.

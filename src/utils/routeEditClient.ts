@@ -1,4 +1,11 @@
+import type { Contribution } from './contributionAgreement';
 import type { BusLine } from '../types';
+import type { DrawingGraph } from './routeDrawingGraph';
+
+export type RouteDirection = {
+  id: string; name: string; city: string; startStop?: string; endStop?: string;
+  stime?: string; etime?: string; suspended?: boolean;
+};
 
 export type RouteDataSource = { type: 'amap' } | { type: 'contributor'; name: string; avatarUrl?: string };
 
@@ -6,11 +13,21 @@ export type RouteEditUser = { id: string; nickname: string; reviewerCities: stri
 export type EditOrder = { id: string; city: string; mode: string; state: string; count?: number; updated: number; decision?: string; reviewerName?: string; authorName?: string; publicationError?: string };
 export type EditDelta = { name: string; kind: 'new' | 'modified' | 'deleted' | 'unchanged' | 'ambiguous'; fields: string[] };
 export type EditItem = EditDelta & { item_id: string; reason: string; sameName?: number };
+export type RoutePoolInfo = {
+  orderId: string;
+  itemId: string;
+  authorName?: string;
+  updated?: number;
+  action?: string;
+};
+
 export type EditableLine = {
   line: BusLine;
   target: string;
   revision: string;
-  siblings?: { line: BusLine; target: string; city?: string; revision?: string }[];
+  baseHash?: string;
+  pool?: RoutePoolInfo;
+  siblings?: { line: BusLine; target: string; city?: string; revision?: string; baseHash?: string; pool?: RoutePoolInfo }[];
 };
 
 export async function routeEditRequest<T>(path: string, init?: { method: string; body?: unknown }, signal?: AbortSignal): Promise<T> {
@@ -44,16 +61,20 @@ export function* routeEditChunks<T>(items: T[]) {
 }
 
 type ReturnedSource = { orderId: string; itemId: string };
-export type RouteSubmissionItem = { line: BusLine; target?: string; action?: 'delete'; reason: string; photos?: string[]; source?: ReturnedSource };
+export type RouteSubmissionItem = { line: BusLine; target?: string; action?: 'delete'; base?: string; reason: string; photos?: string[]; source?: ReturnedSource };
 export type EditorDraft = RouteSubmissionItem & {
   localId: string; city: string; revision?: string; rejectionReason?: string; missingTarget?: boolean;
+  workspace?: {
+    graph?: DrawingGraph; changed: boolean; incomplete: boolean;
+    siblings?: EditableLine['siblings']; originalSuspended?: boolean; applyToAll?: boolean;
+  };
 };
 export type ReturnedDraft = ReturnedSource & {
   city: string; name: string; rejectionReason: string; kind: 'new' | 'modified' | 'deleted';
 };
 
 export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'batch' | 'mixed',
-  items: RouteSubmissionItem[], revision?: string, evidence: string[] = [], signal?: AbortSignal) {
+  items: RouteSubmissionItem[], contribution: Contribution, revision?: string, signal?: AbortSignal) {
   const { id } = await routeEditRequest<{ id: string }>('/orders', { method: 'POST', body: { city, mode, revision } }, signal);
   try {
     const entries = items.map(({ photos, ...item }) => ({ item: { ...item, id: crypto.randomUUID() }, photos }));
@@ -65,8 +86,7 @@ export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'bat
         await routeEditRequest(`/orders/${id}/evidence`, { method: 'POST', body: { item: item.id, image } }, signal);
       }
     }
-    for (const image of evidence) await routeEditRequest(`/orders/${id}/evidence`, { method: 'POST', body: { image } }, signal);
-    return await routeEditRequest<{ id: string; state: string }>(`/orders/${id}/submit`, { method: 'POST' }, signal);
+    return await routeEditRequest<{ id: string; state: string }>(`/orders/${id}/submit`, { method: 'POST', body: { contribution } }, signal);
   } catch (error) {
     await routeEditRequest(`/orders/${id}`, { method: 'DELETE' }).catch(() => {});
     throw error;
@@ -78,4 +98,5 @@ export const routeEditFields: Record<string, string> = {
 };
 export const routeEditStates: Record<string, string> = {
   pending: '待审核', approved: '已通过，待发布', rejected: '已驳回', published: '已发布', conflict: '发布冲突',
+  merged: '已合并，等待发布',
 };

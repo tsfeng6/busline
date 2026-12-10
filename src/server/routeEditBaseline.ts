@@ -5,7 +5,10 @@ import { readNodeCityBvpkPart } from '../../scripts/city-bvpk-files';
 import { cityBvpkManifest } from '../utils/cityBvpk';
 import { cityDataKey, normalizeCityDataset } from '../utils/cityDataset';
 import { decodeCityPart, isCityParts, validateCityPart } from '../utils/cityStorage';
-import { lineBaseIdentity } from '../utils/lineIdentity';
+import { lineBaseIdentity, routeFamilyIdentity } from '../utils/lineIdentity';
+import { distanceMeters, type Point } from '../utils/localTransit';
+import { stationGroupRadius, stopNameKey } from '../utils/stopIdentity';
+import { stationStopMatches, type StationToRename } from '../utils/stationRename';
 import { formatOperatingTime } from '../utils/operatingHours';
 import type { BusLine } from '../types';
 
@@ -26,6 +29,17 @@ export function fingerprints(line: BusLine): Fingerprints {
     schedule: hash([time(line.stime), time(line.etime), (line.scheduleDescription || '').trim()]),
     status: hash(line.suspended === true),
   };
+}
+
+export function lineHash(line: BusLine) {
+  return hash(fingerprints(line));
+}
+
+export function compareLine(base: BusLine, line: BusLine, target: string, action?: 'delete'): RouteDelta {
+  if (action === 'delete') return { kind: 'deleted', name: base.name, fields: ['status'], target, before: lineHash(base) };
+  const next = fingerprints(line), current = fingerprints(base);
+  const changed = fields.filter(field => next[field] !== current[field]);
+  return { kind: changed.length ? 'modified' : 'unchanged', name: line.name, fields: changed, target, before: lineHash(base) };
 }
 
 export function normalizeProposedRoute(city: string, value: unknown) {
@@ -71,10 +85,6 @@ function pathBounds(path: [number, number][] | undefined): [number, number, numb
   return Number.isFinite(minLng) ? [minLng, minLat, maxLng, maxLat] : null;
 }
 
-function boundsOverlap(a: [number, number, number, number], b: [number, number, number, number]) {
-  return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
-}
-
 export class RouteEditBaseline {
   private catalogs = new Map<string, Promise<Catalog>>();
   private partCache = new Map<string, Promise<{ lines: BusLine[] }>>();
@@ -98,17 +108,44 @@ export class RouteEditBaseline {
   }
 
   private async overviewCities(): Promise<OverviewCity[]> {
-    try {
-      const release = await readlink(join(this.root, 'current'));
-      const file = join(this.root, release, 'city-data/v1/overview-map.json');
-      const st = await stat(file);
-      const key = `${release}:${Math.trunc(st.mtimeMs)}:${st.size}`;
-      if (this.overviewCache?.key === key) return this.overviewCache.cities;
-      const data = JSON.parse(await readFile(file, 'utf8')) as { cities?: OverviewCity[] };
-      const cities = Array.isArray(data.cities) ? data.cities : [];
-      this.overviewCache = { key, cities };
-      return cities;
-    } catch { return []; }
+    const release = await readlink(join(this.root, 'current'));
+    const file = join(this.root, release, 'city-data/v1/overview-map.json');
+    const info = await stat(file);
+    const key = `${release}:${Math.trunc(info.mtimeMs)}:${info.size}`;
+    if (this.overviewCache?.key === key) return this.overviewCache.cities;
+    const data = JSON.parse(await readFile(file, 'utf8')) as { cities?: OverviewCity[] };
+    if (!Array.isArray(data.cities)) throw Error('城市目录暂不可用。');
+    this.overviewCache = { key, cities: data.cities };
+    return data.cities;
+  }
+
+  async stationRoutes(station: StationToRename) {
+    const cities = new Set([station.city]);
+    const [lng, lat] = station.location;
+    for (const { city, bounds } of await this.overviewCities()) {
+      if (!bounds || bounds.length !== 4) continue;
+      const closest: Point = [Math.max(bounds[0], Math.min(lng, bounds[2])), Math.max(bounds[1], Math.min(lat, bounds[3]))];
+      if (distanceMeters(closest, station.location) <= stationGroupRadius) cities.add(cityDataKey(city));
+    }
+    const matched: { city: string; revision: string; lines: { target: string; line: BusLine; indices: number[] }[] }[] = [];
+    const name = stopNameKey(station.name);
+    for (const city of [...cities].sort()) {
+      const catalog = await this.get(city, { needHashes: false });
+      const lines: typeof matched[number]['lines'] = [];
+      let part = -1;
+      let data: { lines: BusLine[] } | undefined;
+      for (const entry of catalog.byTarget.values()) {
+        if (entry.part !== part) { part = entry.part; data = await catalog.readPart(part); }
+        const line = data!.lines[entry.index];
+        const indices: number[] = [];
+        line.via_stops?.forEach((stop, index) => {
+          if (stationStopMatches(stop, name, station.location)) indices.push(index);
+        });
+        if (indices.length) lines.push({ line, target: entry.target, indices });
+      }
+      if (lines.length) matched.push({ city, revision: catalog.revision, lines });
+    }
+    return matched;
   }
 
   async get(city: string, options?: { needHashes?: boolean }) {
@@ -227,6 +264,19 @@ export class RouteEditBaseline {
     return matches.length === 1 ? { entry: matches[0], uniqueName: named.length === 1 } : null;
   }
 
+  async directions(city: string, name: string) {
+    const family = routeFamilyIdentity(name);
+    const catalog = await this.get(city, { needHashes: false });
+    return Promise.all((catalog.byBaseName.get(lineBaseIdentity(name)) ?? [])
+      .filter(entry => routeFamilyIdentity(entry.name) === family)
+      .map(async entry => {
+        const line = (await catalog.readPart(entry.part)).lines[entry.index];
+        return { id: line.id, name: line.name, city: line.city || city, stime: line.stime, etime: line.etime,
+          startStop: line.start_stop || line.via_stops?.[0]?.name, endStop: line.end_stop || line.via_stops?.at(-1)?.name,
+          suspended: Boolean(line.suspended) };
+      }));
+  }
+
   async publishedDirection(catalog: Catalog, id: string, name: string) {
     const match = this.matchRoute(catalog, id, name);
     if (!match) return null;
@@ -258,32 +308,6 @@ export class RouteEditBaseline {
         target: entry.target,
       })),
     );
-    const bounds = pathBounds(line.path);
-    if (bounds) {
-      const selfKey = cityDataKey(catalog.city);
-      const neighbors = (await this.overviewCities())
-        .filter(other => other.bounds && cityDataKey(other.city) !== selfKey && boundsOverlap(bounds, other.bounds))
-        .slice(0, 6);
-      await Promise.all(neighbors.map(async neighbor => {
-        try {
-          const otherCatalog = await this.get(neighbor.city, { needHashes: false });
-          const candidates = (otherCatalog.byBaseName.get(baseName) ?? []).slice(0, 8);
-          if (!candidates.length) return;
-          for (const entry of candidates) {
-            const loaded = await otherCatalog.readPart(entry.part);
-            const otherLine = loaded.lines[entry.index];
-            const otherBounds = pathBounds(otherLine.path);
-            if (!otherBounds || !boundsOverlap(bounds, otherBounds)) continue;
-            siblings.push({
-              line: otherLine,
-              target: entry.target,
-              city: neighbor.city,
-              revision: otherCatalog.revision,
-            });
-          }
-        } catch { /* ignore unreadable neighbor */ }
-      }));
-    }
     return { line, target, siblings };
   }
 }

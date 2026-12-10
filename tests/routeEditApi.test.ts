@@ -1,3 +1,4 @@
+import { contributionVersion, reviewerContributionVersion, reviewerCreditCutoff } from '../src/utils/contributionAgreement';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,6 +9,7 @@ import express from 'express';
 import test from 'node:test';
 import { createHmac, randomUUID } from 'node:crypto';
 import { createRouteEditApi } from '../src/server/routeEditApi';
+import { syncSearchIndex } from '../src/server/searchIndex';
 import type { BusLine } from '../src/types';
 import { loadCityUpdateAmapKey } from '../scripts/update-city-data';
 
@@ -20,6 +22,8 @@ const baseLine: BusLine = {
     { id: 'last', name: '乙', location: { lng: 121.5, lat: 31.3 } }],
   stime: '06:00', etime: '21:00',
 };
+
+const consent = { contribution: { accepted: true, version: contributionVersion, source: 'firsthand', sourceNote: '现场调查' } };
 
 test('the editor accepts a session verified by the existing Busline gateway', async t => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-auth-'));
@@ -296,14 +300,33 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(image.status, 201);
     const { name } = await image.json();
     const photo = `/orders/${id}/evidence/${name}`;
-    assert.equal((await request('author', `/orders/${id}/submit`, 'POST')).status, 200);
+    const submitPath = `/orders/${id}/submit`;
+    for (const body of [{}, { contribution: { ...consent.contribution, accepted: false } },
+      { contribution: { ...consent.contribution, version: 'old' } },
+      { contribution: { ...consent.contribution, source: 'thirdParty', sourceNote: ' ' } },
+      { contribution: { ...consent.contribution, source: 'constructor' } }]) {
+      assert.equal((await request('author', submitPath, 'POST', body)).status, 400);
+    }
+    const unsigned = await request('author', `/orders/${id}`).then(r => r.json());
+    assert.equal(unsigned.order.state, 'draft');
+    assert.equal(unsigned.contribution, undefined);
+    const earliestAcceptance = Date.now();
+    assert.equal((await request('author', submitPath, 'POST', consent)).status, 200);
+    const receipt = (await request('owner', `/orders/${id}`).then(r => r.json())).contribution;
+    assert.equal(receipt.version, contributionVersion);
+    assert.equal(receipt.source, 'firsthand');
+    assert.equal(receipt.sourceNote, '现场调查');
+    assert.ok(receipt.acceptedAt >= earliestAcceptance && receipt.acceptedAt <= Date.now());
     const review = `/orders/${id}/review`;
     assert.equal((await request('tagged', '/orders?review=1')).status, 403);
     assert.equal((await request('tagged', review, 'POST', { decision: 'approved' })).status, 403);
     assert.equal((await request('reviewer', `/orders/${id}`)).status, 404);
     assert.equal((await request('reviewer', '/orders?review=1&city=上海')).status, 403);
     assert.equal((await request('owner', `/orders/${id}`)).status, 200);
-    assert.equal((await request('owner', photo)).status, 200);
+    assert.equal((await request('', photo)).status, 401);
+    const authorizedPhoto = await request('owner', photo);
+    assert.equal(authorizedPhoto.status, 200);
+    assert.equal(authorizedPhoto.headers.get('cache-control'), 'private, no-store');
     assert.equal((await request('reviewer', photo)).status, 404);
     assert.equal((await request('reviewer', review, 'POST', { decision: 'approved' })).status, 403);
     assert.equal((await roles('reviewer', true, ['上海市'])).status, 200);
@@ -326,7 +349,7 @@ test('editing requires login, and review requires both role and matching city pe
       assert.equal((await request('author', `/orders/${draft.id}/items/${randomUUID()}`, 'PUT', {
         line: { ...baseLine, stime: `06:2${i}` }, reason: '运营调整', target: changes[1].target,
       })).status, 200);
-      assert.equal((await request('author', `/orders/${draft.id}/submit`, 'POST')).status, 200);
+      assert.equal((await request('author', `/orders/${draft.id}/submit`, 'POST', consent)).status, 200);
       assert.equal((await request('reviewer', `/orders/${draft.id}/review`, 'POST', { decision: 'approved' })).status, 200);
     }
     const retained = await request('owner', '/history?city=上海').then(response => response.json());
@@ -357,19 +380,20 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(itemPhoto.status, 201);
     assert.match((await itemPhoto.json()).name, new RegExp('^' + itemId + '_'));
     await roles('author', true, ['上海']);
-    assert.equal((await request('author', `/orders/${rejected}/submit`, 'POST')).status, 200);
-    assert.equal((await request('author', `/orders/${rejected}/review`, 'POST', { decision: 'approved' })).status, 403);
+    assert.equal((await request('author', `/orders/${rejected}/submit`, 'POST', consent)).status, 200);
+    assert.ok((await request('author', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
+    assert.equal((await request('author', `/orders/${rejected}`).then(r => r.json())).canReview, true);
     await roles('author', false, []);
-    assert.ok(!(await request('reviewer', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
+    assert.ok((await request('reviewer', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
     assert.ok((await request('owner', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
-    assert.equal((await request('reviewer', `/orders/${rejected}/review`, 'POST', { decision: 'approved' })).status, 403);
+    assert.equal((await request('reviewer', `/orders/${rejected}`).then(r => r.json())).canReview, true);
     const overlap = await request('owner', `/orders/${rejected}`).then(r => r.json());
     assert.equal(overlap.items.find((item: { item_id: string }) => item.item_id === overlapId).sameName, 1);
     const overwrite = await request('owner', `/orders/${rejected}/items/${overlapId}`).then(r => r.json());
     assert.equal(overwrite.options.length, 1);
     const replacementPath = `/orders/${rejected}/items/${overlapId}/replacement`;
     const selection = { target: overwrite.options[0].target, revision: overwrite.revision };
-    assert.equal((await request('reviewer', replacementPath, 'PUT', selection)).status, 403);
+    assert.equal((await request('reviewer', replacementPath, 'PUT', selection)).status, 409);
     assert.equal((await request('owner', replacementPath, 'PUT', selection)).status, 409);
     assert.equal((await request('owner', `/orders/${rejected}/review`, 'POST', { decision: 'rejected' })).status, 400);
     assert.equal((await request('owner', `/orders/${rejected}/review`, 'POST', { decision: 'rejected', reason: '请补发车公告' })).status, 200);
@@ -405,8 +429,8 @@ test('editing requires login, and review requires both role and matching city pe
       assert.equal((await request('author', `/orders/${draftId}/items/${randomUUID()}`, 'PUT', resubmitItem)).status, 200);
     }
     assert.equal((await request('author', returnedLine)).status, 200);
-    assert.equal((await request('author', `/orders/${retry}/submit`, 'POST')).status, 200);
-    assert.equal((await request('author', `/orders/${racingRetry}/submit`, 'POST')).status, 404);
+    assert.equal((await request('author', `/orders/${retry}/submit`, 'POST', consent)).status, 200);
+    assert.equal((await request('author', `/orders/${racingRetry}/submit`, 'POST', consent)).status, 404);
     assert.equal((await request('author', returnedLine)).status, 404);
     assert.equal((await request('author', returned).then(r => r.json())).drafts.length, 2);
     assert.equal((await request('author', `/orders/${rejected}`).then(r => r.json())).order.state, 'rejected');
@@ -485,7 +509,7 @@ test('editing requires login, and review requires both role and matching city pe
 
     const own = (await request('owner', '/orders', 'POST', { city: '上海', mode: 'draw' }).then(response => response.json())).id;
     assert.equal((await request('owner', `/orders/${own}/items/${randomUUID()}`, 'PUT', { line: { ...baseLine, id: 'owner-route', name: '8路(甲--乙)' } })).status, 200);
-    assert.equal((await request('owner', `/orders/${own}/submit`, 'POST')).status, 200);
+    assert.equal((await request('owner', `/orders/${own}/submit`, 'POST', consent)).status, 200);
     assert.ok((await request('owner', '/orders?review=1&city=上海').then(response => response.json())).orders.some((row: { id: string }) => row.id === own));
     assert.equal((await request('owner', `/orders/${own}`).then(response => response.json())).canReview, true);
     assert.equal((await request('reviewer', `/orders/${own}/review`, 'POST', { decision: 'approved' })).status, 403);
@@ -505,6 +529,15 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await apply('author', '北京')).status, 201);
     assert.equal((await apply('owner', '北京')).status, 409);
 
+    const selfOrder = (await request('reviewer', '/orders', 'POST', { city: '上海', mode: 'draw', revision }).then(r => r.json())).id;
+    assert.equal((await request('reviewer', `/orders/${selfOrder}/items/${randomUUID()}`, 'PUT', {
+      line: { ...baseLine, id: 'reviewer-route', name: '9路(甲--乙)' },
+    })).status, 200);
+    assert.equal((await request('reviewer', `/orders/${selfOrder}/submit`, 'POST', consent)).status, 200);
+    assert.ok((await request('reviewer', '/orders').then(r => r.json())).orders.some((row: { id: string }) => row.id === selfOrder));
+    assert.ok((await request('reviewer', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === selfOrder));
+    assert.equal((await request('reviewer', `/orders/${selfOrder}`).then(r => r.json())).canReview, true);
+    assert.equal((await request('reviewer', `/orders/${selfOrder}/review`, 'POST', { decision: 'approved' })).status, 200);
 
   } finally {
     server.close();
@@ -631,6 +664,419 @@ test('public attribution identifies the latest contributor to the currently publ
   } finally {
     server.close();
     await once(server,'close');
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('pending route edits share an edit pool and later submissions supersede older pending ones', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'route-edit-pool-'));
+  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  await mkdir(city, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine] }));
+  const users = { author: randomUUID(), tagged: randomUUID(), reviewer: randomUUID() };
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {
+    ROUTE_ADMIN_OWNERS: randomUUID(), ROUTE_ADMIN_KEY: 'pool-owner-key', ROUTE_ADMIN_SESSION_SECRET: 'p'.repeat(40),
+  }, async req => {
+    const subject = String(req.headers['x-test-user'] || '');
+    if (!(subject in users)) throw Object.assign(Error('请先登录。'), { status: 401 });
+    return { id: users[subject as keyof typeof users], nickname: subject };
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const request = (subject: keyof typeof users, path: string, method = 'GET', body?: unknown) =>
+    fetch(`http://127.0.0.1:${address.port}/route-editor${path}`, {
+      method, headers: { 'Content-Type': 'application/json', Origin: 'https://busline.cc', 'x-test-user': subject },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+  db.prepare('INSERT INTO edit_users(id,nickname,admin,cities,suspended) VALUES(?,?,1,?,0)')
+    .run(users.reviewer, 'reviewer', JSON.stringify(['上海']));
+  try {
+    const lineUrl = '/line?' + new URLSearchParams({ city: '上海', id: baseLine.id, name: baseLine.name });
+    const info = (subject: keyof typeof users = 'author') => request(subject, lineUrl).then(r => r.json());
+    const published = await info();
+    assert.equal(published.line.stime, '06:00');
+    assert.equal(typeof published.baseHash, 'string');
+
+    const orderA = (await request('author', '/orders', 'POST', { city: '上海', mode: 'edit', revision: published.revision }).then(r => r.json())).id;
+    assert.equal((await request('author', `/orders/${orderA}/items/${randomUUID()}`, 'PUT', {
+      line: { ...published.line, stime: '06:10' }, target: published.target, base: published.baseHash, reason: 'A 调整首班',
+    })).status, 200);
+    assert.equal((await request('author', `/orders/${orderA}/submit`, 'POST', consent)).status, 200);
+
+    const pooled = await info('tagged');
+    assert.equal(pooled.line.stime, '06:10');
+    assert.equal(pooled.line.etime, '21:00');
+    assert.equal(pooled.pool?.authorName, 'author');
+    assert.notEqual(pooled.baseHash, published.baseHash);
+
+    const stale = (await request('tagged', '/orders', 'POST', { city: '上海', mode: 'edit', revision: pooled.revision }).then(r => r.json())).id;
+    assert.equal((await request('tagged', `/orders/${stale}/items/${randomUUID()}`, 'PUT', {
+      line: { ...published.line, etime: '23:00' }, target: published.target, base: published.baseHash, reason: '旧页面',
+    })).status, 409);
+    assert.equal((await request('tagged', `/orders/${stale}`, 'DELETE')).status, 200);
+
+    const orderB = (await request('tagged', '/orders', 'POST', { city: '上海', mode: 'edit', revision: pooled.revision }).then(r => r.json())).id;
+    assert.equal((await request('tagged', `/orders/${orderB}/items/${randomUUID()}`, 'PUT', {
+      line: { ...pooled.line, etime: '22:00' }, target: pooled.target, base: pooled.baseHash, reason: 'B 调整末班',
+    })).status, 200);
+    assert.equal((await request('tagged', `/orders/${orderB}/submit`, 'POST', consent)).status, 200);
+
+    assert.equal((await request('author', `/orders/${orderA}`).then(r => r.json())).order.state, 'merged');
+    const queue = await request('reviewer', '/orders?review=1&city=上海').then(r => r.json());
+    assert.ok(queue.orders.some((order: { id: string }) => order.id === orderB));
+    assert.ok(!queue.orders.some((order: { id: string }) => order.id === orderA));
+
+    const detail = await request('reviewer', `/orders/${orderB}`).then(r => r.json());
+    const compare = await request('reviewer', `/orders/${orderB}/items/${detail.items[0].item_id}`).then(r => r.json());
+    assert.equal(compare.old.stime, '06:00');
+    assert.equal(compare.proposed.stime, '06:10');
+    assert.equal(compare.proposed.etime, '22:00');
+
+    assert.equal((await request('reviewer', `/orders/${orderB}/review`, 'POST', { decision: 'rejected', reason: '测试驳回' })).status, 200);
+    assert.equal((await request('author', `/orders/${orderA}`).then(r => r.json())).order.state, 'pending');
+    const restored = await info('tagged');
+    assert.equal(restored.line.stime, '06:10');
+    assert.equal(restored.line.etime, '21:00');
+    assert.equal(restored.pool?.authorName, 'author');
+
+    const orderC = (await request('tagged', '/orders', 'POST', { city: '上海', mode: 'edit', revision: restored.revision }).then(r => r.json())).id;
+    assert.equal((await request('tagged', `/orders/${orderC}/items/${randomUUID()}`, 'PUT', {
+      line: { ...restored.line, etime: '22:00' }, target: restored.target, base: restored.baseHash, reason: 'C 再次修改',
+    })).status, 200);
+    assert.equal((await request('tagged', `/orders/${orderC}/submit`, 'POST', consent)).status, 200);
+    assert.equal((await request('reviewer', `/orders/${orderC}/review`, 'POST', { decision: 'approved' })).status, 200);
+    const { markRoutePublicationPublished } = await import('../scripts/publish-route-edits');
+    markRoutePublicationPublished(root, { id: orderC, city: '上海', mode: 'edit' });
+    assert.equal((db.prepare('SELECT count(*) AS count FROM edit_pool WHERE city=? AND target=?').get('上海', restored.target) as { count: number }).count, 0);
+    assert.equal((await request('tagged', `/orders/${orderC}`).then(r => r.json())).order.state, 'published');
+
+    const beforeDelete = await info('author');
+    const orderD = (await request('author', '/orders', 'POST', { city: '上海', mode: 'edit', revision: beforeDelete.revision }).then(r => r.json())).id;
+    assert.equal((await request('author', `/orders/${orderD}/items/${randomUUID()}`, 'PUT', {
+      line: beforeDelete.line, target: beforeDelete.target, action: 'delete', base: beforeDelete.baseHash, reason: '线路停运',
+    })).status, 200);
+    assert.equal((await request('author', `/orders/${orderD}/submit`, 'POST', consent)).status, 200);
+    const deleting = await info('tagged');
+    assert.equal(deleting.pool?.action, 'delete');
+    assert.equal(deleting.line.name, baseLine.name);
+  } finally {
+    db.close();
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('mixed drafts submit after an unrelated city update using their line base', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'route-edit-mixed-revision-'));
+  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  await mkdir(city, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  const other: BusLine = { ...baseLine, id: 'test-route-2', name: '2路(甲--乙)' };
+  await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine, other] }));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => ({ id: ids.author, nickname: 'author' })));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const request = (path: string, method = 'GET', body?: unknown) =>
+    fetch(`http://127.0.0.1:${address.port}/route-editor${path}`, {
+      method, headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    const lineUrl = '/line?' + new URLSearchParams({ city: '上海', id: baseLine.id, name: baseLine.name });
+    const opened = await request(lineUrl).then(r => r.json());
+    await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine, { ...other, stime: '07:00' }] }));
+    const current = await request(lineUrl).then(r => r.json());
+    assert.notEqual(current.revision, opened.revision);
+
+    const created = await request('/orders', 'POST', { city: '上海', mode: 'mixed', revision: opened.revision });
+    assert.equal(created.status, 201);
+    const { id } = await created.json();
+    const item = randomUUID();
+    assert.equal((await request(`/orders/${id}/items/${item}`, 'PUT', {
+      line: { ...opened.line, stime: '06:10' }, target: opened.target, base: opened.baseHash, reason: '调整首班',
+    })).status, 200);
+    assert.equal((await request(`/orders/${id}/submit`, 'POST', consent)).status, 200);
+    const submitted = await request(`/orders/${id}`).then(r => r.json());
+    assert.equal(submitted.order.state, 'pending');
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('mixed drafts reject a line changed after the item was written', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'route-edit-mixed-line-change-'));
+  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  await mkdir(city, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  const other: BusLine = { ...baseLine, id: 'test-route-2', name: '2路(甲--乙)' };
+  await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine, other] }));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => ({ id: ids.author, nickname: 'author' })));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const request = (path: string, method = 'GET', body?: unknown) =>
+    fetch(`http://127.0.0.1:${address.port}/route-editor${path}`, {
+      method, headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    const lineUrl = '/line?' + new URLSearchParams({ city: '上海', id: baseLine.id, name: baseLine.name });
+    const opened = await request(lineUrl).then(r => r.json());
+    const { id } = await request('/orders', 'POST', { city: '上海', mode: 'mixed', revision: opened.revision }).then(r => r.json());
+    assert.equal((await request(`/orders/${id}/items/${randomUUID()}`, 'PUT', {
+      line: { ...opened.line, stime: '06:10' }, target: opened.target, base: opened.baseHash, reason: '调整首班',
+    })).status, 200);
+    await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [{ ...baseLine, stime: '05:00' }, other] }));
+    const submitted = await request(`/orders/${id}/submit`, 'POST', consent);
+    assert.equal(submitted.status, 409);
+    assert.match((await submitted.json()).error, /该线路已有新的修改/);
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('deleting an already absent direction is treated as satisfied', async () => {
+  const { merge } = await import('../scripts/publish-route-edits');
+  const { lineHash } = await import('../src/server/routeEditBaseline');
+  const dataset = {
+    schemaVersion: 1, city: '上海市', scope: 'city', coverage: 'observed', retrievalComplete: false, filtered: false,
+    capturedAt: new Date().toISOString(), lines: [baseLine], stops: baseLine.via_stops,
+  } as never;
+  const approval = { id: 'test-order', city: '上海市', mode: 'mixed', revision: '', capturedAt: Date.now() };
+  const gone = { ...baseLine, id: 'gone-route', name: '已删除线路(甲--乙)' };
+  const skipped = merge(dataset, approval, [{ kind: 'deleted', before: 'missing', line: JSON.stringify(gone) }] as never);
+  assert.equal(skipped.lines.length, 1);
+  const removed = merge(dataset, approval, [{ kind: 'deleted', before: lineHash(baseLine), line: JSON.stringify(baseLine) }] as never);
+  assert.equal(removed.lines.length, 0);
+});
+
+test('public city contributors include published submitters and reviewers once', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'public-contributors-'));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => null));
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+  const addUser = db.prepare('INSERT INTO edit_users(id,nickname) VALUES(?,?)');
+  addUser.run(ids.author, '提交者');
+  addUser.run(ids.reviewer, '审核员');
+  addUser.run(ids.tagged, '未发布用户');
+  const newReviewer = randomUUID();
+  addUser.run(newReviewer, '新审核员');
+  const addOrder = db.prepare(`INSERT INTO edit_orders(id,author,reviewer,city,mode,revision,state,created,updated)
+    VALUES(?,?,?,?,'mixed','test',?,1,?)`);
+  addOrder.run(randomUUID(), ids.author, ids.reviewer, '玉林', 'published', 1);
+  addOrder.run(randomUUID(), ids.reviewer, ids.reviewer, '玉林', 'published', 1);
+  addOrder.run(randomUUID(), ids.tagged, ids.reviewer, '玉林', 'pending', 1);
+  addOrder.run(randomUUID(), ids.tagged, ids.reviewer, '北京', 'published', 1);
+  const newOrder = randomUUID();
+  addOrder.run(newOrder, ids.author, newReviewer, '玉林', 'published', reviewerCreditCutoff + 1000);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  const endpoint = `http://127.0.0.1:${port}/route-editor/public-contributors`;
+  try {
+    const list = await fetch(endpoint + '?' + new URLSearchParams({ city: '玉林市' }));
+    assert.equal(list.status, 200);
+    const { contributors } = await list.json();
+    assert.deepEqual(new Set(contributors.map((person: { name: string }) => person.name)), new Set(['提交者', '审核员']));
+    assert.equal(contributors.length, 2);
+    const reviewer = contributors.find((person: { name: string }) => person.name === '审核员');
+    assert.deepEqual(reviewer.roles, ['author', 'reviewer']);
+    assert.ok(reviewer.id !== ids.reviewer);
+    assert.equal((await fetch(endpoint + '/' + ids.reviewer)).status, 404);
+    const profile = await fetch(endpoint + '/' + reviewer.id);
+    assert.equal(profile.status, 200);
+    assert.deepEqual((await profile.json()).cities, [
+      { city: '北京', count: 1, roles: ['reviewer'] },
+      { city: '玉林', count: 2, roles: ['author', 'reviewer'] },
+    ]);
+    assert.equal((await fetch(endpoint + '/' + inactiveId)).status, 404);
+
+    db.prepare('INSERT INTO edit_reviewer_contributions(reviewer,version,accepted_at) VALUES(?,?,?)')
+      .run(newReviewer, reviewerContributionVersion, Date.now());
+    const consented = await fetch(endpoint + '?' + new URLSearchParams({ city: '玉林市' })).then(r => r.json());
+    const added = consented.contributors.find((person: { name: string }) => person.name === '新审核员');
+    assert.deepEqual(added.roles, ['reviewer']);
+  } finally {
+    db.close();
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('reviewer attribution consent is versioned', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reviewer-consent-'));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => ({ id: ids.reviewer, nickname: '审核员' })));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  const request = (method = 'GET', body?: unknown) =>
+    fetch(`http://127.0.0.1:${port}/route-editor/reviewer-contribution`, {
+      method, headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    assert.equal((await request().then(r => r.json())).accepted, false);
+    assert.equal((await request('POST', { accepted: true, version: 'old' })).status, 400);
+    assert.equal((await request('POST', { accepted: true, version: reviewerContributionVersion })).status, 200);
+    assert.equal((await request().then(r => r.json())).accepted, true);
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('reviewer contribution events require explicit consent', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reviewer-contribution-'));
+  createRouteEditApi(root, {}, async () => null);
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+  const reviewer = randomUUID();
+  const order = randomUUID();
+  db.prepare('INSERT INTO edit_users(id,nickname) VALUES(?,?)').run(reviewer, '审核员');
+  db.prepare(`INSERT INTO edit_orders(id,author,reviewer,city,mode,revision,state,created,updated)
+    VALUES(?,?,?,'玉林','mixed','test','published',1,2)`).run(order, reviewer, reviewer);
+  db.prepare(`INSERT INTO edit_submission_details(order_id,author_name,manager_only,reviewer_name)
+    VALUES(?,'提交者',0,'审核员')`).run(order);
+  const { reviewerContributionEvents } = await import('../scripts/city-contributions');
+  assert.deepEqual(reviewerContributionEvents(db, order), []);
+  db.prepare('INSERT INTO edit_reviewer_contributions(reviewer,version,accepted_at) VALUES(?,?,?)')
+    .run(reviewer, reviewerContributionVersion, Date.now());
+  const [event] = reviewerContributionEvents(db, order);
+  assert.equal(event.role, 'reviewer');
+  assert.equal(event.operation, 'review');
+  assert.equal(event.contributor, '审核员');
+  assert.equal(event.agreementVersion, reviewerContributionVersion);
+  assert.ok(!JSON.stringify(event).includes(reviewer));
+  db.close();
+  await rm(root, { recursive: true, force: true });
+});
+
+test('a route family lists all its directions and resolves their stops with or without the search index', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'route-directions-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const data = join(root, 'release', 'city-data', 'v1', '上海');
+  const reverse = { ...baseLine, id: 'reverse', name: '1路(乙--甲)', via_stops: baseLine.via_stops!.toReversed() };
+  const variant = { ...baseLine, id: 'variant', name: '1路(区间)(甲--乙)' };
+  await mkdir(data, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  await writeFile(join(data, 'latest.json'), JSON.stringify({ city: '上海', lines: [baseLine, reverse, variant] }));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => null));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  try {
+    const search = (path: string, params: Record<string, string>) =>
+      fetch(`http://127.0.0.1:${port}/route-editor/search/${path}?` + new URLSearchParams({ city: '上海市', ...params }));
+    const checkFamily = async () => {
+      const family = await search('directions', { name: '1路' });
+      assert.equal(family.status, 200);
+      const { directions } = await family.json();
+      assert.deepEqual(directions.map((direction: { id: string }) => direction.id), [baseLine.id, reverse.id]);
+      const detail = await search('line', { id: reverse.id, name: reverse.name });
+      assert.equal(detail.status, 200);
+      assert.deepEqual((await detail.json()).line.via_stops, reverse.via_stops);
+    };
+    await checkFamily();
+    assert.equal((await syncSearchIndex(root)).updatedCities, 1);
+    await checkFamily();
+  } finally {
+    server.close();
+    await once(server, 'close');
+  }
+});
+
+test('station renames select all nearby directions across cities and submit atomically', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'station-rename-api-'));
+  const data = join(root, 'release', 'city-data', 'v1');
+  const nearby = [121.4, 31.2];
+  const originalStop = { id: 's1', name: '市四中', location: { lng: nearby[0], lat: nearby[1] } };
+  const via = [originalStop, ...baseLine.via_stops!];
+  const source = { ...baseLine, name: '2路(市四中--乙)', start_stop: '市四中', via_stops: via };
+  const returnDirection = { ...source, id: 'return', name: '2路(乙--市四中)', via_stops: [...via].reverse() };
+  const sameNameFarAway = { ...source, id: 'far', name: '9路(市四中--乙)',
+    via_stops: [{ ...originalStop, location: { lng: 121.43, lat: 31.2 } }, baseLine.via_stops![1]] };
+  const qualifier = { ...source, id: 'qualifier', name: '19路(市四中东门--乙)',
+    via_stops: [{ ...originalStop, name: '市四中(东门)' }, baseLine.via_stops![1]] };
+  const nearbyCity = { ...source, id: 'neighbor', city: '苏州市', name: '苏州公交2路(市四中--乙)' };
+  await mkdir(join(data, '上海'), { recursive: true });
+  await mkdir(join(data, '苏州'), { recursive: true });
+  await symlink('release', join(root, 'current'));
+  await writeFile(join(data, 'overview-map.json'), JSON.stringify({ cities: [
+    { city: '上海', bounds: [121.3, 31.1, 121.5, 31.3] },
+    { city: '苏州', bounds: [121.3, 31.1, 121.5, 31.3] },
+  ] }));
+  await writeFile(join(data, '上海', 'latest.json'), JSON.stringify({ city: '上海', lines: [source, returnDirection, sameNameFarAway, qualifier] }));
+  await writeFile(join(data, '苏州', 'latest.json'), JSON.stringify({ city: '苏州', lines: [nearbyCity] }));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => ({ id: ids.author, nickname: '站点测试' })));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  const run = (suffix: string, body: object) => fetch(`http://127.0.0.1:${port}/route-editor/station-rename${suffix}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body),
+  });
+  const station = { city: '上海市', name: '市四中(公交站)', location: nearby };
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+  try {
+    const preview = await run('/preview', station);
+    assert.equal(preview.status, 200);
+    const report = await preview.json();
+    assert.deepEqual(report.cities, [{ city: '上海', directions: 2 }, { city: '苏州', directions: 1 }]);
+    const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
+    const changes = { ...station, newName: '第四中学', version: report.version, reason: '站牌已更新', photos: [photo], ...consent };
+    assert.equal((await run('', { ...changes, contribution: undefined })).status, 400);
+    assert.equal((await run('', { ...changes, reason: ' ' })).status, 400);
+    assert.equal((await run('', { ...changes, photos: ['data:text/plain;base64,dGVzdA=='] })).status, 400);
+    assert.equal((await run('', { ...changes, version: 'stale' })).status, 409);
+    const submission = await run('', changes);
+    assert.equal(submission.status, 201);
+    const result = await submission.json();
+    assert.equal(result.directions, 3);
+    assert.equal(result.orders.length, 2);
+    for (const order of result.orders) {
+      const url = `http://127.0.0.1:${port}/route-editor/orders/${order}`;
+      const details = await fetch(url).then(response => response.json());
+      assert.ok(details.items.every((item: { reason: string }) => item.reason === changes.reason));
+      assert.equal(details.evidence.length, 1);
+      assert.equal(details.contribution.version, contributionVersion);
+      assert.equal(details.contribution.source, consent.contribution.source);
+      const evidence = await fetch(url + '/evidence/' + details.evidence[0]);
+      assert.equal(evidence.headers.get('content-type'), 'image/png');
+      assert.deepEqual(Buffer.from(await evidence.arrayBuffer()), Buffer.from(photo.split(',')[1], 'base64'));
+    }
+    assert.equal((await run('', changes)).status, 409);
+    const rows = db.prepare("SELECT o.state,i.fields,i.line FROM edit_items i JOIN edit_orders o ON o.id=i.order_id").all();
+    assert.equal(rows.length, 3);
+    for (const row of rows) {
+      assert.equal(row.state, 'pending');
+      assert.deepEqual(JSON.parse(String(row.fields)), ['name', 'stops']);
+      const line = JSON.parse(String(row.line));
+      assert.match(line.name, /第四中学/);
+      assert.ok(line.via_stops.some((stop: { name: string }) => stop.name === '第四中学'));
+      assert.deepEqual(line.path, baseLine.path);
+    }
+  } finally {
+    server.close();
+    await once(server, 'close');
     db.close();
     await rm(root, { recursive: true, force: true });
   }

@@ -1,3 +1,5 @@
+import { TermsDocument } from './components/TermsDocument';
+import type { Contribution } from './utils/contributionAgreement';
 import { findMapCity, loadMapCityBoundaries } from './utils/mapCityBoundaries';
 import { createPortal } from 'react-dom';
 import type { RankedPuzzle } from './utils/rankedGame';
@@ -13,6 +15,7 @@ import { resolveAmapCredentials } from './utils/amapCredentials';
 import { AMAP_PROVIDER_STORAGE, COCOMAP_KEY_STORAGE, createCocomapSearchServices, isCocomapKey, readCocomapKey } from './utils/cocomap';
 import { CityOverviewLayer } from './components/CityOverviewLayer';
 import { ViewportTransitLayer, type ViewportTransitSelection, type ViewportRoute, type ViewportStop } from './components/ViewportTransitLayer';
+import { ContributorProfileDialog } from './components/ContributorProfileDialog';
 import { CityExplorePanel, CityExplorePill, type ExploreViewMode } from './components/CityExplorePanel';
 import { ExploreTransitLayer } from './components/ExploreTransitLayer';
 import {
@@ -29,12 +32,15 @@ import { cityDataCache } from './utils/spatialLoader';
 import { lazyTimelineRoute } from './utils/lazyTimelineRoute';
 import { lazyStopMarker, viewportStopMarkers, syncLazyMarkers, clearStopMarkerGroup } from './utils/lazyStopMarker';
 import { RouteRenderIndex, offsetRoutePath, type RenderRoute } from './utils/routeRenderIndex';
-import { RouteEditPanel, type EditorTab, type RouteComparison } from './components/RouteEditPanel';
-import { routeEditRequest, submitRouteEdit, type EditableLine, type EditorDraft } from './utils/routeEditClient';
+import { RouteEditPanel, type DraftPreview, type EditorTab, type RouteComparison } from './components/RouteEditPanel';
+import { routeEditRequest, submitRouteEdit, type EditableLine, type EditorDraft, type RouteDirection } from './utils/routeEditClient';
 import { CityDataPanel } from './components/CityDataPanel';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
-import { lineBaseIdentity, matchesReturnedLine } from './utils/lineIdentity';
+import { lineBaseIdentity, matchesReturnedLine, routeFamilyIdentity } from './utils/lineIdentity';
 import { expandSavedStationCoverage, extractCoverageStops, findCoveragePath, segmentGridKeys, type CoveragePathLeg, type CoverageReachableStop, type StationCoverageDepth } from './utils/stationCoverage';
+import { stationGroupRadius, stopNameKey } from './utils/stopIdentity';
+import type { StationToRename } from './utils/stationRename';
+import { StationRenameDialog } from './components/StationRenameDialog';
 import { joinLineSegments } from './utils/mapPerformance';
 import { searchBuslineData, type BuslineSearchResult } from './utils/buslineSearch';
 import { BusPlanner } from './components/BusPlanner';
@@ -45,8 +51,9 @@ import { isLineOperating, updateTimelineVisibility, type TimelineOverlayEntry } 
 import { getOperatingHours } from './utils/operatingHours';
 import { OperatingHours } from './components/OperatingHours';
 import { RouteSourceBadge } from './components/RouteSourceBadge';
-import { RouteRatingSection } from './components/RouteRatingSection';
-import { RouteCommentsSection } from './components/RouteCommentsSection';
+import { compressImageToBase64 } from './utils/compressImageToBase64';
+import { RouteFamilyWindow, type RouteFamily } from './components/RouteFamilyWindow';
+import { directionKey, directionLabel, useRouteDirections } from './components/useRouteDirections';
 import { FeedbackModal } from './components/FeedbackModal';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import AMapLoader from '@amap/amap-jsapi-loader';
@@ -59,16 +66,20 @@ import {
   getLineCacheStats,
   saveLinesToCache,
 } from './utils/lineCache';
-import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Play, Pause, Settings, Scissors, MousePointer2, Layers, UserRound, MessageSquarePlus } from 'lucide-react';
+import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, GripVertical, Trophy, Sparkles, Clock, Route, Shield, RotateCcw, History, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Play, Pause, Settings, Scissors, MousePointer2, Layers, UserRound, MessageSquarePlus } from 'lucide-react';
 import {
   canConnectNodes,
   clearStopAtNode,
   cutBetweenNodes,
   graphFromBusLine,
+  insertStopOnDrawingEdge,
   nodeDegree,
   orderDrawingStopIndices,
+  pickDrawingEdge,
   removeNodeAndIncidentEdges,
   serializeDrawingGraph,
+  swapDrawingStopNames,
+  type DrawingEdgePosition,
   type DrawnEdge,
   type DrawnNode,
 } from './utils/routeDrawingGraph';
@@ -78,13 +89,14 @@ import { getGameHint, isGameHintComplete } from './utils/gameHint';
 import { getContestTotalTime, formatGameTime } from './utils/gameTimer';
 import { establishGameSession, gameAccountEnabled, getGameAccount, submitContestResult, type GameAccount } from './utils/gameAccount';
 import { getWechatRegistrationToken, WechatAccountLink } from './components/WechatAccountLink';
+import { QQIcon } from './components/QQIcon';
 import { GameLobby, type ContestRegionId } from './components/GameLobby';
 import { RankedGameDrawing } from './components/RankedGameDrawing';
 import { contests, gameNames, contestTagGroups, contestRules, contestPrompts, type ContestRules } from './utils/contestRules';
 import { createSimulationQuestion } from './utils/simulationQuestion';
 import { drawContestQuestion } from './utils/contestDrawing';
 import { contestRouteColors } from './utils/contestRouteColors';
-import { contestRouteEndpoints } from './utils/contestRouteName';
+import { contestRouteEndpoints, fullContestRouteName } from './utils/contestRouteName';
 import { mountContestMap } from './utils/contestMap';
 import { createNetworkContestQuestion } from './utils/contestQuestions';
 
@@ -240,37 +252,6 @@ const getLatLng = (loc: any): [number, number] => {
   return [lng || 0, lat || 0];
 };
 
-const compressImageToBase64 = (file: File): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.readAsDataURL(file);
-    reader.onload = (event) => {
-      const img = new Image();
-      img.src = event.target?.result as string;
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 800;
-        let width = img.width;
-        let height = img.height;
-
-        if (width > MAX_WIDTH) {
-          height = Math.round((height * MAX_WIDTH) / width);
-          width = MAX_WIDTH;
-        }
-
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
-        resolve(dataUrl);
-      };
-      img.onerror = (err) => reject(err);
-    };
-    reader.onerror = (err) => reject(err);
-  });
-};
-
 const parseDataSourceImages = (val: string | null | undefined): string[] => {
   if (!val) return [];
   const trimmed = val.trim();
@@ -348,6 +329,8 @@ export default function App() {
   const activeRawMarkersRef = useRef<any[]>([]);
   const roadStopsDataRef = useRef<Map<string, any>>(new Map());
   const activeBusLinePolylineRef = useRef<any | null>(null);
+  const draftPreviewGroupRef = useRef<any>(null);
+  const draftPreviewFitRef = useRef('');
 
   const searchVersionRef = useRef<number>(0);
   const aggregateVersionRef = useRef(0);
@@ -379,6 +362,8 @@ export default function App() {
     }
   }, [selectedSegmentLines]);
   const [selectedStop, setSelectedStop] = useState<any | null>(null);
+  const [stationRename, setStationRename] = useState<StationToRename>();
+  const [stationEditNotice, setStationEditNotice] = useState('');
   const [stationConnectivityCard, setStationConnectivityCard] = useState<{
     stop: { name: string; city: string; location: Point };
     depth: StationCoverageDepth;
@@ -1200,6 +1185,7 @@ export default function App() {
 
   // WeChat Group QR Code management
   const [showWeChatQR, setShowWeChatQR] = useState(false);
+  const [showQQGroup, setShowQQGroup] = useState(false);
   const [adminSessionToken, setAdminSessionToken] = useState('');
   const [wechatQRImg, setWechatQRImg] = useState(() => {
     return localStorage.getItem('app_wechat_qr_img') || '';
@@ -1352,14 +1338,8 @@ export default function App() {
   const [showToolbox, setShowToolbox] = useState(false);
   const [mapInstance, setMapInstance] = useState<any>(null);
   const [activeBusLine, setActiveBusLine] = useState<any | null>(null);
-  const [activeLineTab, setActiveLineTab] = useState<'stops' | 'comments'>('stops');
-  const [activeLineCommentCount, setActiveLineCommentCount] = useState(0);
-  const [activeLineRatingRev, setActiveLineRatingRev] = useState(0);
+  const [routeFamily, setRouteFamily] = useState<RouteFamily>();
   const [topCard, setTopCard] = useState<'stop' | 'line'>('stop');
-  useEffect(() => {
-    setActiveLineTab('stops');
-    setActiveLineCommentCount(0);
-  }, [activeBusLine?.id, activeBusLine?.name]);
 
   const reviewItem = gameHistory[reviewIndex];
   useEffect(() => {
@@ -1614,13 +1594,57 @@ export default function App() {
     for (const overlay of roadOverlaysRef.current) overlay.setOptions(paint);
     communityRoutesRef.current?.setOptions({ strokeOpacity: paint.strokeOpacity });
   }, [foregroundTransit, lineThickness]);
-  const [editorTarget, setEditorTarget] = useState<(Omit<EditableLine, 'target' | 'revision'> & { target?: string; revision?: string; draft?: EditorDraft; originalPoints: DrawnNode[]; originalEdges: DrawnEdge[] }) | null>(null);
+  const [editorTarget, setEditorTarget] = useState<(Omit<EditableLine, 'target' | 'revision'> & { target?: string; revision?: string; base?: string; draft?: EditorDraft; originalPoints: DrawnNode[]; originalEdges: DrawnEdge[] }) | null>(null);
   const [editorLineStatus, setEditorLineStatus] = useState<'normal' | 'suspended' | 'deleted'>('normal');
   const [applyToAllDirections, setApplyToAllDirections] = useState(true);
   const editorLineStatusRef = useRef(editorLineStatus);
   editorLineStatusRef.current = editorLineStatus;
   const [editorVersion, setEditorVersion] = useState(0);
+  const nextNewLineNumber = useRef(1);
+  const restoreEditorInfo = useRef<(() => void) | null>(null);
   const [editorDrafts, setEditorDrafts] = useState<EditorDraft[]>([]);
+  const [editorLineLoading, setEditorLineLoading] = useState(false);
+  const [draftPreviews, setDraftPreviews] = useState<DraftPreview[]>([]);
+  useEffect(() => {
+    if (!editorPage) setDraftPreviews([]);
+  }, [editorPage]);
+  useEffect(() => {
+    const map = mapInstance;
+    const AMap = (window as any).AMap;
+    if (!map || !AMap) return;
+    if (!draftPreviewGroupRef.current) {
+      draftPreviewGroupRef.current = new AMap.OverlayGroup();
+      map.add(draftPreviewGroupRef.current);
+    }
+    draftPreviewGroupRef.current.clearOverlays();
+    draftPreviewFitRef.current = '';
+    if (!draftPreviews.length) return;
+    const overlays: any[] = [];
+    const polylines: any[] = [];
+    for (const preview of draftPreviews) {
+      const path = preview.line.path || [];
+      if (path.length < 2) continue;
+      const polyline = new AMap.Polyline({
+        path, strokeColor: preview.color, strokeWeight: 6, strokeOpacity: 0.95,
+        isOutline: true, outlineColor: '#ffffff', borderWeight: 1.5, zIndex: 120,
+        lineJoin: 'round', lineCap: 'round',
+      });
+      polylines.push(polyline);
+      overlays.push(polyline);
+      for (const stop of preview.line.via_stops || []) {
+        overlays.push(new AMap.CircleMarker({
+          center: [stop.location.lng, stop.location.lat], radius: 4,
+          fillColor: preview.color, fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 1.5, zIndex: 121,
+        }));
+      }
+    }
+    draftPreviewGroupRef.current.addOverlays(overlays);
+    const key = draftPreviews.map(preview => preview.id).join('|');
+    if (key !== draftPreviewFitRef.current && polylines.length) {
+      draftPreviewFitRef.current = key;
+      map.setFitView(polylines, false, [60, 60, 160, 60]);
+    }
+  }, [draftPreviews, mapInstance]);
   const [editorSubmitting, setEditorSubmitting] = useState(false);
   const [editorSubmitNotice, setEditorSubmitNotice] = useState('');
   const openedEditorLine = useRef('');
@@ -1639,6 +1663,15 @@ export default function App() {
   const [undoStack, setUndoStack] = useState<{ points: DrawnNode[]; edges: DrawnEdge[]; selectedIdx: number | null }[]>([]);
   const [redoStack, setRedoStack] = useState<{ points: DrawnNode[]; edges: DrawnEdge[]; selectedIdx: number | null }[]>([]);
   const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [drawingMenu, setDrawingMenu] = useState<(
+    { nodeId: string } | { edge: DrawingEdgePosition }
+  ) & { x: number; y: number }>();
+  const [stationInsertion, setStationInsertion] = useState<DrawingEdgePosition>();
+  const drawingMenuRef = useRef<HTMLDivElement>(null);
+  const [swapSource, setSwapSource] = useState<string>();
+  const [swapTarget, setSwapTarget] = useState<string>();
+  const stopDrag = useRef<{ id: string; x: number; y: number; moved: boolean } | null>(null);
   const [editorStopsOpen, setEditorStopsOpen] = useState<boolean>(() =>
     typeof window === 'undefined' ? true : window.innerWidth >= 768
   );
@@ -1669,7 +1702,24 @@ export default function App() {
   useEffect(() => {
     drawingSubModeRef.current = drawingSubMode;
     if (drawingSubMode !== 'cut') setCutStartIdx(null);
+    if (drawingSubMode !== 'select') setSelectedEdgeId(null);
   }, [drawingSubMode]);
+
+  useEffect(() => {
+    if (!drawingMenu) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!drawingMenuRef.current?.contains(event.target as Node)) setDrawingMenu(undefined);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawingMenu(undefined);
+    };
+    window.addEventListener('pointerdown', dismiss, true);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss, true);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [drawingMenu]);
 
   const [showDrawNotice, setShowDrawNotice] = useState(false);
   const [noticeCountdown, setNoticeCountdown] = useState(0);
@@ -2232,10 +2282,6 @@ export default function App() {
 
   // Status check & approved lines fetch
   const fetchApprovedLines = async () => {
-    if (!showUserSubmittedData) {
-      setApprovedUserLines([]);
-      return;
-    }
     try {
       let list: any[] = [];
       if (isFirebaseEnabled()) {
@@ -2251,7 +2297,7 @@ export default function App() {
         list = data || [];
       }
 
-      setApprovedUserLines(list);
+      setApprovedUserLines(showUserSubmittedData ? list : []);
 
       // Load user submitted lines into fetchedLinesCache
       list.forEach((ul: any) => {
@@ -2267,6 +2313,7 @@ export default function App() {
           creatorNickname: ul.creatorNickname
         } as any);
       });
+      setCacheUpdateTick(value => value + 1);
     } catch (err) {
       console.error('Failed to fetch approved user lines:', err);
       // Clean fallback from localStorage if backend is purely offline or unreachable
@@ -2279,7 +2326,7 @@ export default function App() {
           console.error(e);
         }
       }
-      setApprovedUserLines(list);
+      setApprovedUserLines(showUserSubmittedData ? list : []);
       list.forEach((ul: any) => {
         fetchedLinesCache.current.set(ul.name, {
           id: ul.id,
@@ -2293,6 +2340,7 @@ export default function App() {
           creatorNickname: ul.creatorNickname
         } as any);
       });
+      setCacheUpdateTick(value => value + 1);
     }
   };
 
@@ -2387,9 +2435,7 @@ export default function App() {
 
   // Periodic triggers or initial trigger
   useEffect(() => {
-    if (showUserSubmittedData) {
-      fetchApprovedLines();
-    }
+    void fetchApprovedLines();
   }, [showUserSubmittedData]);
 
   useEffect(() => {
@@ -2438,12 +2484,23 @@ export default function App() {
 
   const [baseMapVisible, setBaseMapVisible] = useState(true);
   const [selectionPos, setSelectionPos] = useState<[number, number] | null>(null);
+  useEffect(() => { setStationEditNotice(''); }, [selectedStop?.name, selectedStop?.city, selectionPos]);
   const [selectedSegmentName, setSelectedSegmentName] = useState<string | null>(null);
   const [selectedSegmentAddress, setSelectedSegmentAddress] = useState<string | null>(null);
   const [currentCity, setCurrentCity] = useState<string>('全国');
   const currentCityRef = useRef(currentCity);
   currentCityRef.current = currentCity;
   const [publishedCities, setPublishedCities] = useState<PublishedCity[]>([]);
+  const [contributorId, setContributorId] = useState<string | null>(() =>
+    window.location.pathname === '/' ? new URLSearchParams(window.location.search).get('contributor') : null);
+  const closeContributorProfile = () => {
+    setContributorId(null);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('contributor')) {
+      url.searchParams.delete('contributor');
+      window.history.replaceState(window.history.state, '', url);
+    }
+  };
   const [exploreCity, setExploreCity] = useState<string | null>(null);
   const [exploreView, setExploreView] = useState<ExploreViewMode>('overview');
   const [exploreDataset, setExploreDataset] = useState<{ city: string; lines: BusLine[]; capturedAt?: string } | null>(null);
@@ -2512,6 +2569,7 @@ export default function App() {
     setSelectedStop(null);
     setSelectedSegmentLines(null);
     setActiveBusLine(null);
+    setRouteFamily(undefined);
     setShowTimeline(false);
     setShowBusPlanner(false);
     setExploreSelectedLine(null);
@@ -2579,6 +2637,7 @@ export default function App() {
     setSelectedStop(null);
     setSelectedSegmentLines(null);
     setActiveBusLine(null);
+    setRouteFamily(undefined);
     setShowTimeline(false);
     setShowBusPlanner(false);
     setExploreCity(null);
@@ -2888,11 +2947,7 @@ export default function App() {
     if (!name) return '';
     const cached = stopNameNormalizeCache.get(name);
     if (cached !== undefined) return cached;
-    const res = name
-      .replace(/\(.*?\)|（.*?）/g, '') // remove parenthesized annotations
-      .replace(/\[.*?\]|【.*?】/g, '')
-      .replace(/(公交站|汽车站|车站)$/g, '') // only strip generic station suffix at end
-      .trim();
+    const res = stopNameKey(name);
     stopNameNormalizeCache.set(name, res);
     return res;
   }, [stopNameNormalizeCache]);
@@ -3563,10 +3618,9 @@ export default function App() {
   };
 
   const fetchStopDetails = async (name: string, location: [number, number], city: string, publishedOnly: boolean | BusLine = false): Promise<any> => {
-    const normalized = (value: string) => value.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').replace(/\s*-\s*\d+$/, '').trim();
-    const cleanStopName = normalized(name);
-    const matchesStop = (stop: any) => normalized(stop?.name || '') === cleanStopName
-      && distanceMeters(getLatLng(stop.location), location) <= 500;
+    const cleanStopName = stopNameKey(name);
+    const matchesStop = (stop: any) => stopNameKey(stop?.name) === cleanStopName
+      && distanceMeters(getLatLng(stop.location), location) <= stationGroupRadius;
 
     // A viewport tile can contain only the routes available in its currently
     // loaded area. Always consult the complete saved city snapshot as well,
@@ -3574,10 +3628,11 @@ export default function App() {
     const savedCity = await cityDataCache.get(city || currentCity).catch(() => null);
     if (typeof publishedOnly === 'object') {
       const buslineSearchLines = new Map([[publishedOnly.name, publishedOnly]]);
+      const cardRoutes: BusLine[] = [publishedOnly];
       for (const line of savedCity?.lines ?? []) {
-        if (!buslineSearchLines.has(line.name) && !isLineNameBlockedRef(line.name) && line.via_stops?.some(matchesStop)) {
-          buslineSearchLines.set(line.name, line);
-        }
+        if (isLineNameBlockedRef(line.name) || !line.via_stops?.some(matchesStop)) continue;
+        if (!buslineSearchLines.has(line.name)) buslineSearchLines.set(line.name, line);
+        if (line.id !== publishedOnly.id || line.name !== publishedOnly.name) cardRoutes.push(line);
       }
       const publishedRoutes = new Map<string, ViewportRoute>();
       for (const [name, line] of buslineSearchLines) {
@@ -3588,11 +3643,12 @@ export default function App() {
       }
       return {
         name, city, address: '', isBusStop: true, lines: [...buslineSearchLines.keys()],
-        publishedRoutes, buslineSearchLines, key: `tile:search:${city}:${location.join(',')}`,
+        publishedRoutes, buslineSearchLines, cardRoutes, key: `tile:search:${city}:${location.join(',')}`,
       };
     }
     const localLines = new Set<string>();
     const publishedRoutes = new Map<string, ViewportRoute>();
+    const cardRoutes: BusLine[] = [];
     for (const line of fetchedLinesCache.current.values()) {
       if (!isLineNameBlockedRef(line.name) && line.via_stops?.some(matchesStop)) localLines.add(line.name);
     }
@@ -3600,6 +3656,7 @@ export default function App() {
       if (isLineNameBlockedRef(line.name) || !line.via_stops?.some(matchesStop)) continue;
       localLines.add(line.name);
       if (publishedOnly) {
+        cardRoutes.push(line);
         publishedRoutes.set(line.name, {
           city: line.city || city, id: line.id, name: line.name,
           stime: line.stime, etime: line.etime, scheduleDescription: line.scheduleDescription,
@@ -3611,7 +3668,7 @@ export default function App() {
         if (!isLineNameBlockedRef(line.name) && line.via_stops?.some(matchesStop)) localLines.add(line.name);
       }
     }
-    return localLines.size ? { name, address: '', lines: [...localLines], isBusStop: true, publishedRoutes } : null;
+    return localLines.size ? { name, address: '', lines: [...localLines], isBusStop: true, publishedRoutes, cardRoutes } : null;
   };
 
   const [addressLookup, setAddressLookup] = useState<{ point: Point; status: 'loading' | 'error' } | null>(null);
@@ -3672,12 +3729,11 @@ export default function App() {
     }
     if (selected) {
       const selectedLocation = getLatLng(selected.location);
-      const normalizeStopName = (value: string) => value.replace(/\(.*?\)|（.*?）/g, '').replace('公交站', '').replace(/\s*-\s*\d+$/, '').trim();
-      const targetName = normalizeStopName(selected.name || '');
+      const targetName = stopNameKey(selected.name);
       const mergedTileLines = new Set<string>(selected.lines || []);
       for (const candidate of layer.stops()) {
-        if (normalizeStopName(candidate.name || '') !== targetName) continue;
-        if (distanceMeters(getLatLng(candidate.location), selectedLocation) > 500) continue;
+        if (stopNameKey(candidate.name) !== targetName) continue;
+        if (distanceMeters(getLatLng(candidate.location), selectedLocation) > stationGroupRadius) continue;
         for (const routeName of candidate.lines || []) mergedTileLines.add(routeName);
       }
       selectedViewportRoutesRef.current = [];
@@ -3702,7 +3758,7 @@ export default function App() {
             return {
               ...previous,
               lines: Array.from(new Set([...(previous.lines || []), ...(details.lines || [])])),
-              publishedRoutes: details.publishedRoutes,
+              publishedRoutes: details.publishedRoutes, cardRoutes: details.cardRoutes,
             };
           });
         });
@@ -4037,6 +4093,7 @@ export default function App() {
       if (fromIdx === idx) return;
 
       if (drawingSubModeRef.current === 'select') {
+        setSelectedEdgeId(null);
         setSelectedPointIdx(idx);
         return;
       }
@@ -4079,11 +4136,46 @@ export default function App() {
     connectExistingNodes(fromItem.idx, toItem.idx);
   }, [connectExistingNodes, showDrawingHint]);
 
+  const findDrawingEdge = useCallback((map: any, pixel: { x: number; y: number }) =>
+    pickDrawingEdge(drawnEdgesRef.current, pixel, point => map.lngLatToContainer([point.lng, point.lat])), []);
+
+  const openDrawingContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    const map = mapRef.current;
+    if (!editorPage || !isDrawingMode || reviewing || !map || editorLineStatus === 'deleted' || isRoutingRef.current) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const pixel = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+    const target = event.target instanceof Element ? event.target.closest('[data-drawing-point]') : null;
+    let node = drawnPoints[Number(target?.getAttribute('data-drawing-point') ?? -1)];
+    if (!node) {
+      let nearest = 9;
+      for (const candidate of drawnPoints) {
+        const projected = map.lngLatToContainer([candidate.lng, candidate.lat]);
+        const distance = Math.hypot(projected.x - pixel.x, projected.y - pixel.y);
+        if (distance < nearest) { nearest = distance; node = candidate; }
+      }
+    }
+    const edge = node ? undefined : findDrawingEdge(map, pixel);
+    if (!node && !edge) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const location = { x: Math.max(8, Math.min(event.clientX, window.innerWidth - 170)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - (node?.isStop ? 132 : 100))) };
+    if (edge) setDrawingMenu({ ...location, edge });
+    else if (node) setDrawingMenu({ ...location, nodeId: node.id });
+  };
+
   const handleDrawingMapClick = useCallback((e: any) => {
     const AMap = (window as any).AMap;
     if (!AMap || editorLineStatusRef.current === 'deleted') return;
 
-    if (drawingSubModeRef.current === 'cut' || drawingSubModeRef.current === 'select') {
+    if (drawingSubModeRef.current === 'cut') return;
+    if (drawingSubModeRef.current === 'select') {
+      const map = mapRef.current;
+      if (!map || !e.lnglat || isRoutingRef.current) return;
+      const pixel = map.lngLatToContainer(e.lnglat);
+      const edge = findDrawingEdge(map, pixel);
+      setSelectedEdgeId(edge?.edgeId ?? null);
+      if (edge) setSelectedPointIdx(null);
       return;
     }
 
@@ -4206,7 +4298,27 @@ export default function App() {
       setDrawnEdges(curr => [...curr, newEdge]);
       setSelectedPointIdx(snapPoints.length);
     });
-  }, [routeBetweenCoords, showDrawingHint]);
+  }, [findDrawingEdge, routeBetweenCoords, showDrawingHint]);
+
+  const swapEditorStops = (first: string, second: string) => {
+    setSwapSource(undefined);
+    setSwapTarget(undefined);
+    if (isRoutingRef.current) return;
+    const next = swapDrawingStopNames(drawnPoints, first, second);
+    if (next === drawnPoints) return;
+    setUndoStack(stack => [...stack, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+    setRedoStack([]);
+    setDrawnPoints(next);
+    showDrawingHint('已互换两站站名');
+  };
+
+  const pickStationName = (id: string) => {
+    if (swapSource && swapSource !== id) swapEditorStops(swapSource, id);
+    else setSwapSource(swapSource === id ? undefined : id);
+  };
+
+  const stopAtPointer = (event: React.PointerEvent<HTMLButtonElement>) =>
+    document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-swap-stop]')?.getAttribute('data-swap-stop');
 
   const handleAddStopAtSelected = () => {
     if (selectedPointIdx === null) return;
@@ -4222,10 +4334,30 @@ export default function App() {
   };
 
   const handleSaveStopName = () => {
-    if (namingStopIdx === null) return;
+    if (namingStopIdx === null && !stationInsertion) return;
     const value = namingValue.trim();
     if (!value) {
       alert('站点名称不能为空！');
+      return;
+    }
+
+    if (stationInsertion) {
+      const graph = { nodes: drawnPoints, edges: drawnEdges,
+        startNodeId: selectedPointIdx === null ? null : drawnPoints[selectedPointIdx]?.id ?? null };
+      const next = insertStopOnDrawingEdge(graph, stationInsertion, { id: crypto.randomUUID(), name: value });
+      if (next === graph) {
+        showDrawingHint('该位置已是站点，或线段已变化。');
+      } else {
+        setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+        setRedoStack([]);
+        setDrawnPoints(next.nodes);
+        setDrawnEdges(next.edges);
+        setSelectedPointIdx(graph.startNodeId === null ? null : next.nodes.findIndex(node => node.id === graph.startNodeId));
+        setSelectedEdgeId(null);
+        setCutStartIdx(null);
+      }
+      setStationInsertion(undefined);
+      setNamingValue('');
       return;
     }
 
@@ -4269,6 +4401,7 @@ export default function App() {
   };
 
   const handleDeletePointAtIndex = (targetIdx: number) => {
+    if (isRoutingRef.current) return;
     const target = drawnPoints[targetIdx];
     if (!target) return;
     setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
@@ -4282,6 +4415,8 @@ export default function App() {
       target.id,
     );
     setDrawnPoints(next.nodes);
+    setSelectedEdgeId(null);
+    setCutStartIdx(null);
     setDrawnEdges(next.edges);
     const nextIdx = nextSelectedId ? next.nodes.findIndex(n => n.id === nextSelectedId) : -1;
     setSelectedPointIdx(nextIdx >= 0 ? nextIdx : null);
@@ -4292,11 +4427,23 @@ export default function App() {
     showDrawingHint(target.isStop ? `已删除点「${target.name || '未命名站点'}」及其相连线段` : '已删除选中节点及其相连线段');
   };
 
+  const handleDeleteDrawingEdge = (edgeId: string) => {
+    if (isRoutingRef.current || !drawnEdges.some(edge => edge.id === edgeId)) return;
+    setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+    setRedoStack([]);
+    setDrawnEdges(edges => edges.filter(edge => edge.id !== edgeId));
+    setSelectedEdgeId(null);
+    setCutStartIdx(null);
+    showDrawingHint('已删除线段，两端节点保留');
+  };
+
   const handleUndo = () => {
     if (undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
     setUndoStack(u => u.slice(0, -1));
     setRedoStack(r => [...r, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+    setSelectedEdgeId(null);
+    setCutStartIdx(null);
     setDrawnPoints(prev.points);
     setDrawnEdges(prev.edges);
     setSelectedPointIdx(prev.selectedIdx);
@@ -4307,6 +4454,8 @@ export default function App() {
     const next = redoStack[redoStack.length - 1];
     setRedoStack(r => r.slice(0, -1));
     setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+    setSelectedEdgeId(null);
+    setCutStartIdx(null);
     setDrawnPoints(next.points);
     setDrawnEdges(next.edges);
     setSelectedPointIdx(next.selectedIdx);
@@ -4314,69 +4463,126 @@ export default function App() {
 
   const startEditorDrawing = (target?: EditableLine, report?: 'suspended' | 'deleted', draft?: EditorDraft) => {
     if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
-    const initial = draft ?? target;
-    const initialGraph = initial ? graphFromBusLine(initial.line) : { nodes: [], edges: [], startNodeId: null };
-    setEditorTarget(initial ? { ...initial, draft, originalPoints: initialGraph.nodes, originalEdges: initialGraph.edges } : null);
-    setEditorLineStatus(report ?? (draft?.action === 'delete' ? 'deleted' : initial?.line.suspended ? 'suspended' : 'normal'));
-    setApplyToAllDirections(!draft);
-    setSubmitLineName(initial?.line.name || '');
-    setSubmitDataSourceText(draft?.reason || '');
-    setSubmitDataSourceImages(draft?.photos ?? []);
-    setEditorFirst(initial?.line.stime || ''); setEditorLast(initial?.line.etime || '');
-    if (draft?.line.path.length) mapInstance?.setZoomAndCenter(15, draft.line.path[0]);
+    // The search selection highlight no longer matches once the editor graph takes over.
+    if (activeBusLinePolylineRef.current && lineGroupRef.current) {
+      lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
+    }
+    activeBusLinePolylineRef.current = null;
+    setActiveBusLine(null);
+    let entry = draft;
+    if (!entry) {
+      const localId = crypto.randomUUID();
+      const city = target?.line.city || editQuery.get('city') || currentCity;
+      let line = target?.line;
+      if (!line) {
+        let name = `新线路${nextNewLineNumber.current++}`;
+        while (editorDrafts.some(item => item.line.name === name)) name = `新线路${nextNewLineNumber.current++}`;
+        line = { id: localId, name, city, path: [], stops: [], via_stops: [] };
+      }
+      entry = {
+        localId, city, line, target: target?.target, base: target?.baseHash, revision: target?.revision,
+        reason: '', workspace: { changed: !target || Boolean(report), incomplete: !target,
+          originalSuspended: target?.line.suspended, siblings: target?.siblings, applyToAll: Boolean(report) && !editQuery.has('family') },
+      };
+    }
+    const initialGraph = entry.workspace?.graph ?? graphFromBusLine(entry.line);
+    setEditorDrafts(drafts => drafts.some(item => item.localId === entry.localId) ? drafts : [...drafts, entry]);
+    setEditorTarget({ ...entry, draft: entry, siblings: target?.siblings ?? entry.workspace?.siblings,
+      originalPoints: initialGraph.nodes, originalEdges: initialGraph.edges });
+    setEditorLineStatus(report ?? (entry.action === 'delete' ? 'deleted' : entry.line.suspended ? 'suspended' : 'normal'));
+    setApplyToAllDirections(report ? !editQuery.has('family') : entry.workspace?.applyToAll ?? false);
+    restoreEditorInfo.current = null;
+    setSubmitCity(entry.city);
+    setSubmitDistrict(entry.line.district || '');
+    setSubmitLineName(entry.line.name);
+    setSubmitDataSourceText(entry.reason);
+    setSubmitDataSourceImages(entry.photos ?? []);
+    setEditorFirst(entry.line.stime || ''); setEditorLast(entry.line.etime || '');
+    const AMap = (window as any).AMap;
+    if (mapInstance && AMap && entry.line.path.length > 1) {
+      const [west, south, east, north] = entry.line.path.reduce(
+        ([w, s, e, n], [lng, lat]) => [Math.min(w, lng), Math.min(s, lat), Math.max(e, lng), Math.max(n, lat)],
+        [Infinity, Infinity, -Infinity, -Infinity]);
+      mapInstance.setBounds(new AMap.Bounds([west, south], [east, north]), false, [48, 48, 48, 48]);
+    } else if (initialGraph.nodes.length) {
+      const first = initialGraph.nodes[0];
+      mapInstance?.setZoomAndCenter(15, [first.lng, first.lat]);
+    }
     setIsDrawingMode(true);
     setDrawingSubMode('snap');
+    setSelectedEdgeId(null);
+    setDrawingMenu(undefined);
+    setStationInsertion(undefined);
+    setSwapSource(undefined);
+    setSwapTarget(undefined);
     setDrawingHint('');
     setDrawnPoints(initialGraph.nodes);
     setDrawnEdges(initialGraph.edges);
     setUndoStack([]);
     setRedoStack([]);
-    setSelectedPointIdx(initialGraph.nodes.length > 0 ? initialGraph.nodes.length - 1 : null);
+    const startIndex = initialGraph.nodes.findIndex(node => node.id === initialGraph.startNodeId);
+    setSelectedPointIdx(startIndex >= 0 ? startIndex : null);
     setShowExitConfirm(false); setIsBoxSelectMode(false); setBoxSelectedStops([]);
   };
 
   const editQuery = useMemo(() => new URLSearchParams(editorSearch), [editorSearch]);
-  const openEditorLine = async (signal?: AbortSignal) => {
-    const city = editQuery.get('city') || '';
-    const intent = editQuery.get('report');
-    const report = intent === 'suspended' || intent === 'deleted' ? intent : undefined;
+  const editorFamilyName = editorPage && !reviewing ? editQuery.get('family') || undefined : undefined;
+  const editorFamilyCity = editQuery.get('city') || undefined;
+  const editorDirections = useRouteDirections(editorFamilyCity, editorFamilyName);
+  const editedDraft = (direction: Pick<RouteDirection, 'city' | 'id' | 'name'>) => editorDrafts.find(draft => draft.target
+    && draft.city.trim().replace(/市$/, '') === direction.city.trim().replace(/市$/, '')
+    && (direction.id ? draft.line.id === direction.id : draft.line.name === direction.name));
+  const workspaceRouteChanged = Boolean(isDrawingMode && editorTarget && (
+    editorTarget.originalPoints !== drawnPoints || editorTarget.originalEdges !== drawnEdges
+    || (editorTarget.line.stime || '').trim() !== editorFirst.trim() || (editorTarget.line.etime || '').trim() !== editorLast.trim()
+    || editorTarget.line.name !== submitLineName.trim()
+    || editorLineStatus !== (editorTarget.draft?.action === 'delete' ? 'deleted' : editorTarget.line.suspended ? 'suspended' : 'normal')
+  ));
+
+  const openWorkspaceDirection = async (
+    direction: Pick<RouteDirection, 'city' | 'id' | 'name'>,
+    report?: 'suspended' | 'deleted', signal?: AbortSignal,
+  ) => {
+    if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
+    if (editorSubmitting || isRoutingRef.current) return;
+    const existing = editedDraft(direction);
+    if (existing && !report) { openWorkspaceDraft(existing); return; }
+    setEditorLineLoading(true);
     try {
       const target = await routeEditRequest<EditableLine>('/line?' + new URLSearchParams({
-        city, id: editQuery.get('id') || '', name: editQuery.get('name') || '',
+        city: direction.city, id: direction.id, name: direction.name,
       }), undefined, signal);
-      if (signal?.aborted || !isEditPath(window.location.pathname) || window.location.search !== editorSearch) return;
+      if (signal?.aborted || !isEditPath(window.location.pathname)) return;
+      const draft = editorDrafts.find(item => item.target === target.target &&
+        item.city.trim().replace(/市$/, '') === direction.city.trim().replace(/市$/, ''));
+      saveActiveWorkspace();
       setEditorTab('draw');
-      startEditorDrawing(target, report);
-      if (report) {
-        setShowDrawNotice(false);
-        setSubmitCity(target.line.city || city || currentCity);
-        setSubmitDistrict('');
-        setShowSubmitModal(true);
+      startEditorDrawing(target, report, draft);
+      if (target.pool) {
+        showDrawingHint(`该线路已有待审修改${target.pool.authorName ? `（${target.pool.authorName}）` : ''}，已载入最新版本，提交后会与它合并。`);
       }
-      const AMap = (window as any).AMap;
-      if (mapInstance && AMap && target.line.path.length > 1) {
-        const [west, south, east, north] = target.line.path.reduce(
-          ([w, s, e, n], [lng, lat]) => [Math.min(w, lng), Math.min(s, lat), Math.max(e, lng), Math.max(n, lat)],
-          [Infinity, Infinity, -Infinity, -Infinity]);
-        mapInstance.setBounds(new AMap.Bounds([west, south], [east, north]), false, [48, 48, 48, 48]);
-      }
+      if (report) { setShowDrawNotice(false); setShowSubmitModal(true); }
     } catch (error) {
-      if (!signal?.aborted && isEditPath(window.location.pathname) && window.location.search === editorSearch) {
-        alert(error instanceof Error ? error.message : '无法读取线路。');
+      if (!signal?.aborted && isEditPath(window.location.pathname)) {
+        setEditorSubmitNotice(error instanceof Error ? error.message : '无法读取线路。');
       }
-    }
+    } finally { setEditorLineLoading(false); }
   };
 
   useEffect(() => {
-    if (!editorPage || !gameAccount || !mapInstance || !editQuery.has('name') || openedEditorLine.current === editorSearch) return;
+    const name = editQuery.get('name');
+    if (!editorPage || reviewing || !gameAccount || !mapInstance || !name || openedEditorLine.current === editorSearch) return;
     const controller = new AbortController();
     openedEditorLine.current = editorSearch;
-    void openEditorLine(controller.signal);
+    const report = editQuery.get('report');
+    let pending = true;
+    void openWorkspaceDirection({ city: editQuery.get('city') || currentCity, id: editQuery.get('id') || '', name },
+      report === 'suspended' || report === 'deleted' ? report : undefined, controller.signal).finally(() => { pending = false; });
     return () => {
       controller.abort();
-      if (openedEditorLine.current === editorSearch) openedEditorLine.current = '';
+      if (pending && openedEditorLine.current === editorSearch) openedEditorLine.current = '';
     };
-  }, [editorPage, gameAccount, mapInstance, editorSearch, editQuery]);
+  }, [editorPage, reviewing, gameAccount, mapInstance, editorSearch, editQuery]);
 
   useEffect(() => {
     const AMap = (window as any).AMap;
@@ -4434,9 +4640,9 @@ export default function App() {
   const drawingCompleteError = useMemo(() => {
     if (editorLineStatus === 'deleted') return '';
     const preserveGeometry = Boolean(
-      editorPage && editorTarget && editorTarget.originalPoints === drawnPoints && editorTarget.originalEdges === drawnEdges,
+      editorPage && editorTarget && !editorTarget.draft?.workspace?.graph && editorTarget.originalPoints === drawnPoints && editorTarget.originalEdges === drawnEdges,
     );
-    if (preserveGeometry && editorTarget) return '';
+    if (preserveGeometry && editorTarget && editorTarget.line.path.length >= 2 && (editorTarget.line.via_stops?.length ?? 0) >= 2) return '';
     const res = serializeDrawingGraph({
       nodes: drawnPoints,
       edges: drawnEdges,
@@ -4447,7 +4653,71 @@ export default function App() {
     return '';
   }, [editorLineStatus, editorPage, editorTarget, drawnPoints, drawnEdges, selectedPointIdx]);
 
+  const workspaceSnapshot = (): EditorDraft | undefined => {
+    const entry = isDrawingMode ? editorTarget?.draft : undefined;
+    if (!entry || !editorTarget) return;
+    const original = entry.line;
+    const graphChanged = editorTarget.originalPoints !== drawnPoints || editorTarget.originalEdges !== drawnEdges;
+    const graph = { nodes: drawnPoints, edges: drawnEdges,
+      startNodeId: selectedPointIdx === null ? null : drawnPoints[selectedPointIdx]?.id ?? null };
+    const action = editorLineStatus === 'deleted' && (entry.target || entry.missingTarget) ? 'delete' : undefined;
+    const serialized = graphChanged && !action ? serializeDrawingGraph(graph) : undefined;
+    const line: BusLine = {
+      ...original, name: submitLineName.trim(), city: submitCity.trim(), district: submitDistrict.trim(),
+      stime: editorFirst.trim(), etime: editorLast.trim(), suspended: editorLineStatus === 'suspended' || undefined,
+      scheduleDescription: (original.stime || '') !== editorFirst.trim() || (original.etime || '') !== editorLast.trim()
+        ? undefined : original.scheduleDescription,
+    };
+    if (serialized && 'polyline' in serialized) {
+      line.path = serialized.polyline.map(point => [point.lng, point.lat]);
+      line.via_stops = serialized.stops;
+    }
+    const changed = (entry.workspace?.changed ?? true) || workspaceRouteChanged;
+    return { ...entry, action, line, city: line.city || '', reason: submitDataSourceText, photos: submitDataSourceImages,
+      workspace: { ...entry.workspace, graph: graphChanged || entry.workspace?.graph ? graph : undefined,
+        incomplete: Boolean(drawingCompleteError || !line.city || line.city === '全国' || !line.name),
+        changed, siblings: editorTarget.siblings, applyToAll: applyToAllDirections } };
+  };
+
+  const saveActiveWorkspace = () => {
+    const next = workspaceSnapshot();
+    if (next) setEditorDrafts(drafts => drafts.map(draft => draft.localId === next.localId ? next : draft));
+    return next;
+  };
+
+  const openWorkspaceDraft = (draft: EditorDraft, info = false) => {
+    if (isRoutingRef.current || editorSubmitting) return;
+    if (!isDrawingMode || editorTarget?.draft?.localId !== draft.localId) {
+      saveActiveWorkspace();
+      startEditorDrawing(undefined, undefined, draft);
+      restoreEditorInfo.current = null;
+    } else if (info) {
+      const before = { submitCity, submitDistrict, submitLineName, editorFirst, editorLast,
+        submitDataSourceText, submitDataSourceImages, applyToAllDirections };
+      restoreEditorInfo.current = () => {
+        setSubmitCity(before.submitCity); setSubmitDistrict(before.submitDistrict); setSubmitLineName(before.submitLineName);
+        setEditorFirst(before.editorFirst); setEditorLast(before.editorLast); setSubmitDataSourceText(before.submitDataSourceText);
+        setSubmitDataSourceImages(before.submitDataSourceImages); setApplyToAllDirections(before.applyToAllDirections);
+      };
+    }
+    if (info) setShowSubmitModal(true);
+  };
+
+  const saveWorkspaceInfo = () => {
+    if (!submitLineName.trim()) { alert('请填写线路名称。'); return; }
+    if (!submitCity.trim() || submitCity.trim() === '全国') { alert('请填写线路所在城市。'); return; }
+    if (editorDrafts.some(draft => draft.localId !== editorTarget?.draft?.localId && !draft.target && !editorTarget?.target
+      && draft.city === submitCity.trim() && draft.line.name === submitLineName.trim())) {
+      alert('工作区已有同名的新线路。');
+      return;
+    }
+    saveActiveWorkspace();
+    restoreEditorInfo.current = null;
+    setShowSubmitModal(false);
+  };
+
   const handleOpenSubmitDialog = () => {
+    if (editorPage && editorTarget?.draft) { openWorkspaceDraft(editorTarget.draft, true); return; }
     if (drawingCompleteError) {
       showDrawingHint(drawingCompleteError);
       return;
@@ -4486,16 +4756,8 @@ export default function App() {
     const lineName = submitLineName.trim();
     const nickname = editorPage ? gameAccount?.displayName || gameAccount?.id || '' : submitUserNickname.trim();
 
-    if (editorPage) {
-      if (!nickname) {
-        alert('请先登录后再提交。');
-        return;
-      }
-      if (!lineName) {
-        alert('请填写线路名称。');
-        return;
-      }
-    } else if (!lineName || !nickname) {
+    if (editorPage) { saveWorkspaceInfo(); return; }
+    if (!lineName || !nickname) {
       alert('全部文本字段（线路名称、绘图者昵称）均为必填项！');
       return;
     }
@@ -4537,79 +4799,6 @@ export default function App() {
       dataSourceImage: submitDataSourceImages.length > 0 ? JSON.stringify(submitDataSourceImages) : null,
       timestamp: Date.now()
     };
-
-    if (editorPage) {
-      if (!gameAccount) { alert('请先登录。'); return; }
-      const original = editorTarget?.line;
-      const city = original?.city || submitCity;
-      const line: BusLine = {
-        ...original, id: original?.id || crypto.randomUUID(), name: lineName, city, stops: [],
-        path: preserveGeometry && original ? original.path : fullPolyline.map(p => [p.lng, p.lat]),
-        via_stops: preserveGeometry && original ? original.via_stops : stops,
-        stime: editorFirst.trim(), etime: editorLast.trim(),
-        suspended: editorLineStatus === 'suspended' ? true : undefined,
-      };
-      if (!city.trim() || line.via_stops.length < 2 || line.via_stops.some(stop => !stop.name?.trim())) {
-        alert('请填写城市，并为线路设置至少两个有名称的站点。');
-        return;
-      }
-      const target = editorTarget?.target;
-      const previousDraft = editorTarget?.draft;
-      const action = editorLineStatus === 'deleted' && (target || previousDraft?.missingTarget) ? 'delete' as const : undefined;
-      const isUnsuspending = Boolean(original?.suspended && editorLineStatus === 'normal');
-      const siblingDrafts: typeof editorDrafts = [];
-      if (applyToAllDirections && editorTarget?.siblings?.length && (editorLineStatus === 'suspended' || editorLineStatus === 'deleted' || isUnsuspending)) {
-        for (const sibling of editorTarget.siblings) {
-          const siblingCity = sibling.city || sibling.line.city || city;
-          if (editorDrafts.some(draft => draft.city === siblingCity && draft.target === sibling.target)) continue;
-          if (editorLineStatus === 'suspended' && sibling.line.suspended) continue;
-          if (isUnsuspending && !sibling.line.suspended) continue;
-          const siblingLine: BusLine = {
-            ...sibling.line,
-            city: siblingCity,
-            stops: [],
-            suspended: editorLineStatus === 'suspended' ? true : undefined,
-          };
-          siblingDrafts.push({
-            localId: crypto.randomUUID(),
-            city: siblingCity,
-            revision: sibling.revision || editorTarget.revision,
-            line: siblingLine,
-            target: sibling.target,
-            action,
-            reason: submitDataSourceText,
-            photos: submitDataSourceImages,
-          });
-        }
-      }
-      const selfUnchanged = Boolean(
-        original && !action && preserveGeometry
-        && line.name === original.name
-        && (line.stime || '') === (original.stime || '')
-        && (line.etime || '') === (original.etime || '')
-        && Boolean(line.suspended) === Boolean(original.suspended)
-      );
-      const nextDrafts: typeof editorDrafts = [];
-      if (!selfUnchanged || !siblingDrafts.length) {
-        if (editorDrafts.some(draft => draft.localId !== previousDraft?.localId && draft.city === city && (target ? draft.target === target : draft.line.name === line.name))) {
-          alert('该方向已在待提交列表中。');
-          return;
-        }
-        nextDrafts.push({
-          ...previousDraft, localId: previousDraft?.localId ?? crypto.randomUUID(), city, revision: editorTarget?.revision, line,
-          target, action, reason: submitDataSourceText, photos: submitDataSourceImages,
-        });
-      }
-      nextDrafts.push(...siblingDrafts);
-      setEditorDrafts(drafts => {
-        const updates = new Map(nextDrafts.map(draft => [draft.localId, draft]));
-        const existing = new Set(drafts.map(draft => draft.localId));
-        return [...drafts.map(draft => updates.get(draft.localId) ?? draft), ...nextDrafts.filter(draft => !existing.has(draft.localId))];
-      });
-      setEditorSubmitNotice('');
-      setShowSubmitModal(false); setIsDrawingMode(false); setEditorTarget(null); setEditorLineStatus('normal'); setDrawnPoints([]);
-      return;
-    }
 
     // Save locally
     const updatedHistory = [submissionData, ...historicalSubmissions];
@@ -4968,18 +5157,26 @@ export default function App() {
     const polylines: any[] = [];
     drawnEdges.forEach(edge => {
       if (!edge.path.length) return;
+      const selected = drawingSubMode === 'select' && selectedEdgeId === edge.id;
       const poly = new AMap.Polyline({
         path: edge.path.map(p => [p.lng, p.lat]),
-        strokeColor: editorLineStatus === 'suspended' ? '#94a3b8' : '#3b82f6',
-        strokeWeight: 4,
+        strokeColor: selected ? '#d97706' : editorLineStatus === 'suspended' ? '#94a3b8' : '#3b82f6',
+        strokeWeight: selected ? 7 : 4,
         strokeOpacity: 0.82,
         lineJoin: 'round',
         lineCap: 'round',
         isOutline: true,
         outlineColor: '#ffffff',
         borderWeight: 1,
-        zIndex: 80
+        zIndex: selected ? 82 : 80
       });
+      if (drawingSubMode === 'select') {
+        poly.on('click', () => {
+          if (isRoutingRef.current) return;
+          setSelectedEdgeId(edge.id);
+          setSelectedPointIdx(null);
+        });
+      }
       polylines.push(poly);
     });
 
@@ -4991,13 +5188,13 @@ export default function App() {
       const connectable = !isCutMode && drawingSubMode !== 'select' && canConnectNodes({ nodes: drawnPoints, edges: drawnEdges, startNodeId: activeStartId }, activeStartId, pt.id);
 
       if (pt.isStop) {
-        const nameLabel = pt.name || `未命名站点`;
+        const nameLabel = (pt.name || '未命名站点').replace(/&/g, '&amp;').replace(/</g, '&lt;');
         const marker = new AMap.Marker({
           position: [pt.lng, pt.lat],
           anchor: 'center',
           offset: new AMap.Pixel(0, 0),
           content: `
-            <div class="relative flex items-center justify-center cursor-pointer" style="width: ${isCutPicked || isSelected ? 15 : 12}px; height: ${isCutPicked || isSelected ? 15 : 12}px;">
+            <div data-drawing-point="${idx}" class="relative flex items-center justify-center cursor-pointer" style="width: ${isCutPicked || isSelected ? 15 : 12}px; height: ${isCutPicked || isSelected ? 15 : 12}px;">
               <div class="absolute bottom-full mb-1.5 left-1/2 transform -translate-x-1/2 px-2 py-0.5 ${isCutPicked ? 'bg-red-600 border-red-400' : isSelected ? 'bg-blue-600 border-blue-400' : 'bg-emerald-600 border-emerald-500'} text-white font-bold text-[9px] rounded-lg shadow-xl whitespace-nowrap border z-10">
                 ${nameLabel}
               </div>
@@ -5020,7 +5217,7 @@ export default function App() {
           anchor: 'center',
           offset: new AMap.Pixel(0, 0),
           content: `
-            <div class="w-3.5 h-3.5 rounded-full ${isCutPicked ? 'bg-red-600 ring-4 ring-red-400/60 scale-115' : isSelected ? 'bg-blue-600 ring-4 ring-blue-400/60 scale-115' : connectable ? 'bg-amber-500 ring-3 ring-amber-300/70' : 'bg-blue-500'} border-2 border-white shadow-md flex items-center justify-center cursor-pointer">
+            <div data-drawing-point="${idx}" class="w-3.5 h-3.5 rounded-full ${isCutPicked ? 'bg-red-600 ring-4 ring-red-400/60 scale-115' : isSelected ? 'bg-blue-600 ring-4 ring-blue-400/60 scale-115' : connectable ? 'bg-amber-500 ring-3 ring-amber-300/70' : 'bg-blue-500'} border-2 border-white shadow-md flex items-center justify-center cursor-pointer">
               <div class="w-1 h-1 rounded-full bg-white"></div>
             </div>
           `,
@@ -5037,7 +5234,7 @@ export default function App() {
 
     drawingGroupRef.current.addOverlays([...polylines, ...markers]);
 
-  }, [drawnPoints, drawnEdges, isDrawingMode, selectedPointIdx, cutStartIdx, mapInstance, reviewing, editorLineStatus, drawingSubMode, handleDrawingNodeClick]);
+  }, [drawnPoints, drawnEdges, isDrawingMode, selectedPointIdx, selectedEdgeId, cutStartIdx, mapInstance, reviewing, editorLineStatus, drawingSubMode, handleDrawingNodeClick]);
 
   useEffect(() => {
     const map = mapInstance;
@@ -5096,6 +5293,7 @@ export default function App() {
   };
 
   const handleManualSearch = async (item: any) => {
+    setRouteFamily(undefined);
     dismissSearchSuggestions();
     setShowTimeline(false);
     setTimelineAvailable(false);
@@ -5193,24 +5391,22 @@ export default function App() {
         setTopCard('stop');
         setSelectedStop({
           name: local.name, location: { lng: local.location[0], lat: local.location[1] },
-          city: local.city, isBusStop: true, lines: initialLines, publishedRoutes,
+          city: local.city, isBusStop: true, lines: initialLines, publishedRoutes, cardRoutes: [...lineMap.values()],
           buslineSearchLines: lineMap.size > 0 ? lineMap : undefined, key: stopKey,
         });
         setSelectionPos(local.location);
         map.setZoomAndCenter(17, local.location);
-        if (lineMap.size === 0) {
-          void fetchStopDetails(local.name, local.location, local.city, true).then(details => {
-            if (!details) return;
-            setSelectedStop((previous: any) => {
-              if (!previous || previous.key !== stopKey) return previous;
-              return {
-                ...previous,
-                lines: Array.from(new Set([...(details.lines || []), ...(previous.lines || [])])),
-                publishedRoutes: details.publishedRoutes,
-              };
-            });
+        void fetchStopDetails(local.name, local.location, local.city, true).then(details => {
+          if (!details) return;
+          setSelectedStop((previous: any) => {
+            if (!previous || previous.key !== stopKey) return previous;
+            return {
+              ...previous,
+              lines: Array.from(new Set([...(details.lines || []), ...(previous.lines || [])])),
+              publishedRoutes: details.publishedRoutes, cardRoutes: details.cardRoutes,
+            };
           });
-        }
+        });
       }
       return;
     }
@@ -5277,7 +5473,6 @@ export default function App() {
     const cityHint = currentCity === '全国' ? '' : currentCity;
 
     // 1. Primary path: lightweight server-side national SQLite index (no multi-MB city download)
-    const stopsOnly = editorPageRef.current;
     try {
       const qs = new URLSearchParams({
         q: rawQuery,
@@ -5286,13 +5481,12 @@ export default function App() {
         lat: center[1].toFixed(4),
       });
       if (cityHint) qs.set('city', cityHint);
-      if (stopsOnly) qs.set('type', 'busstop');
       const res = await fetch(`/route-editor/search?${qs}`, { signal: AbortSignal.timeout(6000) });
       if (res.ok) {
         const data = (await res.json()) as { results?: any[] };
         if (Array.isArray(data.results)) {
           const mapped: BuslineSearchResult[] = data.results
-            .filter(item => !stopsOnly || item.type === 'busstop')
+            .filter(item => !editorPageRef.current || item.type === 'busstop' || item.type === 'busline')
             .map(item => {
             if (item.type === 'city') {
               return {
@@ -5357,7 +5551,7 @@ export default function App() {
         .map(line => ({ ...line, isUserSubmitted: true }))
       : [];
     const fallback = searchBuslineData(query, city, shared ? [shared] : [], userLines, isLineNameBlockedRef, center);
-    return stopsOnly ? fallback.filter(item => item.type === 'busstop') : fallback;
+    return editorPageRef.current ? fallback.filter(item => item.type !== 'city') : fallback;
   };
 
   const selectBuslineSearchResult = async (result: BuslineSearchResult) => {
@@ -5371,6 +5565,9 @@ export default function App() {
       if (result.type === 'busstop') {
         setEditorSearchedStop({ name: result.name, location: result.location });
         map.setZoomAndCenter(17, result.location);
+      }
+      if (result.type === 'busline') {
+        await openWorkspaceDirection({ city: result.city || currentCity, id: result.id || result.line?.id || '', name: result.name });
       }
       return;
     }
@@ -6354,13 +6551,202 @@ export default function App() {
     if (info) {
       return { 
         name: info.name.split('(')[0].trim(), 
-        start: (info.start_stop || '始发站').trim(), 
-        end: (info.end_stop || '终点站').trim()
+        start: (info.start_stop || info.via_stops?.[0]?.name || '始发站').trim(), 
+        end: (info.end_stop || info.via_stops?.[info.via_stops.length - 1]?.name || '终点站').trim()
       };
     }
 
     return { name: lineStr.trim(), start: '-', end: '-' };
   };
+
+  const closeActiveLine = () => {
+    setRouteFamily(undefined);
+    setActiveBusLine(null);
+    dismissSearchSuggestions();
+    setSearchQuery('');
+    setSuggestions([]);
+    setShowSuggestions(false);
+    if (lineGroupRef.current && activeBusLinePolylineRef.current) {
+      try {
+        lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
+      } catch (e) {}
+      activeBusLinePolylineRef.current = null;
+    }
+    if (!roadOverlaysRef.current.length) {
+      displayedLineNamesRef.current = [];
+      setTimelineAvailable(false);
+    }
+    activeRawMarkersRef.current = roadStopMarkersRef.current;
+    allMapStopsRef.current = new Map(roadStopsDataRef.current);
+  };
+
+  const closeStopOrSegment = () => {
+    const hadSegmentLines = selectedSegmentLines !== null;
+    setSelectedStop(null);
+    setSelectedSegmentLines(null);
+    setSelectionPos(null);
+    setSelectedSegmentName(null);
+    setSelectedSegmentAddress(null);
+    if (hadSegmentLines && roadStopsDataRef.current.size > 0) {
+      allMapStopsRef.current = new Map(roadStopsDataRef.current);
+      if (mapInstance && (window as any).AMap) {
+        syncStopMarkersToMap(mapInstance, (window as any).AMap);
+      }
+    }
+  };
+
+  const closeRouteCards = () => {
+    closeActiveLine();
+    closeStopOrSegment();
+  };
+
+  const previewRouteDirection = (line: BusLine) => {
+    const map = mapRef.current;
+    const AMap = (window as any).AMap;
+    if (!map || !AMap) return;
+    setShowTimeline(false);
+    renderBusLine(line, AMap, map);
+  };
+
+  const backFromRouteFamily = () => {
+    const initial = routeFamily?.initial;
+    if (!initial) {
+      closeActiveLine();
+      return;
+    }
+    setRouteFamily(undefined);
+    if (initial.id !== activeBusLine?.id || initial.name !== activeBusLine?.name) {
+      previewRouteDirection(initial);
+    }
+  };
+
+  const renderDirectionStops = (line: BusLine & { buslineOnly?: boolean }) => (
+    <div className="relative flex flex-col pl-1">
+      <div className="absolute left-[9px] top-3 bottom-3 w-0.5 bg-m3-outline-variant/35" />
+      {(line.via_stops || []).map((stop, idx) => {
+        const isSelected = selectedStop?.name === stop.name;
+        const count = stopCountCacheRef.current.get(`${stop.location.lng},${stop.location.lat}`) || 0;
+        const iconColor = getStopColor(count, '#346DB3');
+        return (
+          <button
+            type="button"
+            key={idx}
+            className="flex items-center gap-3 py-1.5 relative cursor-pointer group rounded-lg text-left hover:bg-m3-primary-container/25 px-1 -mx-1 transition"
+            onClick={async () => {
+              if (!mapRef.current) return;
+              closeActiveLine();
+              mapRef.current.setCenter([stop.location.lng, stop.location.lat]);
+              mapRef.current.setZoom(17);
+              setSelectionPos([stop.location.lng, stop.location.lat]);
+              setSelectedStop({
+                name: stop.name,
+                address: t('loadingDetails'),
+                lines: [],
+                city: currentCity
+              });
+              const details = await fetchStopDetails(stop.name, [stop.location.lng, stop.location.lat], line.city || currentCity, line.buslineOnly ? line : undefined);
+              if (details) {
+                setSelectedStop({ ...details, city: currentCity });
+              } else {
+                setSelectedStop({
+                  name: stop.name,
+                  address: '',
+                  lines: [line.name.split('(')[0]],
+                  city: currentCity,
+                  isBusStop: true
+                });
+              }
+            }}
+          >
+            <div className="flex items-center shrink-0">
+              <div className="w-[13px] h-[13px] rounded-full border-2 border-white shadow-xs z-10" style={{ backgroundColor: iconColor, boxShadow: `0 0 0 1px ${iconColor}4D` }} />
+            </div>
+            <span className={`text-xs font-bold leading-snug truncate ${isSelected ? 'text-m3-primary font-black' : 'text-slate-700 group-hover:text-m3-primary'}`}>
+              {stop.name}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const routeFamilyMapSelection = JSON.stringify([selectedStop?.key, selectedSegmentLines, selectionPos]);
+  useEffect(() => { setRouteFamily(undefined); }, [routeFamilyMapSelection]);
+
+  const cardLineGroups = (() => {
+    type Direction = { key: string; line: string; info: ReturnType<typeof parseLineInfo>; route?: ViewportRoute; saved?: BusLine };
+    const directions = new Map<string, Direction>();
+    const byName = new Map<string, { route: ViewportRoute; saved?: BusLine }[]>();
+    const register = (route: ViewportRoute, saved?: BusLine) => {
+      const matches = byName.get(route.name) ?? [];
+      matches.push({ route, saved });
+      byName.set(route.name, matches);
+    };
+    if (selectedStop) {
+      for (const saved of (selectedStop.cardRoutes ?? []) as BusLine[]) {
+        register({ ...saved, city: saved.city || selectedStop.city || currentCity }, saved);
+      }
+    } else if (selectedSegmentLines) {
+      for (const route of selectedViewportRoutesRef.current) register(route);
+    }
+    const raw: string[] = selectedStop ? selectedStop.lines || [] : selectedSegmentLines || [];
+    const entries = [...new Set([...raw, ...byName.keys()])];
+    for (const line of entries) {
+      const info = parseLineInfo(line);
+      const known = byName.get(line) ?? [{ route: selectedStop?.publishedRoutes?.get(line), saved: selectedStop?.buslineSearchLines?.get(line) }];
+      for (const { route, saved } of known) {
+        const key = JSON.stringify(route?.id ? [route.city, route.id, line] : [line, info.start, info.end]);
+        const start = saved?.start_stop || saved?.via_stops?.[0]?.name || info.start;
+        const end = saved?.end_stop || saved?.via_stops?.at(-1)?.name || info.end;
+        directions.set(key, { key, line, info: { ...info, start, end }, route, saved });
+      }
+    }
+    const groups = new Map<string, { key: string; name: string; city: string; directions: Direction[] }>();
+    for (const direction of directions.values()) {
+      const name = fullContestRouteName(direction.line) || direction.info.name;
+      const city = direction.route?.city || direction.saved?.city || selectedStop?.city || currentCity;
+      const key = JSON.stringify([city.trim().replace(/市$/, ''), routeFamilyIdentity(name)]);
+      const group = groups.get(key) ?? { key, name, city, directions: [] };
+      group.directions.push(direction);
+      groups.set(key, group);
+    }
+    return [...groups.values()].map(group => {
+      // A bare search summary can borrow display endpoints from the cache.
+      // Keep the entries that actually identify a route direction when available.
+      const resolved = group.directions.filter(direction =>
+        direction.route?.id || direction.saved || contestRouteEndpoints(direction.line));
+      return resolved.length ? { ...group, directions: resolved } : group;
+    }).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
+  })();
+
+  const parseLineInfoRef = useRef(parseLineInfo);
+  parseLineInfoRef.current = parseLineInfo;
+  const directionFetchRef = useRef(new Set<string>());
+  useEffect(() => {
+    const raw = (selectedStop ? selectedStop.lines : selectedSegmentLines) || [];
+    if (!raw.length) return;
+    for (const line of raw) {
+      const info = parseLineInfoRef.current(line);
+      if (info.start !== '-' && info.end !== '-') continue;
+      const route = selectedStop?.publishedRoutes?.get(line)
+        || selectedViewportRoutesRef.current.find(candidate => candidate.name === line);
+      const city = route?.city || selectedStop?.city || currentCity;
+      if (!city || city === '全国') continue;
+      const id = route?.id || '';
+      const key = `${city}|${id}|${line}`;
+      if (directionFetchRef.current.has(key)) continue;
+      directionFetchRef.current.add(key);
+      const qs = new URLSearchParams({ city, id, name: line });
+      fetch(`/route-editor/search/line?${qs}`, { signal: AbortSignal.timeout(8000) })
+        .then(response => response.ok ? response.json() : null)
+        .then(data => {
+          if (!data?.line) return;
+          fetchedLinesCache.current.set(data.line.name, data.line);
+          setCacheUpdateTick(value => value + 1);
+        })
+        .catch(() => { /* keep the key to avoid a fetch loop */ });
+    }
+  }, [selectedStop, selectedSegmentLines, currentCity]);
 
   const geometryDebug = import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugGeometry');
   const isAnswering = showMinigameModal && gameState === 'playing';
@@ -6370,33 +6756,82 @@ export default function App() {
     setIsDrawingMode(false); setDrawnPoints([]); setDrawnEdges([]); setUndoStack([]); setRedoStack([]);
     setSelectedPointIdx(null); setEditorTarget(null); setEditorLineStatus('normal'); setDrawingSubMode('snap'); setDrawingHint(''); setShowExitConfirm(false);
   };
-  const sendEditorDrafts = async () => {
-    if (editorSubmitting || !editorDrafts.length || !gameAccount) return;
+  const activeWorkspace = editorTarget?.draft?.localId;
+  const workspaceRows = editorDrafts.map(draft => draft.localId !== activeWorkspace ? draft : {
+    ...draft,
+    line: { ...draft.line, name: submitLineName, stime: editorFirst, etime: editorLast,
+      suspended: editorLineStatus === 'suspended',
+      scheduleDescription: (draft.line.stime || '') !== editorFirst || (draft.line.etime || '') !== editorLast
+        ? undefined : draft.line.scheduleDescription },
+    action: editorLineStatus === 'deleted' ? 'delete' as const : undefined,
+    workspace: { ...draft.workspace, changed: (draft.workspace?.changed ?? true) || workspaceRouteChanged,
+      incomplete: Boolean(drawingCompleteError || !submitCity.trim() || submitCity === '全国' || !submitLineName.trim()) },
+  });
+  const readyWorkspaceRows = workspaceRows.filter(draft => (draft.workspace?.changed ?? true) && !draft.workspace?.incomplete && !draft.missingTarget);
+  const beginWorkspaceLine = () => {
+    if (isRoutingRef.current || editorSubmitting) return;
+    saveActiveWorkspace();
+    startEditorDrawing();
+  };
+  const removeWorkspaceLine = (id: string) => {
+    if (editorSubmitting || isRoutingRef.current) return;
+    const draft = editorDrafts.find(entry => entry.localId === id);
+    if (draft && (draft.workspace?.changed || draft.source || (id === activeWorkspace && workspaceRouteChanged))
+      && !window.confirm(`移除「${draft.line.name}」及工作区里的修改？`)) return;
+    if (id === activeWorkspace) endEditorDrawing();
+    setEditorDrafts(drafts => drafts.filter(entry => entry.localId !== id));
+  };
+  const sendEditorDrafts = async (all: boolean, contribution: Contribution) => {
+    if (editorSubmitting || !gameAccount || isRoutingRef.current) return;
+    const fresh = saveActiveWorkspace();
+    const workspace = editorDrafts.map(draft => draft.localId === fresh?.localId ? fresh : draft);
+    const ready = workspace.filter(draft => (draft.workspace?.changed ?? true) && !draft.workspace?.incomplete && !draft.missingTarget);
+    const active = ready.find(draft => draft.localId === activeWorkspace);
+    const selected = all ? ready : active ? [active] : ready.length === 1 && !activeWorkspace ? ready : [];
+    if (!selected.length) return;
     setEditorSubmitting(true);
     setEditorSubmitNotice('');
-    const groups = new Map<string, typeof editorDrafts>();
-    for (const draft of editorDrafts) {
+    const additions: EditorDraft[] = [];
+    for (const draft of selected) {
+      if (!draft.workspace?.applyToAll) continue;
+      const suspended = Boolean(draft.line.suspended);
+      if (!draft.action && suspended === Boolean(draft.workspace.originalSuspended)) continue;
+      for (const sibling of draft.workspace.siblings ?? []) {
+        const city = sibling.city || sibling.line.city || draft.city;
+        if (workspace.concat(additions).some(entry => entry.target === sibling.target
+          && entry.city.trim().replace(/市$/, '') === city.trim().replace(/市$/, ''))) continue;
+        if (!draft.action && Boolean(sibling.line.suspended) === suspended) continue;
+        additions.push({
+          localId: crypto.randomUUID(), city, target: sibling.target, revision: sibling.revision ?? draft.revision,
+          base: sibling.baseHash, line: { ...sibling.line, city, suspended: suspended || undefined },
+          action: draft.action, reason: draft.reason, photos: draft.photos,
+        });
+      }
+    }
+    if (additions.length) setEditorDrafts(drafts => [...drafts, ...additions]);
+    const groups = new Map<string, EditorDraft[]>();
+    for (const draft of [...selected, ...additions]) {
       const city = draft.city.trim().replace(/市$/, '');
-      const group = groups.get(city) ?? [];
-      group.push(draft);
-      groups.set(city, group);
+      groups.set(city, [...(groups.get(city) ?? []), draft]);
     }
     const failures: string[] = [];
+    let sentCount = 0;
     try {
       for (const [city, drafts] of groups) {
         try {
-          if (drafts.some(draft => draft.missingTarget)) throw Error('有线路的原方向已无法匹配，请先从待提交列表移除该方向再提交其他线路。');
           const revisions = new Set(drafts.flatMap(draft => draft.revision ? [draft.revision] : []));
-          if (revisions.size > 1) throw Error('存在不同版本的线路，请重新打开有变更的方向。');
-          await submitRouteEdit(city, 'mixed', drafts, revisions.values().next().value);
+          await submitRouteEdit(city, 'mixed', drafts.map(({ line, target, action, base, reason, photos, source }) =>
+            ({ line, target, action, base, reason, photos, source })), contribution, revisions.values().next().value);
           const sent = new Set(drafts.map(draft => draft.localId));
           setEditorDrafts(current => current.filter(draft => !sent.has(draft.localId)));
+          if (activeWorkspace && sent.has(activeWorkspace)) endEditorDrawing();
+          sentCount += sent.size;
           setEditorVersion(value => value + 1);
         } catch (error) {
           failures.push(`${city} · ${error instanceof Error ? error.message : '提交失败。'}`);
         }
       }
-      setEditorSubmitNotice(failures.length ? failures.join('；') : '已加入审核队列。');
+      setEditorSubmitNotice(failures.length ? failures.join('；') : `已提交 ${sentCount} 个线路方向审核。`);
     } finally { setEditorSubmitting(false); }
   };
   const isEditorDeleted = editorLineStatus === 'deleted';
@@ -6416,7 +6851,7 @@ export default function App() {
       <div className={toolGroup} role="group" aria-label="绘制模式">
         <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'snap')} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'} title="智能吸附"><Magnet size={14}/><span>吸附</span></button>
         <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'straight')} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'} title="直线连接"><GitCommit size={14}/><span>直线</span></button>
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'select')} onClick={() => setDrawingSubMode('select')} disabled={isEditorDeleted || !drawnPoints.length} aria-pressed={!isEditorDeleted && drawingSubMode === 'select'} title="选择开始点"><MousePointer2 size={14}/><span>选择</span></button>
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'select')} onClick={() => setDrawingSubMode('select')} disabled={isEditorDeleted || !drawnPoints.length} aria-pressed={!isEditorDeleted && drawingSubMode === 'select'} title="选择节点或线段"><MousePointer2 size={14}/><span>选择</span></button>
       </div>
 
       {/* Standalone: Cut Segment */}
@@ -6452,13 +6887,16 @@ export default function App() {
         </button>
         <button
           type="button"
-          onClick={() => selectedPointIdx !== null && handleDeletePointAtIndex(selectedPointIdx)}
-          disabled={isEditorDeleted || selectedPointIdx === null}
-          title="删除点：删除此点并去掉其与相邻两点的连线"
+          onClick={() => {
+            if (selectedEdgeId) handleDeleteDrawingEdge(selectedEdgeId);
+            else if (selectedPointIdx !== null) handleDeletePointAtIndex(selectedPointIdx);
+          }}
+          disabled={isEditorDeleted || (!selectedEdgeId && selectedPointIdx === null)}
+          title="删除所选节点或线段"
           className="workspace-control inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-100/80 disabled:opacity-35"
         >
           <Trash2 size={13}/>
-          <span>删除点</span>
+          <span>删除</span>
         </button>
       </div>
 
@@ -6499,9 +6937,9 @@ export default function App() {
       <div className="ml-auto inline-flex items-center gap-1.5">
         <button type="button" className={groupIconBtn + ' bg-m3-surface-container/75 border border-m3-outline-variant/50'} onClick={openNoticeManually} disabled={isEditorDeleted} aria-label="绘制帮助" title="绘制帮助"><Info size={16}/></button>
         <button type="button" className="workspace-control rounded-xl bg-m3-primary px-3.5 py-2 text-xs font-bold text-m3-on-primary shadow-sm disabled:opacity-40"
-          onClick={handleOpenSubmitDialog} disabled={Boolean(drawingCompleteError)} title={drawingCompleteError || '加入待提交'}>加入待提交</button>
+          onClick={handleOpenSubmitDialog} disabled={editorSubmitting}>线路信息</button>
         {showExitConfirm ? <>
-          <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={endEditorDrawing}>放弃</button>
+          <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={() => { if (activeWorkspace) removeWorkspaceLine(activeWorkspace); else endEditorDrawing(); }}>放弃</button>
           <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={() => setShowExitConfirm(false)}>继续</button>
         </> : <button type="button" className={groupIconBtn + ' bg-m3-surface-container/75 border border-m3-outline-variant/50'} onClick={() => drawnPoints.length ? setShowExitConfirm(true) : endEditorDrawing()} aria-label="退出编辑" title="退出编辑"><X size={16}/></button>}
       </div>
@@ -6509,6 +6947,7 @@ export default function App() {
   </>;
   if (!gamePage) return (
     <div className={'busline-map flex h-dvh w-full flex-col overflow-hidden bg-m3-surface-container-low font-sans text-slate-900 relative selection:bg-m3-primary/20' + (editorPage ? ' editor-workspace' : '')}
+      data-editor-family={editorPage && !reviewing ? 'true' : undefined}
       data-editor-state={editorPage ? reviewing ? 'review' : isDrawingMode ? 'editing' : gameAccount ? 'ready' : 'guest' : undefined}>
       {geometryDebug && mapInstance && <GeometryDebugPanel map={mapInstance} />}
       {/* Global API Quota / Error Banner */}
@@ -6818,6 +7257,7 @@ export default function App() {
               if (next !== 'timeline') setExplorePlaying(false);
             }}
             onClose={exitExplore}
+            onOpenContributor={setContributorId}
             visibleGroupIds={exploreVisibleGroups}
             onToggleGroupIds={ids => {
               setExploreVisibleGroups(prev => {
@@ -6847,18 +7287,37 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {contributorId && <ContributorProfileDialog key={contributorId} id={contributorId} onClose={closeContributorProfile} />}
       {!editorPage && !exploreCity && nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
       {editorPage && <RouteEditPanel signedIn={Boolean(gameAccount)} loading={gameAuthLoading}
-        onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onBack={exitEditor} onDraw={() => startEditorDrawing()}
-        onOpenLine={editQuery.has('name') ? () => void openEditorLine() : undefined} version={editorVersion}
+        onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onBack={() => { saveActiveWorkspace(); exitEditor(); }} onDraw={beginWorkspaceLine} version={editorVersion}
         tab={editorTab} onTab={setEditorTab} onComparison={pair => { setReviewComparison(pair); setReviewView('both'); }}
-        tools={editorTools} editing={isDrawingMode} editorName={editorTarget?.line.name}
+        tools={editorTools} editing={isDrawingMode} editorName={submitLineName} familyName={editorFamilyName}
         accountName={gameAccount?.displayName} mapReady={Boolean(mapInstance)} linkedRouteName={editQuery.get('name')}
-        accountId={gameAccount?.id} onEditDraft={draft => startEditorDrawing(undefined, undefined, draft)}
-        drafts={editorDrafts} submitting={editorSubmitting} submitNotice={editorSubmitNotice} onSubmitDrafts={sendEditorDrafts}
-        onRemoveDraft={id => setEditorDrafts(drafts => drafts.filter(draft => draft.localId !== id))} />}
+        accountId={gameAccount?.id} onEditDraft={openWorkspaceDraft}
+        drafts={workspaceRows} activeDraftId={activeWorkspace} readyDraftIds={readyWorkspaceRows.map(draft => draft.localId)}
+        submitting={editorSubmitting} submitNotice={editorSubmitNotice} onSubmitDrafts={sendEditorDrafts}
+        onEditInfo={draft => openWorkspaceDraft(draft, true)} onRemoveDraft={removeWorkspaceLine}
+        onPreviewDrafts={setDraftPreviews}
+        directions={editorFamilyName && <div className="space-y-2 border-t border-m3-outline-variant pt-2">
+          <h3 className="truncate text-xs font-bold text-m3-secondary">{editorFamilyName} · 可添加方向</h3>
+          {editorDirections.error && <button type="button" className="text-xs font-semibold text-m3-primary"
+            onClick={editorDirections.retry}>重新读取方向</button>}
+          {!editorDirections.directions && !editorDirections.error && <p role="status" className="text-xs">正在读取方向…</p>}
+          {editorDirections.directions?.filter(direction => !editedDraft(direction)).map(direction =>
+            <button type="button" key={directionKey(direction)} className="editor-order workspace-control"
+              disabled={editorLineLoading || editorSubmitting || !mapInstance}
+              onClick={() => void openWorkspaceDirection(direction)}>
+              <span className="min-w-0 break-words font-semibold">{directionLabel(direction)}</span><Plus size={14} className="shrink-0"/>
+            </button>)}
+        </div>} />}
+      {editorPage && editorLineLoading && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-m3-surface/45 backdrop-blur-md pointer-events-auto" role="status" aria-label="加载中">
+          <Loader2 className="h-8 w-8 animate-spin text-m3-primary" />
+        </div>
+      )}
       {!editorPage && cityDataNotice && !isSearching && <div role="status" className="absolute top-24 left-4 sm:left-6 z-30 max-w-sm rounded-2xl bg-m3-surface/95 border border-m3-outline-variant/40 p-4 shadow-lg flex items-center gap-3">
         <div className="text-xs text-slate-600"><p className="font-bold text-slate-800 mb-1">{cityDataNotice}</p>本站暂未收录该城市的公交线路。</div>
         <button type="button" aria-label="关闭城市数据提示" onClick={() => setCityDataNotice(null)} className="text-slate-400"><X className="w-4 h-4" /></button>
@@ -6891,7 +7350,7 @@ export default function App() {
             minute={exploreMinute}
             thin={lineThickness === 'thin'}
           />
-          <div ref={containerRef} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
+          <div ref={containerRef} onContextMenuCapture={openDrawingContextMenu} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
           {editorPage && !reviewing && (
             <div
               ref={editorSearchContainerRef}
@@ -6919,7 +7378,7 @@ export default function App() {
                       }
                     }
                   }}
-                  placeholder="搜索公交站点…"
+                  placeholder="搜索公交线路或站点…"
                   aria-label="在编辑地图中搜索公交站点"
                   className="h-full min-w-0 flex-1 border-none bg-transparent text-sm font-medium text-slate-800 outline-none placeholder:text-[#66768D]"
                 />
@@ -6959,10 +7418,10 @@ export default function App() {
                   className="mt-1.5 max-h-[18rem] overflow-y-auto overscroll-contain rounded-2xl border border-m3-outline-variant/60 bg-m3-surface/98 py-1 shadow-xl backdrop-blur-xl"
                 >
                   {suggestionsLoading && <p role="status" className="px-4 py-2.5 text-xs text-slate-500">正在查找…</p>}
-                  {!suggestionsLoading && suggestions.length === 0 && <p role="status" className="px-4 py-2.5 text-xs text-slate-500">{suggestionsError || '暂无匹配公交站点。'}</p>}
-                  {suggestions.filter((tip): tip is Extract<BuslineSearchResult, { type: 'busstop' }> => tip.type === 'busstop').map(tip => (
+                  {!suggestionsLoading && suggestions.length === 0 && <p role="status" className="px-4 py-2.5 text-xs text-slate-500">{suggestionsError || '暂无匹配线路或站点。'}</p>}
+                  {suggestions.filter((tip): tip is Extract<BuslineSearchResult, { type: 'busstop' | 'busline' }> => tip.type !== 'city').map(tip => (
                     <button
-                      key={'ed:stop:' + tip.city + ':' + tip.name + ':' + tip.location.join(',')}
+                      key={'ed:' + tip.type + ':' + tip.city + ':' + tip.name + ':' + (tip.type === 'busstop' ? tip.location.join(',') : tip.id || '')}
                       type="button"
                       role="option"
                       aria-selected={false}
@@ -6980,7 +7439,8 @@ export default function App() {
                         )}
                       </div>
                       <span className="truncate text-[10px] font-medium text-slate-500">
-                        {tip.sampleLines ? `途经 ${tip.sampleLines}` : tip.city}
+                        {tip.type === 'busline' ? [tip.city, '加入工作区'].filter(Boolean).join(' · ')
+                          : tip.sampleLines ? `途经 ${tip.sampleLines}` : tip.city}
                       </span>
                     </button>
                   ))}
@@ -7035,7 +7495,8 @@ export default function App() {
                           return (
                             <div
                               key={point.id || pointIdx}
-                              className={`relative rounded-xl transition-colors ${
+                              data-swap-stop={point.id}
+                              className={`relative rounded-xl transition-colors ${swapTarget === point.id || swapSource === point.id ? 'outline outline-2 outline-offset-[-2px] outline-m3-primary' : ''} ${
                                 isSelected
                                   ? 'bg-m3-primary-container/65 ring-1 ring-m3-primary/30'
                                   : 'hover:bg-m3-surface-container/70'
@@ -7056,6 +7517,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    setSelectedEdgeId(null);
                                     setSelectedPointIdx(pointIdx);
                                     mapInstance?.setCenter([point.lng, point.lat]);
                                   }}
@@ -7074,11 +7536,46 @@ export default function App() {
                                     {point.name || `站点${orderPos + 1}`}
                                   </span>
                                 </button>
+                                <button type="button" title="拖到另一站互换站名，也可依次点选两站"
+                                  aria-label={`选择互换站名 · ${point.name}`} aria-pressed={swapSource === point.id}
+                                  className="workspace-control touch-none shrink-0 cursor-grab rounded-lg p-1.5 text-slate-500 hover:bg-white/80 active:cursor-grabbing"
+                                  onPointerDown={event => {
+                                    if (event.button !== 0 || !event.isPrimary) return;
+                                    stopDrag.current = { id: point.id, x: event.clientX, y: event.clientY, moved: false };
+                                    event.currentTarget.setPointerCapture(event.pointerId);
+                                  }}
+                                  onPointerMove={event => {
+                                    const drag = stopDrag.current;
+                                    if (!event.isPrimary || drag?.id !== point.id) return;
+                                    if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+                                    drag.moved = true;
+                                    setSwapSource(point.id);
+                                    setSwapTarget(stopAtPointer(event) || undefined);
+                                  }}
+                                  onPointerUp={event => {
+                                    const drag = stopDrag.current;
+                                    if (!event.isPrimary || drag?.id !== point.id) return;
+                                    stopDrag.current = null;
+                                    if (!drag.moved) { pickStationName(point.id); return; }
+                                    const target = stopAtPointer(event);
+                                    if (target) swapEditorStops(point.id, target);
+                                    else { setSwapSource(undefined); setSwapTarget(undefined); }
+                                  }}
+                                  onLostPointerCapture={() => {
+                                    if (stopDrag.current?.id !== point.id) return;
+                                    stopDrag.current = null;
+                                    setSwapSource(undefined);
+                                    setSwapTarget(undefined);
+                                  }}
+                                  onClick={event => { if (event.detail === 0) pickStationName(point.id); }}>
+                                  <GripVertical size={14} aria-hidden="true" />
+                                </button>
                                 <button
                                   type="button"
                                   aria-label={'重命名 ' + (point.name || '站点')}
                                   title="重命名站点"
                                   onClick={() => {
+                                    setSelectedEdgeId(null);
                                     setSelectedPointIdx(pointIdx);
                                     setNamingStopIdx(pointIdx);
                                     setNamingValue(point.name || '');
@@ -7105,7 +7602,7 @@ export default function App() {
                                     className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-red-200 bg-red-50/95 px-2 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-100 active:scale-95"
                                   >
                                     <Trash2 size={11} />
-                                    <span>删除点</span>
+                                    <span>删除</span>
                                   </button>
                                 </div>
                               )}
@@ -7579,11 +8076,38 @@ export default function App() {
           </div>
         )}
 
+        {drawingMenu && editorPage && !reviewing && isDrawingMode && !isEditorDeleted && createPortal((() => {
+          const nodeIndex = 'nodeId' in drawingMenu ? drawnPoints.findIndex(node => node.id === drawingMenu.nodeId) : -1;
+          const node = drawnPoints[nodeIndex];
+          const edge = 'edge' in drawingMenu ? drawingMenu.edge : undefined;
+          const action = (run: () => void) => { setDrawingMenu(undefined); run(); };
+          const item = 'block w-full rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-m3-primary-container';
+          return <div ref={drawingMenuRef} aria-label="编辑地图对象" role="group"
+            className="fixed z-[205] min-w-40 rounded-xl border border-m3-outline-variant bg-m3-surface p-1 shadow-lg"
+            style={{ left: drawingMenu.x, top: drawingMenu.y }}>
+            {edge && <button className={item} type="button" onClick={() => action(() => {
+              setStationInsertion(edge);
+              setNamingValue('');
+            })}>在此添加站点</button>}
+            {node?.isStop && <>
+              <button className={item} type="button" onClick={() => action(() => {
+                setNamingStopIdx(nodeIndex);
+                setNamingValue(node.name);
+              })}>重命名站点</button>
+              <button className={item} type="button" onClick={() => action(() => handleClearStopAtIndex(nodeIndex))}>删除站点（保留连线）</button>
+            </>}
+            <button className={item + ' text-red-700'} type="button" onClick={() => action(() => {
+              if (edge) handleDeleteDrawingEdge(edge.edgeId);
+              else handleDeletePointAtIndex(nodeIndex);
+            })}>{edge ? '删除线段' : '删除节点'}</button>
+          </div>;
+        })(), document.body)}
+
         {/* Naming Station Overlay Pop-up Modal */}
-        {namingStopIdx !== null && createPortal(
+        {(namingStopIdx !== null || stationInsertion) && createPortal(
           <div className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-slate-950/20 backdrop-blur-sm pointer-events-auto">
             <div className={`bg-slate-900 border border-slate-700 p-6 rounded-3xl shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
-              <h3 className="text-base font-black tracking-tight text-center">修改站点名称</h3>
+              <h3 className="text-base font-black tracking-tight text-center">{stationInsertion ? '添加站点' : '修改站点名称'}</h3>
               <input
                 type="text"
                 placeholder="输入站点名称"
@@ -7597,6 +8121,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setNamingStopIdx(null);
+                    setStationInsertion(undefined);
                     setNamingValue('');
                   }}
                   className="px-4 py-2 border border-slate-700 rounded-xl hover:bg-slate-800 text-xs text-slate-300 font-bold"
@@ -7622,7 +8147,7 @@ export default function App() {
             <div className={`bg-slate-900 border border-slate-700 px-6 py-6 rounded-[2.5rem] shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
               <div className="flex items-center gap-2">
                 <span className={`w-2 h-2 rounded-full ${editorLineStatus === 'deleted' ? 'bg-red-500' : editorLineStatus === 'suspended' ? 'bg-slate-400' : 'bg-emerald-500 animate-pulse'}`} />
-                <h3 className="text-base font-black tracking-tight">提交线路</h3>
+                <h3 className="text-base font-black tracking-tight">{editorPage ? '线路信息与证明材料' : '提交线路'}</h3>
                 {editorPage && editorLineStatus === 'suspended' && (
                   <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-700">停运线路</span>
                 )}
@@ -7630,12 +8155,10 @@ export default function App() {
                   <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">不存在线路 · 审核后删除</span>
                 )}
               </div>
-              <p className="text-xs text-slate-400">
-                {editorPage ? '保存到待提交列表后，可以继续绘制其他线路。' : '核对线路信息后提交审核。'}
-              </p>
+              {!editorPage && <p className="text-xs text-slate-400">核对线路信息后提交审核。</p>}
 
               {editorPage && editorTarget?.siblings && editorTarget.siblings.length > 0 && (() => {
-                const isUnsuspending = Boolean(editorTarget.line.suspended && editorLineStatus === 'normal');
+                const isUnsuspending = Boolean(editorTarget.draft?.workspace?.originalSuspended && editorLineStatus === 'normal');
                 const eligible = editorLineStatus === 'deleted'
                   ? editorTarget.siblings
                   : editorLineStatus === 'suspended'
@@ -7672,7 +8195,7 @@ export default function App() {
                     <input
                       type="text"
                       value={submitCity}
-                      readOnly={editorPage && Boolean(editorTarget)}
+                      readOnly={editorPage && Boolean(editorTarget?.target)}
                       onChange={e => setSubmitCity(e.target.value)}
                       className="px-3 py-2 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none text-xs font-bold w-full"
                     />
@@ -7810,7 +8333,11 @@ export default function App() {
 
               <div className="flex justify-end gap-3 mt-2">
                 <button
-                  onClick={() => setShowSubmitModal(false)}
+                  onClick={() => {
+                    restoreEditorInfo.current?.();
+                    restoreEditorInfo.current = null;
+                    setShowSubmitModal(false);
+                  }}
                   className="px-4 py-2 border border-slate-700 rounded-xl hover:bg-slate-800 text-xs text-slate-300 font-bold"
                 >
                   取消
@@ -7819,7 +8346,7 @@ export default function App() {
                   onClick={handleSubmitSubmission}
                   className="px-5 py-2 rounded-xl bg-emerald-600 border border-emerald-500 hover:bg-emerald-500 text-xs text-white font-black shadow-lg shadow-emerald-500/15"
                 >
-                  {editorPage ? '加入待提交' : '提交'}
+                  {editorPage ? '保存' : '提交'}
                 </button>
               </div>
             </div>
@@ -8397,13 +8924,11 @@ export default function App() {
                            <div className="flex items-center gap-2.5">
                              <button 
                                type="button"
-                               onClick={() => setShowWeChatQR(true)} 
-                               className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#07c160] text-white hover:bg-[#06ae54] transition-all shadow-sm hover:scale-110 active:scale-95 cursor-pointer border border-[#06ae54]/25"
-                               title="加入微信群"
+                               onClick={() => setShowQQGroup(true)} 
+                               className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#1EBAFC] text-white hover:bg-[#0FA8E8] transition-all shadow-sm hover:scale-110 active:scale-95 cursor-pointer border border-[#0FA8E8]/25"
+                               title="加入 QQ 群"
                              >
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                                  <path d="M8.22 2c-3.69 0-6.68 2.45-6.68 5.48 0 1.76.98 3.33 2.5 4.39l-.65 1.94 2.22-.1.1.1a12.83 12.83 0 0 0 2.51.27c.4 0 .78-.03 1.15-.08a4.98 4.98 0 0 1-.16-1.22c0-2.61 2.37-4.73 5.3-4.73.47 0 .93.06 1.36.17l.06-.35c.19-1.92-1.57-4.14-4.88-5.32L11 2H8.22M5.7 5.16a.71.71 0 1 1 0 1.42.71.71 0 0 1 0-1.42zM10.14 5.19a.72.72 0 1 1 0 1.43.72.72 0 0 1 0-1.43zm6.33 4.25c-3.08 0-5.58 2.05-5.58 4.56 0 1.46.82 2.77 2.09 3.65l-.54 1.62 1.85-.92c.67.18 1.4.29 2.18.29 3.08 0 5.58-2.05 5.58-4.56S19.55 9.44 16.47 9.44m-2.12 2.33a.6.6 0 1 1 0 1.19.6.6 0 0 1 0-1.19zm3.83 0a.6.6 0 1 1 0 1.19.6.6 0 0 1 0-1.19z"/>
-                                </svg>
+                                <QQIcon className="w-5 h-5" />
                              </button>
                              <a href="https://space.bilibili.com/24964342" target="_blank" rel="noreferrer" className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#fb7299] text-white hover:bg-[#ff8eb3] transition-all shadow-sm border border-[#ff8eb3]/20 hover:scale-110 active:scale-95">
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M17.813 4.653h.854c1.51.054 2.769.578 3.773 1.574 1.004.995 1.524 2.249 1.56 3.76v7.36c-.036 1.51-.556 2.769-1.56 3.773s-2.262 1.524-3.773 1.56H5.333c-1.51-.036-2.769-.556-3.773-1.56S.036 18.858 0 17.347v-7.36c.036-1.511.556-2.765 1.56-3.76 1.004-.996 2.262-1.52 3.773-1.574h.774l-1.174-1.12a1.234 1.234 0 0 1-.373-.906c0-.356.124-.658.373-.907l.027-.027c.267-.249.573-.373.92-.373.347 0 .653.124.92.373L9.653 4.44c.071.071.134.142.187.213h4.267a.836.836 0 0 1 .16-.213l2.853-2.747c.267-.249.573-.373.92-.373.347 0 .662.151.929.4.267.249.391.551.391.907 0 .355-.124.657-.373.906zM5.333 7.24c-.746.018-1.373.276-1.88.773-.506.498-.769 1.13-.786 1.894v7.52c.017.764.28 1.395.786 1.893.507.498 1.134.755 1.88.773h13.334c.746-.017 1.373-.275 1.88-.773.506-.498.769-1.129.786-1.893v-7.52c-.017-.765-.28-1.396-.786-1.894-.507-.497-1.134-.755-1.88-.773zM8 11.107c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c0-.373.129-.689.386-.947.258-.257.574-.386.947-.386zm8 0c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c0-.373.129-.689.386-.947.258-.257.574-.386.947-.386z"/></svg>
@@ -8412,6 +8937,12 @@ export default function App() {
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path fillRule="evenodd" clipRule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
                               </a>
                            </div>
+                           <details className="w-full rounded-xl border border-m3-outline-variant/45 px-3 py-2 text-left">
+                             <summary className="cursor-pointer text-xs font-bold text-m3-primary">使用条款</summary>
+                             <div className="mt-2 max-h-64 overflow-y-auto overscroll-contain">
+                               <TermsDocument />
+                             </div>
+                           </details>
                            <button
                              type="button"
                              onClick={() => { setShowSettings(false); setShowFeedback(true); }}
@@ -8560,6 +9091,41 @@ export default function App() {
           )}
         </AnimatePresence>
 
+        {/* QQ Group QR Code Modal */}
+        <AnimatePresence>
+          {showQQGroup && (
+            <>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setShowQQGroup(false)}
+                className="fixed inset-0 z-[120] bg-slate-900/40 backdrop-blur-sm pointer-events-auto"
+              />
+              <motion.div
+                initial={{ opacity: 0, scale: 0.9, y: 20 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.9, y: 20 }}
+                className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[121] w-[340px] max-w-[calc(100vw-2rem)] bg-m3-surface-container rounded-[2rem] shadow-2xl overflow-hidden flex flex-col pointer-events-auto border border-m3-outline-variant/30 select-none"
+              >
+                <div className="relative p-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowQQGroup(false)}
+                    aria-label="关闭"
+                    className="absolute top-3 right-3 z-10 w-8 h-8 flex items-center justify-center rounded-full bg-slate-900/70 text-white hover:bg-slate-900 transition-all shadow-sm"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <img src="/qq-group.jpg" alt="巴士线路图官方 QQ 群二维码" className="w-full rounded-2xl" />
+                  <p className="mt-3 text-center text-xs font-bold text-slate-600">扫一扫二维码，加入巴士线路图官方交流群</p>
+                  <p className="mt-1 text-center text-[11px] text-slate-500">群号：994247300</p>
+                </div>
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>
+
         {/* Removed duplicate UI elements */}
 
         {showMoreInfo && (
@@ -8607,7 +9173,7 @@ export default function App() {
         )}
 
         <AnimatePresence>
-          {(selectedStop || selectedSegmentLines) && !plannerMapMode && !isAnswering && !stationConnectivityCard && !activeBusLine && (
+          {(selectedStop || selectedSegmentLines) && !routeFamily && !plannerMapMode && !isAnswering && !stationConnectivityCard && !activeBusLine && (
             <motion.div
               layout
               transition={{ type: "spring", stiffness: 260, damping: 26 }}
@@ -8617,39 +9183,38 @@ export default function App() {
               className={`fixed bottom-[var(--busline-dock-clearance)] left-4 right-4 md:top-[80px] md:bottom-auto md:left-4 md:right-auto ${topCard === 'stop' ? 'z-[55]' : 'z-[45]'} pointer-events-auto`}
               onPointerDown={() => setTopCard('stop')}
             >
-              <div className="backdrop-blur-xl bg-m3-surface/98 border border-m3-outline-variant/40 p-3.5 md:p-5 rounded-[1.75rem] shadow-xl w-full md:w-[340px] md:max-h-[calc(100vh-200px)] overflow-hidden flex flex-col relative select-none">
+              <div className="backdrop-blur-xl bg-m3-surface/98 border border-m3-outline-variant/40 p-3.5 md:p-5 rounded-[1.75rem] shadow-xl w-full max-h-[54dvh] md:w-[340px] md:max-h-[calc(100vh-200px)] overflow-hidden flex flex-col relative select-none">
                 <button 
-                  onClick={() => {
-                    const hadSegmentLines = selectedSegmentLines !== null;
-                    setSelectedStop(null);
-                    setSelectedSegmentLines(null);
-                    setSelectionPos(null);
-                    setSelectedSegmentName(null);
-                    setSelectedSegmentAddress(null);
-                    if (hadSegmentLines && roadStopsDataRef.current.size > 0) {
-                      allMapStopsRef.current = new Map(roadStopsDataRef.current);
-                      if (mapInstance && (window as any).AMap) {
-                        syncStopMarkersToMap(mapInstance, (window as any).AMap);
-                      }
-                    }
-                  }}
+                  onClick={closeStopOrSegment}
                   type="button"
                   className="absolute top-3 right-3 w-7 h-7 flex items-center justify-center rounded-full bg-m3-surface-container text-m3-outline hover:text-m3-primary hover:bg-m3-primary-container transition-all shadow-xs z-10 select-none"
                 >
                   <X className="w-3.5 h-3.5 text-m3-outline" />
                 </button>
 
-                <div className="mb-2 md:mb-5 pr-8">
+                {routeEditorEnabled && selectedStop && selectedStop.isBusStop !== false
+                  && (selectedStop.location || selectionPos) && (selectedStop.city || currentCity) !== '全国' && (
+                  <button type="button" aria-label="修改站名" title="修改站名"
+                    onClick={() => {
+                      if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
+                      const location = selectedStop.location ? getLatLng(selectedStop.location) : selectionPos;
+                      if (!location) return;
+                      setStationEditNotice('');
+                      setStationRename({ name: selectedStop.name, city: selectedStop.city || currentCity, location });
+                    }}
+                    className="workspace-control absolute right-11 top-3 z-10 grid h-7 w-7 place-items-center rounded-full bg-m3-primary-container text-m3-on-primary-container hover:bg-m3-primary hover:text-white">
+                    <Edit3 size={14} aria-hidden="true" />
+                  </button>
+                )}
+
+                <div className={`mb-2 md:mb-4 ${routeEditorEnabled && selectedStop?.isBusStop !== false && selectedStop ? 'pr-16' : 'pr-8'}`}>
                   <div className="flex items-center gap-2 mb-1">
                     <h3 className="text-base md:text-xl font-black text-slate-800 tracking-tight truncate">
                       {selectedStop ? selectedStop.name : (selectedSegmentName === "正在获取路段信息..." ? "当前位置" : (selectedSegmentName || "当前位置"))}
                     </h3>
-                    {((selectedStop && selectedStop.lines && selectedStop.lines.length > 0) || (selectedSegmentLines && selectedSegmentLines.length > 0 && selectedStop === null)) && (
-                      <div className="bg-m3-primary-container text-m3-on-primary-container px-2.5 py-0.5 rounded-full text-[9.5px]/none font-extrabold tracking-wider shrink-0 border border-m3-outline-variant/20 select-none">
-                        {new Set((selectedStop ? selectedStop.lines : selectedSegmentLines || []).map((l: string) => {
-                          const info = parseLineInfo(l);
-                          return info.name.replace('路', '') + '|' + info.start + '|' + info.end;
-                        })).size} {t('lines')}
+                    {cardLineGroups.length > 0 && (
+                      <div className="shrink-0 rounded-full border border-m3-outline-variant/20 bg-m3-primary-container px-2.5 py-0.5 text-[9.5px] font-extrabold text-m3-on-primary-container">
+                        {cardLineGroups.length} {t('lines')}
                       </div>
                     )}
                     {selectedStop && (selectedStop.terminal || isTerminalStation(selectedStop)) && (
@@ -8691,7 +9256,7 @@ export default function App() {
                             depth: 0,
                           });
                         }}
-                        className="text-[9.5px] md:text-[11px] font-bold text-m3-primary hover:bg-m3-primary-container hover:text-m3-on-primary-container bg-m3-surface-container-high px-3 py-1 rounded-full border border-m3-outline-variant/30 shadow-xs transition-all absolute right-11 top-3 md:relative md:top-auto md:right-auto cursor-pointer"
+                        className="text-[9.5px] md:text-[11px] font-bold text-m3-primary hover:bg-m3-primary-container hover:text-m3-on-primary-container bg-m3-surface-container-high px-3 py-1 rounded-full border border-m3-outline-variant/30 shadow-xs transition-all shrink-0 cursor-pointer"
                       >
                         {t('connectivity')}
                       </button>
@@ -8704,96 +9269,74 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="overflow-x-auto md:overflow-y-auto custom-scrollbar flex-1 pb-1 md:pb-0 px-1 -mx-1 md:mx-0 md:pr-2 gap-1.5 md:gap-2.5 flex md:flex-col items-center md:items-stretch h-[52px] md:h-auto snap-x snap-mandatory">
-                  {Array.from(new Map(
-                    (selectedStop ? selectedStop.lines : selectedSegmentLines || [])
-                      .map((line: string) => {
-                        const info = parseLineInfo(line);
-                        const cleanName = info.name.replace('路', '');
-                        return [`${cleanName}|${info.start}|${info.end}`, { line, info: { ...info, name: cleanName } }];
-                      })
-                  ).values())
-                  .sort((a: any, b: any) => a.info.name.localeCompare(b.info.name))
-                  .map(({ line, info }: any, idx: number) => {
-                    const { name, start, end } = info;
-                    const isUserSub = fetchedLinesCache.current.get(line)?.isUserSubmitted || approvedUserLines.some(ul => ul.name === line);
-                    const badgeText = name.replace('路', '');
-                    const stationRoute: ViewportRoute | undefined = selectedStop?.publishedRoutes?.get(line);
-                    const roadRoute = !selectedStop ? selectedViewportRoutesRef.current.find(route => route.name === line) : undefined;
-                    const viewportRoute = stationRoute ?? roadRoute;
-                    const schedule = (viewportRoute && (viewportRoute.stime || viewportRoute.etime) ? viewportRoute : undefined)
-                      || fetchedLinesCache.current.get(line)
-                      || viewportRoute
-                      || Array.from(fetchedLinesCache.current.values() as Iterable<BusLine>).find(candidate =>
-                      candidate.name.split(/[（(]/)[0].replace('路', '').trim() === name.replace('路', '').trim() && candidate.start_stop === start && candidate.end_stop === end)
-                      || timelineLines.find(candidate => candidate.name === line);
-                    const inactiveOnTimeline = showTimeline && !!schedule && isLineOperating(schedule, timelineMinute) === false;
-                    return (
-                      <div 
-                        key={line + idx}
+                {stationEditNotice && selectedStop && <p role="status" className="mb-2 text-xs text-m3-primary">{stationEditNotice}</p>}
+                <div className="custom-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+                  {cardLineGroups.map(group => (
+                    <section key={group.key} className="route-family-group overflow-hidden rounded-2xl border bg-m3-surface shadow-xs">
+                      <button type="button"
+                        className="workspace-control flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left route-family-group-heading"
                         onClick={() => {
-                          const savedLine = selectedStop?.buslineSearchLines?.get(line) as BusLine | undefined;
-                          if (savedLine) {
-                            selectBuslineSearchResult({ type: 'busline', name: line, city: savedLine.city, line: savedLine });
-                            return;
-                          }
-                          void handleManualSearch({ name: line, type: 'busline', routeId: viewportRoute?.id,
-                            sourceCity: viewportRoute?.city || (selectedStop?.key?.startsWith('tile:') ? selectedStop.city : undefined) });
-                        }}
-                        className={`md:bg-m3-surface md:border md:border-m3-outline-variant/30 md:rounded-2xl md:p-3 bg-m3-surface-container-low rounded-2xl p-2.5 px-3 flex md:gap-3.5 gap-3 items-center md:hover:bg-m3-surface-container-high hover:border-m3-primary/30 transition-all group relative overflow-hidden shrink-0 cursor-pointer snap-center max-w-[220px] md:max-w-none md:w-auto md:h-[72px] border border-transparent shadow-xs ${inactiveOnTimeline ? 'opacity-45 grayscale' : ''}`}
-                      >
-                        <div className="hidden md:block absolute left-0 top-0 bottom-0 w-1 bg-m3-primary/0 md:group-hover:bg-m3-primary transition-all" />
-
-                        <div className="flex flex-col items-center select-none shrink-0 w-[60px] md:w-[68px]">
-                          <div className={`w-full h-8 md:h-[38px] md:bg-m3-surface-container-high md:text-m3-primary text-slate-800 font-extrabold flex items-center justify-center md:border md:border-m3-outline-variant/30 md:shadow-xs md:group-hover:bg-m3-primary md:group-hover:text-m3-on-primary md:rounded-xl transition-all bg-m3-surface-container-high/60 rounded-xl md:p-0 overflow-hidden px-1`}
-                          >
-                            <span className={`block w-full text-center truncate ${badgeText.length > 5 ? 'text-[9px] md:text-[10px]' : badgeText.length > 3 ? 'text-[11px] md:text-[12px]' : 'text-[13px] md:text-[14px]'}`}>
-                              {badgeText}
-                            </span>
-                          </div>
-                          {isUserSub && (
-                            <span className="text-[8.5px] font-black text-[#9C7A97] md:hidden mt-1.5 leading-none shrink-0 whitespace-nowrap px-2 py-0.5 rounded bg-[#F3ECF2] border border-[#E2D5E0]">
-                              用户添加
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="hidden md:flex flex-col min-w-0 flex-1 justify-center h-full">
-                          {isUserSub && (
-                            <div className="mb-1 text-left">
-                              <span className="px-1.5 py-0.5 rounded bg-[#F3ECF2] text-[9px] font-bold text-[#9C7A97] border border-[#E2D5E0] whitespace-nowrap inline-block leading-none">
-                                用户添加
-                              </span>
-                            </div>
-                          )}
-                          <div className="flex flex-col gap-1.5">
-                            {start !== '-' ? (
-                              <>
-                                <div className="flex items-center gap-2">
-                                  <div className="w-1.5 h-1.5 rounded-full bg-[#557EB3] shrink-0" />
-                                  <span className="text-[11px] font-bold text-slate-700 truncate leading-none">{start}</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <div className="w-1.5 h-1.5 rounded-full bg-[#B56666] shrink-0" />
-                                  <span className="text-[11px] font-medium text-slate-400 truncate leading-none">{end}</span>
-                                </div>
-                              </>
-                            ) : (
-                              <div className="text-[10px] font-medium text-slate-400 italic px-1">
-                                {t('noDirection')}
+                          const city = group.city;
+                          const local = group.directions.map(({ route, saved, info, line }) => ({
+                            city, id: route?.id || saved?.id || '', name: line, startStop: info.start === '-' ? undefined : info.start,
+                            endStop: info.end === '-' ? undefined : info.end, stime: route?.stime || saved?.stime,
+                            etime: route?.etime || saved?.etime, suspended: saved?.suspended,
+                          }));
+                          setRouteFamily({ city, name: group.name, local });
+                        }}>
+                        <span className="min-w-0 flex-1 truncate text-sm font-extrabold">{group.name}</span>
+                        <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-m3-secondary" />
+                      </button>
+                      <ul className="divide-y divide-m3-outline-variant/35 border-t border-m3-outline-variant/35 px-2">
+                        {group.directions.map(({ key, line, info, route, saved }) => {
+                          const schedule = (route && (route.stime || route.etime) ? route : undefined)
+                            || fetchedLinesCache.current.get(line) || route || timelineLines.find(candidate => candidate.name === line);
+                          const inactive = showTimeline && !!schedule && isLineOperating(schedule, timelineMinute) === false;
+                          const isUserSub = saved?.isUserSubmitted || fetchedLinesCache.current.get(line)?.isUserSubmitted
+                            || approvedUserLines.some(userLine => userLine.name === line);
+                          return <li key={key}>
+                            <button type="button" className={`workspace-control flex min-h-12 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-m3-surface-container-high ${inactive ? 'opacity-45 grayscale' : ''}`}
+                              onClick={() => {
+                                if (saved) {
+                                  selectBuslineSearchResult({ type: 'busline', name: line, city: saved.city, line: saved });
+                                  return;
+                                }
+                                void handleManualSearch({ name: line, type: 'busline', routeId: route?.id,
+                                  sourceCity: route?.city || (selectedStop?.key?.startsWith('tile:') ? selectedStop.city : undefined) });
+                              }}>
+                              <div className="min-w-0 flex-1">
+                                <p className="break-words text-xs font-bold text-slate-700">{info.start === '-' ? t('noDirection') : `${info.start} → ${info.end}`}</p>
+                                {isUserSub && <p className="mt-0.5 text-[10px] font-bold text-[#9C7A97]">用户添加</p>}
                               </div>
-                            )}
-                          </div>
-                        </div>
-                        <div className="shrink-0"><OperatingHours compact first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} /></div>
-                      </div>
-                    );
-                  })}
+                              <div className="shrink-0"><OperatingHours compact first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} /></div>
+                            </button>
+                          </li>;
+                        })}
+                      </ul>
+                    </section>
+                  ))}
                 </div>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
+
+        {!editorPage && !plannerMapMode && !isAnswering && !stationConnectivityCard && routeFamily && <RouteFamilyWindow key={routeFamily.city + ':' + routeFamily.name}
+          family={routeFamily} signedIn={Boolean(gameAccount)} onPreview={previewRouteDirection}
+          renderStops={renderDirectionStops} onClose={closeRouteCards}
+          onBack={routeFamily.initial || selectedStop || selectedSegmentLines ? backFromRouteFamily : undefined}
+          onSignIn={() => { setRouteFamily(undefined); setSettingsTab('profile'); setShowSettings(true); }}
+          onEdit={routeEditorEnabled && routeFamily.city !== '全国' ? event => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+            event.preventDefault();
+            enterEditor(event.currentTarget.href);
+          } : undefined} />}
+
+        {stationRename && <StationRenameDialog station={stationRename} onClose={() => setStationRename(undefined)}
+          onSubmitted={directions => {
+            setStationRename(undefined);
+            setStationEditNotice(`已提交 ${directions} 个线路方向的站名修改。`);
+          }} />}
 
         <AnimatePresence>
           {stationConnectivityCard && !plannerMapMode && !isAnswering && (
@@ -8894,28 +9437,9 @@ export default function App() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {!editorPage && activeBusLine && !plannerMapMode && !isAnswering && !stationConnectivityCard && (() => {
+          {!editorPage && activeBusLine && !routeFamily && !plannerMapMode && !isAnswering && !stationConnectivityCard && (() => {
             const lineInfo = parseLineInfo(activeBusLine.name);
             const hasBackList = Boolean(selectedStop || selectedSegmentLines);
-            const closeActiveLine = () => {
-              setActiveBusLine(null);
-              dismissSearchSuggestions();
-              setSearchQuery('');
-              setSuggestions([]);
-              setShowSuggestions(false);
-              if (lineGroupRef.current && activeBusLinePolylineRef.current) {
-                try {
-                  lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
-                } catch (e) {}
-                activeBusLinePolylineRef.current = null;
-              }
-              if (!roadOverlaysRef.current.length) {
-                displayedLineNamesRef.current = [];
-                setTimelineAvailable(false);
-              }
-              activeRawMarkersRef.current = roadStopMarkersRef.current;
-              allMapStopsRef.current = new Map(roadStopsDataRef.current);
-            };
             const stopCount = activeBusLine.via_stops?.length ?? 0;
             const editParams = new URLSearchParams({ city: activeBusLine.city || currentCity, id: activeBusLine.id, name: activeBusLine.name });
             const followEditorLink = (event: React.MouseEvent<HTMLAnchorElement>) => {
@@ -8954,9 +9478,16 @@ export default function App() {
                           <ChevronLeft className="h-4 w-4" />
                         </button>
                       )}
-                      <span className="font-black text-[#162743] text-lg tracking-tight truncate">
-                        {lineInfo.name.replace('路', '')}
-                      </span>
+                      <button type="button" className="workspace-control truncate text-lg font-black tracking-tight text-m3-primary hover:underline"
+                        onClick={() => {
+                          const city = activeBusLine.city || currentCity;
+                          setRouteFamily({ city, name: fullContestRouteName(activeBusLine.name) || lineInfo.name, initial: activeBusLine,
+                            local: [{ city, id: activeBusLine.id || '', name: activeBusLine.name,
+                              startStop: lineInfo.start === '-' ? undefined : lineInfo.start, endStop: lineInfo.end === '-' ? undefined : lineInfo.end, suspended: activeBusLine.suspended,
+                              stime: activeBusLine.stime, etime: activeBusLine.etime }] });
+                        }}>
+                        {fullContestRouteName(activeBusLine.name) || lineInfo.name}
+                      </button>
                       {stopCount > 0 && (
                         <span className="shrink-0 rounded-full bg-m3-surface-container px-2 py-0.5 text-[10px] font-bold text-slate-500 tabular-nums">
                           {stopCount} 站
@@ -8974,25 +9505,10 @@ export default function App() {
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
-                      {routeEditorEnabled && !editorPage && (
-                        <a
-                          aria-label="修改此线路"
-                          title="修改此线路"
-                          className="workspace-control grid h-7 w-7 place-items-center rounded-full bg-m3-primary-container text-m3-on-primary-container hover:bg-m3-primary hover:text-white transition"
-                          href={'/edit/?' + editParams}
-                          onClick={followEditorLink}
-                        >
-                          <Edit3 size={14} />
-                        </a>
-                      )}
                       <button
                         type="button"
                         aria-label="关闭线路详情"
-                        onClick={() => {
-                          closeActiveLine();
-                          setSelectedStop(null);
-                          setSelectedSegmentLines(null);
-                        }}
+                        onClick={closeRouteCards}
                         className="workspace-control grid h-7 w-7 place-items-center rounded-full bg-m3-surface-container text-m3-outline hover:bg-m3-surface-container-high hover:text-m3-primary transition"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -9008,123 +9524,29 @@ export default function App() {
                     id={activeBusLine.id} name={activeBusLine.name} lookup={routeEditorEnabled}
                     legacyCreator={activeBusLine.isUserSubmitted ? activeBusLine.creatorNickname || '线路贡献者' : undefined} />
                   {routeEditorEnabled && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      <a href={'/edit/?' + editParams + '&report=suspended'} onClick={followEditorLink}
-                        className="workspace-control inline-flex min-h-8 items-center gap-1.5 rounded-full bg-slate-200 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-300">
-                        <Pause size={13} aria-hidden="true" />报告停运
-                      </a>
-                      <a href={'/edit/?' + editParams + '&report=deleted'} onClick={followEditorLink}
-                        className="workspace-control inline-flex min-h-8 items-center gap-1.5 rounded-full bg-red-100 px-2.5 text-xs font-bold text-red-700 hover:bg-red-200">
-                        <AlertTriangle size={13} aria-hidden="true" />此线路从未存在
-                      </a>
-                    </div>
+                    <details key={editParams.toString()} className="group pt-1">
+                      <summary className="workspace-control inline-flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-full bg-m3-surface-container px-2.5 text-xs font-bold text-m3-secondary hover:bg-m3-primary-container hover:text-m3-primary [&::-webkit-details-marker]:hidden">
+                        <MessageSquarePlus size={13} aria-hidden="true" />
+                        反馈
+                        <ChevronDown size={12} aria-hidden="true" className="group-open:rotate-180" />
+                      </summary>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <a href={'/edit/?' + editParams + '&report=suspended'} onClick={followEditorLink}
+                          className="workspace-control inline-flex min-h-8 items-center gap-1.5 rounded-full bg-slate-200 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-300">
+                          <Pause size={13} aria-hidden="true" />报告停运
+                        </a>
+                        <a href={'/edit/?' + editParams + '&report=deleted'} onClick={followEditorLink}
+                          className="workspace-control inline-flex min-h-8 items-center gap-1.5 rounded-full bg-red-100 px-2.5 text-xs font-bold text-red-700 hover:bg-red-200">
+                          <AlertTriangle size={13} aria-hidden="true" />错误线路（删除）
+                        </a>
+                      </div>
+                    </details>
                   )}
                 </div>
 
-                {/* 4-metric Route Rating Section */}
-                <RouteRatingSection
-                  city={activeBusLine.city || currentCity}
-                  routeName={activeBusLine.name}
-                  signedIn={Boolean(gameAccount)}
-                  suspended={Boolean(activeBusLine.suspended)}
-                  onRequireSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
-                  onCommentCountChange={setActiveLineCommentCount}
-                  onRatingSaved={() => setActiveLineRatingRev(v => v + 1)}
-                />
-
-                {/* 方案 A: Compact Stops / Comments tab bar */}
-                <div className="shrink-0 grid grid-cols-2 border-b border-m3-outline-variant/25 bg-[#faf8f1] px-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setActiveLineTab('stops')}
-                    className={`relative py-1.5 text-xs font-bold transition cursor-pointer ${
-                      activeLineTab === 'stops'
-                        ? 'text-m3-primary'
-                        : 'text-slate-500 hover:text-slate-700'
-                    }`}
-                  >
-                    站点{stopCount > 0 ? ` (${stopCount})` : ''}
-                    {activeLineTab === 'stops' && (
-                      <span className="absolute inset-x-4 bottom-0 h-0.5 rounded-full bg-m3-primary" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveLineTab('comments')}
-                    className={`relative py-1.5 text-xs font-bold transition cursor-pointer ${
-                      activeLineTab === 'comments'
-                        ? 'text-m3-primary'
-                        : 'text-slate-500 hover:text-slate-700'
-                    }`}
-                  >
-                    评论{activeLineCommentCount > 0 ? ` (${activeLineCommentCount})` : ''}
-                    {activeLineTab === 'comments' && (
-                      <span className="absolute inset-x-4 bottom-0 h-0.5 rounded-full bg-m3-primary" />
-                    )}
-                  </button>
-                </div>
-
-                {activeLineTab === 'comments' ? (
-                  <RouteCommentsSection
-                    city={activeBusLine.city || currentCity}
-                    routeName={activeBusLine.name}
-                    signedIn={Boolean(gameAccount)}
-                    suspended={Boolean(activeBusLine.suspended)}
-                    ratingRevision={activeLineRatingRev}
-                    onRequireSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
-                    onTotalChange={setActiveLineCommentCount}
-                  />
-                ) : (
-                /* Stops list */
                 <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar px-4 py-3 overscroll-contain">
-                  <div className="relative flex flex-col pl-1">
-                    <div className="absolute left-[9px] top-3 bottom-3 w-0.5 bg-m3-outline-variant/35" />
-                    {(activeBusLine.via_stops || []).map((stop: any, idx: number) => {
-                      const isSelected = selectedStop?.name === stop.name;
-                      const count = stopCountCacheRef.current.get(`${stop.location.lng},${stop.location.lat}`) || 0;
-                      const iconColor = getStopColor(count, '#346DB3');
-                      return (
-                        <div
-                          key={idx}
-                          className="flex items-center gap-3 py-1.5 relative cursor-pointer group rounded-lg hover:bg-m3-primary-container/25 px-1 -mx-1 transition"
-                          onClick={async () => {
-                            if (!mapRef.current) return;
-                            closeActiveLine();
-                            mapRef.current.setCenter([stop.location.lng, stop.location.lat]);
-                            mapRef.current.setZoom(17);
-                            setSelectionPos([stop.location.lng, stop.location.lat]);
-                            setSelectedStop({
-                              name: stop.name,
-                              address: t('loadingDetails'),
-                              lines: [],
-                              city: currentCity
-                            });
-                            const details = await fetchStopDetails(stop.name, [stop.location.lng, stop.location.lat], activeBusLine.city || currentCity, activeBusLine.buslineOnly ? activeBusLine : undefined);
-                            if (details) {
-                              setSelectedStop({ ...details, city: currentCity });
-                            } else {
-                              setSelectedStop({
-                                name: stop.name,
-                                address: '',
-                                lines: [activeBusLine.name.split('(')[0]],
-                                city: currentCity,
-                                isBusStop: true
-                              });
-                            }
-                          }}
-                        >
-                          <div className="flex items-center shrink-0">
-                            <div className="w-[13px] h-[13px] rounded-full border-2 border-white shadow-xs z-10" style={{ backgroundColor: iconColor, boxShadow: `0 0 0 1px ${iconColor}4D` }} />
-                          </div>
-                          <span className={`text-xs font-bold leading-snug truncate ${isSelected ? 'text-m3-primary font-black' : 'text-slate-700 group-hover:text-m3-primary'}`}>
-                            {stop.name}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  {renderDirectionStops(activeBusLine)}
                 </div>
-                )}
               </div>
             </motion.div>
             );
@@ -9133,6 +9555,17 @@ export default function App() {
 
         {!editorPage && !exploreCity && !isAnswering && !isDrawingMode && (
           <div ref={mapOrbRef} className={`fixed bottom-[calc(var(--busline-dock-clearance)+1.75rem)] md:bottom-6 right-4 md:right-6 z-30 flex flex-col items-end gap-2.5 pointer-events-auto ${(nearbyPanel || plannerMapMode) ? 'hidden md:flex' : ''}`}>
+            {/* QQ 群圆球 */}
+            <button
+              type="button"
+              aria-label="加入 QQ 群"
+              onClick={() => { setMapOrbMenu(null); setShowQQGroup(true); }}
+              className="backdrop-blur-xl border border-m3-outline-variant/40 bg-m3-surface/95 text-[#1EBAFC] hover:text-[#0FA8E8] hover:bg-m3-surface-container-high w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer"
+              title="加入 QQ 群"
+            >
+              <QQIcon className="w-5 h-5" />
+            </button>
+
             {/* 意见反馈圆球 */}
             <button
               type="button"
