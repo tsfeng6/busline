@@ -1,3 +1,5 @@
+import { ContributionFields } from './ContributionFields';
+import { contributionForSubmit, contributionSources, emptyContribution, type Contribution, type ContributionReceipt } from '../utils/contributionAgreement';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ClipboardList, Edit3, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
 import { importFormats, makeCityImportDataset, type CityImportFormat, type CityImportGeometry, type ImportCrs } from '../utils/cityImportFormats';
@@ -15,7 +17,7 @@ export type DraftPreview = { id: string; line: BusLine; color: string };
 const DRAFT_PREVIEW_COLORS = ['#F97316', '#8B5CF6', '#0EA5E9', '#22C55E', '#EF4444', '#EAB308', '#EC4899', '#14B8A6'];
 
 type Candidate = { file: File; city: string; candidates?: string[]; mixed?: boolean; format: CityImportFormat; geometry?: CityImportGeometry; error?: string };
-type ReviewData = { canReview?: boolean; order: EditOrder; items: EditItem[]; evidence: string[]; total: number };
+type ReviewData = { contribution?: ContributionReceipt; canReview?: boolean; order: EditOrder; items: EditItem[]; evidence: string[]; total: number };
 type Draft = { city: string; revision: string; rows: (RouteSubmissionItem & { delta: EditDelta })[]; ambiguous: number };
 
 function parseFile(file: File, format: CityImportFormat, crs: ImportCrs) {
@@ -151,6 +153,8 @@ function BatchImport({ onSent }: { onSent: () => void }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [page, setPage] = useState(0);
+  const [contributionInput, setContributionInput] = useState(emptyContribution);
+  const contribution = contributionForSubmit(contributionInput);
   const file = files[selected];
 
   async function choose(list: File[]) {
@@ -180,6 +184,7 @@ function BatchImport({ onSent }: { onSent: () => void }) {
 
   async function preview() {
     if (!file?.geometry || !file.city.trim()) return;
+    setContributionInput(emptyContribution);
     setBusy(true); setMessage('正在和当前线路比对。'); setDraft(null); setPage(0);
     try {
       const city = file.city.trim(), { lines } = makeCityImportDataset(file.geometry, city);
@@ -204,10 +209,10 @@ function BatchImport({ onSent }: { onSent: () => void }) {
   }
 
   async function submit() {
-    if (!draft || !draft.rows.length || draft.rows.some(row => !row.reason.trim())) return;
+    if (!contribution || !draft || !draft.rows.length || draft.rows.some(row => !row.reason.trim())) return;
     setBusy(true); setMessage('正在提交审核…');
     try {
-      await submitRouteEdit(draft.city, 'batch', draft.rows, draft.revision);
+      await submitRouteEdit(draft.city, 'batch', draft.rows, contribution, draft.revision);
       setDraft(null); setFiles(previous => previous.filter((_, index) => index !== selected)); setSelected(0);
       setMessage('已提交，等待对应城市的审核员处理。'); onSent();
     } catch (error) { setMessage(errorMessage(error)); }
@@ -267,10 +272,11 @@ function BatchImport({ onSent }: { onSent: () => void }) {
             ...current, rows: current.rows.map(row => row.line === line ? { ...row, photos: images } : row),
           })}/>
         </div>)}
+        <ContributionFields value={contributionInput} onChange={setContributionInput} disabled={busy} multiple />
         <div className="flex gap-2">
           <button className={button} disabled={!page || busy} onClick={() => setPage(page - 1)}>上一页</button>
           <button className={button} disabled={(page + 1) * 15 >= draft.rows.length || busy} onClick={() => setPage(page + 1)}>下一页</button>
-          <button className={button} disabled={busy || draft.rows.some(row => !row.reason.trim())} onClick={() => void submit()}>提交审核</button>
+          <button className={button} disabled={busy || !contribution || draft.rows.some(row => !row.reason.trim())} onClick={() => void submit()}>提交审核</button>
         </div>
       </>}
     </>}
@@ -289,12 +295,20 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
   drafts: EditorDraft[]; activeDraftId?: string; readyDraftIds: string[]; directions?: ReactNode;
   accountId?: string; onEditDraft: (draft: EditorDraft) => void; onEditInfo: (draft: EditorDraft) => void;
-  submitting: boolean; submitNotice: string; onSubmitDrafts: (all: boolean) => Promise<void>; onRemoveDraft: (id: string) => void;
+  submitting: boolean; submitNotice: string; onSubmitDrafts: (all: boolean, contribution: Contribution) => Promise<void>; onRemoveDraft: (id: string) => void;
   onPreviewDrafts?: (previews: DraftPreview[]) => void;
   tools: ReactNode; editing: boolean; editorName?: string; familyName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [drawer, setDrawer] = useState<'import' | 'orders' | 'application'>();
+  const [drawer, setDrawer] = useState<'import' | 'orders' | 'application' | 'submit'>();
+  const [submitAll, setSubmitAll] = useState(false);
+  const [contributionInput, setContributionInput] = useState(emptyContribution);
+  const contribution = contributionForSubmit(contributionInput);
+  function confirmSubmission(all: boolean) {
+    setSubmitAll(all);
+    setContributionInput(emptyContribution);
+    setDrawer('submit');
+  }
   const [returnedPage, setReturnedPage] = useState<{ drafts: ReturnedDraft[]; next: number | null }>();
   const [returnedOffset, setReturnedOffset] = useState(0);
   const [returnedError, setReturnedError] = useState('');
@@ -540,6 +554,12 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
     </div>}
     {open.order.authorName && <p className="text-sm">提交者 · {open.order.authorName}</p>}
     {open.order.reviewerName && <p className="text-sm">审核员 · {open.order.reviewerName}</p>}
+    {open.contribution && <div className="space-y-1 break-words text-sm">
+      <p>资料来源 · {contributionSources[open.contribution.source]}</p>
+      {open.contribution.sourceNote && <p className="whitespace-pre-wrap text-m3-secondary">{open.contribution.sourceNote}</p>}
+      <p className="text-xs text-m3-secondary">已同意贡献者协议 · {open.contribution.version} ·
+        {new Date(open.contribution.acceptedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}</p>
+    </div>}
     {open.order.decision && <p className="break-words whitespace-pre-wrap text-sm">{open.order.state === 'rejected' ? '驳回理由' : '审核意见'} · {open.order.decision}</p>}
     {open.order.publicationError && <p className="editor-feedback" role="status">{open.order.publicationError}</p>}
     {!!open.evidence.filter(name => !name.includes('_')).length && <div className="flex flex-wrap gap-2">{open.evidence.filter(name => !name.includes('_')).map((name, index) =>
@@ -800,9 +820,9 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
         <div className="flex flex-wrap gap-2">
           <button type="button" className={primary} disabled={submitting || openingDraft ||
             !(activeDraftId ? readyDraftIds.includes(activeDraftId) : readyDraftIds.length === 1)}
-            onClick={() => { setPreviews([]); void onSubmitDrafts(false); }}>{submitting ? '正在提交…' : '提交审核'}</button>
+            onClick={() => confirmSubmission(false)}>{submitting ? '正在提交…' : '提交审核'}</button>
           {user?.canManage && readyDraftIds.length > 1 && <button type="button" className={secondary}
-            disabled={submitting || openingDraft} onClick={() => { setPreviews([]); void onSubmitDrafts(true); }}>批量提交</button>}
+            disabled={submitting || openingDraft} onClick={() => confirmSubmission(true)}>批量提交</button>}
         </div>
       </div>}
     </aside>}
@@ -811,10 +831,23 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
       onClick={event => { if (event.currentTarget === event.target && !busy && !openingDraft) setDrawer(undefined); }}>
       <div className="editor-dialog-inner">
         <header className="editor-dialog-heading">
-          <h2 id="editor-dialog-title" className="text-lg font-bold">{drawer === 'orders' ? '我的提交' : drawer === 'application' ? '申请成为审核员' : '批量导入'}</h2>
+          <h2 id="editor-dialog-title" className="text-lg font-bold">{drawer === 'orders' ? '我的提交' : drawer === 'application' ? '申请成为审核员' : drawer === 'submit' ? '提交审核' : '批量导入'}</h2>
           <button type="button" aria-label="关闭" title="关闭" className={secondary + ' workspace-icon'} disabled={busy || openingDraft} onClick={() => setDrawer(undefined)}><X size={17}/></button>
         </header>
         <div className="p-4 sm:p-5">
+          {drawer === 'submit' && signedIn && <form className="space-y-4" onSubmit={event => {
+            event.preventDefault();
+            if (!contribution || submitting) return;
+            setPreviews([]);
+            setDrawer(undefined);
+            void onSubmitDrafts(submitAll, contribution);
+          }}>
+            <ContributionFields value={contributionInput} onChange={setContributionInput} multiple={submitAll} />
+            <div className="flex justify-end gap-2">
+              <button type="button" className={secondary} onClick={() => setDrawer(undefined)}>取消</button>
+              <button type="submit" className={primary} disabled={!contribution || submitting}>确认提交</button>
+            </div>
+          </form>}
           {drawer === 'application' && signedIn && user && !user.canManage &&
             <ReviewerApplication catalog={publishedCities} catalogError={catalogError} reviewerCities={user.reviewerCities}/>}
           {signedIn && user?.canManage && importOpened && <div hidden={drawer !== 'import'}><BatchImport onSent={() => setRefresh(value => value + 1)} /></div>}

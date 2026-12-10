@@ -1,3 +1,4 @@
+import type { Contribution } from './utils/contributionAgreement';
 import { findMapCity, loadMapCityBoundaries } from './utils/mapCityBoundaries';
 import { createPortal } from 'react-dom';
 import type { RankedPuzzle } from './utils/rankedGame';
@@ -6779,7 +6780,7 @@ export default function App() {
     if (id === activeWorkspace) endEditorDrawing();
     setEditorDrafts(drafts => drafts.filter(entry => entry.localId !== id));
   };
-  const sendEditorDrafts = async (all: boolean) => {
+  const sendEditorDrafts = async (all: boolean, contribution: Contribution) => {
     if (editorSubmitting || !gameAccount || isRoutingRef.current) return;
     const fresh = saveActiveWorkspace();
     const workspace = editorDrafts.map(draft => draft.localId === fresh?.localId ? fresh : draft);
@@ -6819,7 +6820,7 @@ export default function App() {
         try {
           const revisions = new Set(drafts.flatMap(draft => draft.revision ? [draft.revision] : []));
           await submitRouteEdit(city, 'mixed', drafts.map(({ line, target, action, base, reason, photos, source }) =>
-            ({ line, target, action, base, reason, photos, source })), revisions.values().next().value);
+            ({ line, target, action, base, reason, photos, source })), contribution, revisions.values().next().value);
           const sent = new Set(drafts.map(draft => draft.localId));
           setEditorDrafts(current => current.filter(draft => !sent.has(draft.localId)));
           if (activeWorkspace && sent.has(activeWorkspace)) endEditorDrawing();

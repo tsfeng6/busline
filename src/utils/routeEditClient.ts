@@ -1,3 +1,4 @@
+import type { Contribution } from './contributionAgreement';
 import type { BusLine } from '../types';
 import type { DrawingGraph } from './routeDrawingGraph';
 
@@ -73,7 +74,7 @@ export type ReturnedDraft = ReturnedSource & {
 };
 
 export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'batch' | 'mixed',
-  items: RouteSubmissionItem[], revision?: string, evidence: string[] = [], signal?: AbortSignal) {
+  items: RouteSubmissionItem[], contribution: Contribution, revision?: string, signal?: AbortSignal) {
   const { id } = await routeEditRequest<{ id: string }>('/orders', { method: 'POST', body: { city, mode, revision } }, signal);
   try {
     const entries = items.map(({ photos, ...item }) => ({ item: { ...item, id: crypto.randomUUID() }, photos }));
@@ -85,8 +86,7 @@ export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'bat
         await routeEditRequest(`/orders/${id}/evidence`, { method: 'POST', body: { item: item.id, image } }, signal);
       }
     }
-    for (const image of evidence) await routeEditRequest(`/orders/${id}/evidence`, { method: 'POST', body: { image } }, signal);
-    return await routeEditRequest<{ id: string; state: string }>(`/orders/${id}/submit`, { method: 'POST' }, signal);
+    return await routeEditRequest<{ id: string; state: string }>(`/orders/${id}/submit`, { method: 'POST', body: { contribution } }, signal);
   } catch (error) {
     await routeEditRequest(`/orders/${id}`, { method: 'DELETE' }).catch(() => {});
     throw error;

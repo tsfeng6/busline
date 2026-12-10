@@ -1,3 +1,4 @@
+import { contributionVersion } from '../src/utils/contributionAgreement';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
@@ -21,6 +22,8 @@ const baseLine: BusLine = {
     { id: 'last', name: '乙', location: { lng: 121.5, lat: 31.3 } }],
   stime: '06:00', etime: '21:00',
 };
+
+const consent = { contribution: { accepted: true, version: contributionVersion, source: 'firsthand', sourceNote: '现场调查' } };
 
 test('the editor accepts a session verified by the existing Busline gateway', async t => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-auth-'));
@@ -297,14 +300,33 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(image.status, 201);
     const { name } = await image.json();
     const photo = `/orders/${id}/evidence/${name}`;
-    assert.equal((await request('author', `/orders/${id}/submit`, 'POST')).status, 200);
+    const submitPath = `/orders/${id}/submit`;
+    for (const body of [{}, { contribution: { ...consent.contribution, accepted: false } },
+      { contribution: { ...consent.contribution, version: 'old' } },
+      { contribution: { ...consent.contribution, source: 'thirdParty', sourceNote: ' ' } },
+      { contribution: { ...consent.contribution, source: 'constructor' } }]) {
+      assert.equal((await request('author', submitPath, 'POST', body)).status, 400);
+    }
+    const unsigned = await request('author', `/orders/${id}`).then(r => r.json());
+    assert.equal(unsigned.order.state, 'draft');
+    assert.equal(unsigned.contribution, undefined);
+    const earliestAcceptance = Date.now();
+    assert.equal((await request('author', submitPath, 'POST', consent)).status, 200);
+    const receipt = (await request('owner', `/orders/${id}`).then(r => r.json())).contribution;
+    assert.equal(receipt.version, contributionVersion);
+    assert.equal(receipt.source, 'firsthand');
+    assert.equal(receipt.sourceNote, '现场调查');
+    assert.ok(receipt.acceptedAt >= earliestAcceptance && receipt.acceptedAt <= Date.now());
     const review = `/orders/${id}/review`;
     assert.equal((await request('tagged', '/orders?review=1')).status, 403);
     assert.equal((await request('tagged', review, 'POST', { decision: 'approved' })).status, 403);
     assert.equal((await request('reviewer', `/orders/${id}`)).status, 404);
     assert.equal((await request('reviewer', '/orders?review=1&city=上海')).status, 403);
     assert.equal((await request('owner', `/orders/${id}`)).status, 200);
-    assert.equal((await request('owner', photo)).status, 200);
+    assert.equal((await request('', photo)).status, 401);
+    const authorizedPhoto = await request('owner', photo);
+    assert.equal(authorizedPhoto.status, 200);
+    assert.equal(authorizedPhoto.headers.get('cache-control'), 'private, no-store');
     assert.equal((await request('reviewer', photo)).status, 404);
     assert.equal((await request('reviewer', review, 'POST', { decision: 'approved' })).status, 403);
     assert.equal((await roles('reviewer', true, ['上海市'])).status, 200);
@@ -327,7 +349,7 @@ test('editing requires login, and review requires both role and matching city pe
       assert.equal((await request('author', `/orders/${draft.id}/items/${randomUUID()}`, 'PUT', {
         line: { ...baseLine, stime: `06:2${i}` }, reason: '运营调整', target: changes[1].target,
       })).status, 200);
-      assert.equal((await request('author', `/orders/${draft.id}/submit`, 'POST')).status, 200);
+      assert.equal((await request('author', `/orders/${draft.id}/submit`, 'POST', consent)).status, 200);
       assert.equal((await request('reviewer', `/orders/${draft.id}/review`, 'POST', { decision: 'approved' })).status, 200);
     }
     const retained = await request('owner', '/history?city=上海').then(response => response.json());
@@ -358,7 +380,7 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(itemPhoto.status, 201);
     assert.match((await itemPhoto.json()).name, new RegExp('^' + itemId + '_'));
     await roles('author', true, ['上海']);
-    assert.equal((await request('author', `/orders/${rejected}/submit`, 'POST')).status, 200);
+    assert.equal((await request('author', `/orders/${rejected}/submit`, 'POST', consent)).status, 200);
     assert.ok((await request('author', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
     assert.equal((await request('author', `/orders/${rejected}`).then(r => r.json())).canReview, true);
     await roles('author', false, []);
@@ -407,8 +429,8 @@ test('editing requires login, and review requires both role and matching city pe
       assert.equal((await request('author', `/orders/${draftId}/items/${randomUUID()}`, 'PUT', resubmitItem)).status, 200);
     }
     assert.equal((await request('author', returnedLine)).status, 200);
-    assert.equal((await request('author', `/orders/${retry}/submit`, 'POST')).status, 200);
-    assert.equal((await request('author', `/orders/${racingRetry}/submit`, 'POST')).status, 404);
+    assert.equal((await request('author', `/orders/${retry}/submit`, 'POST', consent)).status, 200);
+    assert.equal((await request('author', `/orders/${racingRetry}/submit`, 'POST', consent)).status, 404);
     assert.equal((await request('author', returnedLine)).status, 404);
     assert.equal((await request('author', returned).then(r => r.json())).drafts.length, 2);
     assert.equal((await request('author', `/orders/${rejected}`).then(r => r.json())).order.state, 'rejected');
@@ -487,7 +509,7 @@ test('editing requires login, and review requires both role and matching city pe
 
     const own = (await request('owner', '/orders', 'POST', { city: '上海', mode: 'draw' }).then(response => response.json())).id;
     assert.equal((await request('owner', `/orders/${own}/items/${randomUUID()}`, 'PUT', { line: { ...baseLine, id: 'owner-route', name: '8路(甲--乙)' } })).status, 200);
-    assert.equal((await request('owner', `/orders/${own}/submit`, 'POST')).status, 200);
+    assert.equal((await request('owner', `/orders/${own}/submit`, 'POST', consent)).status, 200);
     assert.ok((await request('owner', '/orders?review=1&city=上海').then(response => response.json())).orders.some((row: { id: string }) => row.id === own));
     assert.equal((await request('owner', `/orders/${own}`).then(response => response.json())).canReview, true);
     assert.equal((await request('reviewer', `/orders/${own}/review`, 'POST', { decision: 'approved' })).status, 403);
@@ -511,7 +533,7 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('reviewer', `/orders/${selfOrder}/items/${randomUUID()}`, 'PUT', {
       line: { ...baseLine, id: 'reviewer-route', name: '9路(甲--乙)' },
     })).status, 200);
-    assert.equal((await request('reviewer', `/orders/${selfOrder}/submit`, 'POST')).status, 200);
+    assert.equal((await request('reviewer', `/orders/${selfOrder}/submit`, 'POST', consent)).status, 200);
     assert.ok((await request('reviewer', '/orders').then(r => r.json())).orders.some((row: { id: string }) => row.id === selfOrder));
     assert.ok((await request('reviewer', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === selfOrder));
     assert.equal((await request('reviewer', `/orders/${selfOrder}`).then(r => r.json())).canReview, true);
@@ -681,7 +703,7 @@ test('pending route edits share an edit pool and later submissions supersede old
     assert.equal((await request('author', `/orders/${orderA}/items/${randomUUID()}`, 'PUT', {
       line: { ...published.line, stime: '06:10' }, target: published.target, base: published.baseHash, reason: 'A 调整首班',
     })).status, 200);
-    assert.equal((await request('author', `/orders/${orderA}/submit`, 'POST')).status, 200);
+    assert.equal((await request('author', `/orders/${orderA}/submit`, 'POST', consent)).status, 200);
 
     const pooled = await info('tagged');
     assert.equal(pooled.line.stime, '06:10');
@@ -699,7 +721,7 @@ test('pending route edits share an edit pool and later submissions supersede old
     assert.equal((await request('tagged', `/orders/${orderB}/items/${randomUUID()}`, 'PUT', {
       line: { ...pooled.line, etime: '22:00' }, target: pooled.target, base: pooled.baseHash, reason: 'B 调整末班',
     })).status, 200);
-    assert.equal((await request('tagged', `/orders/${orderB}/submit`, 'POST')).status, 200);
+    assert.equal((await request('tagged', `/orders/${orderB}/submit`, 'POST', consent)).status, 200);
 
     assert.equal((await request('author', `/orders/${orderA}`).then(r => r.json())).order.state, 'merged');
     const queue = await request('reviewer', '/orders?review=1&city=上海').then(r => r.json());
@@ -723,7 +745,7 @@ test('pending route edits share an edit pool and later submissions supersede old
     assert.equal((await request('tagged', `/orders/${orderC}/items/${randomUUID()}`, 'PUT', {
       line: { ...restored.line, etime: '22:00' }, target: restored.target, base: restored.baseHash, reason: 'C 再次修改',
     })).status, 200);
-    assert.equal((await request('tagged', `/orders/${orderC}/submit`, 'POST')).status, 200);
+    assert.equal((await request('tagged', `/orders/${orderC}/submit`, 'POST', consent)).status, 200);
     assert.equal((await request('reviewer', `/orders/${orderC}/review`, 'POST', { decision: 'approved' })).status, 200);
     const { markRoutePublicationPublished } = await import('../scripts/publish-route-edits');
     markRoutePublicationPublished(root, { id: orderC, city: '上海', mode: 'edit' });
@@ -735,7 +757,7 @@ test('pending route edits share an edit pool and later submissions supersede old
     assert.equal((await request('author', `/orders/${orderD}/items/${randomUUID()}`, 'PUT', {
       line: beforeDelete.line, target: beforeDelete.target, action: 'delete', base: beforeDelete.baseHash, reason: '线路停运',
     })).status, 200);
-    assert.equal((await request('author', `/orders/${orderD}/submit`, 'POST')).status, 200);
+    assert.equal((await request('author', `/orders/${orderD}/submit`, 'POST', consent)).status, 200);
     const deleting = await info('tagged');
     assert.equal(deleting.pool?.action, 'delete');
     assert.equal(deleting.line.name, baseLine.name);
@@ -779,7 +801,7 @@ test('mixed drafts submit after an unrelated city update using their line base',
     assert.equal((await request(`/orders/${id}/items/${item}`, 'PUT', {
       line: { ...opened.line, stime: '06:10' }, target: opened.target, base: opened.baseHash, reason: '调整首班',
     })).status, 200);
-    assert.equal((await request(`/orders/${id}/submit`, 'POST')).status, 200);
+    assert.equal((await request(`/orders/${id}/submit`, 'POST', consent)).status, 200);
     const submitted = await request(`/orders/${id}`).then(r => r.json());
     assert.equal(submitted.order.state, 'pending');
   } finally {
@@ -815,7 +837,7 @@ test('mixed drafts reject a line changed after the item was written', async () =
       line: { ...opened.line, stime: '06:10' }, target: opened.target, base: opened.baseHash, reason: '调整首班',
     })).status, 200);
     await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [{ ...baseLine, stime: '05:00' }, other] }));
-    const submitted = await request(`/orders/${id}/submit`, 'POST');
+    const submitted = await request(`/orders/${id}/submit`, 'POST', consent);
     assert.equal(submitted.status, 409);
     assert.match((await submitted.json()).error, /该线路已有新的修改/);
   } finally {
@@ -950,7 +972,8 @@ test('station renames select all nearby directions across cities and submit atom
     const report = await preview.json();
     assert.deepEqual(report.cities, [{ city: '上海', directions: 2 }, { city: '苏州', directions: 1 }]);
     const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
-    const changes = { ...station, newName: '第四中学', version: report.version, reason: '站牌已更新', photos: [photo] };
+    const changes = { ...station, newName: '第四中学', version: report.version, reason: '站牌已更新', photos: [photo], ...consent };
+    assert.equal((await run('', { ...changes, contribution: undefined })).status, 400);
     assert.equal((await run('', { ...changes, reason: ' ' })).status, 400);
     assert.equal((await run('', { ...changes, photos: ['data:text/plain;base64,dGVzdA=='] })).status, 400);
     assert.equal((await run('', { ...changes, version: 'stale' })).status, 409);
@@ -964,6 +987,8 @@ test('station renames select all nearby directions across cities and submit atom
       const details = await fetch(url).then(response => response.json());
       assert.ok(details.items.every((item: { reason: string }) => item.reason === changes.reason));
       assert.equal(details.evidence.length, 1);
+      assert.equal(details.contribution.version, contributionVersion);
+      assert.equal(details.contribution.source, consent.contribution.source);
       const evidence = await fetch(url + '/evidence/' + details.evidence[0]);
       assert.equal(evidence.headers.get('content-type'), 'image/png');
       assert.deepEqual(Buffer.from(await evidence.arrayBuffer()), Buffer.from(photo.split(',')[1], 'base64'));

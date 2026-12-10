@@ -4,6 +4,9 @@ import type { StationToRename } from '../utils/stationRename';
 import { compressImageToBase64 } from '../utils/compressImageToBase64';
 import { routeEditRequest } from '../utils/routeEditClient';
 
+import { ContributionFields } from './ContributionFields';
+import { contributionForSubmit, emptyContribution } from '../utils/contributionAgreement';
+
 type Preview = { version: string; cities: { city: string; directions: number }[] };
 
 export function StationRenameDialog({ station, onClose, onSubmitted }: {
@@ -19,6 +22,7 @@ export function StationRenameDialog({ station, onClose, onSubmitted }: {
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [contributionInput, setContributionInput] = useState(emptyContribution);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -35,15 +39,16 @@ export function StationRenameDialog({ station, onClose, onSubmitted }: {
     return () => controller.abort();
   }, [station, attempt]);
 
-  const canSubmit = Boolean(preview && name.trim() && name.trim() !== originalName && reason.trim() && !busy && !readingPhotos);
+  const contribution = contributionForSubmit(contributionInput);
+  const canSubmit = Boolean(contribution && preview && name.trim() && name.trim() !== originalName && reason.trim() && !busy && !readingPhotos);
 
   async function submit() {
-    if (!preview || !canSubmit) return;
+    if (!preview || !canSubmit || !contribution) return;
     setBusy(true);
     setError('');
     try {
       const result = await routeEditRequest<{ directions: number }>('/station-rename', {
-        method: 'POST', body: { ...station, newName: name.trim(), version: preview.version, reason: reason.trim(), photos },
+        method: 'POST', body: { ...station, newName: name.trim(), version: preview.version, reason: reason.trim(), photos, contribution },
       });
       onSubmitted(result.directions);
     } catch (error) {
@@ -105,6 +110,7 @@ export function StationRenameDialog({ station, onClose, onSubmitted }: {
           {readingPhotos && <p role="status" className="text-xs text-m3-secondary">正在读取图片…</p>}
           {photoError && <p role="alert" className="text-xs text-m3-error">{photoError}</p>}
         </div>
+        <ContributionFields value={contributionInput} onChange={setContributionInput} disabled={busy} />
         {preview && <p className="text-sm text-m3-secondary">「{station.name}」涉及 {directions} 个线路方向
           {preview.cities.length > 1 && `，分布在 ${preview.cities.length} 个城市`}。审核通过并发布后更新站名。</p>}
         {!preview && !error && <p role="status" className="text-sm text-m3-secondary">正在核对途经线路…</p>}

@@ -1,4 +1,5 @@
 import { AmapKeyStore, amapKeyFormat, isAmapKeyKind } from './amapKeyStore';
+import { contributionSources, contributionVersion, requiresSourceNote, type Contribution } from '../utils/contributionAgreement';
 import express, { type Request, type Response } from 'express';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -40,6 +41,21 @@ function cookie(req: Request, name: string) {
 function cleanReason(reason: unknown) {
   if (typeof reason !== 'string' || reason.length > 2000) throw fail(400, '理由最多 2000 字。');
   return reason.trim();
+}
+
+function readContribution(input: unknown): Contribution {
+  if (!input || typeof input !== 'object' || !('accepted' in input) || input.accepted !== true
+    || !('version' in input) || input.version !== contributionVersion) {
+    throw fail(400, '请阅读并同意当前版本的贡献者协议后提交。');
+  }
+  const source = 'source' in input ? input.source : undefined;
+  const note = 'sourceNote' in input ? input.sourceNote : undefined;
+  if (typeof source !== 'string' || !Object.hasOwn(contributionSources, source))
+    throw fail(400, '请选择资料来源。');
+  const validSource = source as Contribution['source'];
+  if (typeof note !== 'string' || note.length > 500 || (requiresSourceNote(validSource) && !note.trim()))
+    throw fail(400, '请填写有效的来源说明，最多 500 字。');
+  return { accepted: true, version: contributionVersion, source: validSource, sourceNote: note.trim() };
 }
 
 function decodeReviewPhoto(photo: unknown) {
@@ -258,6 +274,10 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       order_id TEXT PRIMARY KEY REFERENCES edit_orders(id) ON DELETE CASCADE,
       author_name TEXT NOT NULL, manager_only INTEGER NOT NULL,
       reviewer_name TEXT, publish_requested INTEGER, publication_error TEXT
+    );
+    CREATE TABLE IF NOT EXISTS edit_contributions (
+      order_id TEXT PRIMARY KEY REFERENCES edit_orders(id) ON DELETE CASCADE,
+      version TEXT NOT NULL, accepted_at INTEGER NOT NULL, source TEXT NOT NULL, source_note TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS edit_publication_queue ON edit_submission_details(publish_requested);
     CREATE TABLE IF NOT EXISTS reviewer_applications (
@@ -973,7 +993,10 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ version, cities: groups.map(group => ({ city: group.city, directions: group.lines.length })) });
   }));
 
+  const recordContribution = db.prepare(
+    'INSERT INTO edit_contributions(order_id,version,accepted_at,source,source_note) VALUES(?,?,?,?,?)');
   router.post('/station-rename', route(async (req, res, user) => {
+    const contribution = readContribution(req.body?.contribution);
     const newName = typeof req.body?.newName === 'string' ? req.body.newName.trim() : '';
     if (!stopNameKey(newName) || newName.length > 100 || /[\u0000-\u001f\u007f]/u.test(newName)) {
       throw fail(400, '请输入有效的站名，最多 100 字。');
@@ -1013,6 +1036,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         }
         const id = randomUUID();
         insertOrder.run(id, user.id, group.city, group.revision, now, now);
+        recordContribution.run(id, contribution.version, now, contribution.source, contribution.sourceNote);
         insertDetails.run(id, user.nickname || '未设置昵称', Number(owners.has(user.id)));
         for (const item of group.changes) {
           const itemId = randomUUID();
@@ -1242,7 +1266,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       throw fail(404, '图片已过期。');
     try {
       const data = readFileSync(join(evidenceRoot, order.id, file));
-      res.set('X-Content-Type-Options', 'nosniff').type(media(file)).send(data);
+      res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' }).type(media(file)).send(data);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw fail(404, '图片已过期。');
       throw error;
@@ -1251,6 +1275,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.post('/orders/:id/submit', route(async (req, res, user) => {
     const order = draftOf(req, user);
+    const contribution = readContribution(req.body?.contribution);
     const catalog = await baseline.get(order.city);
     if (order.mode !== 'mixed' && catalog.revision !== order.revision)
       throw fail(409, '城市数据已更新，请重新比对。');
@@ -1300,6 +1325,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       }
       const result = db.prepare("UPDATE edit_orders SET state='pending',updated=? WHERE id=? AND state='draft'").run(now, order.id);
       if (!result.changes) throw fail(409, '已送审。');
+      recordContribution.run(order.id, contribution.version, now, contribution.source, contribution.sourceNote);
       db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only) VALUES(?,?,?)')
         .run(order.id, user.nickname || '未设置昵称', Number(restricted(order)));
       db.exec('COMMIT');
@@ -1352,7 +1378,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       try { evidence = readdirSync(join(evidenceRoot, order.id)); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     }
-    res.json({ order: shownOrder(order), canReview: mayReview(order, user, role), items, evidence,
+    const contribution = one('SELECT version,accepted_at AS acceptedAt,source,source_note AS sourceNote FROM edit_contributions WHERE order_id=?', order.id);
+    res.set('Cache-Control', 'private, no-store').json({ order: shownOrder(order), contribution, canReview: mayReview(order, user, role), items, evidence,
       total: one(`SELECT count(*) AS count FROM edit_items WHERE ${where}`, ...filters)?.count });
   }));
 
