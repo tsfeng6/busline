@@ -6454,12 +6454,29 @@ export default function App() {
     }
   };
 
+  const closeRouteCards = () => {
+    closeActiveLine();
+    closeStopOrSegment();
+  };
+
   const previewRouteDirection = (line: BusLine) => {
     const map = mapRef.current;
     const AMap = (window as any).AMap;
     if (!map || !AMap) return;
     setShowTimeline(false);
     renderBusLine(line, AMap, map);
+  };
+
+  const backFromRouteFamily = () => {
+    const initial = routeFamily?.initial;
+    if (!initial) {
+      closeActiveLine();
+      return;
+    }
+    setRouteFamily(undefined);
+    if (initial.id !== activeBusLine?.id || initial.name !== activeBusLine?.name) {
+      previewRouteDirection(initial);
+    }
   };
 
   const renderDirectionStops = (line: BusLine & { buslineOnly?: boolean }) => (
@@ -9046,7 +9063,8 @@ export default function App() {
 
         {!editorPage && !plannerMapMode && !isAnswering && !stationConnectivityCard && routeFamily && <RouteFamilyWindow key={routeFamily.city + ':' + routeFamily.name}
           family={routeFamily} signedIn={Boolean(gameAccount)} onPreview={previewRouteDirection}
-          renderStops={renderDirectionStops} onClose={() => { closeActiveLine(); closeStopOrSegment(); }}
+          renderStops={renderDirectionStops} onClose={closeRouteCards}
+          onBack={routeFamily.initial || selectedStop || selectedSegmentLines ? backFromRouteFamily : undefined}
           onSignIn={() => { setRouteFamily(undefined); setSettingsTab('profile'); setShowSettings(true); }}
           onEdit={routeEditorEnabled && routeFamily.city !== '全国' ? event => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -9230,11 +9248,7 @@ export default function App() {
                       <button
                         type="button"
                         aria-label="关闭线路详情"
-                        onClick={() => {
-                          closeActiveLine();
-                          setSelectedStop(null);
-                          setSelectedSegmentLines(null);
-                        }}
+                        onClick={closeRouteCards}
                         className="workspace-control grid h-7 w-7 place-items-center rounded-full bg-m3-surface-container text-m3-outline hover:bg-m3-surface-container-high hover:text-m3-primary transition"
                       >
                         <X className="w-3.5 h-3.5" />

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Edit3, X } from 'lucide-react';
+import { ChevronLeft, Edit3, X } from 'lucide-react';
 import type { BusLine } from '../types';
 import { routeEditRequest, type RouteDirection } from '../utils/routeEditClient';
 import { OperatingHours } from './OperatingHours';
@@ -9,8 +9,9 @@ import { directionKey, directionLabel, useRouteDirections } from './useRouteDire
 
 export type RouteFamily = { city: string; name: string; local: RouteDirection[]; initial?: BusLine };
 
-export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit, onPreview, renderStops }: {
+export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack, onEdit, onPreview, renderStops }: {
   family: RouteFamily; signedIn: boolean; onSignIn: () => void; onClose: () => void;
+  onBack?: () => void;
   onPreview: (line: BusLine) => void;
   renderStops: (line: BusLine) => ReactNode;
   onEdit?: (event: MouseEvent<HTMLAnchorElement>) => void;
@@ -58,7 +59,13 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit,
     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
     <div className="flex max-h-[54dvh] flex-col overflow-hidden rounded-[1.75rem] border border-m3-outline-variant/40 bg-m3-surface/98 shadow-xl backdrop-blur-xl md:max-h-[calc(100dvh-120px)]">
       <header className="editor-dialog-heading shrink-0">
-        <h2 id="route-family-title" ref={heading} tabIndex={-1} className="min-w-0 truncate font-extrabold">{family.name}</h2>
+        <div className="flex min-w-0 items-center gap-2">
+          {onBack && <button type="button" aria-label="返回上一层" title="返回上一层" onClick={onBack}
+            className="workspace-control grid h-8 w-8 shrink-0 place-items-center rounded-full bg-m3-surface-container text-m3-primary">
+            <ChevronLeft size={16} />
+          </button>}
+          <h2 id="route-family-title" ref={heading} tabIndex={-1} className="min-w-0 truncate font-extrabold" title={family.name}>{family.name}</h2>
+        </div>
         <div className="flex shrink-0 gap-2">
           {onEdit && <a href={'/edit/?' + editParams} onClick={onEdit}
             className="workspace-control inline-flex items-center gap-1 rounded-xl bg-m3-primary-container px-3 py-2 text-xs font-bold text-m3-primary">
