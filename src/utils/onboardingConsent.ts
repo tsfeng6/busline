@@ -1,4 +1,4 @@
-export const TERMS_VERSION='2026-11-17';
+export const TERMS_VERSION='2026-12-10';
 export const TERMS_ACCEPTANCE_KEY='app_terms_acceptance';
 export function reachedTermsEnd({scrollTop,scrollHeight,clientHeight}:{scrollTop:number;scrollHeight:number;clientHeight:number}){
  return [scrollTop,scrollHeight,clientHeight].every(Number.isFinite)&&clientHeight>0&&scrollHeight>0&&scrollHeight-Math.max(0,scrollTop)-clientHeight<=2;
