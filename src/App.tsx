@@ -6447,6 +6447,9 @@ export default function App() {
     return { name: lineStr.trim(), start: '-', end: '-' };
   };
 
+  const routeFamilyMapSelection = JSON.stringify([selectedStop?.key, selectedSegmentLines, selectionPos, activeBusLine?.id]);
+  useEffect(() => { setRouteFamily(undefined); }, [routeFamilyMapSelection]);
+
   const cardLineGroups = (() => {
     type Direction = { key: string; line: string; info: ReturnType<typeof parseLineInfo>; route?: ViewportRoute; saved?: BusLine };
     const directions = new Map<string, Direction>();
@@ -8828,7 +8831,7 @@ export default function App() {
         )}
 
         <AnimatePresence>
-          {(selectedStop || selectedSegmentLines) && !plannerMapMode && !isAnswering && !stationConnectivityCard && !activeBusLine && (
+          {(selectedStop || selectedSegmentLines) && !routeFamily && !plannerMapMode && !isAnswering && !stationConnectivityCard && !activeBusLine && (
             <motion.div
               layout
               transition={{ type: "spring", stiffness: 260, damping: 26 }}
@@ -8940,9 +8943,9 @@ export default function App() {
                 {stationEditNotice && selectedStop && <p role="status" className="mb-2 text-xs text-m3-primary">{stationEditNotice}</p>}
                 <div className="custom-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
                   {cardLineGroups.map(group => (
-                    <section key={group.key} className="rounded-2xl border border-m3-outline-variant/40 bg-m3-surface shadow-xs">
+                    <section key={group.key} className="route-family-group overflow-hidden rounded-2xl border bg-m3-surface shadow-xs">
                       <button type="button"
-                        className="workspace-control flex min-h-11 w-full items-center gap-2 rounded-t-2xl px-3 py-2 text-left hover:bg-m3-surface-container-high"
+                        className="workspace-control flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left route-family-group-heading"
                         onClick={() => {
                           const city = group.city;
                           const local = group.directions.map(({ route, saved, info, line }) => ({
@@ -8952,7 +8955,7 @@ export default function App() {
                           }));
                           setRouteFamily({ city, name: group.name, local });
                         }}>
-                        <span className="min-w-0 flex-1 truncate text-sm font-extrabold text-m3-primary">{group.name}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm font-extrabold">{group.name}</span>
                         <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-m3-secondary" />
                       </button>
                       <ul className="divide-y divide-m3-outline-variant/35 border-t border-m3-outline-variant/35 px-2">
@@ -8989,7 +8992,7 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {!editorPage && routeFamily && <RouteFamilyWindow key={routeFamily.city + ':' + routeFamily.name}
+        {!editorPage && !plannerMapMode && !isAnswering && !stationConnectivityCard && routeFamily && <RouteFamilyWindow key={routeFamily.city + ':' + routeFamily.name}
           family={routeFamily} signedIn={Boolean(gameAccount)} onClose={() => setRouteFamily(undefined)}
           onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }}
           onEdit={routeEditorEnabled && routeFamily.city !== '全国' ? event => {
@@ -9103,7 +9106,7 @@ export default function App() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {!editorPage && activeBusLine && !plannerMapMode && !isAnswering && !stationConnectivityCard && (() => {
+          {!editorPage && activeBusLine && !routeFamily && !plannerMapMode && !isAnswering && !stationConnectivityCard && (() => {
             const lineInfo = parseLineInfo(activeBusLine.name);
             const hasBackList = Boolean(selectedStop || selectedSegmentLines);
             const closeActiveLine = () => {

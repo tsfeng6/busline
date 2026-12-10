@@ -218,3 +218,20 @@
   }
   .editor-family-directions { height: auto; }
 }
+
+.route-family-group {
+  --route-accent: #2e659f;
+  border-color: color-mix(in srgb, var(--route-accent) 35%, var(--color-m3-surface));
+}
+.route-family-group:nth-child(4n + 2) { --route-accent: #32705c; }
+.route-family-group:nth-child(4n + 3) { --route-accent: #8a5627; }
+.route-family-group:nth-child(4n + 4) { --route-accent: #705291; }
+.route-family-group-heading {
+  background: color-mix(in srgb, var(--route-accent) 14%, var(--color-m3-surface));
+  box-shadow: inset 3px 0 var(--route-accent);
+  color: var(--route-accent);
+}
+.route-family-group-heading:hover {
+  background: color-mix(in srgb, var(--route-accent) 22%, var(--color-m3-surface));
+}
+.route-family-group-heading:focus-visible { outline-offset: -3px; }

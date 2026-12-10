@@ -13,7 +13,7 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit 
   family: RouteFamily; signedIn: boolean; onSignIn: () => void; onClose: () => void;
   onEdit?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const { directions: published, error, retry } = useRouteDirections(family.city, family.name);
   const directions = published?.length ? [
     ...published,
@@ -31,9 +31,7 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit 
   if (current) { editParams.set('id', current.id); editParams.set('name', current.name); }
 
   useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
+    heading.current?.focus({ preventScroll: true });
   }, []);
 
   useEffect(() => {
@@ -47,12 +45,12 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit 
   }, [selected]);
 
   const requireSignIn = () => { onClose(); onSignIn(); };
-  return <dialog ref={dialog} aria-labelledby="route-family-title" className="workspace-dialog editor-dialog overflow-hidden p-0"
-    onCancel={event => { event.preventDefault(); onClose(); }}
-    onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <div className="flex max-h-[86dvh] flex-col">
+  return <aside aria-labelledby="route-family-title"
+    className="workspace-enter pointer-events-auto fixed bottom-[var(--busline-dock-clearance)] left-4 right-4 z-[55] md:top-[80px] md:bottom-auto md:right-auto md:w-[340px]"
+    onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+    <div className="flex max-h-[54dvh] flex-col overflow-hidden rounded-[1.75rem] border border-m3-outline-variant/40 bg-m3-surface/98 shadow-xl backdrop-blur-xl md:max-h-[calc(100dvh-120px)]">
       <header className="editor-dialog-heading shrink-0">
-        <h2 id="route-family-title" className="min-w-0 truncate font-extrabold">{family.name}</h2>
+        <h2 id="route-family-title" ref={heading} tabIndex={-1} className="min-w-0 truncate font-extrabold">{family.name}</h2>
         <div className="flex shrink-0 gap-2">
           {onEdit && <a href={'/edit/?' + editParams} onClick={onEdit}
             className="workspace-control inline-flex items-center gap-1 rounded-xl bg-m3-primary-container px-3 py-2 text-xs font-bold text-m3-primary">
@@ -105,5 +103,5 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onEdit 
         </div>}
       </div>
     </div>
-  </dialog>;
+  </aside>;
 }
