@@ -404,13 +404,13 @@ export function CityExplorePanel({
                 <ChevronRight size={18} className="shrink-0 text-m3-secondary transition-transform group-hover:translate-x-0.5 group-hover:text-m3-primary" />
               </button>
               <section
-                aria-label="更动"
+                aria-label="贡献人员名单及更动"
                 className="flex-1 rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/96 p-4 shadow-[0_6px_20px_-8px_rgba(22,39,67,0.10)]"
               >
                 <div className="mb-3 flex items-center justify-between">
                   <h2 className="flex items-center gap-1.5 text-xs font-bold text-m3-secondary">
                     <History className="h-3.5 w-3.5 text-m3-primary" />
-                    更动
+                    贡献人员名单及更动
                   </h2>
                   {displayHistory.length > 0 && (
                     <span className="text-[10px] font-semibold text-m3-secondary/80">
