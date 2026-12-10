@@ -13,6 +13,7 @@ import { resolveAmapCredentials } from './utils/amapCredentials';
 import { AMAP_PROVIDER_STORAGE, COCOMAP_KEY_STORAGE, createCocomapSearchServices, isCocomapKey, readCocomapKey } from './utils/cocomap';
 import { CityOverviewLayer } from './components/CityOverviewLayer';
 import { ViewportTransitLayer, type ViewportTransitSelection, type ViewportRoute, type ViewportStop } from './components/ViewportTransitLayer';
+import { ContributorProfileDialog } from './components/ContributorProfileDialog';
 import { CityExplorePanel, CityExplorePill, type ExploreViewMode } from './components/CityExplorePanel';
 import { ExploreTransitLayer } from './components/ExploreTransitLayer';
 import {
@@ -2488,6 +2489,16 @@ export default function App() {
   const currentCityRef = useRef(currentCity);
   currentCityRef.current = currentCity;
   const [publishedCities, setPublishedCities] = useState<PublishedCity[]>([]);
+  const [contributorId, setContributorId] = useState<string | null>(() =>
+    window.location.pathname === '/' ? new URLSearchParams(window.location.search).get('contributor') : null);
+  const closeContributorProfile = () => {
+    setContributorId(null);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('contributor')) {
+      url.searchParams.delete('contributor');
+      window.history.replaceState(window.history.state, '', url);
+    }
+  };
   const [exploreCity, setExploreCity] = useState<string | null>(null);
   const [exploreView, setExploreView] = useState<ExploreViewMode>('overview');
   const [exploreDataset, setExploreDataset] = useState<{ city: string; lines: BusLine[]; capturedAt?: string } | null>(null);
@@ -7244,6 +7255,7 @@ export default function App() {
               if (next !== 'timeline') setExplorePlaying(false);
             }}
             onClose={exitExplore}
+            onOpenContributor={setContributorId}
             visibleGroupIds={exploreVisibleGroups}
             onToggleGroupIds={ids => {
               setExploreVisibleGroups(prev => {
@@ -7273,6 +7285,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {contributorId && <ContributorProfileDialog key={contributorId} id={contributorId} onClose={closeContributorProfile} />}
       {!editorPage && !exploreCity && nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}

@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BusLine } from '../types';
-import { ContributorAvatar, type PublicContributor } from './PublicContributorPage';
+import { ContributorAvatar, type PublicContributor } from './ContributorProfileDialog';
 import { routeEditRequest } from '../utils/routeEditClient';
 import { formatTimelineMinute } from '../utils/timeline';
 import {
@@ -45,6 +45,7 @@ interface CityExplorePanelProps {
   view: ExploreViewMode;
   onViewChange: (view: ExploreViewMode) => void;
   onClose: () => void;
+  onOpenContributor: (id: string) => void;
   visibleGroupIds: Set<string>;
   onToggleGroupIds: (ids: string[]) => void;
   onSoloGroupIds: (ids: string[]) => void;
@@ -81,7 +82,7 @@ function filterRoutes(routes: ExploreRouteEntry[], q: string): ExploreRouteEntry
   );
 }
 
-function CityContributors({ city }: { city: string }) {
+function CityContributors({ city, onOpen }: { city: string; onOpen: (id: string) => void }) {
   const [people, setPeople] = useState<PublicContributor[]>([]);
   const [offset, setOffset] = useState(0);
   const [next, setNext] = useState<number | null>(null);
@@ -109,11 +110,11 @@ function CityContributors({ city }: { city: string }) {
   return <div aria-label="贡献者（排名不分先后）" className="mb-4 space-y-2 border-b border-m3-outline-variant/55 pb-3">
     {!!people.length && <ul className="flex flex-wrap gap-2">
       {people.map(person => <li key={person.id}>
-        <a href={'/?' + new URLSearchParams({ contributor: person.id })} target="_blank" rel="noopener"
+        <button type="button" onClick={() => onOpen(person.id)}
           title={person.name} aria-label={'查看 ' + person.name + ' 的个人主页'}
           className="workspace-control block rounded-full ring-1 ring-m3-outline-variant hover:ring-2 hover:ring-m3-primary">
           <ContributorAvatar person={person} className="h-8 w-8" />
-        </a>
+        </button>
       </li>)}
     </ul>}
     {loading && <p role="status" className="text-xs text-m3-secondary">正在加载贡献者…</p>}
@@ -140,6 +141,7 @@ export function CityExplorePanel({
   view,
   onViewChange,
   onClose,
+  onOpenContributor,
   visibleGroupIds,
   onToggleGroupIds,
   onSoloGroupIds,
@@ -417,7 +419,7 @@ export function CityExplorePanel({
                   )}
                 </div>
 
-                <CityContributors key={city} city={city} />
+                <CityContributors key={city} city={city} onOpen={onOpenContributor} />
                 {historyLoading ? (
                   <div className="flex items-center justify-center py-6 text-xs text-m3-secondary">
                     <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin text-m3-primary" />
