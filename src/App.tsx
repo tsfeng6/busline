@@ -69,10 +69,13 @@ import {
   clearStopAtNode,
   cutBetweenNodes,
   graphFromBusLine,
+  insertStopOnDrawingEdge,
   nodeDegree,
   orderDrawingStopIndices,
+  pickDrawingEdge,
   removeNodeAndIncidentEdges,
   serializeDrawingGraph,
+  type DrawingEdgePosition,
   type DrawnEdge,
   type DrawnNode,
 } from './utils/routeDrawingGraph';
@@ -1654,6 +1657,12 @@ export default function App() {
   const [undoStack, setUndoStack] = useState<{ points: DrawnNode[]; edges: DrawnEdge[]; selectedIdx: number | null }[]>([]);
   const [redoStack, setRedoStack] = useState<{ points: DrawnNode[]; edges: DrawnEdge[]; selectedIdx: number | null }[]>([]);
   const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [drawingMenu, setDrawingMenu] = useState<(
+    { nodeId: string } | { edge: DrawingEdgePosition }
+  ) & { x: number; y: number }>();
+  const [stationInsertion, setStationInsertion] = useState<DrawingEdgePosition>();
+  const drawingMenuRef = useRef<HTMLDivElement>(null);
   const [editorStopsOpen, setEditorStopsOpen] = useState<boolean>(() =>
     typeof window === 'undefined' ? true : window.innerWidth >= 768
   );
@@ -1684,7 +1693,24 @@ export default function App() {
   useEffect(() => {
     drawingSubModeRef.current = drawingSubMode;
     if (drawingSubMode !== 'cut') setCutStartIdx(null);
+    if (drawingSubMode !== 'select') setSelectedEdgeId(null);
   }, [drawingSubMode]);
+
+  useEffect(() => {
+    if (!drawingMenu) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!drawingMenuRef.current?.contains(event.target as Node)) setDrawingMenu(undefined);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawingMenu(undefined);
+    };
+    window.addEventListener('pointerdown', dismiss, true);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss, true);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [drawingMenu]);
 
   const [showDrawNotice, setShowDrawNotice] = useState(false);
   const [noticeCountdown, setNoticeCountdown] = useState(0);
@@ -4048,6 +4074,7 @@ export default function App() {
       if (fromIdx === idx) return;
 
       if (drawingSubModeRef.current === 'select') {
+        setSelectedEdgeId(null);
         setSelectedPointIdx(idx);
         return;
       }
@@ -4090,11 +4117,46 @@ export default function App() {
     connectExistingNodes(fromItem.idx, toItem.idx);
   }, [connectExistingNodes, showDrawingHint]);
 
+  const findDrawingEdge = useCallback((map: any, pixel: { x: number; y: number }) =>
+    pickDrawingEdge(drawnEdgesRef.current, pixel, point => map.lngLatToContainer([point.lng, point.lat])), []);
+
+  const openDrawingContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    const map = mapRef.current;
+    if (!editorPage || !isDrawingMode || reviewing || !map || editorLineStatus === 'deleted' || isRoutingRef.current) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const pixel = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+    const target = event.target instanceof Element ? event.target.closest('[data-drawing-point]') : null;
+    let node = drawnPoints[Number(target?.getAttribute('data-drawing-point') ?? -1)];
+    if (!node) {
+      let nearest = 9;
+      for (const candidate of drawnPoints) {
+        const projected = map.lngLatToContainer([candidate.lng, candidate.lat]);
+        const distance = Math.hypot(projected.x - pixel.x, projected.y - pixel.y);
+        if (distance < nearest) { nearest = distance; node = candidate; }
+      }
+    }
+    const edge = node ? undefined : findDrawingEdge(map, pixel);
+    if (!node && !edge) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const location = { x: Math.max(8, Math.min(event.clientX, window.innerWidth - 170)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - (node?.isStop ? 132 : 100))) };
+    if (edge) setDrawingMenu({ ...location, edge });
+    else if (node) setDrawingMenu({ ...location, nodeId: node.id });
+  };
+
   const handleDrawingMapClick = useCallback((e: any) => {
     const AMap = (window as any).AMap;
     if (!AMap || editorLineStatusRef.current === 'deleted') return;
 
-    if (drawingSubModeRef.current === 'cut' || drawingSubModeRef.current === 'select') {
+    if (drawingSubModeRef.current === 'cut') return;
+    if (drawingSubModeRef.current === 'select') {
+      const map = mapRef.current;
+      if (!map || !e.lnglat || isRoutingRef.current) return;
+      const pixel = map.lngLatToContainer(e.lnglat);
+      const edge = findDrawingEdge(map, pixel);
+      setSelectedEdgeId(edge?.edgeId ?? null);
+      if (edge) setSelectedPointIdx(null);
       return;
     }
 
@@ -4217,7 +4279,7 @@ export default function App() {
       setDrawnEdges(curr => [...curr, newEdge]);
       setSelectedPointIdx(snapPoints.length);
     });
-  }, [routeBetweenCoords, showDrawingHint]);
+  }, [findDrawingEdge, routeBetweenCoords, showDrawingHint]);
 
   const handleAddStopAtSelected = () => {
     if (selectedPointIdx === null) return;
@@ -4233,10 +4295,30 @@ export default function App() {
   };
 
   const handleSaveStopName = () => {
-    if (namingStopIdx === null) return;
+    if (namingStopIdx === null && !stationInsertion) return;
     const value = namingValue.trim();
     if (!value) {
       alert('站点名称不能为空！');
+      return;
+    }
+
+    if (stationInsertion) {
+      const graph = { nodes: drawnPoints, edges: drawnEdges,
+        startNodeId: selectedPointIdx === null ? null : drawnPoints[selectedPointIdx]?.id ?? null };
+      const next = insertStopOnDrawingEdge(graph, stationInsertion, { id: crypto.randomUUID(), name: value });
+      if (next === graph) {
+        showDrawingHint('该位置已是站点，或线段已变化。');
+      } else {
+        setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+        setRedoStack([]);
+        setDrawnPoints(next.nodes);
+        setDrawnEdges(next.edges);
+        setSelectedPointIdx(graph.startNodeId === null ? null : next.nodes.findIndex(node => node.id === graph.startNodeId));
+        setSelectedEdgeId(null);
+        setCutStartIdx(null);
+      }
+      setStationInsertion(undefined);
+      setNamingValue('');
       return;
     }
 
@@ -4280,6 +4362,7 @@ export default function App() {
   };
 
   const handleDeletePointAtIndex = (targetIdx: number) => {
+    if (isRoutingRef.current) return;
     const target = drawnPoints[targetIdx];
     if (!target) return;
     setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
@@ -4293,6 +4376,8 @@ export default function App() {
       target.id,
     );
     setDrawnPoints(next.nodes);
+    setSelectedEdgeId(null);
+    setCutStartIdx(null);
     setDrawnEdges(next.edges);
     const nextIdx = nextSelectedId ? next.nodes.findIndex(n => n.id === nextSelectedId) : -1;
     setSelectedPointIdx(nextIdx >= 0 ? nextIdx : null);
@@ -4303,11 +4388,23 @@ export default function App() {
     showDrawingHint(target.isStop ? `已删除点「${target.name || '未命名站点'}」及其相连线段` : '已删除选中节点及其相连线段');
   };
 
+  const handleDeleteDrawingEdge = (edgeId: string) => {
+    if (isRoutingRef.current || !drawnEdges.some(edge => edge.id === edgeId)) return;
+    setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+    setRedoStack([]);
+    setDrawnEdges(edges => edges.filter(edge => edge.id !== edgeId));
+    setSelectedEdgeId(null);
+    setCutStartIdx(null);
+    showDrawingHint('已删除线段，两端节点保留');
+  };
+
   const handleUndo = () => {
     if (undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
     setUndoStack(u => u.slice(0, -1));
     setRedoStack(r => [...r, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+    setSelectedEdgeId(null);
+    setCutStartIdx(null);
     setDrawnPoints(prev.points);
     setDrawnEdges(prev.edges);
     setSelectedPointIdx(prev.selectedIdx);
@@ -4318,6 +4415,8 @@ export default function App() {
     const next = redoStack[redoStack.length - 1];
     setRedoStack(r => r.slice(0, -1));
     setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+    setSelectedEdgeId(null);
+    setCutStartIdx(null);
     setDrawnPoints(next.points);
     setDrawnEdges(next.edges);
     setSelectedPointIdx(next.selectedIdx);
@@ -4343,6 +4442,9 @@ export default function App() {
     if (draft?.line.path.length) mapInstance?.setZoomAndCenter(15, draft.line.path[0]);
     setIsDrawingMode(true);
     setDrawingSubMode('snap');
+    setSelectedEdgeId(null);
+    setDrawingMenu(undefined);
+    setStationInsertion(undefined);
     setDrawingHint('');
     setDrawnPoints(initialGraph.nodes);
     setDrawnEdges(initialGraph.edges);
@@ -5025,18 +5127,26 @@ export default function App() {
     const polylines: any[] = [];
     drawnEdges.forEach(edge => {
       if (!edge.path.length) return;
+      const selected = drawingSubMode === 'select' && selectedEdgeId === edge.id;
       const poly = new AMap.Polyline({
         path: edge.path.map(p => [p.lng, p.lat]),
-        strokeColor: editorLineStatus === 'suspended' ? '#94a3b8' : '#3b82f6',
-        strokeWeight: 4,
+        strokeColor: selected ? '#d97706' : editorLineStatus === 'suspended' ? '#94a3b8' : '#3b82f6',
+        strokeWeight: selected ? 7 : 4,
         strokeOpacity: 0.82,
         lineJoin: 'round',
         lineCap: 'round',
         isOutline: true,
         outlineColor: '#ffffff',
         borderWeight: 1,
-        zIndex: 80
+        zIndex: selected ? 82 : 80
       });
+      if (drawingSubMode === 'select') {
+        poly.on('click', () => {
+          if (isRoutingRef.current) return;
+          setSelectedEdgeId(edge.id);
+          setSelectedPointIdx(null);
+        });
+      }
       polylines.push(poly);
     });
 
@@ -5048,13 +5158,13 @@ export default function App() {
       const connectable = !isCutMode && drawingSubMode !== 'select' && canConnectNodes({ nodes: drawnPoints, edges: drawnEdges, startNodeId: activeStartId }, activeStartId, pt.id);
 
       if (pt.isStop) {
-        const nameLabel = pt.name || `未命名站点`;
+        const nameLabel = (pt.name || '未命名站点').replace(/&/g, '&amp;').replace(/</g, '&lt;');
         const marker = new AMap.Marker({
           position: [pt.lng, pt.lat],
           anchor: 'center',
           offset: new AMap.Pixel(0, 0),
           content: `
-            <div class="relative flex items-center justify-center cursor-pointer" style="width: ${isCutPicked || isSelected ? 15 : 12}px; height: ${isCutPicked || isSelected ? 15 : 12}px;">
+            <div data-drawing-point="${idx}" class="relative flex items-center justify-center cursor-pointer" style="width: ${isCutPicked || isSelected ? 15 : 12}px; height: ${isCutPicked || isSelected ? 15 : 12}px;">
               <div class="absolute bottom-full mb-1.5 left-1/2 transform -translate-x-1/2 px-2 py-0.5 ${isCutPicked ? 'bg-red-600 border-red-400' : isSelected ? 'bg-blue-600 border-blue-400' : 'bg-emerald-600 border-emerald-500'} text-white font-bold text-[9px] rounded-lg shadow-xl whitespace-nowrap border z-10">
                 ${nameLabel}
               </div>
@@ -5077,7 +5187,7 @@ export default function App() {
           anchor: 'center',
           offset: new AMap.Pixel(0, 0),
           content: `
-            <div class="w-3.5 h-3.5 rounded-full ${isCutPicked ? 'bg-red-600 ring-4 ring-red-400/60 scale-115' : isSelected ? 'bg-blue-600 ring-4 ring-blue-400/60 scale-115' : connectable ? 'bg-amber-500 ring-3 ring-amber-300/70' : 'bg-blue-500'} border-2 border-white shadow-md flex items-center justify-center cursor-pointer">
+            <div data-drawing-point="${idx}" class="w-3.5 h-3.5 rounded-full ${isCutPicked ? 'bg-red-600 ring-4 ring-red-400/60 scale-115' : isSelected ? 'bg-blue-600 ring-4 ring-blue-400/60 scale-115' : connectable ? 'bg-amber-500 ring-3 ring-amber-300/70' : 'bg-blue-500'} border-2 border-white shadow-md flex items-center justify-center cursor-pointer">
               <div class="w-1 h-1 rounded-full bg-white"></div>
             </div>
           `,
@@ -5094,7 +5204,7 @@ export default function App() {
 
     drawingGroupRef.current.addOverlays([...polylines, ...markers]);
 
-  }, [drawnPoints, drawnEdges, isDrawingMode, selectedPointIdx, cutStartIdx, mapInstance, reviewing, editorLineStatus, drawingSubMode, handleDrawingNodeClick]);
+  }, [drawnPoints, drawnEdges, isDrawingMode, selectedPointIdx, selectedEdgeId, cutStartIdx, mapInstance, reviewing, editorLineStatus, drawingSubMode, handleDrawingNodeClick]);
 
   useEffect(() => {
     const map = mapInstance;
@@ -6660,7 +6770,7 @@ export default function App() {
       <div className={toolGroup} role="group" aria-label="绘制模式">
         <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'snap')} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'} title="智能吸附"><Magnet size={14}/><span>吸附</span></button>
         <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'straight')} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'} title="直线连接"><GitCommit size={14}/><span>直线</span></button>
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'select')} onClick={() => setDrawingSubMode('select')} disabled={isEditorDeleted || !drawnPoints.length} aria-pressed={!isEditorDeleted && drawingSubMode === 'select'} title="选择开始点"><MousePointer2 size={14}/><span>选择</span></button>
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'select')} onClick={() => setDrawingSubMode('select')} disabled={isEditorDeleted || !drawnPoints.length} aria-pressed={!isEditorDeleted && drawingSubMode === 'select'} title="选择节点或线段"><MousePointer2 size={14}/><span>选择</span></button>
       </div>
 
       {/* Standalone: Cut Segment */}
@@ -6696,13 +6806,16 @@ export default function App() {
         </button>
         <button
           type="button"
-          onClick={() => selectedPointIdx !== null && handleDeletePointAtIndex(selectedPointIdx)}
-          disabled={isEditorDeleted || selectedPointIdx === null}
-          title="删除点：删除此点并去掉其与相邻两点的连线"
+          onClick={() => {
+            if (selectedEdgeId) handleDeleteDrawingEdge(selectedEdgeId);
+            else if (selectedPointIdx !== null) handleDeletePointAtIndex(selectedPointIdx);
+          }}
+          disabled={isEditorDeleted || (!selectedEdgeId && selectedPointIdx === null)}
+          title="删除所选节点或线段"
           className="workspace-control inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-100/80 disabled:opacity-35"
         >
           <Trash2 size={13}/>
-          <span>删除点</span>
+          <span>删除</span>
         </button>
       </div>
 
@@ -7164,7 +7277,7 @@ export default function App() {
             minute={exploreMinute}
             thin={lineThickness === 'thin'}
           />
-          <div ref={containerRef} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
+          <div ref={containerRef} onContextMenuCapture={openDrawingContextMenu} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
           {editorPage && !reviewing && (
             <div
               ref={editorSearchContainerRef}
@@ -7329,6 +7442,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    setSelectedEdgeId(null);
                                     setSelectedPointIdx(pointIdx);
                                     mapInstance?.setCenter([point.lng, point.lat]);
                                   }}
@@ -7352,6 +7466,7 @@ export default function App() {
                                   aria-label={'重命名 ' + (point.name || '站点')}
                                   title="重命名站点"
                                   onClick={() => {
+                                    setSelectedEdgeId(null);
                                     setSelectedPointIdx(pointIdx);
                                     setNamingStopIdx(pointIdx);
                                     setNamingValue(point.name || '');
@@ -7378,7 +7493,7 @@ export default function App() {
                                     className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-red-200 bg-red-50/95 px-2 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-100 active:scale-95"
                                   >
                                     <Trash2 size={11} />
-                                    <span>删除点</span>
+                                    <span>删除</span>
                                   </button>
                                 </div>
                               )}
@@ -7852,11 +7967,38 @@ export default function App() {
           </div>
         )}
 
+        {drawingMenu && editorPage && !reviewing && isDrawingMode && !isEditorDeleted && createPortal((() => {
+          const nodeIndex = 'nodeId' in drawingMenu ? drawnPoints.findIndex(node => node.id === drawingMenu.nodeId) : -1;
+          const node = drawnPoints[nodeIndex];
+          const edge = 'edge' in drawingMenu ? drawingMenu.edge : undefined;
+          const action = (run: () => void) => { setDrawingMenu(undefined); run(); };
+          const item = 'block w-full rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-m3-primary-container';
+          return <div ref={drawingMenuRef} aria-label="编辑地图对象" role="group"
+            className="fixed z-[205] min-w-40 rounded-xl border border-m3-outline-variant bg-m3-surface p-1 shadow-lg"
+            style={{ left: drawingMenu.x, top: drawingMenu.y }}>
+            {edge && <button className={item} type="button" onClick={() => action(() => {
+              setStationInsertion(edge);
+              setNamingValue('');
+            })}>在此添加站点</button>}
+            {node?.isStop && <>
+              <button className={item} type="button" onClick={() => action(() => {
+                setNamingStopIdx(nodeIndex);
+                setNamingValue(node.name);
+              })}>重命名站点</button>
+              <button className={item} type="button" onClick={() => action(() => handleClearStopAtIndex(nodeIndex))}>删除站点（保留连线）</button>
+            </>}
+            <button className={item + ' text-red-700'} type="button" onClick={() => action(() => {
+              if (edge) handleDeleteDrawingEdge(edge.edgeId);
+              else handleDeletePointAtIndex(nodeIndex);
+            })}>{edge ? '删除线段' : '删除节点'}</button>
+          </div>;
+        })(), document.body)}
+
         {/* Naming Station Overlay Pop-up Modal */}
-        {namingStopIdx !== null && createPortal(
+        {(namingStopIdx !== null || stationInsertion) && createPortal(
           <div className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-slate-950/20 backdrop-blur-sm pointer-events-auto">
             <div className={`bg-slate-900 border border-slate-700 p-6 rounded-3xl shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
-              <h3 className="text-base font-black tracking-tight text-center">修改站点名称</h3>
+              <h3 className="text-base font-black tracking-tight text-center">{stationInsertion ? '添加站点' : '修改站点名称'}</h3>
               <input
                 type="text"
                 placeholder="输入站点名称"
@@ -7870,6 +8012,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setNamingStopIdx(null);
+                    setStationInsertion(undefined);
                     setNamingValue('');
                   }}
                   className="px-4 py-2 border border-slate-700 rounded-xl hover:bg-slate-800 text-xs text-slate-300 font-bold"

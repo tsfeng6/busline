@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearStopAtNode,
+  insertStopOnDrawingEdge,
   orderDrawingStopIndices,
+  pickDrawingEdge,
   removeNodeAndIncidentEdges,
+  serializeDrawingGraph,
   type DrawingGraph,
 } from '../src/utils/routeDrawingGraph';
 
@@ -53,4 +56,43 @@ test('orderDrawingStopIndices walks route graph order even if nodes were appende
   ];
   // Degree-1 endpoints are 'c' (index 1) and 'a' (index 2); walks from earliest endpoint 'c' -> 'b' -> 'a'
   assert.deepEqual(orderDrawingStopIndices(nodes, edges), [1, 0, 2]);
+});
+
+test('deleting either penultimate node keeps isolated terminal stops in their original positions', () => {
+  const points = [0, 1, 2, 3, 4].map(index => ({
+    id: String(index), name: String(index), lng: index, lat: 0, isStop: true,
+  }));
+  const graph: DrawingGraph = {
+    nodes: points,
+    edges: points.slice(1).map((node, index) => ({
+      id: 'edge' + index, fromId: points[index].id, toId: node.id, path: [points[index], node],
+    })),
+    startNodeId: points[4].id,
+  };
+  for (const deleted of ['1', '3']) {
+    const { graph: updated } = removeNodeAndIncidentEdges(graph, deleted);
+    assert.deepEqual(orderDrawingStopIndices(updated.nodes, updated.edges).map(index => updated.nodes[index].id),
+      points.filter(node => node.id !== deleted).map(node => node.id));
+  }
+});
+
+test('a stop added to a curved and reversed edge follows the route order and retains the geometry', () => {
+  const graph = sampleGraph();
+  const reversed = [
+    { lng: 116.2, lat: 39.9 }, { lng: 116.15, lat: 39.92 }, { lng: 116.1, lat: 39.9 },
+  ];
+  graph.edges[0] = { id: 'e1', fromId: 'n2', toId: 'n1', path: reversed };
+  const hit = pickDrawingEdge(graph.edges, { x: 116.175, y: 39.91 }, point => ({ x: point.lng, y: point.lat }), 0.005);
+  assert.ok(hit);
+  assert.equal(hit.edgeId, 'e1');
+  assert.equal(hit.segmentIndex, 0);
+  const updated = insertStopOnDrawingEdge(graph, hit, { id: 'inserted', name: '新站' });
+  assert.deepEqual(orderDrawingStopIndices(updated.nodes, updated.edges).map(index => updated.nodes[index].name),
+    ['站点1', '新站', '站点2', '站点3']);
+  const serialized = serializeDrawingGraph(updated);
+  assert.ok('polyline' in serialized);
+  assert.deepEqual(serialized.stops.map(stop => stop.name), ['站点1', '新站', '站点2', '站点3']);
+  assert.deepEqual(serialized.polyline.filter(point => reversed.some(old => old.lng === point.lng && old.lat === point.lat)), reversed.toReversed());
+  const alreadyAtStop = insertStopOnDrawingEdge(graph, { edgeId: 'e1', segmentIndex: 0, ratio: 0 }, { id: 'duplicate', name: '重复' });
+  assert.equal(alreadyAtStop, graph);
 });

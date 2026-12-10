@@ -394,17 +394,87 @@ export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[]):
     }
   };
 
-  // First traverse open chains starting from their earliest degree-1 endpoint
-  for (const n of nodes) {
-    if (!visited.has(n.id) && (adj.get(n.id)?.length ?? 0) === 1) {
-      walkFrom(n.id);
+  // Keep disconnected pieces in their original order, including isolated terminal stops.
+  for (const node of nodes) {
+    if (visited.has(node.id)) continue;
+    const component = new Set([node.id]);
+    let firstEnd: string | undefined;
+    for (const id of component) {
+      const incident = adj.get(id) ?? [];
+      if (incident.length === 1 && (!firstEnd || indexById.get(id)! < indexById.get(firstEnd)!)) firstEnd = id;
+      for (const edge of incident) {
+        const nextId = edge.fromId === id ? edge.toId : edge.fromId;
+        if (indexById.has(nextId)) component.add(nextId);
+      }
     }
-  }
-  // Then traverse any closed loops or isolated nodes in insertion order
-  for (const n of nodes) {
-    if (!visited.has(n.id)) {
-      walkFrom(n.id);
-    }
+    walkFrom(firstEnd ?? node.id);
   }
   return orderedIndices;
+}
+
+export type DrawingEdgePosition = { edgeId: string; segmentIndex: number; ratio: number };
+type Pixel = { x: number; y: number };
+
+export function pickDrawingEdge(
+  edges: DrawnEdge[], pointer: Pixel, project: (point: LatLngPoint) => Pixel, tolerance = 8,
+): DrawingEdgePosition | undefined {
+  let bestDistance = tolerance;
+  let hit: DrawingEdgePosition | undefined;
+  for (const edge of edges) {
+    if (edge.path.length < 2) continue;
+    let from = project(edge.path[0]);
+    for (let index = 0; index < edge.path.length - 1; index++) {
+      const to = project(edge.path[index + 1]);
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const lengthSquared = dx * dx + dy * dy;
+      if (lengthSquared) {
+        const ratio = Math.max(0, Math.min(1, ((pointer.x - from.x) * dx + (pointer.y - from.y) * dy) / lengthSquared));
+        const distance = Math.hypot(pointer.x - from.x - ratio * dx, pointer.y - from.y - ratio * dy);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          hit = { edgeId: edge.id, segmentIndex: index, ratio };
+        }
+      }
+      from = to;
+    }
+  }
+  return hit;
+}
+
+export function insertStopOnDrawingEdge(graph: DrawingGraph, position: DrawingEdgePosition, stop: { id: string; name: string }): DrawingGraph {
+  const edge = graph.edges.find(candidate => candidate.id === position.edgeId);
+  const start = edge?.path[position.segmentIndex];
+  const end = edge?.path[position.segmentIndex + 1];
+  if (!edge || !start || !end) return graph;
+
+  const { ratio } = position;
+  const point = ratio <= 0 ? start : ratio >= 1 ? end : {
+    lng: start.lng + ratio * (end.lng - start.lng),
+    lat: start.lat + ratio * (end.lat - start.lat),
+  };
+  const endpoint = graph.nodes.find(node =>
+    (node.id === edge.fromId || node.id === edge.toId) && node.lng === point.lng && node.lat === point.lat);
+  if (endpoint) {
+    return endpoint.isStop ? graph : {
+      ...graph,
+      nodes: graph.nodes.map(node => node.id === endpoint.id ? { ...node, name: stop.name, isStop: true } : node),
+    };
+  }
+
+  const firstPath = edge.path.slice(0, position.segmentIndex + 1);
+  const secondPath = edge.path.slice(position.segmentIndex + 1);
+  if (ratio > 0) firstPath.push(point);
+  if (ratio < 1) secondPath.unshift(point);
+  const nodeIndex = Math.max(
+    graph.nodes.findIndex(node => node.id === edge.fromId),
+    graph.nodes.findIndex(node => node.id === edge.toId),
+  );
+  const nodes = [...graph.nodes];
+  nodes.splice(nodeIndex, 0, { ...point, ...stop, isStop: true });
+  const edges = graph.edges.flatMap(candidate => candidate.id === edge.id ? [
+    { id: stop.id + ':before', fromId: edge.fromId, toId: stop.id, path: firstPath },
+    { id: stop.id + ':after', fromId: stop.id, toId: edge.toId, path: secondPath },
+  ] : [candidate]);
+  return { ...graph, nodes, edges };
 }

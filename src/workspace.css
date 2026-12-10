@@ -203,6 +203,7 @@
 
 .editor-workspace[data-editor-family="true"] {
   --editor-family-height: clamp(6rem, 20dvh, 10rem);
+  --editor-rail: clamp(14rem, 21vw, 17rem);
 }
 .editor-workspace[data-editor-family="true"] .editor-map-frame {
   bottom: calc(var(--editor-inset) + var(--editor-gap) * 2 + var(--editor-family-height) + var(--editor-dock));
