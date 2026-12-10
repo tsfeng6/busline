@@ -11,7 +11,7 @@ import { CITY_BVPK_FORMAT, cityBvpkManifest, cityBvpkPartPath, resolveCityStorag
 import { readCityImport } from '../src/utils/cityFileImport';
 import type { ImportCrs } from '../src/utils/cityImportFormats';
 import { openNodeBvpk, packCitySnapshot, readNodeCityBvpkPart, verifyNodeCityBvpkPart } from './city-bvpk-files';
-import { appliedContributions, contributionPath, publishedDirectionIds, recordedContributions, signContributionSnapshot, verifyContributionFile, type AppliedContribution, type SignedContributionManifest } from './city-contributions';
+import { appliedContributions, contributionPath, publishedDirectionIds, recordedContributions, reviewerContributionEvents, signContributionSnapshot, verifyContributionFile, type AppliedContribution, type SignedContributionManifest } from './city-contributions';
 import { commitTokyoSnapshot, git, optionalRead, publishTokyoData } from './tokyo-city-data';
 
 type Approval = { id: string; city: string; mode: string; revision: string; capturedAt: number };
@@ -255,6 +255,7 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
           }
           const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, [
             ...historical, ...appliedContributions(db, approval.id, applied),
+            ...reviewerContributionEvents(db, approval.id),
           ], previous?.contributions);
           try {
             await commitTokyoSnapshot(repo, [
@@ -458,6 +459,7 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
           }
           const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, [
             ...historical, ...appliedContributions(db, approval.id, applied),
+            ...reviewerContributionEvents(db, approval.id),
           ], previous?.contributions);
           try {
             await commitTokyoSnapshot(repo, [

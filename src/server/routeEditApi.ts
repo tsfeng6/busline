@@ -1,5 +1,5 @@
 import { AmapKeyStore, amapKeyFormat, isAmapKeyKind } from './amapKeyStore';
-import { contributionSources, contributionVersion, requiresSourceNote, type Contribution } from '../utils/contributionAgreement';
+import { contributionSources, contributionVersion, requiresSourceNote, reviewerContributionVersion, reviewerCreditCutoff, type Contribution } from '../utils/contributionAgreement';
 import express, { type Request, type Response } from 'express';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -279,6 +279,10 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       order_id TEXT PRIMARY KEY REFERENCES edit_orders(id) ON DELETE CASCADE,
       version TEXT NOT NULL, accepted_at INTEGER NOT NULL, source TEXT NOT NULL, source_note TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS edit_reviewer_contributions (
+      reviewer TEXT PRIMARY KEY REFERENCES edit_users(id) ON DELETE CASCADE,
+      version TEXT NOT NULL, accepted_at INTEGER NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS edit_publication_queue ON edit_submission_details(publish_requested);
     CREATE TABLE IF NOT EXISTS reviewer_applications (
       id TEXT PRIMARY KEY, author TEXT NOT NULL REFERENCES edit_users(id), city TEXT NOT NULL,
@@ -411,6 +415,19 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   if (!orderColumns.some(column => column.name === 'superseded_by'))
     db.exec('ALTER TABLE edit_orders ADD COLUMN superseded_by TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS edit_orders_superseded ON edit_orders(superseded_by)');
+  const userColumns = db.prepare('PRAGMA table_info(edit_users)').all() as { name: string }[];
+  if (!userColumns.some(column => column.name === 'public_contributor_id'))
+    db.exec('ALTER TABLE edit_users ADD COLUMN public_contributor_id TEXT');
+  const publicContributorSecret = env.CONTRIBUTOR_PUBLIC_SECRET || env.ROUTE_DIRECTORY_SECRET
+    || env.SUPABASE_SERVICE_ROLE_KEY || 'busline-public-contributor-v1';
+  const publicContributorId = (id: string) =>
+    createHmac('sha256', publicContributorSecret).update(id).digest('base64url').slice(0, 22);
+  const missingPublicIds = db.prepare('SELECT id FROM edit_users WHERE public_contributor_id IS NULL').all() as { id: string }[];
+  if (missingPublicIds.length) {
+    const setPublicId = db.prepare('UPDATE edit_users SET public_contributor_id=? WHERE id=? AND public_contributor_id IS NULL');
+    for (const row of missingPublicIds) setPublicId.run(publicContributorId(row.id), row.id);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS edit_users_public_id ON edit_users(public_contributor_id)');
   const notifications = createAccountNotifications(db);
   const routeAttribution = createRouteAttribution(db, baseline, env);
   const isBanned = (id: string) => Boolean(one('SELECT 1 FROM account_bans WHERE user_id=?', id));
@@ -1333,6 +1350,21 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ id: order.id, state: 'pending' });
   }));
 
+  router.get('/reviewer-contribution', route((req, res, user) => {
+    const row = one('SELECT version,accepted_at AS acceptedAt FROM edit_reviewer_contributions WHERE reviewer=?', user.id);
+    res.json({ accepted: row?.version === reviewerContributionVersion, version: row?.version, acceptedAt: row?.acceptedAt });
+  }));
+
+  router.post('/reviewer-contribution', route((req, res, user) => {
+    if (req.body?.accepted !== true || req.body?.version !== reviewerContributionVersion)
+      throw fail(400, '请确认当前版本的审核贡献署名说明。');
+    const now = Date.now();
+    db.prepare(`INSERT INTO edit_reviewer_contributions(reviewer,version,accepted_at) VALUES(?,?,?)
+      ON CONFLICT(reviewer) DO UPDATE SET version=excluded.version,accepted_at=excluded.accepted_at`)
+      .run(user.id, reviewerContributionVersion, now);
+    res.json({ accepted: true, version: reviewerContributionVersion, acceptedAt: now });
+  }));
+
   router.delete('/orders/:id', route((req, res, user) => {
     const order = draftOf(req, user);
     db.prepare("DELETE FROM edit_orders WHERE id=? AND state='draft'").run(order.id);
@@ -2129,43 +2161,89 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   const publicContributorProfile = contributorProfiles(env);
   const publicCityContributors = db.prepare(`
-    WITH people(id) AS (
-      SELECT author FROM edit_orders WHERE city=? AND state='published'
+    WITH people(id, role) AS (
+      SELECT author, 'author' FROM edit_orders WHERE city=? AND state='published'
       UNION
-      SELECT reviewer FROM edit_orders WHERE city=? AND state='published' AND reviewer IS NOT NULL
+      SELECT reviewer, 'reviewer' FROM edit_orders o WHERE city=? AND state='published' AND reviewer IS NOT NULL
+        AND (o.updated < ? OR EXISTS (SELECT 1 FROM edit_reviewer_contributions rc WHERE rc.reviewer=o.reviewer))
     )
-    SELECT people.id, u.nickname FROM people LEFT JOIN edit_users u ON u.id=people.id
-    ORDER BY people.id LIMIT ? OFFSET ?
+    SELECT people.id, group_concat(DISTINCT people.role) AS roles, u.nickname, u.public_contributor_id
+    FROM people LEFT JOIN edit_users u ON u.id=people.id
+    GROUP BY people.id ORDER BY people.id LIMIT ? OFFSET ?
   `);
   const publicContributorCities = db.prepare(`
-    SELECT city, count(*) AS count FROM edit_orders
-    WHERE state='published' AND (author=? OR reviewer=?) GROUP BY city ORDER BY city
+    SELECT city, count(DISTINCT id) AS count,
+      sum(CASE WHEN author=? THEN 1 ELSE 0 END) AS authorCount,
+      sum(CASE WHEN reviewer=? THEN 1 ELSE 0 END) AS reviewerCount
+    FROM edit_orders
+    WHERE state='published' AND (author=? OR (reviewer=? AND (updated < ? OR EXISTS (
+      SELECT 1 FROM edit_reviewer_contributions rc WHERE rc.reviewer=edit_orders.reviewer
+    ))))
+    GROUP BY city ORDER BY city
   `);
-  const publicContributorName = db.prepare('SELECT nickname FROM edit_users WHERE id=?');
-  const publicContributor = async (id: string, nickname?: string) => {
-    const profile = await publicContributorProfile(id);
-    return { id, name: profile.name || nickname || '线路贡献者', avatarUrl: profile.avatarUrl };
+  const setMissingPublicId = db.prepare('UPDATE edit_users SET public_contributor_id=? WHERE id=? AND public_contributor_id IS NULL');
+  const publicIdFor = (id: string, current?: string | null) => {
+    if (current) return String(current);
+    const next = publicContributorId(id);
+    setMissingPublicId.run(next, id);
+    return next;
   };
+  const publicRoles = (roles: unknown) => String(roles ?? '').split(',').filter((role): role is 'author' | 'reviewer' =>
+    role === 'author' || role === 'reviewer').sort();
+  const publicContributor = async (id: string, nickname: string | undefined, publicId: string, roles: ('author' | 'reviewer')[]) => {
+    const profile = await publicContributorProfile(id);
+    return { id: publicId, name: profile.name || nickname || '线路贡献者', roles,
+      avatarUrl: profile.avatarUrl?.startsWith('https://') ? `/route-editor/public-contributors/${encodeURIComponent(publicId)}/avatar` : undefined };
+  };
+  const publicIdPattern = /^[A-Za-z0-9_-]{16,32}$/;
 
   router.get('/public-contributors', async (req, res, next) => {
     try {
       const city = cityKey(req.query.city);
       const offset = Math.max(0, Math.min(10000, Number.parseInt(String(req.query.offset), 10) || 0));
       const limit = 24;
-      const rows = publicCityContributors.all(city, city, limit + 1, offset) as { id: string; nickname?: string }[];
-      const contributors = await Promise.all(rows.slice(0, limit).map(row => publicContributor(row.id, row.nickname)));
+      const rows = publicCityContributors.all(city, city, reviewerCreditCutoff, limit + 1, offset) as
+        { id: string; roles?: string; nickname?: string; public_contributor_id?: string | null }[];
+      const contributors = await Promise.all(rows.slice(0, limit).map(row => {
+        const publicId = publicIdFor(row.id, row.public_contributor_id);
+        return publicContributor(row.id, row.nickname, publicId, publicRoles(row.roles));
+      }));
       res.set('Cache-Control', 'public, max-age=60').json({ contributors, next: rows.length > limit ? offset + limit : null });
+    } catch (error) { next(error); }
+  });
+
+  router.get('/public-contributors/:id/avatar', async (req, res, next) => {
+    try {
+      if (!publicIdPattern.test(req.params.id)) throw fail(404, '未找到贡献者。');
+      const user = one('SELECT id FROM edit_users WHERE public_contributor_id=?', req.params.id);
+      if (!user) throw fail(404, '未找到贡献者。');
+      const profile = await publicContributorProfile(String(user.id));
+      if (!profile.avatarUrl?.startsWith('https://')) throw fail(404, '未找到头像。');
+      const response = await fetch(profile.avatarUrl, { redirect: 'error', signal: AbortSignal.timeout(8000) });
+      const type = response.headers.get('content-type') || '';
+      if (!response.ok || !type.startsWith('image/')) throw fail(404, '未找到头像。');
+      res.set('Content-Type', type);
+      res.set('Cache-Control', 'public, max-age=3600');
+      res.send(Buffer.from(await response.arrayBuffer()));
     } catch (error) { next(error); }
   });
 
   router.get('/public-contributors/:id', async (req, res, next) => {
     try {
-      const id = req.params.id;
-      if (!idPattern.test(id)) throw fail(404, '未找到贡献者。');
-      const cities = publicContributorCities.all(id, id);
+      const publicId = req.params.id;
+      if (!publicIdPattern.test(publicId)) throw fail(404, '未找到贡献者。');
+      const user = one('SELECT id,nickname FROM edit_users WHERE public_contributor_id=?', publicId);
+      if (!user) throw fail(404, '未找到贡献者。');
+      const cities = publicContributorCities.all(user.id, user.id, user.id, user.id, reviewerCreditCutoff)
+        .map(row => {
+          const authorCount = Number(row.authorCount) || 0, reviewerCount = Number(row.reviewerCount) || 0;
+          const roles = [...(authorCount ? ['author'] : []), ...(reviewerCount ? ['reviewer'] : [])] as ('author' | 'reviewer')[];
+          return { city: String(row.city), count: Number(row.count) || 0, roles };
+        }).filter(row => row.count > 0);
       if (!cities.length) throw fail(404, '未找到贡献者。');
-      const user = publicContributorName.get(id);
-      const contributor = await publicContributor(id, typeof user?.nickname === 'string' ? user.nickname : undefined);
+      const roles = [...new Set(cities.flatMap(row => row.roles))].sort() as ('author' | 'reviewer')[];
+      const contributor = await publicContributor(String(user.id), typeof user.nickname === 'string' ? user.nickname : undefined,
+        publicId, roles);
       res.set('Cache-Control', 'public, max-age=60').json({ ...contributor, cities });
     } catch (error) { next(error); }
   });

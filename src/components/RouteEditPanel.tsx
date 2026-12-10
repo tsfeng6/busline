@@ -1,5 +1,5 @@
 import { ContributionFields } from './ContributionFields';
-import { contributionForSubmit, contributionSources, emptyContribution, type Contribution, type ContributionReceipt } from '../utils/contributionAgreement';
+import { contributionForSubmit, contributionSources, emptyContribution, reviewerContributionNotice, reviewerContributionVersion, type Contribution, type ContributionReceipt } from '../utils/contributionAgreement';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ClipboardList, Edit3, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
 import { importFormats, makeCityImportDataset, type CityImportFormat, type CityImportGeometry, type ImportCrs } from '../utils/cityImportFormats';
@@ -437,6 +437,8 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [publishedCities, setPublishedCities] = useState<PublishedCity[]>();
+  const [reviewerCredit, setReviewerCredit] = useState<{ accepted: boolean }>();
+  const [creditBusy, setCreditBusy] = useState(false);
   const [catalogError, setCatalogError] = useState('');
   const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
   const cities = user?.canManage
@@ -453,14 +455,28 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
     return () => { active = false; };
   }, [signedIn, tab]);
   useEffect(() => {
-    if (!signedIn) { setUser(undefined); return; }
+    if (!signedIn) { setUser(undefined); setReviewerCredit(undefined); return; }
     const controller = new AbortController();
     routeEditRequest<RouteEditUser>('/me', undefined, controller.signal).then(account => {
       setUser(account);
     })
       .catch(error => { if (!controller.signal.aborted) setMessage(errorMessage(error)); });
+    routeEditRequest<{ accepted: boolean }>('/reviewer-contribution', undefined, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setReviewerCredit(result); })
+      .catch(() => { /* reviewer credit is optional */ });
     return () => controller.abort();
   }, [signedIn, refresh]);
+  async function acceptReviewerCredit() {
+    if (creditBusy) return;
+    setCreditBusy(true);
+    try {
+      await routeEditRequest('/reviewer-contribution', {
+        method: 'POST', body: { accepted: true, version: reviewerContributionVersion },
+      });
+      setReviewerCredit({ accepted: true });
+    } catch (error) { setMessage(errorMessage(error)); }
+    finally { setCreditBusy(false); }
+  }
   useEffect(() => {
     if (!signedIn || (tab === 'review' && !currentCity && !user?.canManage)) return;
     const controller = new AbortController();
@@ -673,6 +689,16 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
             {user && !user.canManage && <button type="button" className={secondary} onClick={() => setDrawer('application')}>申请其他城市</button>}
             {!!selectedOrders.length && <button type="button" className={primary} disabled={busy} onClick={() => void approveSelection()}>批准所选 · {selectedOrders.length}</button>}
           </div>
+          {user && (user.canManage || user.reviewerCities.length > 0) && reviewerCredit && (
+            reviewerCredit.accepted
+              ? <p className="text-xs text-m3-secondary">已同意公开审核署名</p>
+              : <div className="space-y-1.5 rounded-xl border border-m3-outline-variant/60 bg-m3-surface-container px-3 py-2 text-xs">
+                <p className="leading-5 text-m3-secondary">{reviewerContributionNotice}</p>
+                <button type="button" className={secondary} disabled={creditBusy} onClick={() => void acceptReviewerCredit()}>
+                  {creditBusy ? '正在保存…' : '同意公开审核署名'}
+                </button>
+              </div>
+          )}
           {orderButtons.length ? orderButtons : <p className="editor-empty">{ordersLoading ? '正在读取…' : '暂无待审核线路。'}</p>}
           {(listOffset > 0 || hasMore) && <div className="flex gap-2">
             <button className={button} disabled={busy || !listOffset} onClick={() => { setOpen(undefined); clearItem(); setSelectedOrders([]); setListOffset(listOffset - 50); }}>上一批</button>

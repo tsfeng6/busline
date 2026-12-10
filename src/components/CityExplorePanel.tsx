@@ -111,7 +111,8 @@ function CityContributors({ city, onOpen }: { city: string; onOpen: (id: string)
     {!!people.length && <ul className="flex flex-wrap gap-2">
       {people.map(person => <li key={person.id}>
         <button type="button" onClick={() => onOpen(person.id)}
-          title={person.name} aria-label={'查看 ' + person.name + ' 的个人主页'}
+          title={[person.name, person.roles?.includes('author') ? '线路贡献' : '', person.roles?.includes('reviewer') ? '审核贡献' : ''].filter(Boolean).join(' · ')}
+          aria-label={'查看 ' + person.name + ' 的个人主页'}
           className="workspace-control block rounded-full ring-1 ring-m3-outline-variant hover:ring-2 hover:ring-m3-primary">
           <ContributorAvatar person={person} className="h-8 w-8" />
         </button>

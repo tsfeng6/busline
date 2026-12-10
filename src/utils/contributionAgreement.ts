@@ -1,4 +1,8 @@
 export const contributionVersion = '2026-12-10';
+export const reviewerContributionVersion = '2026-12-10';
+export const reviewerCreditCutoff = Date.parse('2026-12-10T23:00:00+08:00');
+export const reviewerContributionNotice =
+  '我同意将我的审核工作作为“审核贡献”在本站公开署名。该授权仅用于署名展示，可联系运营方撤回。';
 
 export const contributionSources = {
   firsthand: '自行调查或记录',

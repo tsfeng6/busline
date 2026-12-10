@@ -3,7 +3,9 @@ import { X } from 'lucide-react';
 import { avatarInitials } from '../utils/avatarInitials';
 import { routeEditRequest } from '../utils/routeEditClient';
 
-export type PublicContributor = { id: string; name: string; avatarUrl?: string };
+export type ContributorRole = 'author' | 'reviewer';
+export type PublicContributor = { id: string; name: string; avatarUrl?: string; roles?: ContributorRole[] };
+const roleLabels: Record<ContributorRole, string> = { author: '线路贡献', reviewer: '审核贡献' };
 
 export function ContributorAvatar({ person, className }: { person: PublicContributor; className: string }) {
   const [failed, setFailed] = useState(false);
@@ -15,7 +17,7 @@ export function ContributorAvatar({ person, className }: { person: PublicContrib
   </span>;
 }
 
-type ContributorProfile = PublicContributor & { cities: { city: string; count: number }[] };
+type ContributorProfile = PublicContributor & { cities: { city: string; count: number; roles?: ContributorRole[] }[] };
 
 export function ContributorProfileDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -51,6 +53,12 @@ export function ContributorProfileDialog({ id, onClose }: { id: string; onClose:
       </header>
       <div className="space-y-3 p-3.5">
         {error ? <p role="alert" className="text-sm">{error}</p> : !profile ? <p role="status" className="text-sm">正在加载个人主页…</p> : <>
+          {!!profile.roles?.length && <div className="flex flex-wrap gap-1.5">
+            {profile.roles.map(role => <span key={role}
+              className="rounded-full bg-m3-primary-container px-2 py-0.5 text-[10px] font-bold text-m3-on-primary-container">
+              {roleLabels[role]}
+            </span>)}
+          </div>}
           <div className="grid grid-cols-2 gap-2">
             {[[count, '参与更动'], [profile.cities.length, '贡献城市']].map(([value, label]) =>
               <div key={label} className="rounded-xl border border-m3-outline-variant/45 bg-[#fbf9f2] p-2.5 text-center">

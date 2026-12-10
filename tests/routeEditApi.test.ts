@@ -1,4 +1,4 @@
-import { contributionVersion } from '../src/utils/contributionAgreement';
+import { contributionVersion, reviewerContributionVersion, reviewerCreditCutoff } from '../src/utils/contributionAgreement';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
@@ -871,12 +871,16 @@ test('public city contributors include published submitters and reviewers once',
   addUser.run(ids.author, '提交者');
   addUser.run(ids.reviewer, '审核员');
   addUser.run(ids.tagged, '未发布用户');
+  const newReviewer = randomUUID();
+  addUser.run(newReviewer, '新审核员');
   const addOrder = db.prepare(`INSERT INTO edit_orders(id,author,reviewer,city,mode,revision,state,created,updated)
-    VALUES(?,?,?,?,'mixed','test',?,1,1)`);
-  addOrder.run(randomUUID(), ids.author, ids.reviewer, '玉林', 'published');
-  addOrder.run(randomUUID(), ids.reviewer, ids.reviewer, '玉林', 'published');
-  addOrder.run(randomUUID(), ids.tagged, ids.reviewer, '玉林', 'pending');
-  addOrder.run(randomUUID(), ids.tagged, ids.reviewer, '北京', 'published');
+    VALUES(?,?,?,?,'mixed','test',?,1,?)`);
+  addOrder.run(randomUUID(), ids.author, ids.reviewer, '玉林', 'published', 1);
+  addOrder.run(randomUUID(), ids.reviewer, ids.reviewer, '玉林', 'published', 1);
+  addOrder.run(randomUUID(), ids.tagged, ids.reviewer, '玉林', 'pending', 1);
+  addOrder.run(randomUUID(), ids.tagged, ids.reviewer, '北京', 'published', 1);
+  const newOrder = randomUUID();
+  addOrder.run(newOrder, ids.author, newReviewer, '玉林', 'published', reviewerCreditCutoff + 1000);
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address() as { port: number };
@@ -887,16 +891,78 @@ test('public city contributors include published submitters and reviewers once',
     const { contributors } = await list.json();
     assert.deepEqual(new Set(contributors.map((person: { name: string }) => person.name)), new Set(['提交者', '审核员']));
     assert.equal(contributors.length, 2);
-    const profile = await fetch(endpoint + '/' + ids.reviewer);
+    const reviewer = contributors.find((person: { name: string }) => person.name === '审核员');
+    assert.deepEqual(reviewer.roles, ['author', 'reviewer']);
+    assert.ok(reviewer.id !== ids.reviewer);
+    assert.equal((await fetch(endpoint + '/' + ids.reviewer)).status, 404);
+    const profile = await fetch(endpoint + '/' + reviewer.id);
     assert.equal(profile.status, 200);
-    assert.deepEqual((await profile.json()).cities, [{ city: '北京', count: 1 }, { city: '玉林', count: 2 }]);
+    assert.deepEqual((await profile.json()).cities, [
+      { city: '北京', count: 1, roles: ['reviewer'] },
+      { city: '玉林', count: 2, roles: ['author', 'reviewer'] },
+    ]);
     assert.equal((await fetch(endpoint + '/' + inactiveId)).status, 404);
+
+    db.prepare('INSERT INTO edit_reviewer_contributions(reviewer,version,accepted_at) VALUES(?,?,?)')
+      .run(newReviewer, reviewerContributionVersion, Date.now());
+    const consented = await fetch(endpoint + '?' + new URLSearchParams({ city: '玉林市' })).then(r => r.json());
+    const added = consented.contributors.find((person: { name: string }) => person.name === '新审核员');
+    assert.deepEqual(added.roles, ['reviewer']);
   } finally {
     db.close();
     server.close();
     await once(server, 'close');
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('reviewer attribution consent is versioned', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reviewer-consent-'));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => ({ id: ids.reviewer, nickname: '审核员' })));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  const request = (method = 'GET', body?: unknown) =>
+    fetch(`http://127.0.0.1:${port}/route-editor/reviewer-contribution`, {
+      method, headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    assert.equal((await request().then(r => r.json())).accepted, false);
+    assert.equal((await request('POST', { accepted: true, version: 'old' })).status, 400);
+    assert.equal((await request('POST', { accepted: true, version: reviewerContributionVersion })).status, 200);
+    assert.equal((await request().then(r => r.json())).accepted, true);
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('reviewer contribution events require explicit consent', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reviewer-contribution-'));
+  createRouteEditApi(root, {}, async () => null);
+  const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+  const reviewer = randomUUID();
+  const order = randomUUID();
+  db.prepare('INSERT INTO edit_users(id,nickname) VALUES(?,?)').run(reviewer, '审核员');
+  db.prepare(`INSERT INTO edit_orders(id,author,reviewer,city,mode,revision,state,created,updated)
+    VALUES(?,?,?,'玉林','mixed','test','published',1,2)`).run(order, reviewer, reviewer);
+  db.prepare(`INSERT INTO edit_submission_details(order_id,author_name,manager_only,reviewer_name)
+    VALUES(?,'提交者',0,'审核员')`).run(order);
+  const { reviewerContributionEvents } = await import('../scripts/city-contributions');
+  assert.deepEqual(reviewerContributionEvents(db, order), []);
+  db.prepare('INSERT INTO edit_reviewer_contributions(reviewer,version,accepted_at) VALUES(?,?,?)')
+    .run(reviewer, reviewerContributionVersion, Date.now());
+  const [event] = reviewerContributionEvents(db, order);
+  assert.equal(event.role, 'reviewer');
+  assert.equal(event.operation, 'review');
+  assert.equal(event.contributor, '审核员');
+  assert.equal(event.agreementVersion, reviewerContributionVersion);
+  assert.ok(!JSON.stringify(event).includes(reviewer));
+  db.close();
+  await rm(root, { recursive: true, force: true });
 });
 
 test('a route family lists all its directions and resolves their stops with or without the search index', async t => {

@@ -19,7 +19,7 @@ type Event = {
   directionId: string;
   directionName: string;
   directionDigest: string;
-  operation: 'new' | 'modified';
+  operation: 'new' | 'modified' | 'review';
   fields: string[];
   contributor: string;
   source: string;
@@ -27,6 +27,7 @@ type Event = {
   publicationRequestedAt: string;
   matchedHistoricalRecord?: true;
   firstRecordedIn?: string;
+  role?: 'author' | 'reviewer';
 };
 export type AppliedContribution = { line: BusLine; fields: string[] };
 type Entry = {
@@ -106,8 +107,28 @@ function toEvent(row: Entry, line: BusLine, historical = false, fields = JSON.pa
     operation: row.kind === 'new' ? 'new' : 'modified', fields,
     contributor: row.contributor || '社区贡献者', source: row.source || 'unknown',
     agreementVersion: row.version || undefined, publicationRequestedAt: new Date(row.requestedAt).toISOString(),
+    role: 'author',
     ...(historical ? { matchedHistoricalRecord: true } : {}),
   };
+}
+
+export function reviewerContributionEvents(db: DatabaseSync, orderId: string): Event[] {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='edit_reviewer_contributions'").get()) return [];
+  const row = db.prepare(`SELECT o.id,o.reviewer,o.updated,d.reviewer_name,rc.version,
+    coalesce(u.nickname,d.reviewer_name,'审核贡献者') AS contributor
+    FROM edit_orders o
+    LEFT JOIN edit_submission_details d ON d.order_id=o.id
+    LEFT JOIN edit_reviewer_contributions rc ON rc.reviewer=o.reviewer
+    LEFT JOIN edit_users u ON u.id=o.reviewer
+    WHERE o.id=? AND o.state='published' AND o.reviewer IS NOT NULL AND rc.version IS NOT NULL`).get(orderId) as
+    { id: string; reviewer: string; updated: number; version: string; contributor: string } | undefined;
+  if (!row) return [];
+  return [{
+    id: sha256(`${row.id}:reviewer:${row.reviewer}`), directionId: '', directionName: '', directionDigest: '',
+    operation: 'review', fields: [], contributor: row.contributor, source: 'internal-review',
+    agreementVersion: row.version, publicationRequestedAt: new Date(Number(row.updated)).toISOString(),
+    role: 'reviewer',
+  }];
 }
 
 function entries(db: DatabaseSync, orderCondition: string, params: string[]) {
