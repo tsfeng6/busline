@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { UserRound, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { avatarInitials } from '../utils/avatarInitials';
 import { routeEditRequest } from '../utils/routeEditClient';
 
 export type PublicContributor = { id: string; name: string; avatarUrl?: string };
 
 export function ContributorAvatar({ person, className }: { person: PublicContributor; className: string }) {
   const [failed, setFailed] = useState(false);
-  return <span className={`grid shrink-0 place-items-center overflow-hidden rounded-full bg-m3-primary-container text-m3-primary ${className}`}>
+  return <span className={`grid shrink-0 place-items-center overflow-hidden rounded-full bg-m3-primary text-xs font-black text-white ${className}`}>
     {person.avatarUrl && !failed
       ? <img src={person.avatarUrl} alt="" referrerPolicy="no-referrer" loading="lazy" onError={() => setFailed(true)}
           className="h-full w-full object-cover" />
-      : <UserRound size={19} aria-hidden="true" />}
+      : <span aria-hidden="true">{avatarInitials(person.name)}</span>}
   </span>;
 }
 

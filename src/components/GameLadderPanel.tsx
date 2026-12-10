@@ -1,6 +1,6 @@
 import type { LeaderboardEntry } from '../utils/gameAccount';
+import { avatarInitials } from '../utils/avatarInitials';
 
-const initials = (name: string) => /^[A-Za-z]/.test(name) ? (name.match(/[A-Za-z]/g)?.join('').slice(0, 2).toUpperCase() || '玩') : name.slice(0, 1) || '玩';
 
 export function GameLadderPanel({ title, entries, loading }: { title: string; entries: LeaderboardEntry[]; loading?: boolean }) {
   const top = entries.filter(entry => entry.rank <= 5).slice(0, 5);
@@ -10,7 +10,7 @@ export function GameLadderPanel({ title, entries, loading }: { title: string; en
     <div className="space-y-1.5">
       {loading ? <p className="py-5 text-center text-[11px] font-bold text-slate-400">读取中…</p> : top.length ? top.map(entry => <div key={`${entry.rank}-${entry.displayName}`} className="flex items-center gap-2 text-[11px]">
         <span className="w-4 text-center font-black text-m3-primary">{entry.rank}</span>
-        {entry.avatarUrl ? <img src={entry.avatarUrl} alt="" className="h-6 w-6 rounded-full object-cover" /> : <span className="flex h-6 w-6 items-center justify-center rounded-full bg-m3-primary text-[9px] font-black text-white">{initials(entry.displayName)}</span>}
+        {entry.avatarUrl ? <img src={entry.avatarUrl} alt="" className="h-6 w-6 rounded-full object-cover" /> : <span className="flex h-6 w-6 items-center justify-center rounded-full bg-m3-primary text-[9px] font-black text-white">{avatarInitials(entry.displayName)}</span>}
         <span className="min-w-0 flex-1 truncate font-bold text-slate-700">{entry.displayName}</span><span className="font-black text-m3-primary">{entry.score}</span>
       </div>) : <p className="py-5 text-center text-[11px] font-bold text-slate-400">暂无成绩</p>}
       {top.length >= 5 && <p className="pl-6 text-xs font-black tracking-[0.3em] text-slate-400">…</p>}
