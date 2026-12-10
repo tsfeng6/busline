@@ -1,3 +1,4 @@
+import type { RouteDirection } from '../utils/routeEditClient';
 import { DatabaseSync } from 'node:sqlite';
 import { readFile, readlink, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -5,7 +6,7 @@ import { readNodeCityBvpkPart } from '../../scripts/city-bvpk-files';
 import { cityBvpkManifest } from '../utils/cityBvpk';
 import { cityDataKey } from '../utils/cityDataset';
 import { decodeCityPart, isCityParts, validateCityPart } from '../utils/cityStorage';
-import { lineBaseIdentity } from '../utils/lineIdentity';
+import { routeFamilyIdentity, lineBaseIdentity } from '../utils/lineIdentity';
 import type { BusLine } from '../types';
 
 export type ServerSearchResult =
@@ -709,6 +710,17 @@ export class NationalSearchService {
       resolvedCity: explicitCity?.city || (activeCityKey ? byKey.get(activeCityKey)?.city : undefined),
       scope: explicitCity ? 'city' : requestedScope,
     };
+  }
+
+  getDirections(city: string, name: string): RouteDirection[] {
+    const db = this.open();
+    if (!db) return [];
+    const family = routeFamilyIdentity(name);
+    const rows = db.prepare(`SELECT line_id AS id,name,city,start_stop AS startStop,end_stop AS endStop,stime,etime,suspended
+      FROM lines WHERE base_name=? AND city_key=? ORDER BY part,part_index`)
+      .all(lineBaseIdentity(name), cityDataKey(city));
+    return rows.filter(row => routeFamilyIdentity(String(row.name)) === family)
+      .map(row => ({ ...row, suspended: Boolean(row.suspended) })) as RouteDirection[];
   }
 
   /** Reads a single BusLine (with full geometry) directly from its BVPK part without loading the whole city. */

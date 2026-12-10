@@ -5,7 +5,7 @@ import { readNodeCityBvpkPart } from '../../scripts/city-bvpk-files';
 import { cityBvpkManifest } from '../utils/cityBvpk';
 import { cityDataKey, normalizeCityDataset } from '../utils/cityDataset';
 import { decodeCityPart, isCityParts, validateCityPart } from '../utils/cityStorage';
-import { lineBaseIdentity } from '../utils/lineIdentity';
+import { lineBaseIdentity, routeFamilyIdentity } from '../utils/lineIdentity';
 import { distanceMeters, type Point } from '../utils/localTransit';
 import { stationGroupRadius, stopNameKey } from '../utils/stopIdentity';
 import { stationStopMatches, type StationToRename } from '../utils/stationRename';
@@ -262,6 +262,19 @@ export class RouteEditBaseline {
     const identified = (catalog.byId.get(id) ?? []).filter(line => key(line.name) === key(name));
     const matches = identified.length ? identified : named;
     return matches.length === 1 ? { entry: matches[0], uniqueName: named.length === 1 } : null;
+  }
+
+  async directions(city: string, name: string) {
+    const family = routeFamilyIdentity(name);
+    const catalog = await this.get(city, { needHashes: false });
+    return Promise.all((catalog.byBaseName.get(lineBaseIdentity(name)) ?? [])
+      .filter(entry => routeFamilyIdentity(entry.name) === family)
+      .map(async entry => {
+        const line = (await catalog.readPart(entry.part)).lines[entry.index];
+        return { id: line.id, name: line.name, city: line.city || city, stime: line.stime, etime: line.etime,
+          startStop: line.start_stop || line.via_stops?.[0]?.name, endStop: line.end_stop || line.via_stops?.at(-1)?.name,
+          suspended: Boolean(line.suspended) };
+      }));
   }
 
   async publishedDirection(catalog: Catalog, id: string, name: string) {

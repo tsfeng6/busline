@@ -200,3 +200,21 @@
 
 .workspace-icon, .editor-zoom button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 2.5rem; min-height: 2.5rem; padding: 0; }
 .editor-zoom button { display: grid; }
+
+.editor-workspace[data-editor-family="true"] {
+  --editor-family-height: clamp(6rem, 20dvh, 10rem);
+}
+.editor-workspace[data-editor-family="true"] .editor-map-frame {
+  bottom: calc(var(--editor-inset) + var(--editor-gap) * 2 + var(--editor-family-height) + var(--editor-dock));
+}
+.editor-family-directions {
+  bottom: calc(var(--editor-inset) + var(--editor-dock) + var(--editor-gap));
+  height: var(--editor-family-height);
+}
+@media (min-width: 800px) {
+  .editor-workspace[data-editor-family="true"] .editor-map-frame {
+    left: calc(var(--editor-inset) + var(--editor-rail) + var(--editor-gap));
+    bottom: calc(var(--editor-inset) + var(--editor-dock) + var(--editor-gap));
+  }
+  .editor-family-directions { height: auto; }
+}

@@ -283,14 +283,14 @@ const primary = 'workspace-control editor-primary inline-flex min-h-10 items-cen
 const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
 
 export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, onOpenLine, version, tab, onTab, onComparison,
-  tools, editing, editorName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, accountId, onPreviewDrafts }: {
+  tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, accountId, onPreviewDrafts }: {
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; onOpenLine?: () => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
   drafts: EditorDraft[];
   accountId?: string; onEditDraft: (draft: EditorDraft) => void;
   submitting: boolean; submitNotice: string; onSubmitDrafts: () => Promise<void>; onRemoveDraft: (id: string) => void;
   onPreviewDrafts?: (previews: DraftPreview[]) => void;
-  tools: ReactNode; editing: boolean; editorName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
+  tools: ReactNode; editing: boolean; editorName?: string; familyName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [drawer, setDrawer] = useState<'import' | 'orders' | 'drafts' | 'application'>();
@@ -662,8 +662,8 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
         <div className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto sm:shrink-0">
           <span className="editor-dock-icon">{loading ? <Loader2 size={19} className="animate-spin"/> : signedIn ? <PencilLine size={19}/> : <LockKeyhole size={18}/>}</span>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-bold sm:text-base">{editing ? editorName || '新线路' : linkedRouteName || '线路绘制'}</h1>
-            <p className="truncate text-xs text-m3-secondary">{loading ? '正在检查登录…' : !signedIn ? '登录后即可绘制或提交线路。' : !mapReady ? '正在准备地图…' : editing ? '点地图添加节点，拖动查看周边。' : ''}</p>
+            <h1 className="truncate text-sm font-bold sm:text-base">{editing ? editorName || '新线路' : familyName || linkedRouteName || '线路绘制'}</h1>
+            <p className="truncate text-xs text-m3-secondary">{loading ? '正在检查登录…' : !signedIn ? '登录后即可绘制或提交线路。' : !mapReady ? '正在准备地图…' : editing ? '点地图添加节点，拖动查看周边。' : familyName ? '选择方向后即可编辑。' : ''}</p>
           </div>
         </div>
         {!signedIn && !loading && <button className={primary + ' shrink-0'} onClick={onSignIn}>登录</button>}
@@ -672,9 +672,11 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, on
             onClick={() => { setReturnedOffset(0); setReturnedRefresh(value => value + 1); setDrawer('drafts'); }}>
             待提交{drafts.length ? ` · ${drafts.length}` : ''}{returnedDrafts.length ? ' · 有退回' : ''}
           </button>
-          <button className={drafts.length ? secondary : primary} onClick={onOpenLine || onDraw} disabled={!mapReady}><PencilLine size={16}/>{onOpenLine ? '打开线路' : '绘制新线路'}</button>
-          {onOpenLine && <button className={secondary} onClick={onDraw} disabled={!mapReady}>新建</button>}
-          <button className={secondary} onClick={() => { setImportOpened(true); setDrawer('import'); }}><FileUp size={16}/>批量导入</button>
+          {!familyName && <>
+            <button className={drafts.length ? secondary : primary} onClick={onOpenLine || onDraw} disabled={!mapReady}><PencilLine size={16}/>{onOpenLine ? '打开线路' : '绘制新线路'}</button>
+            {onOpenLine && <button className={secondary} onClick={onDraw} disabled={!mapReady}>新建</button>}
+            <button className={secondary} onClick={() => { setImportOpened(true); setDrawer('import'); }}><FileUp size={16}/>批量导入</button>
+          </>}
           <button className={secondary} onClick={() => { setOpen(undefined); clearItem(); setDrawer('orders'); }}><ClipboardList size={16}/>我的提交</button>
         </div>}
       </div>

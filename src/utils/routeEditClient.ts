@@ -1,5 +1,10 @@
 import type { BusLine } from '../types';
 
+export type RouteDirection = {
+  id: string; name: string; city: string; startStop?: string; endStop?: string;
+  stime?: string; etime?: string; suspended?: boolean;
+};
+
 export type RouteDataSource = { type: 'amap' } | { type: 'contributor'; name: string; avatarUrl?: string };
 
 export type RouteEditUser = { id: string; nickname: string; reviewerCities: string[]; canManage: boolean; adminUnlocked: boolean };

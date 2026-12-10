@@ -8,6 +8,7 @@ import express from 'express';
 import test from 'node:test';
 import { createHmac, randomUUID } from 'node:crypto';
 import { createRouteEditApi } from '../src/server/routeEditApi';
+import { syncSearchIndex } from '../src/server/searchIndex';
 import type { BusLine } from '../src/types';
 import { loadCityUpdateAmapKey } from '../scripts/update-city-data';
 
@@ -837,6 +838,41 @@ test('deleting an already absent direction is treated as satisfied', async () =>
   assert.equal(skipped.lines.length, 1);
   const removed = merge(dataset, approval, [{ kind: 'deleted', before: lineHash(baseLine), line: JSON.stringify(baseLine) }] as never);
   assert.equal(removed.lines.length, 0);
+});
+
+test('a route family lists all its directions and resolves their stops with or without the search index', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'route-directions-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const data = join(root, 'release', 'city-data', 'v1', '上海');
+  const reverse = { ...baseLine, id: 'reverse', name: '1路(乙--甲)', via_stops: baseLine.via_stops!.toReversed() };
+  const variant = { ...baseLine, id: 'variant', name: '1路(区间)(甲--乙)' };
+  await mkdir(data, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  await writeFile(join(data, 'latest.json'), JSON.stringify({ city: '上海', lines: [baseLine, reverse, variant] }));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => null));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  try {
+    const search = (path: string, params: Record<string, string>) =>
+      fetch(`http://127.0.0.1:${port}/route-editor/search/${path}?` + new URLSearchParams({ city: '上海市', ...params }));
+    const checkFamily = async () => {
+      const family = await search('directions', { name: '1路' });
+      assert.equal(family.status, 200);
+      const { directions } = await family.json();
+      assert.deepEqual(directions.map((direction: { id: string }) => direction.id), [baseLine.id, reverse.id]);
+      const detail = await search('line', { id: reverse.id, name: reverse.name });
+      assert.equal(detail.status, 200);
+      assert.deepEqual((await detail.json()).line.via_stops, reverse.via_stops);
+    };
+    await checkFamily();
+    assert.equal((await syncSearchIndex(root)).updatedCities, 1);
+    await checkFamily();
+  } finally {
+    server.close();
+    await once(server, 'close');
+  }
 });
 
 test('station renames select all nearby directions across cities and submit atomically', async () => {

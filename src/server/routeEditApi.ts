@@ -2047,6 +2047,17 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     } catch (error) { next(error); }
   });
 
+  router.get('/search/directions', async (req, res, next) => {
+    try {
+      const city = cityKey(req.query.city);
+      const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+      if (!name || name.length > 200) throw fail(400, '缺少线路名称。');
+      const indexed = searchService.getDirections(city, name);
+      const directions = indexed.length ? indexed : await baseline.directions(city, name);
+      res.set('Cache-Control', 'public, max-age=60').json({ directions });
+    } catch (error) { next(error); }
+  });
+
   router.get('/search/line', async (req, res, next) => {
     res.set('Cache-Control', 'public, max-age=60');
     try {
@@ -2054,7 +2065,14 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       const id = String(req.query.id ?? '').trim().slice(0, 120);
       const name = String(req.query.name ?? '').trim().slice(0, 200);
       if (!id && !name) throw fail(400, '缺少线路标识。');
-      const line = await searchService.getLineDetail(city, id, name);
+      let line = await searchService.getLineDetail(city, id, name);
+      if (!line && name) {
+        const catalog = await baseline.get(city, { needHashes: false }).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+          return null;
+        });
+        if (catalog) line = (await baseline.publishedDirection(catalog, id, name))?.line ?? null;
+      }
       if (!line) throw fail(404, '未找到该线路。');
       res.json({ line });
     } catch (error) { next(error); }
