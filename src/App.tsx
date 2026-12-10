@@ -6481,7 +6481,6 @@ export default function App() {
         try {
           if (drafts.some(draft => draft.missingTarget)) throw Error('有线路的原方向已无法匹配，请先从待提交列表移除该方向再提交其他线路。');
           const revisions = new Set(drafts.flatMap(draft => draft.revision ? [draft.revision] : []));
-          if (revisions.size > 1) throw Error('存在不同版本的线路，请重新打开有变更的方向。');
           await submitRouteEdit(city, 'mixed', drafts, revisions.values().next().value);
           const sent = new Set(drafts.map(draft => draft.localId));
           setEditorDrafts(current => current.filter(draft => !sent.has(draft.localId)));

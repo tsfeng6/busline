@@ -746,6 +746,84 @@ test('pending route edits share an edit pool and later submissions supersede old
   }
 });
 
+test('mixed drafts submit after an unrelated city update using their line base', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'route-edit-mixed-revision-'));
+  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  await mkdir(city, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  const other: BusLine = { ...baseLine, id: 'test-route-2', name: '2路(甲--乙)' };
+  await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine, other] }));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => ({ id: ids.author, nickname: 'author' })));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const request = (path: string, method = 'GET', body?: unknown) =>
+    fetch(`http://127.0.0.1:${address.port}/route-editor${path}`, {
+      method, headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    const lineUrl = '/line?' + new URLSearchParams({ city: '上海', id: baseLine.id, name: baseLine.name });
+    const opened = await request(lineUrl).then(r => r.json());
+    await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine, { ...other, stime: '07:00' }] }));
+    const current = await request(lineUrl).then(r => r.json());
+    assert.notEqual(current.revision, opened.revision);
+
+    const created = await request('/orders', 'POST', { city: '上海', mode: 'mixed', revision: opened.revision });
+    assert.equal(created.status, 201);
+    const { id } = await created.json();
+    const item = randomUUID();
+    assert.equal((await request(`/orders/${id}/items/${item}`, 'PUT', {
+      line: { ...opened.line, stime: '06:10' }, target: opened.target, base: opened.baseHash, reason: '调整首班',
+    })).status, 200);
+    assert.equal((await request(`/orders/${id}/submit`, 'POST')).status, 200);
+    const submitted = await request(`/orders/${id}`).then(r => r.json());
+    assert.equal(submitted.order.state, 'pending');
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('mixed drafts reject a line changed after the item was written', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'route-edit-mixed-line-change-'));
+  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  await mkdir(city, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  const other: BusLine = { ...baseLine, id: 'test-route-2', name: '2路(甲--乙)' };
+  await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine, other] }));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => ({ id: ids.author, nickname: 'author' })));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const request = (path: string, method = 'GET', body?: unknown) =>
+    fetch(`http://127.0.0.1:${address.port}/route-editor${path}`, {
+      method, headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    const lineUrl = '/line?' + new URLSearchParams({ city: '上海', id: baseLine.id, name: baseLine.name });
+    const opened = await request(lineUrl).then(r => r.json());
+    const { id } = await request('/orders', 'POST', { city: '上海', mode: 'mixed', revision: opened.revision }).then(r => r.json());
+    assert.equal((await request(`/orders/${id}/items/${randomUUID()}`, 'PUT', {
+      line: { ...opened.line, stime: '06:10' }, target: opened.target, base: opened.baseHash, reason: '调整首班',
+    })).status, 200);
+    await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [{ ...baseLine, stime: '05:00' }, other] }));
+    const submitted = await request(`/orders/${id}/submit`, 'POST');
+    assert.equal(submitted.status, 409);
+    assert.match((await submitted.json()).error, /该线路已有新的修改/);
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('deleting an already absent direction is treated as satisfied', async () => {
   const { merge } = await import('../scripts/publish-route-edits');
   const { lineHash } = await import('../src/server/routeEditBaseline');

@@ -1016,7 +1016,10 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const city = cityKey(req.body?.city), mode = req.body?.mode;
     if (!['batch', 'draw', 'edit', 'mixed'].includes(mode)) throw fail(400, '提交类型无效。');
     const catalog = await baseline.get(city);
-    if (req.body.revision && req.body.revision !== catalog.revision) throw fail(409, '城市数据已更新，请重新比对。');
+    // Editor drafts carry a per-line base hash; writeItems validates that against
+    // the current catalog. Only batch imports need the whole-city revision gate.
+    if (mode !== 'mixed' && req.body.revision && req.body.revision !== catalog.revision)
+      throw fail(409, '城市数据已更新，请重新比对。');
     const id = randomUUID(), now = Date.now();
     db.prepare('INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,?,?,?,?,?,?)')
       .run(id, user.id, city, mode, catalog.revision, 'draft', now, now);
@@ -1028,7 +1031,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (!Array.isArray(items) || !items.length || items.length > 32 || (['draw', 'edit'].includes(order.mode) && items.length > 1))
       throw fail(400, '提交条目数量无效。');
     const catalog = await baseline.get(order.city);
-    if (catalog.revision !== order.revision) throw fail(409, '城市数据已更新，请重新比对。');
+    if (order.mode !== 'mixed' && catalog.revision !== order.revision)
+      throw fail(409, '城市数据已更新，请重新比对。');
     draftOf(req, user);
     if (readRole(user.id).suspended) throw fail(403, '该账号已暂停线路编辑。');
     const write = db.prepare(`INSERT INTO edit_items(order_id,item_id,target,name,kind,fields,before,reason,line) VALUES(?,?,?,?,?,?,?,?,?)
@@ -1153,8 +1157,28 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   router.post('/orders/:id/submit', route(async (req, res, user) => {
     const order = draftOf(req, user);
-    if ((await baseline.get(order.city)).revision !== order.revision) throw fail(409, '城市数据已更新，请重新比对。');
+    const catalog = await baseline.get(order.city);
+    if (order.mode !== 'mixed' && catalog.revision !== order.revision)
+      throw fail(409, '城市数据已更新，请重新比对。');
     if (!one('SELECT 1 FROM edit_items WHERE order_id=? LIMIT 1', order.id)) throw fail(400, '请先添加要提交的线路。');
+    if (order.mode === 'mixed') {
+      const items = db.prepare(`SELECT target,kind,before FROM edit_items
+        WHERE order_id=? AND target IS NOT NULL AND kind IN ('modified','deleted')`).all(order.id) as
+        { target: string; kind: string; before: string | null }[];
+      for (const item of items) {
+        const target = String(item.target);
+        // A pending pool is the merge base; its own check below validates it.
+        if (poolFor(order.city, target)) continue;
+        const entry = catalog.byTarget.get(target);
+        if (!entry) {
+          if (item.kind === 'deleted') continue;
+          throw fail(409, '该线路已不存在，请重新打开线路后再提交。');
+        }
+        const current = lineHash((await catalog.readPart(entry.part)).lines[entry.index]);
+        if (item.before && current !== item.before)
+          throw fail(409, '该线路已有新的修改，请重新打开线路后再提交。');
+      }
+    }
     db.exec('BEGIN IMMEDIATE');
     try {
       const sources = db.prepare('SELECT source_order,source_item FROM edit_resubmission_items WHERE order_id=?').all(order.id);
