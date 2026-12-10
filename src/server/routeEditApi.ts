@@ -2192,8 +2192,9 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     role === 'author' || role === 'reviewer').sort();
   const publicContributor = async (id: string, nickname: string | undefined, publicId: string, roles: ('author' | 'reviewer')[]) => {
     const profile = await publicContributorProfile(id);
+    const hasAvatar = profile.avatarUrl?.startsWith('https://') || profile.avatarUrl?.startsWith('/account-gateway/');
     return { id: publicId, name: profile.name || nickname || '线路贡献者', roles,
-      avatarUrl: profile.avatarUrl?.startsWith('https://') ? `/route-editor/public-contributors/${encodeURIComponent(publicId)}/avatar` : undefined };
+      avatarUrl: hasAvatar ? `/route-editor/public-contributors/${encodeURIComponent(publicId)}/avatar` : undefined };
   };
   const publicIdPattern = /^[A-Za-z0-9_-]{16,32}$/;
 
@@ -2218,8 +2219,12 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       const user = one('SELECT id FROM edit_users WHERE public_contributor_id=?', req.params.id);
       if (!user) throw fail(404, '未找到贡献者。');
       const profile = await publicContributorProfile(String(user.id));
-      if (!profile.avatarUrl?.startsWith('https://')) throw fail(404, '未找到头像。');
-      const response = await fetch(profile.avatarUrl, { redirect: 'error', signal: AbortSignal.timeout(8000) });
+      const accountOrigin = accountBackendUrl(env.SUPABASE_URL, env.BUSLINE_LOCAL_ACCOUNTS === 'true');
+      const target = profile.avatarUrl?.startsWith('/account-gateway/') && accountOrigin
+        ? accountOrigin + profile.avatarUrl.slice('/account-gateway'.length)
+        : profile.avatarUrl;
+      if (!target || !/^https?:\/\//i.test(target)) throw fail(404, '未找到头像。');
+      const response = await fetch(target, { redirect: 'error', signal: AbortSignal.timeout(8000) });
       const type = response.headers.get('content-type') || '';
       if (!response.ok || !type.startsWith('image/')) throw fail(404, '未找到头像。');
       res.set('Content-Type', type);
