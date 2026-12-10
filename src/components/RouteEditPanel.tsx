@@ -847,7 +847,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
           <button type="button" className={primary} disabled={submitting || openingDraft ||
             !(activeDraftId ? readyDraftIds.includes(activeDraftId) : readyDraftIds.length === 1)}
             onClick={() => confirmSubmission(false)}>{submitting ? '正在提交…' : '提交审核'}</button>
-          {user?.canManage && readyDraftIds.length > 1 && <button type="button" className={secondary}
+          {readyDraftIds.length > 1 && <button type="button" className={secondary}
             disabled={submitting || openingDraft} onClick={() => confirmSubmission(true)}>批量提交</button>}
         </div>
       </div>}
