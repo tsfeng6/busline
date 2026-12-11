@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { Camera, ChevronRight, GitCommitHorizontal, Info, LogOut, ShieldAlert, Trophy, UserRound, X } from 'lucide-react';
 import { compressAvatar, endGameSession, gameAccountGateway as gateway, getBestGameRank, passwordLogin, updateGameProfile, type GameAccount } from '../utils/gameAccount';
-import { NotificationBell, useNotificationUnread } from './NotificationBell';
+import { NotificationBell, useNotificationUnread } from '../features/notifications/NotificationBell';
 
 type AccountTab = 'profile' | 'about';
 type UserSummaryStats = {

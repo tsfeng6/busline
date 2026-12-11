@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Bell, X } from 'lucide-react';
-import { routeEditRequest } from '../utils/routeEditClient';
+import { routeEditRequest } from '../../utils/routeEditClient';
 
 type Notice = {
   id: number;

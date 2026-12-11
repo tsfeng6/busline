@@ -1,7 +1,18 @@
-import { DepartureTimeFields, newServicePlan, ServiceCalendarFields } from './components/ServiceCalendarFields';
-import { normalizeServiceCalendar, type ServiceCalendarDraft, type ServicePlanDraft } from './utils/routeServiceCalendar';
+import { useBaseMapLayers, type BaseTileLayer } from './features/map/useBaseMapLayers';
+import type { MapMode, StationDisplayMode } from './types/map';
+import { useMapPreferences } from './features/map/useMapPreferences';
+import { DrawingTools } from './features/editor/DrawingTools';
+import { useDrawingLayer, type DrawingGroup } from './features/editor/useDrawingLayer';
+import { useTransitEmphasis } from './features/map/useTransitEmphasis';
+import { DrawingContextMenu } from './features/editor/DrawingContextMenu';
+import { EditorScheduleFields } from './features/editor/EditorScheduleFields';
+import { useEditorSchedule } from './features/editor/useEditorSchedule';
+import { useMapLifecycle } from './features/map/useMapLifecycle';
+import { useDrawingHistory } from './features/editor/useDrawingHistory';
+import { useDrawingContextMenu } from './features/editor/useDrawingContextMenu';
+import type { DrawingSubMode } from './features/editor/drawingState';
+import { useStationMove } from './features/editor/useStationMove';
 import { createWorkspaceBranch, nextWorkspaceBranchNumber, workspaceBranchBase } from './utils/workspaceBranch';
-import { normalizeRouteDepartures } from './utils/routeDepartures';
 import { orientPublishedRoute } from './utils/routeDirectionOrder';
 import { TermsDocument } from './components/TermsDocument';
 import type { Contribution } from './utils/contributionAgreement';
@@ -37,7 +48,7 @@ import { cityDataCache } from './utils/spatialLoader';
 import { lazyTimelineRoute } from './utils/lazyTimelineRoute';
 import { lazyStopMarker, viewportStopMarkers, syncLazyMarkers, clearStopMarkerGroup } from './utils/lazyStopMarker';
 import { RouteRenderIndex, offsetRoutePath, type RenderRoute } from './utils/routeRenderIndex';
-import { RouteEditPanel, type DraftPreview, type EditorTab, type RouteComparison } from './components/RouteEditPanel';
+import { RouteEditPanel, type DraftPreview, type EditorTab, type RouteComparison } from './features/editor/RouteEditPanel';
 import { routeEditRequest, submitRouteEdit, type EditableLine, type EditorDraft, type RouteDirection } from './utils/routeEditClient';
 import { CityDataPanel } from './components/CityDataPanel';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
@@ -45,12 +56,11 @@ import { isValidBusLineName, lineBaseIdentity, matchesReturnedLine, routeFamilyI
 import { expandSavedStationCoverage, extractCoverageStops, findCoveragePath, segmentGridKeys, type CoveragePathLeg, type CoverageReachableStop, type StationCoverageDepth } from './utils/stationCoverage';
 import { stationGroupRadius, stopNameKey } from './utils/stopIdentity';
 import type { StationToRename } from './utils/stationRename';
-import { StationRenameDialog } from './components/StationRenameDialog';
+import { StationRenameDialog } from './features/review/StationRenameDialog';
 import { joinLineSegments, roadNetworkStyle } from './utils/mapPerformance';
 import { getLatLng, projectMapPointToSegment, squaredMapDistance } from './utils/mapGeometry';
 import { APP_LAST_VERSION_KEY, APP_VERSION, compareVersions } from './utils/appVersion';
 import { parseDataSourceImages } from './utils/routeEvidence';
-import type { MapMode, StationDisplayMode } from './types/map';
 import { searchBuslineData, type BuslineSearchResult } from './utils/buslineSearch';
 import { BusPlanner } from './components/BusPlanner';
 import { pickPlannerMapSelection } from './utils/plannerMapSelection';
@@ -61,11 +71,10 @@ import { getOperatingHours } from './utils/operatingHours';
 import { OperatingHours } from './components/OperatingHours';
 import { RouteSourceBadge } from './components/RouteSourceBadge';
 import { compressImageToBase64 } from './utils/compressImageToBase64';
-import { RouteFamilyWindow, type RouteFamily } from './components/RouteFamilyWindow';
+import { RouteFamilyWindow, type RouteFamily } from './features/map/RouteFamilyWindow';
 import { directionKey, directionLabel, useRouteDirections } from './components/useRouteDirections';
 import { FeedbackModal } from './components/FeedbackModal';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import AMapLoader from '@amap/amap-jsapi-loader';
 import { BusStop, BusLine, LineSegment } from './types';
 import {
   APP_LINE_CACHE_ENABLED_KEY,
@@ -75,16 +84,13 @@ import {
   getLineCacheStats,
   saveLinesToCache,
 } from './utils/lineCache';
-import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, GripVertical, Clock, Route, RotateCcw, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Pause, Settings, Scissors, MousePointer2, Layers, UserRound, MessageSquarePlus } from 'lucide-react';
+import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Flag, Satellite, Zap, Gamepad2, GripVertical, Clock, Route, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Pause, Settings, Layers, UserRound, MessageSquarePlus } from 'lucide-react';
 import {
   canConnectNodes,
   clearStopAtNode,
   cutBetweenNodes,
-  drawingTerminalTailEdges,
-  findStopMoveDestination,
   graphFromBusLine,
   insertStopOnDrawingEdge,
-  moveStopOnDrawingEdge,
   nodeDegree,
   orderDrawingStopIndices,
   pickDrawingEdge,
@@ -944,65 +950,20 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const [stats, setStats] = useState({ stops: 0, lines: 0 });
   const [cacheUpdateTick, setCacheUpdateTick] = useState(0);
 
-  const [mapMode, setMapMode] = useState<MapMode>(() => {
-    const saved = localStorage.getItem('app_map_mode');
-    if (saved === 'normal' || saved === 'satellite' || saved === 'blank') return saved;
-    if (localStorage.getItem('app_use_satellite_map') === 'true') return 'satellite';
-    if (localStorage.getItem('app_show_basemap') === 'false') return 'blank';
-    return 'normal';
-  });
-
-  const [stationMode, setStationMode] = useState<StationDisplayMode>(() => {
-    const saved = localStorage.getItem('app_station_mode');
-    if (saved === 'all' || saved === 'terminal' || saved === 'none') return saved;
-    if (localStorage.getItem('app_show_stations') === 'false') return 'none';
-    return 'all';
-  });
-
-  const showBaseMap = mapMode !== 'blank';
-  const setShowBaseMap = (val: boolean | ((p: boolean) => boolean)) => {
-    setMapMode(prev => {
-      const nextBool = typeof val === 'function' ? val(prev !== 'blank') : val;
-      return nextBool ? (prev === 'satellite' ? 'satellite' : 'normal') : 'blank';
-    });
-  };
-
-  const useSatelliteMap = mapMode === 'satellite';
-  const setUseSatelliteMap = (val: boolean | ((p: boolean) => boolean)) => {
-    setMapMode(prev => {
-      const nextBool = typeof val === 'function' ? val(prev === 'satellite') : val;
-      return nextBool ? 'satellite' : 'normal';
-    });
-  };
-
-  const showStations = stationMode !== 'none';
-  const setShowStations = (val: boolean | ((p: boolean) => boolean)) => {
-    setStationMode(prev => {
-      const nextBool = typeof val === 'function' ? val(prev !== 'none') : val;
-      return nextBool ? 'all' : 'none';
-    });
-  };
-
-  const satelliteLayerRef = useRef<any>(null);
-  const roadNetLayerRef = useRef<any>(null);
-
-  useEffect(() => {
-    if (gamePage) return;
-    localStorage.setItem('app_map_mode', mapMode);
-    localStorage.setItem('app_show_basemap', String(mapMode !== 'blank'));
-    localStorage.setItem('app_use_satellite_map', String(mapMode === 'satellite'));
-  }, [gamePage, mapMode]);
-
-  useEffect(() => {
-    localStorage.setItem('app_station_mode', stationMode);
-    localStorage.setItem('app_show_stations', String(stationMode !== 'none'));
-    const isTerm = stationMode === 'terminal';
+  const {
+    mapMode, setMapMode, stationMode, setStationMode, showBaseMap, setShowBaseMap,
+    useSatelliteMap, setUseSatelliteMap, showStations, setShowStations,
+  } = useMapPreferences(gamePage, mode => {
+    const isTerm = mode === 'terminal';
     setFilterTerminalOnly(isTerm);
     filterTerminalOnlyRef.current = isTerm;
-    if (!isMinigameActiveRef.current && mapRef.current && (window as any).AMap) {
-      syncStopMarkersToMap(mapRef.current, (window as any).AMap);
+    const AMap = (window as Window & { AMap?: unknown }).AMap;
+    if (!isMinigameActiveRef.current && mapRef.current && AMap) {
+      syncStopMarkersToMap(mapRef.current, AMap);
     }
-  }, [stationMode]);
+  });
+  const satelliteLayerRef = useRef<BaseTileLayer>(null);
+  const roadNetLayerRef = useRef<BaseTileLayer>(null);
   const showMoreInfo = false;
   const [stationLineStats, setStationLineStats] = useState(() => {
     const saved = localStorage.getItem('app_station_line_stats');
@@ -1518,16 +1479,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     isDrawingModeRef.current = isDrawingMode && !reviewing;
   }, [isDrawingMode, reviewing]);
 
-  const [drawnPoints, setDrawnPoints] = useState<any[]>([]);
-  const foregroundTransit = plannerRouteVisible || Boolean(activeBusLine) || coverageActive
-    || (isDrawingMode && !reviewing && drawnPoints.length > 0);
-  const foregroundTransitRef = useRef(foregroundTransit);
-  foregroundTransitRef.current = foregroundTransit;
-  useEffect(() => {
-    const paint = roadNetworkStyle(foregroundTransit, lineThickness === 'thin');
-    for (const overlay of roadOverlaysRef.current) overlay.setOptions(paint);
-    communityRoutesRef.current?.setOptions({ strokeOpacity: paint.strokeOpacity });
-  }, [foregroundTransit, lineThickness]);
+  const [drawnPoints, setDrawnPoints] = useState<DrawnNode[]>([]);
+  const { foregroundTransit, foregroundTransitRef } = useTransitEmphasis(
+    plannerRouteVisible || Boolean(activeBusLine) || coverageActive || (isDrawingMode && !reviewing && drawnPoints.length > 0),
+    lineThickness === 'thin', roadOverlaysRef, communityRoutesRef,
+  );
   const [editorTarget, setEditorTarget] = useState<(Omit<EditableLine, 'target' | 'revision'> & { target?: string; revision?: string; base?: string; draft?: EditorDraft; originalPoints: DrawnNode[]; originalEdges: DrawnEdge[] }) | null>(null);
   const [editorLineStatus, setEditorLineStatus] = useState<'normal' | 'suspended' | 'deleted'>('normal');
   const [applyToAllDirections, setApplyToAllDirections] = useState(true);
@@ -1582,24 +1538,13 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const [editorSubmitting, setEditorSubmitting] = useState(false);
   const [editorSubmitNotice, setEditorSubmitNotice] = useState('');
   const openedEditorLine = useRef('');
-  const [editorFirst, setEditorFirst] = useState('');
-  const [editorLast, setEditorLast] = useState('');
-  const [editorScheduleType, setEditorScheduleType] = useState<'frequency' | 'fixed'>('frequency');
-  const [editorDepartures, setEditorDepartures] = useState<string[]>([]);
-  const [editorDatedSchedule, setEditorDatedSchedule] = useState(false);
-  const [editorServicePlans, setEditorServicePlans] = useState<ServicePlanDraft[]>([]);
-
-  const loadEditorSchedule = (line: BusLine, unfinished?: ServiceCalendarDraft) => {
-    const calendar = line.serviceCalendar;
-    setEditorFirst(line.stime || '');
-    setEditorLast(line.etime || '');
-    setEditorScheduleType(unfinished?.mode ?? calendar?.mode ?? (line.departures?.length ? 'fixed' : 'frequency'));
-    setEditorDepartures(line.departures ?? []);
-    setEditorDatedSchedule(Boolean(calendar || unfinished));
-    setEditorServicePlans(unfinished?.plans ?? calendar?.plans.map(plan => ({
-      ...newServicePlan(), ...plan,
-    })) ?? []);
-  };
+  const editorSchedule = useEditorSchedule();
+  const {
+    editorFirst, setEditorFirst, editorLast, setEditorLast, editorScheduleType, setEditorScheduleType,
+    editorDepartures, setEditorDepartures, editorDatedSchedule, setEditorDatedSchedule, editorServicePlans,
+    setEditorServicePlans, loadEditorSchedule, serviceCalendarDraft, editorCalendar,
+    editorScheduleIncomplete, editedSchedule, scheduleChanged,
+  } = editorSchedule;
   const [drawnEdges, setDrawnEdges] = useState<DrawnEdge[]>([]);
   const drawnPointsRef = useRef<DrawnNode[]>(drawnPoints);
   const drawnEdgesRef = useRef<DrawnEdge[]>(drawnEdges);
@@ -1610,26 +1555,22 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     drawnEdgesRef.current = drawnEdges;
   }, [drawnEdges]);
 
-  const [undoStack, setUndoStack] = useState<{ points: DrawnNode[]; edges: DrawnEdge[]; selectedIdx: number | null }[]>([]);
-  const [redoStack, setRedoStack] = useState<{ points: DrawnNode[]; edges: DrawnEdge[]; selectedIdx: number | null }[]>([]);
+  const { undoStack, redoStack, setUndoStack, setRedoStack, handleUndo, handleRedo } = useDrawingHistory({
+    isBlocked: () => isRoutingRef.current,
+    readCurrent: () => ({ points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }),
+    restore: entry => {
+      cancelStationMove();
+      setSelectedEdgeId(null);
+      setCutStartIdx(null);
+      setDrawnPoints(entry.points);
+      setDrawnEdges(entry.edges);
+      setSelectedPointIdx(entry.selectedIdx);
+    },
+  });
   const [selectedPointIdx, setSelectedPointIdx] = useState<number | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  const [drawingMenu, setDrawingMenu] = useState<(
-    { nodeId: string } | { edge: DrawingEdgePosition }
-  ) & { x: number; y: number }>();
+  const { drawingMenu, setDrawingMenu, drawingMenuRef, closeDrawingMenu } = useDrawingContextMenu();
   const [stationInsertion, setStationInsertion] = useState<DrawingEdgePosition>();
-  const [holdingStation, setHoldingStation] = useState<DrawingPixel>();
-  const [movingStation, setMovingStation] = useState<string>();
-  const stationMoveMarker = useRef<HTMLDivElement>(null);
-  const stationMoveId = useRef<string | undefined>(undefined);
-  const stationHold = useRef<{
-    pointerId: number; origin: DrawingPixel; timer: number; revealTimer: number; dragging: boolean;
-    lockedMap?: { setStatus: (status: { dragEnable: boolean }) => void }; wasDraggable?: boolean;
-  } | undefined>(undefined);
-  const suppressStationMoveClick = useRef(0);
-  const stationMoveFrame = useRef(0);
-  const stationMoveProjection = useRef(new WeakMap<LatLngPoint, DrawingPixel>());
-  const drawingMenuRef = useRef<HTMLDivElement>(null);
   const [swapSource, setSwapSource] = useState<string>();
   const [swapTarget, setSwapTarget] = useState<string>();
   const stopDrag = useRef<{ id: string; x: number; y: number; moved: boolean } | null>(null);
@@ -1658,29 +1599,13 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const [namingStopIdx, setNamingStopIdx] = useState<number | null>(null);
   const [namingValue, setNamingValue] = useState('');
 
-  const [drawingSubMode, setDrawingSubMode] = useState<'snap' | 'straight' | 'select' | 'cut'>('snap');
+  const [drawingSubMode, setDrawingSubMode] = useState<DrawingSubMode>('snap');
   const drawingSubModeRef = useRef(drawingSubMode);
   useEffect(() => {
     drawingSubModeRef.current = drawingSubMode;
     if (drawingSubMode !== 'cut') setCutStartIdx(null);
     if (drawingSubMode !== 'select') setSelectedEdgeId(null);
   }, [drawingSubMode]);
-
-  useEffect(() => {
-    if (!drawingMenu) return;
-    const dismiss = (event: PointerEvent) => {
-      if (!drawingMenuRef.current?.contains(event.target as Node)) setDrawingMenu(undefined);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setDrawingMenu(undefined);
-    };
-    window.addEventListener('pointerdown', dismiss, true);
-    window.addEventListener('keydown', escape);
-    return () => {
-      window.removeEventListener('pointerdown', dismiss, true);
-      window.removeEventListener('keydown', escape);
-    };
-  }, [drawingMenu]);
 
   const [showDrawNotice, setShowDrawNotice] = useState(false);
   const [noticeCountdown, setNoticeCountdown] = useState(0);
@@ -1942,7 +1867,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const [footerClickCount, setFooterClickCount] = useState(0);
   const [lastFooterClickTime, setLastFooterClickTime] = useState(0);
 
-  const drawingGroupRef = useRef<any>(null);
   const locationMarkerRef = useRef<any>(null);
   const isRoutingRef = useRef(false);
 
@@ -3990,174 +3914,15 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const findDrawingEdge = useCallback((map: any, pixel: { x: number; y: number }) =>
     pickDrawingEdge(drawnEdgesRef.current, pixel, point => map.lngLatToContainer([point.lng, point.lat])), []);
 
-  const resetStationHold = useCallback(() => {
-    const hold = stationHold.current;
-    stationHold.current = undefined;
-    if (hold) {
-      window.clearTimeout(hold.timer);
-      window.clearTimeout(hold.revealTimer);
-      hold.lockedMap?.setStatus({ dragEnable: hold.wasDraggable ?? true });
-    }
-    setHoldingStation(undefined);
-  }, []);
-
-  const cancelStationMove = useCallback(() => {
-    resetStationHold();
-    stationMoveId.current = undefined;
-    cancelAnimationFrame(stationMoveFrame.current);
-    stationMoveFrame.current = 0;
-    setMovingStation(undefined);
-  }, [resetStationHold]);
-
-  useEffect(() => {
-    if (!editorPage || !isDrawingMode || reviewing || editorLineStatus === 'deleted' || drawingSubMode !== 'select') {
-      cancelStationMove();
-    }
-  }, [editorPage, isDrawingMode, reviewing, editorLineStatus, drawingSubMode, cancelStationMove]);
-
-  useEffect(() => {
-    if (!mapInstance) return;
-    const resetProjection = () => { stationMoveProjection.current = new WeakMap(); };
-    for (const event of ['mapmove', 'zoomchange', 'resize']) mapInstance.on(event, resetProjection);
-    window.addEventListener('blur', cancelStationMove);
-    return () => {
-      for (const event of ['mapmove', 'zoomchange', 'resize']) mapInstance.off(event, resetProjection);
-      window.removeEventListener('blur', cancelStationMove);
-      cancelStationMove();
-    };
-  }, [mapInstance, cancelStationMove]);
-
-  const beginStationMove = (id: string) => {
-    const index = drawnPointsRef.current.findIndex(point => point.id === id && point.isStop);
-    if (index < 0 || isRoutingRef.current) return;
-    if (!nodeDegree(drawnEdgesRef.current, id)) {
-      showDrawingHint('该站点没有连接到线路。');
-      return;
-    }
-    stationMoveId.current = id;
-    stationMoveProjection.current = new WeakMap();
-    setMovingStation(id);
-    setSelectedEdgeId(null);
-    setSelectedPointIdx(index);
-    setDrawingSubMode('select');
-    showDrawingHint('将站点拖到线路上，也可点击线路放置。靠近同名站点可合并。');
-  };
-
-  const stationDestinationAt = (x: number, y: number) => {
-    const map = mapRef.current;
-    const container = containerRef.current;
-    const id = stationMoveId.current;
-    if (!map || !container || !id) return;
-    const bounds = container.getBoundingClientRect();
-    const pointer = { x: x - bounds.left, y: y - bounds.top };
-    if (pointer.x < 0 || pointer.y < 0 || pointer.x > bounds.width || pointer.y > bounds.height) return;
-    const nodes = drawnPointsRef.current;
-    const graph = { nodes, edges: drawnEdgesRef.current, startNodeId: id };
-    const project = (point: LatLngPoint) => {
-      const cache = stationMoveProjection.current;
-      let pixel = cache.get(point);
-      if (!pixel) {
-        const position = map.lngLatToContainer([point.lng, point.lat]);
-        pixel = { x: position.x, y: position.y };
-        cache.set(point, pixel);
-      }
-      return pixel;
-    };
-    const stops = viewportSelectionRef.current?.stops() ?? [];
-    const destination = findStopMoveDestination(graph, id, pointer, project, stops);
-    if (!destination) return;
-    const pixel = project(destination.point);
-    return { id, graph, destination, preview: {
-      x: bounds.left + pixel.x, y: bounds.top + pixel.y, merge: Boolean(destination.mergeNodeId || destination.stationLocation),
-    } };
-  };
-
-  const placeMovingStation = (x: number, y: number) => {
-    const target = stationDestinationAt(x, y);
-    const moved = target && moveStopOnDrawingEdge(target.graph, target.id, target.destination, crypto.randomUUID());
-    if (!moved || !target) {
-      showDrawingHint('请选线路上的空白处或同名站点。');
-      return;
-    }
-    setUndoStack(stack => [...stack, { points: target.graph.nodes, edges: target.graph.edges, selectedIdx: selectedPointIdxRef.current }]);
-    setRedoStack([]);
-    setDrawnPoints(moved.graph.nodes);
-    setDrawnEdges(moved.graph.edges);
-    setSelectedPointIdx(moved.graph.nodes.findIndex(node => node.id === moved.selectedId));
-    cancelStationMove();
-    showDrawingHint(target.preview.merge ? '已吸附并合并同名站点。' : '站点已移到新位置。');
-  };
-
-  const startStationHold = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!editorPage || !isDrawingMode || reviewing || editorLineStatus === 'deleted' || drawingSubMode !== 'select'
-      || event.button !== 0 || !event.isPrimary || stationMoveId.current || isRoutingRef.current) return;
-    const target = event.target instanceof Element ? event.target.closest('[data-drawing-point]') : null;
-    const point = drawnPointsRef.current[Number(target?.getAttribute('data-drawing-point') ?? -1)];
-    if (!point?.isStop || !nodeDegree(drawnEdgesRef.current, point.id)) return;
-    const origin = { x: event.clientX, y: event.clientY };
-    const container = event.currentTarget;
-    const pointerId = event.pointerId;
-    const hold = { pointerId, origin, timer: 0, revealTimer: 0, dragging: false } as NonNullable<typeof stationHold.current>;
-    hold.revealTimer = window.setTimeout(() => {
-      if (stationHold.current === hold) setHoldingStation(origin);
-    }, 200);
-    hold.timer = window.setTimeout(() => {
-      if (stationHold.current !== hold) return;
-      setHoldingStation(undefined);
-      beginStationMove(point.id);
-      if (!stationMoveId.current) { resetStationHold(); return; }
-      hold.dragging = true;
-      const map = mapRef.current;
-      if (map?.setStatus) {
-        hold.lockedMap = map;
-        hold.wasDraggable = map.getStatus?.()?.dragEnable ?? true;
-        map.setStatus({ dragEnable: false });
-      }
-      try { container.setPointerCapture(pointerId); } catch { /* pointer already released */ }
-    }, 720);
-    stationHold.current = hold;
-  };
-
-  const trackStationPointer = (event: React.PointerEvent<HTMLDivElement>) => {
-    const hold = stationHold.current;
-    if (hold?.pointerId === event.pointerId && !hold.dragging &&
-      Math.hypot(event.clientX - hold.origin.x, event.clientY - hold.origin.y) > 8) resetStationHold();
-    if (!stationMoveId.current) return;
-    if (hold?.dragging) { event.stopPropagation(); event.preventDefault(); }
-    const { clientX, clientY } = event;
-    cancelAnimationFrame(stationMoveFrame.current);
-    stationMoveFrame.current = requestAnimationFrame(() => {
-      stationMoveFrame.current = 0;
-      const marker = stationMoveMarker.current;
-      if (!marker) return;
-      const preview = stationDestinationAt(clientX, clientY)?.preview;
-      marker.hidden = !preview;
-      if (!preview) return;
-      marker.style.left = `${preview.x}px`;
-      marker.style.top = `${preview.y}px`;
-      marker.dataset.merge = String(preview.merge);
-    });
-  };
-
-  const finishStationHold = (event: React.PointerEvent<HTMLDivElement>) => {
-    const hold = stationHold.current;
-    if (!hold || hold.pointerId !== event.pointerId) return;
-    resetStationHold();
-    if (!hold.dragging) return;
-    event.preventDefault();
-    event.stopPropagation();
-    suppressStationMoveClick.current = Date.now() + 350;
-    if (Math.hypot(event.clientX - hold.origin.x, event.clientY - hold.origin.y) > 8) {
-      placeMovingStation(event.clientX, event.clientY);
-    }
-  };
-
-  const handleStationPlacementClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (!stationMoveId.current && Date.now() >= suppressStationMoveClick.current) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (Date.now() >= suppressStationMoveClick.current) placeMovingStation(event.clientX, event.clientY);
-  };
+  const {
+    stationMoveId, stationHold, suppressStationMoveClick, beginStationMove, cancelStationMove,
+    startStationHold, trackStationPointer, finishStationHold, handleStationPlacementClick,
+    handleStationCaptureLost, handleStationPointerLeave, stationMoveOverlay, isMovingStation,
+  } = useStationMove({
+    enabled: editorPage && isDrawingMode && !reviewing && editorLineStatus !== 'deleted' && drawingSubMode === 'select',
+    mapInstance, mapRef, containerRef, isRoutingRef, drawnPointsRef, drawnEdgesRef, selectedPointIdxRef, viewportSelectionRef,
+    setUndoStack, setRedoStack, setDrawnPoints, setDrawnEdges, setSelectedEdgeId, setSelectedPointIdx, setDrawingSubMode, showDrawingHint,
+  });
 
   const openDrawingContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
     const map = mapRef.current;
@@ -4464,32 +4229,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     showDrawingHint('已删除线段，两端节点保留');
   };
 
-  const handleUndo = () => {
-    if (isRoutingRef.current || undoStack.length === 0) return;
-    cancelStationMove();
-    const prev = undoStack[undoStack.length - 1];
-    setUndoStack(u => u.slice(0, -1));
-    setRedoStack(r => [...r, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
-    setSelectedEdgeId(null);
-    setCutStartIdx(null);
-    setDrawnPoints(prev.points);
-    setDrawnEdges(prev.edges);
-    setSelectedPointIdx(prev.selectedIdx);
-  };
-
-  const handleRedo = () => {
-    if (isRoutingRef.current || redoStack.length === 0) return;
-    cancelStationMove();
-    const next = redoStack[redoStack.length - 1];
-    setRedoStack(r => r.slice(0, -1));
-    setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
-    setSelectedEdgeId(null);
-    setCutStartIdx(null);
-    setDrawnPoints(next.points);
-    setDrawnEdges(next.edges);
-    setSelectedPointIdx(next.selectedIdx);
-  };
-
   useEffect(() => {
     if (!editorPage || !isDrawingMode || reviewing || editorLineStatus === 'deleted') return;
     const onDrawingKey = (event: KeyboardEvent) => {
@@ -4588,15 +4327,9 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const editedDraft = (direction: Pick<RouteDirection, 'city' | 'id' | 'name'>) => editorDrafts.find(draft => draft.target
     && draft.city.trim().replace(/市$/, '') === direction.city.trim().replace(/市$/, '')
     && (direction.id ? draft.line.id === direction.id : draft.line.name === direction.name));
-  const serviceCalendarDraft: ServiceCalendarDraft = { mode: editorScheduleType, plans: editorServicePlans };
-  const editorCalendar = editorDatedSchedule ? normalizeServiceCalendar(serviceCalendarDraft) : undefined;
   const workspaceRouteChanged = Boolean(isDrawingMode && editorTarget && (
     editorTarget.originalPoints !== drawnPoints || editorTarget.originalEdges !== drawnEdges
-    || (editorDatedSchedule ? !editorCalendar || JSON.stringify(editorTarget.line.serviceCalendar) !== JSON.stringify(editorCalendar)
-      : Boolean(editorTarget.line.serviceCalendar) || (editorScheduleType === 'fixed'
-        ? JSON.stringify(editorTarget.line.departures ?? []) !== JSON.stringify(normalizeRouteDepartures(editorDepartures))
-        : Boolean(editorTarget.line.departures?.length) || (editorTarget.line.stime || '').trim() !== editorFirst.trim()
-          || (editorTarget.line.etime || '').trim() !== editorLast.trim()))
+    || scheduleChanged(editorTarget.line)
     || editorTarget.line.name !== submitLineName.trim()
     || editorLineStatus !== (editorTarget.draft?.action === 'delete' ? 'deleted' : editorTarget.line.suspended ? 'suspended' : 'normal')
   ));
@@ -4715,19 +4448,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     if (res.polyline.length < 2) return '请绘制连接站点的线路后再提交。';
     return '';
   }, [editorLineStatus, editorPage, editorTarget, drawnPoints, drawnEdges, selectedPointIdx]);
-
-  const editorScheduleIncomplete = editorDatedSchedule ? !editorCalendar : editorScheduleType === 'fixed' &&
-    (!editorDepartures.length || editorDepartures.some(time => !normalizeRouteDepartures([time]).length));
-  const editedSchedule = (original: BusLine): Pick<BusLine, 'departures' | 'stime' | 'etime' | 'scheduleDescription' | 'serviceCalendar'> => {
-    if (editorDatedSchedule || editorScheduleType === 'fixed') return {
-      serviceCalendar: editorCalendar,
-      departures: editorDatedSchedule ? undefined : normalizeRouteDepartures(editorDepartures),
-      stime: undefined, etime: undefined, scheduleDescription: undefined,
-    };
-    const stime = editorFirst.trim(), etime = editorLast.trim();
-    return { serviceCalendar: undefined, departures: undefined, stime, etime,
-      scheduleDescription: (original.stime || '') === stime && (original.etime || '') === etime ? original.scheduleDescription : undefined };
-  };
 
   const workspaceSnapshot = (): EditorDraft | undefined => {
     const entry = isDrawingMode ? editorTarget?.draft : undefined;
@@ -5220,107 +4940,12 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     }
   };
 
-  // Synchronize drawn points on active map instance
-  useEffect(() => {
-    const map = mapInstance;
-    if (!map) return;
-    const AMap = (window as any).AMap;
-    if (!AMap) return;
-
-    if (!drawingGroupRef.current) {
-      drawingGroupRef.current = new AMap.OverlayGroup();
-      map.add(drawingGroupRef.current);
-    }
-
-    drawingGroupRef.current.clearOverlays();
-
-    if (!isDrawingMode || reviewing || editorLineStatus === 'deleted') {
-      return;
-    }
-
-    const isCutMode = drawingSubMode === 'cut';
-    const invalidTails = editorPage ? drawingTerminalTailEdges(drawnPoints, drawnEdges) : new Set<string>();
-    const polylines: any[] = [];
-    drawnEdges.forEach(edge => {
-      if (!edge.path.length) return;
-      const selected = drawingSubMode === 'select' && selectedEdgeId === edge.id;
-      const poly = new AMap.Polyline({
-        path: edge.path.map(p => [p.lng, p.lat]),
-        strokeColor: invalidTails.has(edge.id) ? '#dc2626' : selected ? '#d97706' : editorLineStatus === 'suspended' ? '#94a3b8' : '#3b82f6',
-        strokeWeight: selected ? 7 : 4,
-        strokeOpacity: 0.82,
-        lineJoin: 'round',
-        lineCap: 'round',
-        isOutline: true,
-        outlineColor: '#ffffff',
-        borderWeight: 1,
-        zIndex: selected ? 82 : 80
-      });
-      if (drawingSubMode === 'select') {
-        poly.on('click', () => {
-          if (isRoutingRef.current || stationMoveId.current || Date.now() < suppressStationMoveClick.current) return;
-          setSelectedEdgeId(edge.id);
-          setSelectedPointIdx(null);
-        });
-      }
-      polylines.push(poly);
-    });
-
-    const activeStartId = selectedPointIdx !== null ? drawnPoints[selectedPointIdx]?.id ?? null : null;
-    const markers: any[] = [];
-    drawnPoints.forEach((pt, idx) => {
-      const isSelected = selectedPointIdx === idx;
-      const isCutPicked = isCutMode && cutStartIdx === idx;
-      const connectable = !isCutMode && drawingSubMode !== 'select' && canConnectNodes({ nodes: drawnPoints, edges: drawnEdges, startNodeId: activeStartId }, activeStartId, pt.id);
-
-      if (pt.isStop) {
-        const nameLabel = (pt.name || '未命名站点').replace(/&/g, '&amp;').replace(/</g, '&lt;');
-        const marker = new AMap.Marker({
-          position: [pt.lng, pt.lat],
-          anchor: 'center',
-          offset: new AMap.Pixel(0, 0),
-          content: `
-            <div data-drawing-point="${idx}" class="relative flex items-center justify-center cursor-pointer ${drawingSubMode === 'select' ? 'editor-stop-hold-target' : ''}" style="width: ${isCutPicked || isSelected ? 15 : 12}px; height: ${isCutPicked || isSelected ? 15 : 12}px;">
-              <div class="absolute bottom-full mb-1.5 left-1/2 transform -translate-x-1/2 px-2 py-0.5 ${isCutPicked ? 'bg-red-600 border-red-400' : isSelected ? 'bg-blue-600 border-blue-400' : 'bg-emerald-600 border-emerald-500'} text-white font-bold text-[9px] rounded-lg shadow-xl whitespace-nowrap border z-10">
-                ${nameLabel}
-              </div>
-              <div class="w-full h-full rounded-full ${isCutPicked ? 'bg-red-500 border-white ring-4 ring-red-400/60' : isSelected ? 'bg-blue-500 border-white ring-4 ring-blue-400/55' : connectable ? 'bg-emerald-500 border-white ring-3 ring-amber-400/70' : 'bg-emerald-500 border-white'} border-2 shadow-lg flex items-center justify-center">
-                <div class="w-1.5 h-1.5 rounded-full bg-white"></div>
-              </div>
-            </div>
-          `,
-          zIndex: isCutPicked || isSelected ? 105 : 95
-        });
-
-        marker.on('click', () => {
-          handleDrawingNodeClick(idx);
-        });
-
-        markers.push(marker);
-      } else {
-        const marker = new AMap.Marker({
-          position: [pt.lng, pt.lat],
-          anchor: 'center',
-          offset: new AMap.Pixel(0, 0),
-          content: `
-            <div data-drawing-point="${idx}" class="w-3.5 h-3.5 rounded-full ${pt.wasMovedStop || isCutPicked ? 'bg-red-600 ring-4 ring-red-400/60 scale-115' : isSelected ? 'bg-blue-600 ring-4 ring-blue-400/60 scale-115' : connectable ? 'bg-amber-500 ring-3 ring-amber-300/70' : 'bg-blue-500'} border-2 border-white shadow-md flex items-center justify-center cursor-pointer">
-              <div class="w-1 h-1 rounded-full bg-white"></div>
-            </div>
-          `,
-          zIndex: isCutPicked || isSelected ? 102 : 90
-        });
-
-        marker.on('click', () => {
-          handleDrawingNodeClick(idx);
-        });
-
-        markers.push(marker);
-      }
-    });
-
-    drawingGroupRef.current.addOverlays([...polylines, ...markers]);
-
-  }, [drawnPoints, drawnEdges, isDrawingMode, selectedPointIdx, selectedEdgeId, cutStartIdx, mapInstance, reviewing, editorPage, editorLineStatus, drawingSubMode, handleDrawingNodeClick]);
+  const drawingGroupRef = useRef<DrawingGroup>(null);
+  useDrawingLayer({
+    drawingGroupRef, mapInstance, editorPage, isDrawingMode, reviewing, editorLineStatus, drawingSubMode, drawnPoints, drawnEdges,
+    selectedPointIdx, selectedEdgeId, cutStartIdx, isRoutingRef, stationMoveId, suppressStationMoveClick,
+    setSelectedEdgeId, setSelectedPointIdx, handleDrawingNodeClick,
+  });
 
   useEffect(() => {
     const map = mapInstance;
@@ -5752,161 +5377,42 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     }
   }, [selectionPos, selectedStop, stationLineStats, getStopColor]);
 
-  useEffect(() => {
-    let map: any;
-    let disposed = false;
-    let watchdogTimer: any = null;
+  useMapLifecycle({
+    gamePage, containerRef, mapRef, initialZoom: zoomLevel, setMapInstance, setLoading, setCurrentCity, setZoomLevel,
+    markerGroupRef, lineGroupRef, priorityCoverageRef, satelliteLayerRef, roadNetLayerRef,
+    syncVisibleStopsRef, defaultMapClickHandlerRef, mapClickHandlerRef, roadViewportCleanupRef, timelineOverlaysRef,
+    mapKeyForPage, setApiErrorNotification,
+    onMapClick: (e, map) => {
+  if (gamePage || isMinigameActiveRef.current) return;
+  if (isDrawingModeRef.current) {
+    handleDrawingMapClick(e);
+    return;
+  }
+  if (editorPageRef.current) return;
+  if (coverageActiveRef.current) {
+    if (e?.lnglat) pickCoverageStopAt(getLatLng(e.lnglat));
+    return;
+  }
+  if (!e?.lnglat) return;
+  const [lng, lat] = getLatLng(e.lnglat);
+  if (handlePlannerMapClick([lng, lat], map)) return;
+  if (map.getZoom() >= CITY_DETAIL_ZOOM && pickViewportRef.current([lng, lat])) return;
+  if (map.getZoom() < 14) return;
 
-    const configController = new AbortController();
-    const configTimeout = window.setTimeout(() => configController.abort(), 2500);
-    void mapKeyForPage(configController.signal).then(key => {
-      window.clearTimeout(configTimeout);
-      if (disposed) return null;
-      return AMapLoader.load({
-        key,
-        version: '2.0',
-        plugins: gamePage ? [] : ['AMap.Scale', 'AMap.ToolBar', 'AMap.Geocoder', 'AMap.Geolocation', 'AMap.Driving', 'AMap.Walking'],
-      });
-    }).then((AMap) => {
-      if (disposed) return;
-      if (watchdogTimer) clearTimeout(watchdogTimer);
-      const savedCenter = localStorage.getItem('map_center');
-      let initialCenter = [116.331398, 39.717646];
-      if (savedCenter) {
-        try {
-          initialCenter = JSON.parse(savedCenter);
-          if (!Array.isArray(initialCenter) || initialCenter.length < 2) {
-            initialCenter = [116.331398, 39.717646];
-          }
-        } catch (e) {
-          console.error('Invalid saved map center', e);
-        }
-      }
-      const savedZoom = localStorage.getItem('map_zoom');
-      const initialZoom = savedZoom ? parseFloat(savedZoom) : zoomLevel;
-
-      map = new AMap.Map(containerRef.current, {
-        center: initialCenter, 
-        zoom: initialZoom,
-        viewMode: '2D',
-        mapStyle: 'amap://styles/light', 
-        features: ['bg', 'point', 'road', 'building'],
-        lang: 'zh_cn'
-      });
-
-      mapRef.current = map;
-      setMapInstance(map);
-
-      let boundaries: Awaited<ReturnType<typeof loadMapCityBoundaries>> | undefined;
-      const updateMapCity = () => {
-        if (!boundaries) return;
-        const city = findMapCity(boundaries, getLatLng(map.getCenter()));
-        setCurrentCity(city?.name ?? '全国');
-      };
-      if (!gamePage) {
-        void loadMapCityBoundaries().then(data => {
-          if (disposed) return;
-          boundaries = data;
-          updateMapCity();
-        }).catch(() => {});
-      }
-      // Initialize groups for high performance clearing/adding
-      markerGroupRef.current = new AMap.OverlayGroup();
-      lineGroupRef.current = new AMap.OverlayGroup();
-      priorityCoverageRef.current = new AMap.OverlayGroup();
-      map.add([markerGroupRef.current, lineGroupRef.current, priorityCoverageRef.current]);
-
-      setLoading(false);
-
-      const saveMapState = () => {
-        if (gamePage || !map) return;
-        const center = map.getCenter();
-        const zoom = map.getZoom();
-        localStorage.setItem('map_center', JSON.stringify([center.lng, center.lat]));
-        localStorage.setItem('map_zoom', zoom.toString());
-      };
-
-      map.on('moveend', () => {
-        syncVisibleStopsRef.current();
-        updateMapCity();
-        saveMapState();
-      });
-
-      map.on('zoomend', () => {
-        syncVisibleStopsRef.current();
-        updateMapCity();
-        const newZoom = map.getZoom();
-        setZoomLevel((prevZoom) => {
-          return newZoom;
-        });
-        saveMapState();
-      });
-
-      const defaultClickHandler = (e: any) => {
-        if (gamePage || isMinigameActiveRef.current) return;
-        if (isDrawingModeRef.current) {
-          handleDrawingMapClick(e);
-          return;
-        }
-        if (editorPageRef.current) return;
-        if (coverageActiveRef.current) {
-          if (e?.lnglat) pickCoverageStopAt(getLatLng(e.lnglat));
-          return;
-        }
-        if (!e?.lnglat) return;
-        const [lng, lat] = getLatLng(e.lnglat);
-        if (handlePlannerMapClick([lng, lat], map)) return;
-        if (map.getZoom() >= CITY_DETAIL_ZOOM && pickViewportRef.current([lng, lat])) return;
-        if (map.getZoom() < 14) return;
-
-        setSelectionPos([lng, lat]);
-        setTopCard('stop');
-        setSelectedSegmentName(null);
-        setSelectedSegmentAddress(null);
-        setSelectedSegmentLines(null);
-        setSelectedStop({
-          name: '当前位置',
-          location: { lng, lat },
-          lines: [],
-          city: currentCityRef.current,
-          isBusStop: false,
-        });
-      };
-
-      defaultMapClickHandlerRef.current = defaultClickHandler;
-      mapClickHandlerRef.current = defaultClickHandler;
-      map.on('click', defaultClickHandler);
-    }).catch(e => {
-      if (disposed) return;
-      if (watchdogTimer) clearTimeout(watchdogTimer);
-      console.error('AMapLoader load error:', e);
-      setLoading(false);
-      setApiErrorNotification('公共高德地图服务暂时不可用，请稍后刷新。');
-    });
-
-    return () => {
-      disposed = true;
-      configController.abort();
-      window.clearTimeout(configTimeout);
-      if (watchdogTimer) clearTimeout(watchdogTimer);
-      if (map) {
-        if (satelliteLayerRef.current) {
-          try { satelliteLayerRef.current.setMap(null); } catch (e) {}
-          satelliteLayerRef.current = null;
-        }
-        if (roadNetLayerRef.current) {
-          try { roadNetLayerRef.current.setMap(null); } catch (e) {}
-          roadNetLayerRef.current = null;
-        }
-        if (mapClickHandlerRef.current) map.off('click', mapClickHandlerRef.current);
-        roadViewportCleanupRef.current?.();
-        timelineOverlaysRef.current.forEach(entry => (entry.overlay as any).destroy?.());
-        timelineOverlaysRef.current = [];
-        map.destroy();
-        if (mapRef.current === map) mapRef.current = null;
-      }
-    };
-  }, []);
+  setSelectionPos([lng, lat]);
+  setTopCard('stop');
+  setSelectedSegmentName(null);
+  setSelectedSegmentAddress(null);
+  setSelectedSegmentLines(null);
+  setSelectedStop({
+    name: '当前位置',
+    location: { lng, lat },
+    lines: [],
+    city: currentCityRef.current,
+    isBusStop: false,
+  });
+    },
+  });
 
   // Controlling visibility of station markers
 
@@ -5936,63 +5442,10 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     }
   }, [mapInstance]);
 
-  // Handle Base Map Visibility and Satellite Layer
-  useEffect(() => {
-    if (!mapInstance) return;
-    try {
-      const AMap = (window as any).AMap;
-      const layers = mapInstance.getLayers();
-
-      if (AMap && AMap.TileLayer) {
-        if (!satelliteLayerRef.current && AMap.TileLayer.Satellite) {
-          satelliteLayerRef.current = new AMap.TileLayer.Satellite({ zIndex: 1 });
-        }
-        if (!roadNetLayerRef.current && AMap.TileLayer.RoadNet) {
-          roadNetLayerRef.current = new AMap.TileLayer.RoadNet({ zIndex: 2 });
-        }
-      }
-
-      const satLayer = satelliteLayerRef.current;
-      const roadNetLayer = roadNetLayerRef.current;
-
-      if (!showBaseMap) {
-        // Completely hidden: hide satellite, hide vector tiles
-        if (satLayer) {
-          try { satLayer.setMap(null); } catch (e) {}
-        }
-        if (roadNetLayer) {
-          try { roadNetLayer.setMap(null); } catch (e) {}
-        }
-        if (layers[0]) layers[0].setOpacity(0);
-        mapInstance.setFeatures([]);
-        mapInstance.setMapStyle('amap://styles/whitesmoke');
-      } else if (useSatelliteMap) {
-        // Satellite mode: show satellite and roadnet layers
-        if (layers[0]) layers[0].setOpacity(0);
-        mapInstance.setFeatures([]);
-        if (satLayer) {
-          try { satLayer.setMap(mapInstance); } catch (e) {}
-        }
-        if (roadNetLayer) {
-          try { roadNetLayer.setMap(mapInstance); } catch (e) {}
-        }
-      } else {
-        // Standard vector base map
-        if (satLayer) {
-          try { satLayer.setMap(null); } catch (e) {}
-        }
-        if (roadNetLayer) {
-          try { roadNetLayer.setMap(null); } catch (e) {}
-        }
-        if (layers[0]) layers[0].setOpacity(1);
-        const hideMapLabels = gamePage && gameState === 'playing' && gameMode !== 'accessibility';
-        mapInstance.setFeatures(hideMapLabels ? ['bg', 'road', 'building'] : ['bg', 'point', 'road', 'building']);
-        mapInstance.setMapStyle('amap://styles/light');
-      }
-    } catch (e) {
-      // Ignore errors if map is being destroyed
-    }
-  }, [showBaseMap, useSatelliteMap, mapInstance, gamePage, gameState, gameMode]);
+  useBaseMapLayers({
+    mapInstance, showBaseMap, useSatelliteMap, gamePage, gameState, gameMode,
+    satelliteLayerRef, roadNetLayerRef,
+  });
 
   const handleClear = () => {
     clearPriorityCoverage();
@@ -6923,116 +6376,23 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     } finally { setEditorSubmitting(false); }
   };
   const isEditorDeleted = editorLineStatus === 'deleted';
-  const toolGroup = 'inline-flex items-center gap-1 rounded-xl bg-m3-surface-container/75 p-1 border border-m3-outline-variant/50';
-  const segBtn = (active: boolean, danger = false) =>
-    `workspace-control inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition disabled:opacity-35 ${
-      active
-        ? danger
-          ? 'bg-red-600 text-white shadow-sm'
-          : 'bg-m3-primary text-m3-on-primary shadow-sm'
-        : 'text-m3-on-surface hover:bg-m3-primary-container/70'
-    }`;
-  const groupIconBtn = 'workspace-control inline-flex h-8 w-8 items-center justify-center rounded-lg text-m3-on-surface hover:bg-m3-primary-container/80 disabled:opacity-35';
-  const editorTools = isDrawingMode && <>
-    <div className="editor-tool-row">
-      {/* Group 1: Draw & Select Mode */}
-      <div className={toolGroup} role="group" aria-label="绘制模式">
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'snap')} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'} title="智能吸附"><Magnet size={14}/><span>吸附</span></button>
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'straight')} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'} title="直线连接"><GitCommit size={14}/><span>直线</span></button>
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'select')} onClick={() => setDrawingSubMode('select')} disabled={isEditorDeleted || !drawnPoints.length} aria-pressed={!isEditorDeleted && drawingSubMode === 'select'} title="选择节点或线段，长按站点可移动"><MousePointer2 size={14}/><span>选择</span></button>
-      </div>
-
-      {/* Standalone: Cut Segment */}
-      <button
-        type="button"
-        onClick={() => setDrawingSubMode(m => m === 'cut' ? 'snap' : 'cut')}
-        disabled={isEditorDeleted || !drawnEdges.length}
-        aria-pressed={!isEditorDeleted && drawingSubMode === 'cut'}
-        title="切断两站间线路"
-        className={`workspace-control inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-35 ${
-          !isEditorDeleted && drawingSubMode === 'cut'
-            ? 'border-red-600 bg-red-600 text-white shadow-sm'
-            : 'border-m3-outline-variant/50 bg-m3-surface-container/75 text-m3-on-surface hover:bg-red-50 hover:text-red-700'
-        }`}
-      ><Scissors size={14}/><span>切断</span></button>
-
-      {/* Group 2: Node & Loop Tools */}
-      <div className={toolGroup} role="group" aria-label="节点工具">
-        <button type="button" className={groupIconBtn} onClick={handleAddStopAtSelected} disabled={isEditorDeleted || selectedPointIdx === null} aria-label="设置站点" title="设置/命名站点"><MapPin size={16}/></button>
-        <button type="button" className={groupIconBtn} onClick={handleCloseLoop} disabled={isEditorDeleted || drawnPoints.length < 3} aria-label="闭合环线" title="闭合环线"><RotateCcw size={16}/></button>
-      </div>
-
-      {/* Group 2b: Explicit Delete Stop vs Delete Point */}
-      <div className={toolGroup} role="group" aria-label="删除站点或节点">
-        <button
-          type="button"
-          onClick={() => selectedPointIdx !== null && handleClearStopAtIndex(selectedPointIdx)}
-          disabled={isEditorDeleted || selectedPointIdx === null || !drawnPoints[selectedPointIdx]?.isStop}
-          title="删除站点：仅清空此点的站数据，保留节点和连线"
-          className="workspace-control inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold text-amber-800 transition hover:bg-amber-100/80 disabled:opacity-35"
-        >
-          <span>删除站点</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (selectedEdgeId) handleDeleteDrawingEdge(selectedEdgeId);
-            else if (selectedPointIdx !== null) handleDeletePointAtIndex(selectedPointIdx);
-          }}
-          disabled={isEditorDeleted || (!selectedEdgeId && selectedPointIdx === null)}
-          title="删除所选节点或线段"
-          className="workspace-control inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-100/80 disabled:opacity-35"
-        >
-          <Trash2 size={13}/>
-          <span>删除</span>
-        </button>
-      </div>
-
-      {/* Group 3: History */}
-      <div className={toolGroup} role="group" aria-label="撤销重做">
-        <button type="button" className={groupIconBtn} onClick={handleUndo} disabled={isEditorDeleted || !undoStack.length} aria-label="撤销" aria-keyshortcuts="Control+Z Meta+Z" title="撤销（Ctrl/⌘ + Z）"><Undo size={16}/></button>
-        <button type="button" className={groupIconBtn} onClick={handleRedo} disabled={isEditorDeleted || !redoStack.length} aria-label="重做" aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z" title="重做（Ctrl + Y 或 Ctrl/⌘ + Shift + Z）"><Redo size={16}/></button>
-      </div>
-
-      {/* Group 4: Route Status (existing route only) */}
-      {(editorTarget?.target || editorTarget?.draft?.missingTarget) && (
-        <div className={toolGroup} role="group" aria-label="线路状态">
-          <button
-            type="button"
-            disabled={isEditorDeleted}
-            aria-pressed={editorLineStatus === 'suspended'}
-            onClick={() => setEditorLineStatus(s => s === 'suspended' ? 'normal' : 'suspended')}
-            className={`workspace-control rounded-lg px-2.5 py-1.5 text-xs font-bold transition disabled:opacity-35 ${
-              editorLineStatus === 'suspended'
-                ? 'bg-slate-700 text-white shadow-sm'
-                : 'text-slate-700 hover:bg-slate-200/80'
-            }`}
-          >停运线路</button>
-          <button
-            type="button"
-            aria-pressed={isEditorDeleted}
-            onClick={() => setEditorLineStatus(s => s === 'deleted' ? (editorTarget?.line.suspended ? 'suspended' : 'normal') : 'deleted')}
-            className={`workspace-control rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-              isEditorDeleted
-                ? 'bg-red-600 text-white shadow-sm'
-                : 'text-red-700 hover:bg-red-100/80'
-            }`}
-          >不存在线路</button>
-        </div>
-      )}
-
-      {/* Group 5: Actions */}
-      <div className="ml-auto inline-flex items-center gap-1.5">
-        <button type="button" className={groupIconBtn + ' bg-m3-surface-container/75 border border-m3-outline-variant/50'} onClick={openNoticeManually} disabled={isEditorDeleted} aria-label="绘制帮助" title="绘制帮助"><Info size={16}/></button>
-        <button type="button" className="workspace-control rounded-xl bg-m3-primary px-3.5 py-2 text-xs font-bold text-m3-on-primary shadow-sm disabled:opacity-40"
-          onClick={handleOpenSubmitDialog} disabled={editorSubmitting}>线路信息</button>
-        {showExitConfirm ? <>
-          <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={() => { if (activeWorkspace) removeWorkspaceLine(activeWorkspace); else endEditorDrawing(); }}>放弃</button>
-          <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={() => setShowExitConfirm(false)}>继续</button>
-        </> : <button type="button" className={groupIconBtn + ' bg-m3-surface-container/75 border border-m3-outline-variant/50'} onClick={() => drawnPoints.length ? setShowExitConfirm(true) : endEditorDrawing()} aria-label="退出编辑" title="退出编辑"><X size={16}/></button>}
-      </div>
-    </div>
-  </>;
+  const editorTools = isDrawingMode && <DrawingTools
+    editorLineStatus={editorLineStatus} setEditorLineStatus={setEditorLineStatus}
+    drawingSubMode={drawingSubMode} setDrawingSubMode={setDrawingSubMode}
+    pointCount={drawnPoints.length} edgeCount={drawnEdges.length}
+    selectedPointIdx={selectedPointIdx} selectedEdgeId={selectedEdgeId}
+    isSelectedStop={selectedPointIdx !== null && Boolean(drawnPoints[selectedPointIdx]?.isStop)}
+    canUndo={Boolean(undoStack.length)} canRedo={Boolean(redoStack.length)}
+    hasExistingDirection={Boolean(editorTarget?.target || editorTarget?.draft?.missingTarget)}
+    wasSuspended={Boolean(editorTarget?.line.suspended)}
+    handleAddStopAtSelected={handleAddStopAtSelected} handleCloseLoop={handleCloseLoop}
+    handleClearStopAtIndex={handleClearStopAtIndex} handleDeleteDrawingEdge={handleDeleteDrawingEdge}
+    handleDeletePointAtIndex={handleDeletePointAtIndex} handleUndo={handleUndo} handleRedo={handleRedo}
+    openNoticeManually={openNoticeManually} handleOpenSubmitDialog={handleOpenSubmitDialog}
+    editorSubmitting={editorSubmitting} showExitConfirm={showExitConfirm} setShowExitConfirm={setShowExitConfirm}
+    onDiscard={() => { if (activeWorkspace) removeWorkspaceLine(activeWorkspace); else endEditorDrawing(); }}
+    endEditorDrawing={endEditorDrawing}
+  />;
   if (!GameView) return (
     <div className={'busline-map flex h-dvh w-full flex-col overflow-hidden bg-m3-surface-container-low font-sans text-slate-900 relative selection:bg-m3-primary/20' + (editorPage ? ' editor-workspace' : '')}
       data-editor-family={editorPage && !reviewing ? 'true' : undefined}
@@ -7440,13 +6800,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           />
           <div ref={containerRef} onContextMenuCapture={openDrawingContextMenu}
             onPointerDownCapture={startStationHold} onPointerMoveCapture={trackStationPointer} onPointerUpCapture={finishStationHold}
-            onPointerCancelCapture={cancelStationMove} onLostPointerCapture={event => {
-              if (stationHold.current?.pointerId === event.pointerId) cancelStationMove();
-            }} onPointerLeave={() => {
-              if (stationHold.current && !stationHold.current.dragging) resetStationHold();
-              if (!stationHold.current?.dragging && stationMoveMarker.current) stationMoveMarker.current.hidden = true;
-            }}
-            onClickCapture={handleStationPlacementClick} data-moving-station={Boolean(movingStation)}
+            onPointerCancelCapture={cancelStationMove} onLostPointerCapture={handleStationCaptureLost} onPointerLeave={handleStationPointerLeave}
+            onClickCapture={handleStationPlacementClick} data-moving-station={isMovingStation}
             className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
           {editorPage && !reviewing && (
             <div
@@ -8173,47 +7528,15 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           </div>
         )}
 
-        {holdingStation && createPortal(
-          <svg aria-hidden="true" className="pointer-events-none fixed z-[204] size-9 -translate-x-1/2 -translate-y-1/2"
-            style={{ left: holdingStation.x, top: holdingStation.y }} viewBox="0 0 36 36">
-            <circle cx="18" cy="18" r="14" fill="none" stroke="white" strokeWidth="4" />
-            <circle className="editor-station-hold-progress" cx="18" cy="18" r="14" fill="none" stroke="var(--color-m3-primary)"
-              strokeWidth="4" pathLength="1" strokeDasharray="1" strokeLinecap="round" transform="rotate(-90 18 18)" />
-          </svg>, document.body)}
-        {movingStation && createPortal(
-          <div ref={stationMoveMarker} hidden aria-hidden="true"
-            className="group pointer-events-none fixed z-[204] -translate-x-1/2 -translate-y-1/2">
-            <span className="block size-5 rounded-full border-[3px] border-white bg-m3-primary shadow-lg ring-4 ring-blue-400/60 group-data-[merge=true]:bg-emerald-600 group-data-[merge=true]:ring-emerald-400/60" />
-            <span className="absolute bottom-full left-1/2 mb-2 hidden -translate-x-1/2 whitespace-nowrap rounded-lg bg-emerald-700 px-2 py-1 text-xs font-bold text-white shadow group-data-[merge=true]:block">合并</span>
-          </div>, document.body)}
+        {stationMoveOverlay}
 
-        {drawingMenu && editorPage && !reviewing && isDrawingMode && !isEditorDeleted && createPortal((() => {
-          const nodeIndex = 'nodeId' in drawingMenu ? drawnPoints.findIndex(node => node.id === drawingMenu.nodeId) : -1;
-          const node = drawnPoints[nodeIndex];
-          const edge = 'edge' in drawingMenu ? drawingMenu.edge : undefined;
-          const action = (run: () => void) => { setDrawingMenu(undefined); run(); };
-          const item = 'block w-full rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-m3-primary-container';
-          return <div ref={drawingMenuRef} aria-label="编辑地图对象" role="group"
-            className="fixed z-[205] min-w-40 rounded-xl border border-m3-outline-variant bg-m3-surface p-1 shadow-lg"
-            style={{ left: drawingMenu.x, top: drawingMenu.y }}>
-            {edge && <button className={item} type="button" onClick={() => action(() => {
-              setStationInsertion(edge);
-              setNamingValue('');
-            })}>在此添加站点</button>}
-            {node?.isStop && <>
-              <button className={item} type="button" onClick={() => action(() => beginStationMove(node.id))}>移动站点</button>
-              <button className={item} type="button" onClick={() => action(() => {
-                setNamingStopIdx(nodeIndex);
-                setNamingValue(node.name);
-              })}>重命名站点</button>
-              <button className={item} type="button" onClick={() => action(() => handleClearStopAtIndex(nodeIndex))}>删除站点（保留连线）</button>
-            </>}
-            <button className={item + ' text-red-700'} type="button" onClick={() => action(() => {
-              if (edge) handleDeleteDrawingEdge(edge.edgeId);
-              else handleDeletePointAtIndex(nodeIndex);
-            })}>{edge ? '删除线段' : '删除节点'}</button>
-          </div>;
-        })(), document.body)}
+        {drawingMenu && editorPage && !reviewing && isDrawingMode && !isEditorDeleted && <DrawingContextMenu
+          menu={drawingMenu} menuRef={drawingMenuRef} points={drawnPoints} onClose={closeDrawingMenu}
+          onInsert={edge => { setStationInsertion(edge); setNamingValue(''); }}
+          onMove={beginStationMove}
+          onRename={(index, name) => { setNamingStopIdx(index); setNamingValue(name); }}
+          onClearStop={handleClearStopAtIndex} onDeleteEdge={handleDeleteDrawingEdge} onDeletePoint={handleDeletePointAtIndex}
+        />}
 
         {/* Naming Station Overlay Pop-up Modal */}
         {(namingStopIdx !== null || stationInsertion) && createPortal(
@@ -8314,28 +7637,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                   </div>
                 </div>
 
-                {editorPage && <fieldset className="space-y-2">
-                  <legend className="text-xs font-bold">运营方式</legend>
-                  <div className="flex gap-3 text-xs">
-                    <label><input type="radio" name="editor-schedule" checked={editorScheduleType === 'frequency'}
-                      onChange={() => setEditorScheduleType('frequency')} /> 定频车</label>
-                    <label><input type="radio" name="editor-schedule" checked={editorScheduleType === 'fixed'}
-                      onChange={() => setEditorScheduleType('fixed')} /> 定班车</label>
-                  </div>
-                  <label className="flex items-center gap-1.5 text-xs font-semibold">
-                    <input type="checkbox" checked={editorDatedSchedule} onChange={event => {
-                      setEditorDatedSchedule(event.target.checked);
-                      if (event.target.checked && !editorServicePlans.length) setEditorServicePlans([newServicePlan()]);
-                    }} />分日期运营
-                  </label>
-                  {editorDatedSchedule ? <ServiceCalendarFields fixed={editorScheduleType === 'fixed'} plans={editorServicePlans}
-                    onChange={setEditorServicePlans} /> : editorScheduleType === 'frequency' ? <div className="flex gap-2">
-                    <label className="flex-1 text-xs">首班时间<input type="text" placeholder="06:00" value={editorFirst}
-                      onChange={event => setEditorFirst(event.target.value)} className="w-full rounded-xl border p-2" maxLength={20} /></label>
-                    <label className="flex-1 text-xs">末班时间<input type="text" placeholder="21:00" value={editorLast}
-                      onChange={event => setEditorLast(event.target.value)} className="w-full rounded-xl border p-2" maxLength={20} /></label>
-                  </div> : <DepartureTimeFields times={editorDepartures} onChange={setEditorDepartures} />}
-                </fieldset>}
+                {editorPage && <EditorScheduleFields schedule={editorSchedule} />}
                 <div className="flex flex-col gap-1">
                   <label className="text-[10px] font-bold text-slate-400">线路名称 (必填)</label>
                   <input

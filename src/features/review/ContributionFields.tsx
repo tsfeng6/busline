@@ -1,4 +1,4 @@
-import { contributionAgreement, contributionSources, contributionVersion, requiresSourceNote, type ContributionInput } from '../utils/contributionAgreement';
+import { contributionAgreement, contributionSources, contributionVersion, requiresSourceNote, type ContributionInput } from '../../utils/contributionAgreement';
 
 export function ContributionFields({ value, onChange, disabled, multiple = false }: {
   value: ContributionInput;

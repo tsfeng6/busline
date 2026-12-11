@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ChevronLeft, Edit3, X } from 'lucide-react';
-import type { BusLine } from '../types';
-import { routeEditRequest, type RouteDirection } from '../utils/routeEditClient';
-import { OperatingHours } from './OperatingHours';
-import { RouteCommentsSection } from './RouteCommentsSection';
-import { RouteRatingSection } from './RouteRatingSection';
-import { directionKey, directionLabel, useRouteDirections } from './useRouteDirections';
+import type { BusLine } from '../../types';
+import { routeEditRequest, type RouteDirection } from '../../utils/routeEditClient';
+import { OperatingHours } from '../../components/OperatingHours';
+import { RouteCommentsSection } from '../../components/RouteCommentsSection';
+import { RouteRatingSection } from '../../components/RouteRatingSection';
+import { directionKey, directionLabel, useRouteDirections } from '../../components/useRouteDirections';
 
 export type RouteFamily = { city: string; name: string; local: RouteDirection[]; initial?: BusLine };
 

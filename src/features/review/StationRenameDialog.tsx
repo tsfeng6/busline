@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { PencilLine, X } from 'lucide-react';
-import type { StationToRename } from '../utils/stationRename';
-import { compressImageToBase64 } from '../utils/compressImageToBase64';
-import { routeEditRequest } from '../utils/routeEditClient';
+import type { StationToRename } from '../../utils/stationRename';
+import { compressImageToBase64 } from '../../utils/compressImageToBase64';
+import { routeEditRequest } from '../../utils/routeEditClient';
 
 import { ContributionFields } from './ContributionFields';
-import { contributionForSubmit, emptyContribution } from '../utils/contributionAgreement';
+import { contributionForSubmit, emptyContribution } from '../../utils/contributionAgreement';
 
 type Preview = { version: string; cities: { city: string; directions: number }[] };
 
