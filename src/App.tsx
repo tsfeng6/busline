@@ -5134,6 +5134,23 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         {showTimeline && <TimelineBar minute={timelineMinute} onChange={minute => { setTimelinePlaying(false); setTimelineMinute(minute); setSelectedSegmentLines(null); setSelectedStop(null); }} onClose={() => setShowTimeline(false)} onTogglePlayback={() => setTimelinePlaying(value => !value)} playing={timelinePlaying}
           viewport={tiledTimeline} overview={tiledTimeline && timelineTileStats.overview} active={tiledTimeline ? timelineTileStats.active : timelineActiveCount} total={tiledTimeline ? timelineTileStats.total : timelineLines.length} />}
 
+        {stationMoveOverlay}
+
+        {drawingMenu && editorPage && !reviewing && isDrawingMode && !isEditorDeleted && (
+          <DrawingContextMenu
+            menu={drawingMenu}
+            menuRef={drawingMenuRef}
+            points={drawnPoints}
+            onClose={closeDrawingMenu}
+            onInsert={edge => { setStationInsertion(edge); setNamingValue(''); }}
+            onMove={id => beginStationMove(id)}
+            onRename={(index, name) => { setNamingStopIdx(index); setNamingValue(name); }}
+            onClearStop={handleClearStopAtIndex}
+            onDeleteEdge={handleDeleteDrawingEdge}
+            onDeletePoint={handleDeletePointAtIndex}
+          />
+        )}
+
         {/* Naming Station Overlay Pop-up Modal */}
         {(namingStopIdx !== null || stationInsertion) && createPortal(
           <div className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-slate-950/20 backdrop-blur-sm pointer-events-auto">
