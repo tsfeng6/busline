@@ -1,7 +1,7 @@
 import { ContributionFields } from './ContributionFields';
 import { contributionForSubmit, contributionSources, emptyContribution, reviewerContributionNotice, reviewerContributionVersion, type Contribution, type ContributionReceipt } from '../utils/contributionAgreement';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ClipboardList, Edit3, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
+import { ArrowLeft, ClipboardList, Edit3, Ellipsis, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
 import { importFormats, makeCityImportDataset, type CityImportFormat, type CityImportGeometry, type ImportCrs } from '../utils/cityImportFormats';
 import { detectImportCity, makeImportCityLookup } from '../utils/cityImportDetection';
 import { loadPublishedCities } from '../utils/publishedTransit';
@@ -290,11 +290,11 @@ const primary = 'workspace-control editor-primary inline-flex min-h-10 items-cen
 const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
 
 export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
-  tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onEditInfo, accountId, onPreviewDrafts, activeDraftId, readyDraftIds, directions }: {
+  tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, readyDraftIds, directions }: {
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
   drafts: EditorDraft[]; activeDraftId?: string; readyDraftIds: string[]; directions?: ReactNode;
-  accountId?: string; onEditDraft: (draft: EditorDraft) => void; onEditInfo: (draft: EditorDraft) => void;
+  accountId?: string; onEditDraft: (draft: EditorDraft) => void; onEditInfo: (draft: EditorDraft) => void; onBranchDraft: (draft: EditorDraft) => Promise<void>;
   submitting: boolean; submitNotice: string; onSubmitDrafts: (all: boolean, contribution: Contribution) => Promise<void>; onRemoveDraft: (id: string) => void;
   onPreviewDrafts?: (previews: DraftPreview[]) => void;
   tools: ReactNode; editing: boolean; editorName?: string; familyName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
@@ -313,6 +313,21 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
   const [returnedOffset, setReturnedOffset] = useState(0);
   const [returnedError, setReturnedError] = useState('');
   const [openingDraft, setOpeningDraft] = useState(false);
+  const [branchMenu, setBranchMenu] = useState<string>();
+  const [creatingBranch, setCreatingBranch] = useState(false);
+  const [branchNotice, setBranchNotice] = useState('');
+
+  async function createBranch(draft: EditorDraft) {
+    if (creatingBranch) return;
+    setCreatingBranch(true);
+    setBranchNotice('');
+    try {
+      await onBranchDraft(draft);
+      setBranchMenu(undefined);
+      setBranchNotice('已在工作区添加分支。');
+    } catch (error) { setBranchNotice(errorMessage(error)); }
+    finally { setCreatingBranch(false); }
+  }
   const [returnedRefresh, setReturnedRefresh] = useState(0);
   const [dismissing, setDismissing] = useState('');
   const [previews, setPreviews] = useState<DraftPreview[]>([]);
@@ -774,7 +789,10 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
             const changed = draft.workspace?.changed ?? true;
             const previewId = 'd:' + draft.localId;
             const preview = previews.some(entry => entry.id === previewId);
-            return <li key={draft.localId} className="rounded-xl border border-m3-outline-variant p-2">
+            const menuOpen = branchMenu === draft.localId;
+            const menuId = 'workspace-branch-' + draft.localId;
+            return <li key={draft.localId} className="rounded-xl border border-m3-outline-variant p-2"
+              onKeyDown={event => { if (event.key === 'Escape' && menuOpen && !creatingBranch) setBranchMenu(undefined); }}>
               <div className="flex items-start justify-between gap-1">
                 <button type="button" className="workspace-control min-w-0 flex-1 rounded p-1 text-left text-sm font-bold hover:bg-m3-primary-container"
                   aria-pressed={active} disabled={!mapReady || submitting || openingDraft} onClick={() => reopenDraft(draft)}>
@@ -784,9 +802,17 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
                   aria-label={`编辑线路信息 · ${draft.line.name}`} title="线路信息与证明材料"
                   disabled={!mapReady || submitting || openingDraft} onClick={() => { removePreview(previewId); onEditInfo(draft); }}><Edit3 size={16}/></button>
                 <button type="button" className="workspace-control shrink-0 rounded p-1 text-m3-secondary"
+                  aria-label={`线路更多操作 · ${draft.line.name}`} title="更多操作" aria-expanded={menuOpen} aria-controls={menuId}
+                  disabled={submitting || openingDraft || creatingBranch}
+                  onClick={() => { setBranchNotice(''); setBranchMenu(menuOpen ? undefined : draft.localId); }}><Ellipsis size={16}/></button>
+                <button type="button" className="workspace-control shrink-0 rounded p-1 text-m3-secondary"
                   aria-label={`移除 ${draft.line.name}`} disabled={submitting || openingDraft}
                   onClick={() => { removePreview(previewId); onRemoveDraft(draft.localId); }}><X size={16}/></button>
               </div>
+              {menuOpen && <div id={menuId} className="my-1 flex justify-end">
+                <button type="button" className={secondary} disabled={submitting || openingDraft || creatingBranch}
+                  onClick={() => void createBranch(draft)}>{creatingBranch ? '正在创建…' : '基于此线路新建'}</button>
+              </div>}
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs">
                 <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription} departures={draft.line.departures} compact/>
                 {draft.line.path.length >= 2 && !draft.workspace?.incomplete && !active &&
@@ -843,6 +869,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
         </>}
       </div>
       {signedIn && <div className="shrink-0 space-y-2 border-t border-m3-outline-variant p-3">
+        {branchNotice && <p role="status" className="editor-feedback">{branchNotice}</p>}
         {submitNotice && <p role="status" className="editor-feedback">{submitNotice}</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className={primary} disabled={submitting || openingDraft ||

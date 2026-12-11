@@ -1,3 +1,4 @@
+import { createWorkspaceBranch, nextWorkspaceBranchNumber, workspaceBranchBase } from './utils/workspaceBranch';
 import { normalizeRouteDepartures } from './utils/routeDepartures';
 import { orientPublishedRoute } from './utils/routeDirectionOrder';
 import { TermsDocument } from './components/TermsDocument';
@@ -6797,6 +6798,28 @@ export default function App() {
     saveActiveWorkspace();
     startEditorDrawing();
   };
+  const branchWorkspaceLine = async (draft: EditorDraft) => {
+    if (editorSubmitting || !gameAccount || isRoutingRef.current) return;
+    const fresh = saveActiveWorkspace();
+    const source = fresh?.localId === draft.localId ? fresh : draft;
+    const base = workspaceBranchBase(source.line.name);
+    if (!base || !source.city.trim() || source.city === '全国') {
+      throw Error('请先填写原线路的名称和城市。');
+    }
+    const query = new URLSearchParams({ city: source.city, name: source.line.name });
+    const remote = await routeEditRequest<{ number: number }>('/line/branch-number?' + query);
+    if (!editorPageRef.current) return;
+    const cityName = source.city.trim().replace(/市$/, '');
+    const localId = crypto.randomUUID();
+    setEditorDrafts(drafts => {
+      const index = drafts.findIndex(entry => entry.localId === draft.localId);
+      if (index === -1) return drafts;
+      const local = drafts.filter(entry => entry.city.trim().replace(/市$/, '') === cityName).map(entry => entry.line.name);
+      const number = nextWorkspaceBranchNumber(base, local, remote.number);
+      const branch = createWorkspaceBranch(source, localId, `${base}（分支${number}）`);
+      return [...drafts.slice(0, index + 1), branch, ...drafts.slice(index + 1)];
+    });
+  };
   const removeWorkspaceLine = (id: string) => {
     if (editorSubmitting || isRoutingRef.current) return;
     const draft = editorDrafts.find(entry => entry.localId === id);
@@ -7323,7 +7346,7 @@ export default function App() {
         accountId={gameAccount?.id} onEditDraft={openWorkspaceDraft}
         drafts={workspaceRows} activeDraftId={activeWorkspace} readyDraftIds={readyWorkspaceRows.map(draft => draft.localId)}
         submitting={editorSubmitting} submitNotice={editorSubmitNotice} onSubmitDrafts={sendEditorDrafts}
-        onEditInfo={draft => openWorkspaceDraft(draft, true)} onRemoveDraft={removeWorkspaceLine}
+        onEditInfo={draft => openWorkspaceDraft(draft, true)} onBranchDraft={branchWorkspaceLine} onRemoveDraft={removeWorkspaceLine}
         onPreviewDrafts={setDraftPreviews}
         directions={editorFamilyName && <div className="space-y-2 border-t border-m3-outline-variant pt-2">
           <h3 className="truncate text-xs font-bold text-m3-secondary">{editorFamilyName} · 可添加方向</h3>

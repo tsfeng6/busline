@@ -1,3 +1,4 @@
+import { createWorkspaceBranch, nextWorkspaceBranchNumber, workspaceBranchBase } from '../src/utils/workspaceBranch';
 import { contributionVersion, reviewerContributionVersion, reviewerCreditCutoff } from '../src/utils/contributionAgreement';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -300,6 +301,16 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(image.status, 201);
     const { name } = await image.json();
     const photo = `/orders/${id}/evidence/${name}`;
+    const branchOrder = await request('author', '/orders', 'POST', { city: '上海', mode: 'mixed' }).then(r => r.json());
+    const branch = { ...newLine, id: 'branch-2', name: '1路（分支2）' };
+    assert.equal((await request('author', `/orders/${branchOrder.id}/items`, 'PUT', {
+      items: [{ id: randomUUID(), line: branch, reason: '分支' }],
+    })).status, 200);
+    const branchQuery = '/line/branch-number?' + new URLSearchParams({ city: '上海市', name: baseLine.name });
+    assert.equal((await request('author', branchQuery).then(r => r.json())).number, 3);
+    assert.equal((await request('owner', branchQuery).then(r => r.json())).number, 1);
+    assert.equal((await request('author', `/orders/${branchOrder.id}`, 'DELETE')).status, 200);
+
     const submitPath = `/orders/${id}/submit`;
     for (const body of [{}, { contribution: { ...consent.contribution, accepted: false } },
       { contribution: { ...consent.contribution, version: 'old' } },
@@ -1080,4 +1091,27 @@ test('station renames select all nearby directions across cities and submit atom
     db.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('workspace branches copy the drawing and schedule under a new identity', () => {
+  const source = {
+    localId: 'source', city: '上海市', target: 'existing', revision: 'previous', base: 'base hash', action: 'delete' as const,
+    line: { ...baseLine, departures: ['07:00', '18:30'], sourceQueries: ['old alias'] }, reason: 'original submission',
+    photos: ['original photo'], rejectionReason: 'rejection', source: { orderId: 'old', itemId: 'old' },
+    workspace: { changed: true, incomplete: true, applyToAll: true,
+      graph: { nodes: [{ id: 'g1', name: '原站', isStop: true, lng: 121.4, lat: 31.2 }], edges: [], startNodeId: 'g1' } },
+  };
+  const base = workspaceBranchBase('1路(甲--乙)（分支1）');
+  assert.equal(base, '1路');
+  assert.equal(nextWorkspaceBranchNumber(base, ['1路(分支2)', '11路（分支40）'], 4), 4);
+  const copy = createWorkspaceBranch(source, 'copy', `${base}（分支4）`);
+  assert.deepEqual(copy.line.departures, source.line.departures);
+  assert.equal(copy.line.id, 'copy');
+  assert.equal(copy.line.name, '1路（分支4）');
+  assert.ok(!copy.target && !copy.action && !copy.source && !copy.photos && !copy.workspace?.applyToAll);
+  assert.equal(copy.workspace?.incomplete, true);
+  copy.workspace!.graph!.nodes[0].name = '改名';
+  copy.line.path[0][0] = 120;
+  assert.equal(source.workspace.graph.nodes[0].name, '原站');
+  assert.equal(source.line.path[0][0], 121.4);
 });

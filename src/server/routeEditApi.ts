@@ -1,3 +1,4 @@
+import { nextWorkspaceBranchNumber, workspaceBranchBase } from '../utils/workspaceBranch';
 import { orientPublishedRoute } from '../utils/routeDirectionOrder';
 import { contestRouteEndpoints } from '../utils/contestRouteName';
 import { AmapKeyStore, amapKeyFormat, isAmapKeyKind } from './amapKeyStore';
@@ -961,6 +962,23 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       res.set('Cache-Control', 'public, max-age=120').json(source);
     } catch (error) { next(error); }
   });
+
+  router.get('/line/branch-number', route(async (req, res, user) => {
+    const city = cityKey(req.query.city);
+    const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+    const base = workspaceBranchBase(name);
+    if (!base || name.length > 200) throw fail(400, '请填写有效的线路名称。');
+    const catalog = await baseline.get(city, { needHashes: false }).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    const names = (catalog?.byBaseName.get(lineBaseIdentity(base)) ?? []).map(line => line.name);
+    const submissions = db.prepare(`SELECT i.name FROM edit_items i JOIN edit_orders o ON o.id=i.order_id
+      WHERE o.city=? AND i.kind='new'
+        AND (o.state IN ('pending','approved','merged','published') OR (o.state='draft' AND o.author=?))`).all(city, user.id);
+    for (const row of submissions) names.push(String(row.name));
+    res.set('Cache-Control', 'private, no-store').json({ number: nextWorkspaceBranchNumber(base, names) });
+  }));
 
   router.get('/line', route(async (req, res) => {
     const city = cityKey(req.query.city);
