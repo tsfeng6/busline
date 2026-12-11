@@ -1,15 +1,23 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import { MotionConfig } from 'motion/react';
-import App from './App';
-import { RouteAdminPage } from './components/RouteAdminPage';
+import { pageForPath } from './pages/pagePath';
 import './index.css';
 import './workspace.css';
+
+const pages = {
+  map: lazy(() => import('./pages/MapView')),
+  game: lazy(() => import('./pages/GamePage')),
+  admin: lazy(() => import('./pages/AdminView')),
+};
+const Page = pages[pageForPath(window.location.pathname)];
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
-      {/^\/admin(?:\/|$)/.test(window.location.pathname) ? <RouteAdminPage /> : <App />}
+      <Suspense fallback={null}>
+        <Page />
+      </Suspense>
     </MotionConfig>
   </React.StrictMode>
 );
