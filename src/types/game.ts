@@ -13,3 +13,8 @@ export type GameHistoryItem = Pick<OfflineQuestion,
 };
 
 export type UnansweredQuestion = Omit<GameHistoryItem, 'userAnswer' | 'isCorrect' | 'timedOut'>;
+
+export type GameState = 'menu' | 'playing' | 'gameover' | 'review';
+export type GameQuestionData = { options?: string[]; isFillIn: boolean; promptText: string };
+export type GameHint = { text: string; complete: boolean };
+export type GameFeedback = { correct: boolean; msg: string };

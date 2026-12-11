@@ -41,12 +41,16 @@ import { RouteEditPanel, type DraftPreview, type EditorTab, type RouteComparison
 import { routeEditRequest, submitRouteEdit, type EditableLine, type EditorDraft, type RouteDirection } from './utils/routeEditClient';
 import { CityDataPanel } from './components/CityDataPanel';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
-import { lineBaseIdentity, matchesReturnedLine, routeFamilyIdentity } from './utils/lineIdentity';
+import { isValidBusLineName, lineBaseIdentity, matchesReturnedLine, routeFamilyIdentity } from './utils/lineIdentity';
 import { expandSavedStationCoverage, extractCoverageStops, findCoveragePath, segmentGridKeys, type CoveragePathLeg, type CoverageReachableStop, type StationCoverageDepth } from './utils/stationCoverage';
 import { stationGroupRadius, stopNameKey } from './utils/stopIdentity';
 import type { StationToRename } from './utils/stationRename';
 import { StationRenameDialog } from './components/StationRenameDialog';
-import { joinLineSegments } from './utils/mapPerformance';
+import { joinLineSegments, roadNetworkStyle } from './utils/mapPerformance';
+import { getLatLng, projectMapPointToSegment, squaredMapDistance } from './utils/mapGeometry';
+import { APP_LAST_VERSION_KEY, APP_VERSION, compareVersions } from './utils/appVersion';
+import { parseDataSourceImages } from './utils/routeEvidence';
+import type { MapMode, StationDisplayMode } from './types/map';
 import { searchBuslineData, type BuslineSearchResult } from './utils/buslineSearch';
 import { BusPlanner } from './components/BusPlanner';
 import { pickPlannerMapSelection } from './utils/plannerMapSelection';
@@ -101,8 +105,8 @@ import { establishGameSession, gameAccountEnabled, getGameAccount, submitContest
 import { getWechatRegistrationToken, WechatAccountLink } from './components/WechatAccountLink';
 import { QQIcon } from './components/QQIcon';
 import type { ContestRegionId } from './components/GameLobby';
-import type { GameHistoryItem, UnansweredQuestion } from './types/game';
-import type { GameState, GameViewProps } from './types/gameView';
+import type { GameFeedback, GameHint, GameHistoryItem, GameQuestionData, GameState, UnansweredQuestion } from './types/game';
+import type { GameViewProps } from './types/gameView';
 import { isEditPath } from './pages/pagePath';
 import { contests, contestTagGroups, contestRules, contestPrompts, type ContestRules } from './utils/contestRules';
 import { createSimulationQuestion } from './utils/simulationQuestion';
@@ -206,22 +210,6 @@ const savedCocomapKey = getSavedCocomapKey();
 const cocomapServices = savedCocomapKey ? createCocomapSearchServices(cocomapGateway, savedCocomapKey) : null;
 const amapSearch = (AMap: any) => cocomapServices ?? AMap;
 
-const APP_VERSION = '5.5';
-const APP_LAST_VERSION_KEY = 'app_last_visited_version';
-
-const compareVersions = (v1: string, v2: string): number => {
-  const p1 = v1.split('.').map((n) => parseInt(n, 10) || 0);
-  const p2 = v2.split('.').map((n) => parseInt(n, 10) || 0);
-  const len = Math.max(p1.length, p2.length);
-  for (let i = 0; i < len; i++) {
-    const a = p1[i] || 0;
-    const b = p2[i] || 0;
-    if (a > b) return 1;
-    if (a < b) return -1;
-  }
-  return 0;
-};
-
 if (typeof window !== 'undefined') {
   (window as any)._AMapSecurityConfig = {
     securityJsCode: SECURITY_CODE,
@@ -241,48 +229,6 @@ async function mapKeyForPage(signal: AbortSignal) {
   } catch {
     return AMAP_KEY;
   }
-}
-
-const isValidBusLineName = (s: string): boolean => {
-  if (!s || s.length === 0 || s.length > 20) return false;
-  const clean = s.trim();
-  const badSubstrings = ['附近', '交叉口', '靠近', '沿线', '胡同', '街道', '路口', '政府', '医院', '学校', '公寓', '小区', '公园', '中心', '大厦', '大路', '公路', '国道', '省道', '高速'];
-  if (badSubstrings.some(b => clean.includes(b))) {
-    return false;
-  }
-  const hasDigit = /\d+/.test(clean);
-  const hasLetter = /[A-Za-z]+/.test(clean);
-  const busKeywords = /路|线|专线|临线|支线|区间|快线|快速|捷运|直达|通勤|班车|穿梭|高快|夜班|快车|慢车|大巴|巴士|常规|高峰|社区|地铁|轻轨|公交/;
-  return hasDigit || hasLetter || busKeywords.test(clean);
-};
-
-const getLatLng = (loc: any): [number, number] => {
-  if (!loc) return [0, 0];
-  if (Array.isArray(loc)) return [Number(loc[0] || 0), Number(loc[1] || 0)];
-  const lng = typeof loc.getLng === 'function' ? loc.getLng() : (typeof loc.lng === 'number' ? loc.lng : parseFloat(loc.lng || 0));
-  const lat = typeof loc.getLat === 'function' ? loc.getLat() : (typeof loc.lat === 'number' ? loc.lat : parseFloat(loc.lat || 0));
-  return [lng || 0, lat || 0];
-};
-
-const parseDataSourceImages = (val: string | null | undefined): string[] => {
-  if (!val) return [];
-  const trimmed = val.trim();
-  if (trimmed.startsWith('[')) {
-    try {
-      return JSON.parse(trimmed);
-    } catch {
-      return [val];
-    }
-  }
-  return [val];
-};
-
-function roadNetworkStyle(subdued: boolean, thin: boolean) {
-  return {
-    strokeOpacity: subdued ? 0.22 : 0.9,
-    outlineColor: subdued ? 'transparent' : '#ffffff',
-    borderWeight: subdued ? 0 : thin ? 0.5 : 1.5,
-  };
 }
 
 export default function App({ GameView }: { GameView?: React.ComponentType<GameViewProps> }) {
@@ -518,7 +464,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const [amapGameDrawing, setAmapGameDrawing] = useState<RankedPuzzle['drawing'] | null>(null);
   const gameAnswerPanelRef = useRef<HTMLDivElement>(null);
   const accessibilityContextRef = useRef<OfflineQuestion['contextPaths']>(undefined);
-  const [gameHint, setGameHint] = useState<{ text: string; complete: boolean } | null>(null);
+  const [gameHint, setGameHint] = useState<GameHint | null>(null);
   const [adminQuizAnswer, setAdminQuizAnswer] = useState('');
   const handleGameHint = () => {
     const question = currentGameQuestionRef.current;
@@ -541,13 +487,9 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setGameHints({ remaining: gameHints.remaining - 1, usedOnQuestion: used });
   };
   const [gameQuestionNum, setGameQuestionNum] = useState(1);
-  const [gameQuestionData, setGameQuestionData] = useState<{
-    options?: string[];
-    isFillIn: boolean;
-    promptText: string;
-  } | null>(null);
+  const [gameQuestionData, setGameQuestionData] = useState<GameQuestionData | null>(null);
   const [gameUserInput, setGameUserInput] = useState('');
-  const [gameFeedback, setGameFeedback] = useState<{ correct: boolean; msg: string } | null>(null);
+  const [gameFeedback, setGameFeedback] = useState<GameFeedback | null>(null);
   const [gameHistory, setGameHistory] = useState<GameHistoryItem[]>([]);
   const currentGameQuestionRef = useRef<UnansweredQuestion | null>(null);
   const [reviewIndex, setReviewIndex] = useState(0);
@@ -1001,8 +943,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   };
   const [stats, setStats] = useState({ stops: 0, lines: 0 });
   const [cacheUpdateTick, setCacheUpdateTick] = useState(0);
-  type MapMode = 'normal' | 'satellite' | 'blank';
-  type StationDisplayMode = 'all' | 'terminal' | 'none';
 
   const [mapMode, setMapMode] = useState<MapMode>(() => {
     const saved = localStorage.getItem('app_map_mode');
@@ -2205,101 +2145,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     return () => { if (markers.length) mapInstance.remove(markers); };
   }, [boxSelectedStops, mapInstance, showMinigameModal, showTimeline]);
 
-  // Helper SHA-256 for browser hashing
-  const sha256 = async (message: string) => {
-    if (typeof crypto !== 'undefined' && crypto.subtle) {
-      try {
-        const msgBuffer = new TextEncoder().encode(message);
-        const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-        const hashArray = Array.from(new Uint8Array(hashBuffer));
-        return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-      } catch (e) {
-        console.warn("Subtle crypto failed, falling back to JS-based SHA-256", e);
-      }
-    }
-
-    // Pure JavaScript SHA-256 implementation fallback
-    function rotr(n: number, x: number) {
-      return (x >>> n) | (x << (32 - n));
-    }
-    const hash = [
-      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
-    ];
-    const k = [
-      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
-    ];
-
-    const bytes = new TextEncoder().encode(message);
-    const words: number[] = [];
-    for (let i = 0; i < bytes.length; i++) {
-      const wIdx = i >> 2;
-      if (words[wIdx] === undefined) words[wIdx] = 0;
-      words[wIdx] |= bytes[i] << (24 - (i % 4) * 8);
-    }
-    const len = bytes.length;
-    const padIdx = len >> 2;
-    if (words[padIdx] === undefined) words[padIdx] = 0;
-    words[padIdx] |= 0x80 << (24 - (len % 4) * 8);
-
-    while (((words.length + 2) % 16) !== 0) {
-      words.push(0);
-    }
-    words.push(0, len * 8);
-
-    for (let chunk = 0; chunk < words.length; chunk += 16) {
-      const w = words.slice(chunk, chunk + 16);
-      while (w.length < 64) {
-        const s0 = rotr(7, w[w.length - 15]) ^ rotr(18, w[w.length - 15]) ^ (w[w.length - 15] >>> 3);
-        const s1 = rotr(17, w[w.length - 2]) ^ rotr(19, w[w.length - 2]) ^ (w[w.length - 2] >>> 10);
-        w.push((w[w.length - 16] + s0 + w[w.length - 7] + s1) | 0);
-      }
-
-      let [a, b, c, d, e, f, g, h] = hash;
-      for (let i = 0; i < 64; i++) {
-        const S1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
-        const ch = (e & f) ^ (~e & g);
-        const temp1 = (h + S1 + ch + k[i] + w[i]) | 0;
-        const S0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
-        const maj = (a & b) ^ (a & c) ^ (b & c);
-        const temp2 = (S0 + maj) | 0;
-
-        h = g;
-        g = f;
-        f = e;
-        e = (d + temp1) | 0;
-        d = c;
-        c = b;
-        b = a;
-        a = (temp1 + temp2) | 0;
-      }
-
-      hash[0] = (hash[0] + a) | 0;
-      hash[1] = (hash[1] + b) | 0;
-      hash[2] = (hash[2] + c) | 0;
-      hash[3] = (hash[3] + d) | 0;
-      hash[4] = (hash[4] + e) | 0;
-      hash[5] = (hash[5] + f) | 0;
-      hash[6] = (hash[6] + g) | 0;
-      hash[7] = (hash[7] + h) | 0;
-    }
-
-    const result: string[] = [];
-    for (let i = 0; i < 8; i++) {
-      let wordStr = (hash[i] >>> 0).toString(16);
-      while (wordStr.length < 8) wordStr = '0' + wordStr;
-      result.push(wordStr);
-    }
-    return result.join('');
-  };
-
   // Status check & approved lines fetch
   const fetchApprovedLines = async () => {
     try {
@@ -3230,28 +3075,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
             let bestDistSq = Infinity;
             let bestSegIdx = 0;
 
-            const localGetDistSq = (p1: [number, number], p2: [number, number]) => {
-              const dx = p1[0] - p2[0];
-              const dy = p1[1] - p2[1];
-              return dx * dx + dy * dy;
-            };
-
-            const localGetProjection = (p: [number, number], v: [number, number], w: [number, number]): [number, number] => {
-              const l2 = localGetDistSq(v, w);
-              if (l2 === 0) return v;
-              let t = ((p[0] - v[0]) * (w[0] - v[0]) + (p[1] - v[1]) * (w[1] - v[1])) / l2;
-              t = Math.max(0, Math.min(1, t));
-              return [
-                v[0] + t * (w[0] - v[0]),
-                v[1] + t * (w[1] - v[1])
-              ];
-            };
-
             for (let i = 0; i < path.length - 1; i++) {
               const segStart = path[i];
               const segEnd = path[i+1];
-              const proj = localGetProjection(clickLngLat as [number, number], segStart as [number, number], segEnd as [number, number]);
-              const dSq = localGetDistSq(clickLngLat as [number, number], proj);
+              const proj = projectMapPointToSegment(clickLngLat as [number, number], segStart as [number, number], segEnd as [number, number]);
+              const dSq = squaredMapDistance(clickLngLat as [number, number], proj);
               if (dSq < bestDistSq) {
                 bestDistSq = dSq;
                 bestProjected = proj;
@@ -6434,7 +6262,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         });
 
         if (linesSet.size > 0) {
-          const closestSegmentProjectedVisual = getProjection(clickLngLat, closest.data.offsetStart, closest.data.offsetEnd);
+          const closestSegmentProjectedVisual = projectMapPointToSegment(clickLngLat, closest.data.offsetStart, closest.data.offsetEnd);
 
           setSelectionPos(closestSegmentProjectedVisual as [number, number]);
           setTopCard('stop');
@@ -6746,23 +6574,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     } catch (error) {
       console.error('Screenshot error:', error);
     }
-  };
-
-  const getDistSq = (p1: [number, number], p2: [number, number]) => {
-    const dx = p1[0] - p2[0];
-    const dy = p1[1] - p2[1];
-    return dx * dx + dy * dy;
-  };
-
-  const getProjection = (p: [number, number], v: [number, number], w: [number, number]): [number, number] => {
-    const l2 = getDistSq(v, w);
-    if (l2 === 0) return v;
-    let t = ((p[0] - v[0]) * (w[0] - v[0]) + (p[1] - v[1]) * (w[1] - v[1])) / l2;
-    t = Math.max(0, Math.min(1, t));
-    return [
-      v[0] + t * (w[0] - v[0]),
-      v[1] + t * (w[1] - v[1])
-    ];
   };
 
   const parseLineInfo = (lineStr: string) => {

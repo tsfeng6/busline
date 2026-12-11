@@ -4,10 +4,9 @@ import type { contestTagGroups } from '../utils/contestRules';
 import type { GameAccount } from '../utils/gameAccount';
 import type { GameMode } from '../utils/offlineGame';
 import type { RankedPuzzle } from '../utils/rankedGame';
-import type { GameHistoryItem, UnansweredQuestion } from './game';
+import type { GameFeedback, GameHint, GameHistoryItem, GameQuestionData, GameState, UnansweredQuestion } from './game';
 
 type StateSetter<T> = Dispatch<SetStateAction<T>>;
-export type GameState = 'menu' | 'playing' | 'gameover' | 'review';
 
 export type GameViewProps = {
   lobby: ComponentProps<typeof GameLobby>;
@@ -25,7 +24,7 @@ export type GameViewProps = {
   gameLaunchAnimation: boolean;
   contestTimeLeft: number | null;
   contestStarted: boolean;
-  gameQuestionData: { options?: string[]; isFillIn: boolean; promptText: string } | null;
+  gameQuestionData: GameQuestionData | null;
   gameMode: GameMode | null;
   gameTimeLeft: number | null;
   gameScore: number;
@@ -36,9 +35,9 @@ export type GameViewProps = {
   adminQuizAnswer: string;
   setAdminQuizAnswer: StateSetter<string>;
   handleGameHint: () => void;
-  gameFeedback: { correct: boolean; msg: string } | null;
+  gameFeedback: GameFeedback | null;
   gameHints: { remaining: number; usedOnQuestion: number };
-  gameHint: { text: string; complete: boolean } | null;
+  gameHint: GameHint | null;
   gameHintLimit: number;
   handleMinigameSubmit: (answer: string) => void;
   gameUserInput: string;

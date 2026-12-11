@@ -55,3 +55,11 @@ export function joinLineSegments(paths: MapPoint[][], epsilon = 1e-7): MapPoint[
   }
   return output;
 }
+
+export function roadNetworkStyle(subdued: boolean, thin: boolean) {
+  return {
+    strokeOpacity: subdued ? 0.22 : 0.9,
+    outlineColor: subdued ? 'transparent' : '#ffffff',
+    borderWeight: subdued ? 0 : thin ? 0.5 : 1.5,
+  };
+}
