@@ -18,26 +18,19 @@
 
 ## 构建与自动化验证
 
-使用 Node 22。静态发布器保留现有 900 MiB 总量预算。GitHub Pages 从主线部署到 `gh-pages`，Vercel 的分支预览和生产构建均通过同一个发布器生成数据。 [GitHub Pages 容量限制](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
+使用 Node 22。东京数据服务增量发布瓦片，前端由 `deploy-tokyo.yml` 单独构建和发布。生产构建产物不包含 `city-data`。详见 [东京部署手册](../deploy/tokyo/README.md)。
 
 ```bash
 npm ci
 node --import tsx --test tests/*.test.ts
 npm run lint
-npm run lint:gateway
-npm run lint:edgeone
-npm run build
+npm run test:account-gateway
+npm run build:vite
 ```
 
-要用正式数据本地预览，在项目目录运行下列命令。发布脚本获取最新的 `busline-data` 数据，输出到被 Git 忽略的 `public/city-data`。高德本地域名授权、前端 Key 和 Security Code 按仓库的 `.env.example` 配置。
+测试发布器时，可在独立临时目录生成固定版本的数据。需要浏览器验收时，在本地测试环境通过同源静态目录提供生成的文件。地图 Key 和 Security Code 按 `.env.example` 配置。
 
-```bash
-node --import tsx scripts/publish-city-static.ts
-VITE_CITY_DATA_ENABLED=true npm run build:vite
-npm run preview
-```
-
-也可只生成指定数据提交的静态文件，此方式适合对照本次交界样本。
+以下命令给出本次交界样本的固定数据版本。
 
 ```bash
 git fetch origin busline-data
@@ -72,8 +65,8 @@ location.reload();
 - 主线合并：PR #6（`01f9375`）的测试、类型检查、生产构建和 GitHub Pages 部署均通过。
 - 发布数据：`gh-pages` 的 `city-data/v1/transit.json` 为 schema 1、revision `3c1408868f07054edecfdff7223561a189772913`、9028 个网络包；生产 `https://busline.cc/city-data/v1/transit.json` 返回同一 revision。
 - 交界样本：`15/26957/12465`（包 `15/3369/1558` 的 slot 13）解出 4 条线路、3 个站点，来源城市包含北京市、保定市、廊坊市。
-- 自动化：本机 Node v24.22.1 执行 `node --import tsx --test tests/*.test.ts` 为 140 项、通过 133、跳过 7、失败 0；`npm run lint`、`npm run lint:gateway`、`npm run lint:edgeone`、`npm run build` 均通过。CI 固定 Node 22，PR #6 的同一测试命令已通过。
+- 自动化：本机 Node v24.22.1 执行 `node --import tsx --test tests/*.test.ts` 为 140 项、通过 133、跳过 7、失败 0。当时的类型检查和构建通过。CI 固定 Node 22，PR #6 的同一测试命令已通过。
 - 自有 Key 实测（2026-11-22）：在设置中填写 Key 与安全密钥并保存后页面自动刷新，AMap 脚本与安全配置均使用自有 Key；“天安门”“1路”的检索建议及线路结果正常。关闭开关后刷新回退公共 Key。
 - 浏览器实测（生产与本地构建）：15 级视野下 CustomLayer Canvas 有绘制像素，Worker 会请求对应 `.pack`（DevTools 不会列出 Worker 内部的 fetch）。
 - 检索实测（2026-11-22）：生产公共 AMap Key 返回 `USER_DAILY_QUERY_OVER_LIMIT`；换用独立测试 Key 构建本地版本后，线路“1路”与地名“天安门”的建议、结果均正常。代码已补充 AutoComplete / PlaceSearch 的配额错误提示。
-- 未验证：真实低端手机与触屏体验、受登录保护的 Vercel 分支预览、长时间缓存与弱网抖动下的恢复表现。
+- 未验证：真实低端手机与触屏体验、长时间缓存与弱网抖动下的恢复表现。
