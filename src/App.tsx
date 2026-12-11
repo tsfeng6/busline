@@ -8389,8 +8389,7 @@ export default function App() {
           <div ref={stationMoveMarker} hidden aria-hidden="true"
             className="group pointer-events-none fixed z-[204] -translate-x-1/2 -translate-y-1/2">
             <span className="block size-5 rounded-full border-[3px] border-white bg-m3-primary shadow-lg ring-4 ring-blue-400/60 group-data-[merge=true]:bg-emerald-600 group-data-[merge=true]:ring-emerald-400/60" />
-            <span className="absolute bottom-full left-1/2 mb-2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-m3-primary px-2 py-1 text-xs font-bold text-white shadow group-data-[merge=true]:hidden">移动到这里</span>
-            <span className="absolute bottom-full left-1/2 mb-2 hidden -translate-x-1/2 whitespace-nowrap rounded-lg bg-emerald-700 px-2 py-1 text-xs font-bold text-white shadow group-data-[merge=true]:block">吸附同名站 · 合并</span>
+            <span className="absolute bottom-full left-1/2 mb-2 hidden -translate-x-1/2 whitespace-nowrap rounded-lg bg-emerald-700 px-2 py-1 text-xs font-bold text-white shadow group-data-[merge=true]:block">合并</span>
           </div>, document.body)}
 
         {drawingMenu && editorPage && !reviewing && isDrawingMode && !isEditorDeleted && createPortal((() => {
