@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { bindDrawingPointerEvents, drawingNodeAt } from '../src/features/editor/drawingPointer';
 
@@ -52,6 +53,12 @@ test('primary press and release use the map surface and still release outside it
   emit('pointerup', 0, 10, outside);
   emit('click', 0, 10, outside);
   assert.deepEqual(calls, ['press', 'move', 'release']);
+});
+
+test('editor mounts the drawing menu and station move overlays', () => {
+  const source = fs.readFileSync('src/App.tsx', 'utf8');
+  assert.ok(source.includes('<DrawingContextMenu'));
+  assert.ok(source.includes('{stationMoveOverlay}'));
 });
 
 test('projected station can be picked when the map event targets a canvas instead of the marker', () => {
