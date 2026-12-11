@@ -1,3 +1,5 @@
+import { normalizeServiceCalendar } from './routeServiceCalendar';
+import { normalizeRouteDepartures } from './routeDepartures';
 import type { BusLine } from '../types';
 
 export const CITY_DATA_SCHEMA = 1;
@@ -71,14 +73,20 @@ export function normalizeCityDataset(input: any): CityDataset {
     if (!line.name || !Array.isArray(line.path) || line.path.length < 2 || line.path.length > 50000) throw new Error('线路路径无效。');
     if (line.city && cityDataKey(line.city) !== cityDataKey(input.city)) throw new Error('快照混入其他城市线路。');
     const name = text(line.name);
+    const departures = normalizeRouteDepartures(line.departures);
+    const serviceCalendar = normalizeServiceCalendar(line.serviceCalendar);
+    if (line.serviceCalendar !== undefined && !serviceCalendar) throw Error('请完整填写分日期运营计划。');
     lines.set(text(line.id) || name, {
       id: text(line.id), name, city: input.city, stops: [],
       path: line.path.every((p: any) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90)
         ? line.path : line.path.map((point: any) => { const p = location(point); return [p.lng, p.lat]; }),
       via_stops: (Array.isArray(line.via_stops) ? line.via_stops : []).slice(0, 5000).map((stop: any) => ({ id: text(stop.id), name: text(stop.name), location: location(stop.location) })),
       start_stop: text(line.start_stop), end_stop: text(line.end_stop),
-      stime: text(line.stime, 20), etime: text(line.etime, 20), scheduleDescription: text(line.scheduleDescription, 4000),
+      ...(serviceCalendar ? { serviceCalendar } : departures.length ? { departures }
+        : { stime: text(line.stime, 20), etime: text(line.etime, 20), scheduleDescription: text(line.scheduleDescription, 4000) }),
       scheduleDataVersion: Number.isInteger(line.scheduleDataVersion) ? line.scheduleDataVersion : undefined,
+      ...(line.communityAdded === true ? { communityAdded: true } : {}),
+      ...(line.suspended === true ? { suspended: true } : {}),
       sourceQueries: Array.isArray(line.sourceQueries) ? [...new Set<string>(line.sourceQueries.map((name: unknown) => text(name)).filter(Boolean))].slice(0, 200) : [],
     });
   }

@@ -2,12 +2,14 @@ import type { GameMode } from './offlineGame';
 export type GameAccount = { id: string; phone?: string; displayName: string; avatarUrl?: string };
 export type LeaderboardEntry = { rank: number; displayName: string; avatarUrl?: string; score: number; achievedAt: string; isCurrentUser?: boolean };
 
-const configuredUrl = (import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || '').replace(/\/$/, '');
-export const gameAccountEnabled = Boolean(configuredUrl);
-const endpoint = (path: string) => `${configuredUrl}${path}`;
+export const gameAccountGateway = import.meta.env.VITE_TOKYO_SAME_ORIGIN_ACCOUNT === 'true'
+  ? '/account-gateway'
+  : (import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || '').replace(/\/$/, '');
+export const gameAccountEnabled = Boolean(gameAccountGateway);
+const endpoint = (path: string) => `${gameAccountGateway}${path}`;
 
 async function request<T>(path: string, init: RequestInit = {}, accessToken?: string): Promise<T> {
-  if (!configuredUrl) throw Error('排行榜服务尚未配置。');
+  if (!gameAccountGateway) throw Error('排行榜服务尚未配置。');
   const response = await fetch(endpoint(path), {
     ...init,
     credentials: 'include',
@@ -28,8 +30,11 @@ export async function verifyPhoneOtp(phone: string, token: string, displayName?:
 export async function completeWechatLink(token: string, accessToken: string) {
   return request<{ bound: true }>('/wechat/complete', { method: 'POST', body: JSON.stringify({ token }) }, accessToken);
 }
-export async function establishGameSession(accessToken: string) {
-  return sessionProfile(await request<SignInResponse>('/game-auth/session', { method: 'POST' }, accessToken));
+export async function establishGameSession(accessToken: string, refreshToken?: string) {
+  return sessionProfile(await request<SignInResponse>('/game-auth/session', {
+    method: 'POST',
+    ...(refreshToken ? { body: JSON.stringify({ refreshToken }) } : {}),
+  }, accessToken));
 }
 export async function endGameSession() {
   const result = await request<{ signedOut: true }>('/game-auth/logout', { method: 'POST' });
@@ -61,6 +66,13 @@ function sessionProfile(result: SignInResponse) {
 export async function getGameAccount() {
   const result = await request<{ account: GameAccount }>('/game-auth/me');
   return requireAccount(result?.account);
+}
+export async function getBestGameRank(accessToken?: string): Promise<{ bestRank: number | null; bestScore: number | null }> {
+  const result = await request<{ bestRank?: number | null; bestScore?: number | null }>('/game-profile/best-rank', {}, accessToken);
+  return {
+    bestRank: typeof result?.bestRank === 'number' ? result.bestRank : null,
+    bestScore: typeof result?.bestScore === 'number' ? result.bestScore : null,
+  };
 }
 export async function updateGameProfile(displayName: string, avatar?: File, accessToken?: string) {
   let avatarData: string | undefined;

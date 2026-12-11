@@ -297,7 +297,7 @@ grant execute on function public.current_game_profile() to authenticated;
 grant execute on function public.update_game_profile(text, text) to authenticated;
 
 -- WeChat public-account identity.  These tables deliberately have no client
--- policies: the EdgeOne function uses service_role for message handling, while
+-- policies: the Tokyo account gateway uses service_role for message handling, while
 -- the one completion RPC below derives the user only from auth.uid().
 create table if not exists public.wechat_bindings (
   openid text primary key check (char_length(openid) between 1 and 128),

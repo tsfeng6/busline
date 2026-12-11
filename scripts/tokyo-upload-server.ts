@@ -1,23 +1,29 @@
+import { buslineDataRoot } from './scriptRuntime';
 import express from 'express';
-import { execFile } from 'node:child_process';
+import { contributionPath, signContributionSnapshot, verifyContributionFile, type SignedContributionManifest } from './city-contributions';
+import { cityBvpkManifest } from '../src/utils/cityBvpk';
+import { hasPendingRoutePublications, markRoutePublicationPublished } from './publish-route-edits';
+import { createRouteEditApi, type PublicationActivity, type PublicationStatus } from '../src/server/routeEditApi';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { gatewaySignature, handleEdgeOneGateway, type UploadStore } from '../edgeone/city-gateway/handler';
+import { gatewaySignature, handleAccountGateway, type UploadStore } from '../src/server/accountGateway/handler';
 import { prepareCitySnapshot, planCitySnapshot } from '../src/server/cityData';
 import { CITY_CHUNK_BYTES } from '../src/utils/cityTransfer';
 import { readCityUpload } from './read-city-upload';
 import { commitTokyoSnapshot, git, optionalRead } from './tokyo-city-data';
 
 type Upload = { id: string; city: string };
-const root = resolve(process.env.BUSLINE_DATA_ROOT || '/srv/busline-data');
+const root = resolve(buslineDataRoot());
 const origin = new URL(process.env.BUSLINE_PUBLIC_ORIGIN || 'https://busline.cc').origin;
 const env: NodeJS.ProcessEnv = { ...process.env, ALLOWED_ORIGINS: origin };
 const storage = join(root, 'uploads');
 const queue = join(root, 'queue');
 const repo = join(root, 'snapshots');
+const paused = join(root, 'publication-paused');
 
 async function atomicWrite(path: string, data: string | Buffer) {
   await mkdir(dirname(path), { recursive: true });
@@ -51,7 +57,7 @@ const dispatch = async (entries: Upload[]) => {
   return new Response(null, { status: 202 });
 };
 const internalFetch: typeof fetch = (input, init) =>
-  handleEdgeOneGateway(new Request(input, init), env, store, fetch, '', dispatch);
+  handleAccountGateway(new Request(input, init), env, store, fetch, '', dispatch);
 async function report(entry: Upload, state: string, message: string, result?: unknown) {
   const body = JSON.stringify({ ...entry, state, message, result, at: Date.now() });
   const response = await internalFetch(new URL('/jobs/callback', origin), {
@@ -60,12 +66,58 @@ async function report(entry: Upload, state: string, message: string, result?: un
   if (!response.ok) throw Error(`Upload status update failed (${response.status})`);
 }
 
+function publishInChild() {
+  return new Promise<void>((resolve, reject) => {
+    const script = fileURLToPath(new URL('./tokyo-city-data.ts', import.meta.url));
+    const publisher = execFile(process.execPath, ['--max-old-space-size=1792', '--import', 'tsx', script, 'publish'],
+      error => { if (error) reject(error); else resolve(); });
+    publisher.stdout?.pipe(process.stdout);
+    publisher.stderr?.pipe(process.stderr);
+  });
+}
+
+type PreparedRouteOrder = { id: string; city: string; mode: string };
+
+function prepareRoutePublicationsInChild() {
+  return new Promise<PreparedRouteOrder[]>((resolvePromise, reject) => {
+    const script = fileURLToPath(new URL('./publish-route-edits.ts', import.meta.url));
+    let prepared: PreparedRouteOrder[] = [];
+    const worker = spawn(process.execPath, ['--max-old-space-size=1792', '--import', 'tsx', script, 'prepare', root, repo], {
+      env,
+      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    });
+    worker.on('message', (message: any) => {
+      if (message?.type === 'progress' && typeof message.phase === 'string' && Array.isArray(message.cities)) {
+        setActivity(message.phase, message.cities);
+      } else if (message?.type === 'prepared' && Array.isArray(message.orders)) {
+        prepared = message.orders;
+      }
+    });
+    worker.on('error', reject);
+    worker.on('exit', (code, signal) => {
+      if (code === 0) resolvePromise(prepared);
+      else reject(Error(`Route publication worker exited (${signal ?? code})`));
+    });
+  });
+}
+
+async function drainRoutePublicationsInChild() {
+  if (!hasPendingRoutePublications(root)) return;
+  const prepared = await prepareRoutePublicationsInChild();
+  if (!prepared.length) return;
+  // The prepare worker has now exited and freed all memory; run tile publication alone.
+  setActivity('publishing', prepared.map(order => order.city));
+  await publishInChild();
+  for (const order of prepared) markRoutePublicationPublished(root, order);
+}
+
 async function saveBatch(entries: Upload[]) {
   const results: { entry: Upload; result: { promoted: boolean; lineDirections: number; stops: number; snapshotId?: string } }[] = [];
   for (const entry of entries) {
     const job = await store.get(`jobs/${entry.id}.json`);
     if (!job || ['completed', 'retained', 'failed'].includes(job.state)) continue;
     if (job.expires <= Date.now()) continue;
+    setActivity('preparing', [entry.city]);
     await report(entry, 'running', '正在校验线路数据。');
     try {
       const data = await readCityUpload(new URL(origin), entry.id, entry.city, env.CALLBACK_SECRET!, internalFetch);
@@ -77,6 +129,27 @@ async function saveBatch(entries: Upload[]) {
         if (!bytes) throw Error('Stored snapshot part missing');
         return bytes;
       });
+      if (plan.result.saved) {
+        const historyPath = `${prepared.prefix}/history/${prepared.id}.json`;
+        const archive = plan.files.find(file => file.path === historyPath);
+        const manifest = archive && cityBvpkManifest(JSON.parse(String(archive.content)));
+        if (!manifest) throw Error('找不到新上传城市的快照。');
+        const ledgerPointer = `${prepared.prefix}/contribution-latest.json`;
+        const previous: SignedContributionManifest | null = await getJson(ledgerPointer);
+        if (previous) {
+          const previousFile = await read(`${prepared.prefix}/${contributionPath(previous.contributions)}`);
+          if (!previousFile) throw Error('找不到上一版本的贡献清单。');
+          verifyContributionFile(previous, previousFile);
+        }
+        const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, [], previous?.contributions);
+        const pointer = JSON.stringify(signed);
+        for (const file of plan.files) if (file.path === historyPath || file.path === `${prepared.prefix}/latest.json`) {
+          file.content = pointer;
+        }
+        if (content) plan.files.push({ path: `${prepared.prefix}/${signed.contributions.path}`, content });
+        plan.files.push({ path: `${prepared.prefix}/${receiptPath}`, content: pointer });
+        if (plan.result.promoted) plan.files.push({ path: ledgerPointer, content: pointer });
+      }
       try { await commitTokyoSnapshot(repo, plan.files); }
       catch (error) {
         // Restore tracked state and remove files from this failed attempt only.
@@ -97,14 +170,10 @@ async function saveBatch(entries: Upload[]) {
     }
   }
   if (!results.length) return;
+  setActivity('publishing', results.map(({ entry }) => entry.city));
+  for (const { entry } of results) await report(entry, 'running', '线路数据已校验，正在生成瓦片并发布。');
   // Rebuild once for the entire batch. Leave the durable queue in place on publication failure.
-  await new Promise<void>((resolve, reject) => {
-    const script = fileURLToPath(new URL('./tokyo-city-data.ts', import.meta.url));
-    const publisher = execFile(process.execPath, ['--import', 'tsx', script, 'publish'],
-      error => { if (error) reject(error); else resolve(); });
-    publisher.stdout?.pipe(process.stdout);
-    publisher.stderr?.pipe(process.stderr);
-  });
+  await publishInChild();
   for (const { entry, result } of results) {
     await report(entry, result.promoted ? 'completed' : 'retained',
       result.promoted ? '线路数据已在服务器发布。' : '已处理，本次数据未替换当前版本。', result);
@@ -112,10 +181,29 @@ async function saveBatch(entries: Upload[]) {
 }
 
 let working = false;
+let retryAt = 0;
+let retryDelay = 60000;
+let activity: PublicationActivity | undefined;
+
+function setActivity(phase: PublicationActivity['phase'], cities: string[]) {
+  activity = { phase, cities: [...new Set(cities)], startedAt: Date.now() };
+}
+
+async function readPublicationStatus(): Promise<PublicationStatus> {
+  const isPaused = (await optionalRead(paused)) !== null;
+  if (working && activity) return activity;
+  if (isPaused) return { phase: 'paused', cities: [] };
+  if (retryAt > Date.now()) return { phase: 'retrying', cities: activity?.cities ?? [], retryAt };
+  return { phase: working ? 'checking' : 'idle', cities: [] };
+}
 async function drainQueue() {
-  if (working) return;
+  if (working || Date.now() < retryAt) return;
   working = true;
   try {
+    if ((await optionalRead(paused)) !== null) return;
+    activity = undefined;
+    if (editorEnabled) await drainRoutePublicationsInChild();
+    activity = undefined;
     for (const item of (await readdir(queue)).filter(file => file.endsWith('.json')).sort()) {
       const path = join(queue, item);
       const entries = JSON.parse((await optionalRead(path))!.toString()) as Upload[];
@@ -128,8 +216,13 @@ async function drainQueue() {
       }
       await rm(path);
     }
-  } catch (error) { console.error('Pending Busline publication will retry', error); }
-  finally { working = false; }
+    retryDelay = 60000;
+    activity = undefined;
+  } catch (error) {
+    retryAt = Date.now() + retryDelay;
+    console.error(`Pending Busline publication will retry in ${retryDelay / 1000}s`, error);
+    retryDelay = Math.min(15 * 60000, retryDelay * 2);
+  } finally { working = false; }
 }
 
 if ((env.CALLBACK_SECRET?.length ?? 0) < 32 || (env.RATE_LIMIT_SALT?.length ?? 0) < 16 || !env.CITY_FILE_UPLOAD_KEY)
@@ -142,12 +235,36 @@ git(repo, 'clean', '-fd', '--', 'city-data/v1');
 await mkdir(queue, { recursive: true, mode: 0o700 });
 await mkdir(storage, { recursive: true, mode: 0o700 });
 
+async function triggerSnapshotPublish(city: string) {
+  if (working) throw Object.assign(Error('服务器正在发布其他城市，请稍后再试。'), { status: 409 });
+  if ((await optionalRead(paused)) !== null) throw Object.assign(Error('当前已暂停发布。'), { status: 409 });
+  working = true;
+  setActivity('publishing', [city]);
+  void publishInChild()
+    .catch(error => {
+      console.error(`Snapshot restore publish failed for ${city}`, error);
+      retryAt = Date.now() + retryDelay;
+      retryDelay = Math.min(15 * 60000, retryDelay * 2);
+    })
+    .finally(() => {
+      working = false;
+      activity = undefined;
+    });
+}
+
 const app = express();
 app.set('trust proxy', 'loopback');
+const editorEnabled = env.ROUTE_EDITOR_ENABLED === 'true';
+const redirectUploadsToReview = editorEnabled && env.ROUTE_REVIEW_UPLOADS_REQUIRED === 'true';
+if (editorEnabled) app.use('/route-editor', createRouteEditApi(root, env, undefined, undefined, readPublicationStatus, undefined, triggerSnapshotPublish));
 app.use(express.raw({ type: () => true, limit: CITY_CHUNK_BYTES }));
 app.use(async (req, res, next) => {
   try {
     const path = req.path;
+    if (redirectUploadsToReview && (['/imports', '/imports/batch'].includes(path) || /\/(?:complete|stage)$/.test(path))) {
+      res.status(409).json({ error: '请登录绘制线路图页面提交审核。' });
+      return;
+    }
     const routes = /^\/(?:imports(?:\/batch)?|jobs\/[a-f0-9-]{36}|uploads(?:\/[a-f0-9-]{36}(?:\/(?:stage|complete|chunks\/\d+))?)?)$/;
     // The public service only exposes the keyed file-import flow and its job status.
     if (!routes.test(path) || path === '/uploads' || (req.method === 'GET' && path.startsWith('/uploads'))) {
@@ -160,7 +277,7 @@ app.use(async (req, res, next) => {
     }
     if (req.method === 'GET' && path.startsWith('/jobs/') && !headers.has('origin'))
       headers.set('origin', origin);
-    const response = await handleEdgeOneGateway(new Request(new URL(req.url, origin), {
+    const response = await handleAccountGateway(new Request(new URL(req.url, origin), {
       method: req.method, headers, body: req.body?.length ? new Uint8Array(req.body) : undefined,
     }), env, store, fetch, req.ip, dispatch);
     res.status(response.status);

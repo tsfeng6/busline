@@ -60,33 +60,48 @@ export function parseTimeDescription(value: unknown): { first?: string; last?: s
     const universal = (!date.day_type?.length || date.day_type.includes('all')) &&
       (!date.month_type?.length || date.month_type.includes('all')) &&
       !date.day_month?.length && !date.day_week?.length && !date.month?.length && !date.day_range && !date.month_range;
-    return { ranges, universal, label: dateLabel(date), remark: typeof group.remark === 'string' ? group.remark : '' };
+    return { ranges, universal, date, label: dateLabel(date), remark: typeof group.remark === 'string' ? group.remark : '' };
   }).filter((group: any) => group.ranges.length);
   const universal = schedules.filter((group: any) => group.universal);
   const selected = universal.length ? universal : schedules;
   const description = typeof data.allRemark === 'string' ? data.allRemark : schedules.map((group: any) => group.remark).filter(Boolean).join('；');
+  const extractBounds = (ranges: { first: string | null; last: string | null }[]) => {
+    const starts = ranges.map(range => range.first).filter((v): v is string => Boolean(v)).sort();
+    const toMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+    const first = starts[0];
+    const ends = ranges.map(range => range.last).filter((v): v is string => Boolean(v)).sort((a, b) => {
+      const relative = (time: string) => toMinutes(time) + (first && toMinutes(time) < toMinutes(first) ? 1440 : 0);
+      return relative(a) - relative(b);
+    });
+    return { first, last: ends.at(-1) };
+  };
+  const nowMonth = String(new Date().getMonth() + 1);
+  const nowDay = String(new Date().getDate());
+  const activeSeasonal = selected.find((group: any) => {
+    const months = Array.isArray(group.date?.month) ? group.date.month.map(String) : [];
+    const days = Array.isArray(group.date?.day_month) ? group.date.day_month.map(String) : [];
+    const monthOk = !months.length || months.includes(nowMonth);
+    const dayOk = !days.length || days.includes(nowDay);
+    return monthOk && dayOk;
+  });
   // Do not silently merge different weekday/season schedules into a fictitious timetable.
   const signatures = new Set(selected.map((group: any) => JSON.stringify(group.ranges)));
   if (!universal.length && signatures.size > 1) {
     const rows = selected.map((group: any) => {
       if (operatingHoursRows(group.remark).length) return group.remark;
-      const times = group.ranges.filter(range => range.first && range.last)
-        .map(range => `${range.first}–${range.last}`).join('、');
+      const times = group.ranges.filter((range: any) => range.first && range.last)
+        .map((range: any) => `${range.first}–${range.last}`).join('、');
       return times && (group.label || group.remark) ? `${group.label || group.remark} ${times}` : '';
     });
-    return { description: operatingHoursRows(description).length ? description
-      : rows.every(Boolean) ? rows.join('；') : description || '请查看运营方时刻表' };
+    const picked = extractBounds((activeSeasonal ?? selected[0])?.ranges || []);
+    return {
+      ...picked,
+      description: operatingHoursRows(description).length ? description
+        : rows.every(Boolean) ? rows.join('；') : description || '请查看运营方时刻表',
+    };
   }
-  const ranges = selected[0]?.ranges || [];
-  const starts = ranges.map((range: any) => range.first).filter(Boolean).sort();
-  // Preserve cross-midnight final departures by comparing times relative to the first departure.
-  const toMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-  const first = starts[0];
-  const ends = ranges.map((range: any) => range.last).filter(Boolean).sort((a: string, b: string) => {
-    const relative = (time: string) => toMinutes(time) + (first && toMinutes(time) < toMinutes(first) ? 1440 : 0);
-    return relative(a) - relative(b);
-  });
-  return { first, last: ends.at(-1), description: description || undefined };
+  const { first, last } = extractBounds((activeSeasonal ?? selected[0])?.ranges || []);
+  return { first, last, description: description || undefined };
 }
 
 export function getOperatingHours(line: any) {

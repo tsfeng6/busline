@@ -1,3 +1,5 @@
+import type { ServiceCalendar } from './utils/routeServiceCalendar';
+
 export interface BusLine {
   id: string;
   name: string;
@@ -9,10 +11,14 @@ export interface BusLine {
   scheduleFetched?: boolean;
   scheduleDataVersion?: number;
   scheduleDescription?: string;
+  departures?: string[];
+  serviceCalendar?: ServiceCalendar;
   sourceQueries?: string[];
   stime?: string;
   etime?: string;
   isUserSubmitted?: boolean;
+  communityAdded?: boolean;
+  suspended?: boolean;
   creatorNickname?: string;
   district?: string;
   city?: string;

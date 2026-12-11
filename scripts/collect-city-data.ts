@@ -1,3 +1,4 @@
+import { requireAmapServiceKey } from './cityUpdateConfig';
 import { discoverCityStops } from './discover-city-stops';
 import { normalizeCityDataset, cityDataKey, type CityDataset } from '../src/utils/cityDataset';
 import { getOperatingHours } from '../src/utils/operatingHours';
@@ -38,7 +39,7 @@ export function parseRestLine(info: any, city: string, query: string): BusLine |
 /** Only documented REST endpoints; the Actions runner never needs browser credentials. */
 export async function collectCityDataset(requestedCity: string, key: string, options: Options = {}) {
   cityDataKey(requestedCity);
-  if (!key) throw new Error('未配置 Web 服务类型的高德 Key。');
+  requireAmapServiceKey(key, '未配置 Web 服务类型的高德 Key。');
   const transport = options.fetcher || fetch;
   const searchPages = Math.max(1, Math.min(1200, options.searchPages || 400));
   const maxLineRequests = Math.max(1, Math.min(3000, options.lineRequests || 1500));

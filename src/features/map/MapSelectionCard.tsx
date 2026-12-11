@@ -1,0 +1,206 @@
+import type { RefObject } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { X, Edit3, Flag, ChevronRight } from 'lucide-react';
+import { OperatingHours } from '../../components/OperatingHours';
+import type { BusLine } from '../../types';
+import type { StationToRename } from '../../utils/stationRename';
+import type { BuslineSearchResult } from '../../utils/buslineSearch';
+import type { Point } from '../../utils/localTransit';
+import { getLatLng } from '../../utils/mapGeometry';
+import { isLineOperating } from '../../utils/timeline';
+import type { RouteFamily } from './RouteFamilyWindow';
+import type { AddressLookup, CoverageSelection, MapSelectedStop, RouteCardGroup } from './selectionCards';
+
+type Props = {
+  visible: boolean;
+  selectedStop: MapSelectedStop | null;
+  topCard: 'stop' | 'line';
+  setTopCard: (card: 'stop' | 'line') => void;
+  closeStopOrSegment: () => void;
+  routeEditorEnabled: boolean;
+  selectionPos: Point | null;
+  currentCity: string;
+  signedIn: boolean;
+  openSignIn: () => void;
+  setStationEditNotice: (message: string) => void;
+  setStationRename: (station: StationToRename) => void;
+  selectedSegmentName: string | null;
+  cardLineGroups: RouteCardGroup[];
+  t: (key: string) => string;
+  isTerminalStation: (stop: MapSelectedStop) => boolean;
+  selectedSegmentAddress: string | null;
+  addressLookup: AddressLookup | null;
+  lookupSelectionLocation: () => void;
+  clearPriorityCoverage: () => void;
+  setConnectivityToast: (message: string | null) => void;
+  setStationConnectivityCard: (selection: CoverageSelection) => void;
+  stationEditNotice: string;
+  setRouteFamily: (family: RouteFamily) => void;
+  fetchedLinesCache: RefObject<Map<string, BusLine>>;
+  timelineLines: BusLine[];
+  showTimeline: boolean;
+  timelineMinute: number;
+  approvedUserLines: BusLine[];
+  selectBuslineSearchResult: (result: BuslineSearchResult) => Promise<void>;
+  handleManualSearch: (query: { name: string; type: 'busline'; routeId?: string; sourceCity?: string }) => Promise<void>;
+};
+
+export function MapSelectionCard({
+  visible, selectedStop, topCard, setTopCard, closeStopOrSegment, routeEditorEnabled, selectionPos, currentCity,
+  signedIn, openSignIn, setStationEditNotice, setStationRename, selectedSegmentName, cardLineGroups, t,
+  isTerminalStation, selectedSegmentAddress, addressLookup, lookupSelectionLocation, clearPriorityCoverage,
+  setConnectivityToast, setStationConnectivityCard, stationEditNotice, setRouteFamily, fetchedLinesCache,
+  timelineLines, showTimeline, timelineMinute, approvedUserLines, selectBuslineSearchResult, handleManualSearch,
+}: Props) {
+  return <AnimatePresence>
+    {visible && (
+      <motion.div
+        layout
+        transition={{ type: "spring", stiffness: 260, damping: 26 }}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 20 }}
+        className={`fixed bottom-[var(--busline-dock-clearance)] left-4 right-4 md:top-[80px] md:bottom-auto md:left-4 md:right-auto ${topCard === 'stop' ? 'z-[55]' : 'z-[45]'} pointer-events-auto`}
+        onPointerDown={() => setTopCard('stop')}
+      >
+        <div className="backdrop-blur-xl bg-m3-surface/98 border border-m3-outline-variant/40 p-3.5 md:p-5 rounded-[1.75rem] shadow-xl w-full max-h-[54dvh] md:w-[340px] md:max-h-[calc(100vh-200px)] overflow-hidden flex flex-col relative select-none">
+          <button
+            onClick={closeStopOrSegment}
+            type="button"
+            className="absolute top-3 right-3 w-7 h-7 flex items-center justify-center rounded-full bg-m3-surface-container text-m3-outline hover:text-m3-primary hover:bg-m3-primary-container transition-all shadow-xs z-10 select-none"
+          >
+            <X className="w-3.5 h-3.5 text-m3-outline" />
+          </button>
+
+          {routeEditorEnabled && selectedStop && selectedStop.isBusStop !== false
+            && (selectedStop.location || selectionPos) && (selectedStop.city || currentCity) !== '全国' && (
+            <button type="button" aria-label="修改站名" title="修改站名"
+              onClick={() => {
+                if (!signedIn) { openSignIn(); return; }
+                const location = selectedStop.location ? getLatLng(selectedStop.location) : selectionPos;
+                if (!location) return;
+                setStationEditNotice('');
+                setStationRename({ name: selectedStop.name, city: selectedStop.city || currentCity, location });
+              }}
+              className="workspace-control absolute right-11 top-3 z-10 grid h-7 w-7 place-items-center rounded-full bg-m3-primary-container text-m3-on-primary-container hover:bg-m3-primary hover:text-white">
+              <Edit3 size={14} aria-hidden="true" />
+            </button>
+          )}
+
+          <div className={`mb-2 md:mb-4 ${routeEditorEnabled && selectedStop?.isBusStop !== false && selectedStop ? 'pr-16' : 'pr-8'}`}>
+            <div className="flex items-center gap-2 mb-1">
+              <h3 className="text-base md:text-xl font-black text-slate-800 tracking-tight truncate">
+                {selectedStop ? selectedStop.name : (selectedSegmentName === "正在获取路段信息..." ? "当前位置" : (selectedSegmentName || "当前位置"))}
+              </h3>
+              {cardLineGroups.length > 0 && (
+                <div className="shrink-0 rounded-full border border-m3-outline-variant/20 bg-m3-primary-container px-2.5 py-0.5 text-[9.5px] font-extrabold text-m3-on-primary-container">
+                  {cardLineGroups.length} {t('lines')}
+                </div>
+              )}
+              {selectedStop && (selectedStop.terminal || isTerminalStation(selectedStop)) && (
+                <div className="bg-amber-500/15 text-amber-800 border border-amber-500/30 px-2 py-0.5 rounded-full text-[9.5px]/none font-black tracking-wider shrink-0 select-none flex items-center gap-1">
+                  <Flag className="w-2.5 h-2.5 fill-current" />
+                  <span>终点站</span>
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              {(selectedStop?.address || selectedSegmentAddress) && (
+                <p
+                  title={selectedStop?.address || selectedSegmentAddress}
+                  className={`text-[9px] md:text-[11px] font-medium text-slate-500 truncate ${selectedStop ? 'max-w-[65%]' : 'max-w-full'}`}
+                >
+                  {selectedStop?.address || selectedSegmentAddress}
+                </p>
+              )}
+              {selectionPos && !selectedStop?.address && !selectedSegmentAddress && (
+                <button
+                  type="button"
+                  className="workspace-control shrink-0 text-[11px] font-semibold text-m3-primary disabled:opacity-50"
+                  disabled={addressLookup?.point === selectionPos && addressLookup.status === 'loading'}
+                  onClick={lookupSelectionLocation}
+                >
+                  {addressLookup?.point !== selectionPos ? '查询地址' : addressLookup.status === 'loading' ? '正在查询地址…' : '查询失败，重试'}
+                </button>
+              )}
+              {selectedStop && (selectedStop.location || selectionPos) && selectedStop.isBusStop !== false && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const location = selectedStop.location ? getLatLng(selectedStop.location) : selectionPos;
+                    if (!location) return;
+                    clearPriorityCoverage();
+                    setConnectivityToast(null);
+                    setStationConnectivityCard({
+                      stop: { name: selectedStop.name, city: selectedStop.city || currentCity, location },
+                      depth: 0,
+                    });
+                  }}
+                  className="text-[9.5px] md:text-[11px] font-bold text-m3-primary hover:bg-m3-primary-container hover:text-m3-on-primary-container bg-m3-surface-container-high px-3 py-1 rounded-full border border-m3-outline-variant/30 shadow-xs transition-all shrink-0 cursor-pointer"
+                >
+                  {t('connectivity')}
+                </button>
+              )}
+            </div>
+            {selectedStop?.segmentName && (
+              <div className="mt-2 text-[11px] md:text-[12px] font-bold text-slate-700 bg-m3-primary-container/30 border border-m3-outline-variant/30 px-3 py-1.5 rounded-xl flex items-center justify-center truncate select-none">
+                {selectedStop.segmentName}
+              </div>
+            )}
+          </div>
+
+          {stationEditNotice && selectedStop && <p role="status" className="mb-2 text-xs text-m3-primary">{stationEditNotice}</p>}
+          <div className="custom-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+            {cardLineGroups.map(group => (
+              <section key={group.key} className="route-family-group overflow-hidden rounded-2xl border bg-m3-surface shadow-xs">
+                <button type="button"
+                  className="workspace-control flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left route-family-group-heading"
+                  onClick={() => {
+                    const city = group.city;
+                    const local = group.directions.map(({ route, saved, info, line }) => ({
+                      city, id: route?.id || saved?.id || '', name: line, startStop: info.start === '-' ? undefined : info.start,
+                      endStop: info.end === '-' ? undefined : info.end, stime: route?.stime || saved?.stime,
+                      etime: route?.etime || saved?.etime, fixedSchedule: route?.fixedSchedule || Boolean(saved?.departures?.length || saved?.serviceCalendar?.mode === 'fixed'),
+                      datedSchedule: route?.datedSchedule || Boolean(saved?.serviceCalendar), suspended: saved?.suspended,
+                    }));
+                    setRouteFamily({ city, name: group.name, local });
+                  }}>
+                  <span className="min-w-0 flex-1 truncate text-sm font-extrabold">{group.name}</span>
+                  <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-m3-secondary" />
+                </button>
+                <ul className="divide-y divide-m3-outline-variant/35 border-t border-m3-outline-variant/35 px-2">
+                  {group.directions.map(({ key, line, info, route, saved }) => {
+                    const schedule = (route && (route.stime || route.etime || route.fixedSchedule || route.datedSchedule) ? route : undefined)
+                      || fetchedLinesCache.current.get(line) || route || timelineLines.find(candidate => candidate.name === line);
+                    const inactive = showTimeline && !!schedule && isLineOperating(schedule, timelineMinute) === false;
+                    const isUserSub = saved?.isUserSubmitted || fetchedLinesCache.current.get(line)?.isUserSubmitted
+                      || approvedUserLines.some(userLine => userLine.name === line);
+                    return <li key={key}>
+                      <button type="button" className={`workspace-control flex min-h-12 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-m3-surface-container-high ${inactive ? 'opacity-45 grayscale' : ''}`}
+                        onClick={() => {
+                          if (saved) {
+                            selectBuslineSearchResult({ type: 'busline', name: line, city: saved.city, line: saved });
+                            return;
+                          }
+                          void handleManualSearch({ name: line, type: 'busline', routeId: route?.id,
+                            sourceCity: route?.city || (selectedStop?.key?.startsWith('tile:') ? selectedStop.city : undefined) });
+                        }}>
+                        <div className="min-w-0 flex-1">
+                          <p className="break-words text-xs font-bold text-slate-700">{info.start === '-' ? t('noDirection') : `${info.start} → ${info.end}`}</p>
+                          {isUserSub && <p className="mt-0.5 text-[10px] font-bold text-[#9C7A97]">用户添加</p>}
+                        </div>
+                        <div className="shrink-0"><OperatingHours compact first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} fixedSchedule={schedule && 'fixedSchedule' in schedule ? schedule.fixedSchedule : undefined} departures={schedule && 'departures' in schedule ? schedule.departures : undefined}
+                          datedSchedule={schedule && 'datedSchedule' in schedule ? schedule.datedSchedule : undefined}
+                          serviceCalendar={schedule && 'serviceCalendar' in schedule ? schedule.serviceCalendar : undefined} /></div>
+                      </button>
+                    </li>;
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </div>
+      </motion.div>
+    )}
+  </AnimatePresence>;
+}

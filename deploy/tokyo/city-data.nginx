@@ -1,3 +1,7 @@
+location ^~ /admin/ {
+    try_files $uri $uri/ /admin/index.html;
+}
+
 location ^~ /city-data/ {
     alias /srv/busline-data/current/city-data/;
     add_header X-Busline-Origin tokyo always;
@@ -13,4 +17,42 @@ location ^~ /city-upload/ {
     proxy_pass http://127.0.0.1:8471/;
     proxy_set_header X-Forwarded-For $remote_addr;
     client_max_body_size 256k;
+}
+
+location = /route-editor/admin/city-replacement {
+    proxy_pass http://127.0.0.1:8471;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    client_max_body_size 512m;
+    proxy_read_timeout 300s;
+}
+
+location ^~ /route-editor/ {
+    proxy_pass http://127.0.0.1:8471;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    client_max_body_size 10m;
+    proxy_read_timeout 120s;
+}
+
+location ~ ^/account-gateway/(game-auth/(me|session|logout|delete|password-login|otp|verify)|wechat/(complete|web-login|registration)|game-profile|contest-leaderboards|contest-results)$ {
+    access_log off;
+    rewrite ^/account-gateway(/.*)$ $1 break;
+    proxy_pass http://127.0.0.1:8472;
+    proxy_set_header Host upload.busline.cc;
+    proxy_set_header Cookie "busline_game_session=$cookie_busline_game_session; busline_game_refresh=$cookie_busline_game_refresh";
+    proxy_set_header X-Forwarded-For $remote_addr;
+    client_max_body_size 1m;
+    proxy_read_timeout 25s;
+}
+
+location ~ "^/account-gateway/(auth/v1/verify|storage/v1/object/public/game-avatars/[a-fA-F0-9-]{36}/avatar[.](webp|jpeg))$" {
+    access_log off;
+    rewrite ^/account-gateway(/.*)$ $1 break;
+    proxy_pass http://127.0.0.1:8472;
+    proxy_set_header Host upload.busline.cc;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_read_timeout 15s;
+}
+
+location /account-gateway/ {
+    return 404;
 }

@@ -2,9 +2,10 @@ import type { BusLine } from '../types';
 import type { CityDataset } from './cityDataset';
 import { lineBaseIdentity, matchesLineQuery } from './lineIdentity';
 import { distanceMeters, type Point, type PublishedCity } from './localTransit';
+import { stopNameKey } from './stopIdentity';
 
 const stationCache = new Map<string, { time: number; lines: string[] }>();
-const cleanName = (name: string) => name.replace(/\(.*?\)|（.*?）/g, '').replace(/公交站/g, '').trim();
+const cleanName = stopNameKey;
 
 /** Cross-check POI address labels against the transit station dataset. */
 export async function discoverStationLines(AMap: any, city: string, stops: any[], cancelled: () => boolean): Promise<string[]> {
@@ -75,9 +76,7 @@ type SavedRoute = { key: string; line: BusLine; stops: SavedStation[] };
 
 const transferRadius = 100;
 
-function stationKey(name: string) {
-  return name.normalize('NFKC').replace(/\([^)]*\)/g, '').replace(/\s+/g, '').replace(/(?:公交车站|公交站)$/, '');
-}
+const stationKey = stopNameKey;
 
 function indexSavedCity(data: CityDataset) {
   const stations = new Map<string, { location: Point; route: SavedRoute }[]>();
@@ -199,4 +198,192 @@ export async function expandSavedStationCoverage(
   }
 
   return { count: routes.size, unavailable };
+}
+
+export type CoverageReachableStop = {
+  key: string;
+  name: string;
+  location: Point;
+  depth: StationCoverageDepth;
+};
+
+export type CoveragePathLeg = {
+  line: BusLine;
+  fromStop: SavedStation;
+  toStop: SavedStation;
+  stopsCount: number;
+  path: Point[];
+};
+
+function stopPoint(stop: any): Point | null {
+  const loc = stop?.location;
+  const pt: Point = Array.isArray(loc) ? [Number(loc[0]), Number(loc[1])] : [Number(loc?.lng), Number(loc?.lat)];
+  return Number.isFinite(pt[0]) && Number.isFinite(pt[1]) ? pt : null;
+}
+
+function lineStops(line: BusLine): SavedStation[] {
+  const out: SavedStation[] = [];
+  for (const stop of line.via_stops ?? []) {
+    const pt = stopPoint(stop);
+    if (stop?.name && pt) out.push({ name: stop.name, location: pt });
+  }
+  return out;
+}
+
+function sliceRoutePath(path: Point[], from: Point, to: Point): Point[] {
+  if (!path || path.length < 2) return [from, to];
+  let iFrom = 0, dFrom = Infinity;
+  let iTo = path.length - 1, dTo = Infinity;
+  for (let i = 0; i < path.length; i++) {
+    const df = distanceMeters(path[i], from);
+    if (df < dFrom) { dFrom = df; iFrom = i; }
+    const dt = distanceMeters(path[i], to);
+    if (dt < dTo) { dTo = dt; iTo = i; }
+  }
+  const segment = iFrom <= iTo ? path.slice(iFrom, iTo + 1) : path.slice(iTo, iFrom + 1).reverse();
+  return segment.length >= 2 ? segment : [from, to];
+}
+
+export function extractCoverageStops(
+  lines: BusLine[],
+  depth: StationCoverageDepth,
+  seen: Map<string, CoverageReachableStop>,
+): CoverageReachableStop[] {
+  const added: CoverageReachableStop[] = [];
+  for (const line of lines) {
+    for (const stop of lineStops(line)) {
+      const nameKey = stationKey(stop.name);
+      if (!nameKey) continue;
+      // Deduplicate stops with same name within ~100m grid
+      const gridKey = `${nameKey}:${Math.round(stop.location[0] * 1000)},${Math.round(stop.location[1] * 1000)}`;
+      if (seen.has(gridKey)) continue;
+      const entry: CoverageReachableStop = { key: gridKey, name: stop.name, location: stop.location, depth };
+      seen.set(gridKey, entry);
+      added.push(entry);
+    }
+  }
+  return added;
+}
+
+export function findCoveragePath(
+  origin: SavedStation,
+  target: SavedStation,
+  layers: BusLine[][],
+): CoveragePathLeg[] | null {
+  const originKey = stationKey(origin.name);
+  const targetKey = stationKey(target.name);
+  if (!originKey || !targetKey) return null;
+  if (originKey === targetKey && distanceMeters(origin.location, target.location) <= 150) return [];
+
+  const maxLayer = Math.max(0, layers.length - 1);
+  type IndexedLine = { key: string; line: BusLine; stops: SavedStation[] };
+  const allIndexed: IndexedLine[] = [];
+  const seenLines = new Set<string>();
+  for (const list of layers) {
+    for (const line of list ?? []) {
+      const stops = lineStops(line);
+      if (stops.length < 2) continue;
+      const lineKey = `${line.id || ''}|${line.name}|${stops.length}`;
+      if (seenLines.has(lineKey)) continue;
+      seenLines.add(lineKey);
+      allIndexed.push({ key: lineKey, line, stops });
+    }
+  }
+
+  const stationToLines = new Map<string, { item: IndexedLine; stopIndex: number }[]>();
+  for (const item of allIndexed) {
+    item.stops.forEach((stop, stopIndex) => {
+      const k = stationKey(stop.name);
+      if (!k) return;
+      const arr = stationToLines.get(k) ?? [];
+      arr.push({ item, stopIndex });
+      stationToLines.set(k, arr);
+    });
+  }
+
+  const runBfs = (allowBackward: boolean): CoveragePathLeg[] | null => {
+    type Node = {
+      stop: SavedStation;
+      legs: CoveragePathLeg[];
+      totalStops: number;
+    };
+
+    let frontier: Node[] = [{ stop: origin, legs: [], totalStops: 0 }];
+    let bestResult: { legs: CoveragePathLeg[]; totalStops: number } | null = null;
+    const visitedStation = new Set<string>([`${originKey}:${Math.round(origin.location[0] * 1000)},${Math.round(origin.location[1] * 1000)}`]);
+    const expandedLines = new Set<string>();
+
+    for (let layer = 0; layer <= maxLayer && frontier.length; layer++) {
+      const nextFrontier: Node[] = [];
+      for (const node of frontier) {
+        const k = stationKey(node.stop.name);
+        const candidates = stationToLines.get(k) ?? [];
+        for (const { item, stopIndex } of candidates) {
+          const boardStop = item.stops[stopIndex];
+          if (distanceMeters(node.stop.location, boardStop.location) > 180) continue;
+
+          const indices: number[] = [];
+          for (let j = stopIndex + 1; j < item.stops.length; j++) indices.push(j);
+          if (allowBackward) {
+            for (let j = stopIndex - 1; j >= 0; j--) indices.push(j);
+          }
+
+          for (const j of indices) {
+            const alightStop = item.stops[j];
+            const isTarget = stationKey(alightStop.name) === targetKey && distanceMeters(alightStop.location, target.location) <= 220;
+            if (!isTarget) continue;
+            const stopsCount = Math.abs(j - stopIndex);
+            const totalStops = node.totalStops + stopsCount;
+            if (!bestResult || totalStops < bestResult.totalStops) {
+              bestResult = {
+                legs: [
+                  ...node.legs,
+                  {
+                    line: item.line,
+                    fromStop: boardStop,
+                    toStop: alightStop,
+                    stopsCount,
+                    path: sliceRoutePath(item.line.path, boardStop.location, alightStop.location),
+                  },
+                ],
+                totalStops,
+              };
+            }
+          }
+
+          if (bestResult || layer === maxLayer) continue;
+          const expandKey = `${layer}:${item.key}:${stopIndex}`;
+          if (expandedLines.has(expandKey)) continue;
+          expandedLines.add(expandKey);
+
+          for (const j of indices) {
+            const alightStop = item.stops[j];
+            const sk = `${stationKey(alightStop.name)}:${Math.round(alightStop.location[0] * 1000)},${Math.round(alightStop.location[1] * 1000)}`;
+            if (visitedStation.has(sk)) continue;
+            visitedStation.add(sk);
+            const stopsCount = Math.abs(j - stopIndex);
+            nextFrontier.push({
+              stop: alightStop,
+              totalStops: node.totalStops + stopsCount,
+              legs: [
+                ...node.legs,
+                {
+                  line: item.line,
+                  fromStop: boardStop,
+                  toStop: alightStop,
+                  stopsCount,
+                  path: sliceRoutePath(item.line.path, boardStop.location, alightStop.location),
+                },
+              ],
+            });
+          }
+        }
+      }
+      if (bestResult) return bestResult.legs;
+      frontier = nextFrontier;
+    }
+    return null;
+  };
+
+  return runBfs(false) ?? runBfs(true);
 }

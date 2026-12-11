@@ -1,0 +1,30 @@
+server {
+    listen 80;
+    server_name upload.busline.cc;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/busline-acme;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://upload.busline.cc$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    server_name upload.busline.cc;
+
+    ssl_certificate /etc/letsencrypt/live/upload.busline.cc/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/upload.busline.cc/privkey.pem;
+    access_log off;
+    client_max_body_size 1m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8472;
+        proxy_set_header Host upload.busline.cc;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_read_timeout 25s;
+    }
+}

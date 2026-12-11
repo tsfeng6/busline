@@ -12,12 +12,13 @@ test('default line width matches the raster at handoff and only increases in the
  assert.equal(transitStrokeWidth(21,20,true),5);
  assert.equal(transitStrokeWidth(18,18,true),5);
 });
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
+import {cpSync,mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {mirrorCitySnapshots} from '../scripts/publish-city-static';
 import {CityOverviewTiles, OVERVIEW_RASTER_SIZE, TILE_PIXEL_RATIO, TILE_SIZE} from '../scripts/city-overview-tiles';
+import {TransitTilePublisher} from '../scripts/transit-tiles';
 
 test('nearby parallel lines leave a transparent gap in the regional overview', () => {
   const z = 7, x = 105, y = 48;
@@ -32,19 +33,19 @@ test('nearby parallel lines leave a transparent gap in the regional overview', (
   assert.ok(alpha(102) > 0);
 });
 
-test('per-city tile layers serialize and merge back losslessly', () => {
+test('per-city tile layers serialize and merge back losslessly', async () => {
   const a = new CityOverviewTiles({ cacheDirectory: join(mkdtempSync(join(tmpdir(), 'busline-layer-')), 'a') });
   const b = new CityOverviewTiles({ cacheDirectory: join(mkdtempSync(join(tmpdir(), 'busline-layer-')), 'b') });
   a.add({ lines: [{ path: [[116, 39], [116.5, 39.5]] as [number, number][] }] });
   b.add({ lines: [{ path: [[116.2, 39.2], [116.4, 39.4]] as [number, number][] }] });
   const merged = new CityOverviewTiles({ cacheDirectory: join(mkdtempSync(join(tmpdir(), 'busline-layer-')), 'm') });
   merged.mergeLayer(a);
-  merged.mergeSerializedLayer(a.serializeLayer()); // max merge is idempotent
+  await merged.mergeSerializedLayer(await a.serializeLayer()); // max merge is idempotent
   merged.mergeLayer(b);
   const aKeys = new Set(a.keys), bKeys = new Set(b.keys);
   for (const key of merged.keys) assert.ok(aKeys.has(key) || bKeys.has(key));
   const restored = new CityOverviewTiles({ cacheDirectory: join(mkdtempSync(join(tmpdir(), 'busline-layer-')), 'r') });
-  restored.mergeSerializedLayer(a.serializeLayer());
+  await restored.mergeSerializedLayer(await a.serializeLayer());
   assert.deepEqual(restored.keys, a.keys);
   for (const key of a.keys) assert.deepEqual(restored.rawPixels(key), a.rawPixels(key));
 });
@@ -86,13 +87,13 @@ test('publication creates a tiny national index and a thumbnail for every valid 
 });
 
 
-test('incremental publish reuses unchanged city tile layers', async () => {
+test('incremental publish reuses unchanged tiles and matches the legacy cache fallback after an interrupted edit', async t => {
   const root = mkdtempSync(join(tmpdir(), 'busline-incremental-'));
   try {
     const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
     git('init'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
     const prefix = join(root, 'city-data/v1', '北京'); mkdirSync(prefix, { recursive: true });
-    writeFileSync(join(prefix, 'latest.json'), JSON.stringify({ schemaVersion: 1, city: '北京市', capturedAt: '2026-11-17T00:00:00Z', lines: [{ id:'r1', name:'1路', path: [[116, 39], [116.2, 39.5]] }], stops: [] }));
+    writeFileSync(join(prefix, 'latest.json'), JSON.stringify({ schemaVersion: 1, city: '北京市', capturedAt: '2026-11-17T00:00:00Z', lines: [{ id:'r1', name:'1路', path: [[116, 39], [116.2, 39.5]] }, { id:'r2', name:'2路', path:[[116.55,39.7],[116.8,40.05]] }], stops: [] }));
     writeFileSync(join(prefix, 'meta.json'), JSON.stringify({ schemaVersion: 1, city: '北京市', capturedAt: '2026-11-17T00:00:00Z', retrievalComplete: true, filtered: false, lineDirections: 1, stops: 0, snapshotId: '2026-11-17T00-00-00-000Z-abcdef123456' }));
     const far = join(root, 'city-data/v1', '上海');
     mkdirSync(far, {recursive:true});
@@ -107,12 +108,58 @@ test('incremental publish reuses unchanged city tile layers', async () => {
     assert.equal(second.reused, 2);
     assert.deepEqual(readIndex('out1'),readIndex('out2'));
     assert.ok(existsSync(join(layersDir, '北京', 'coverage.gz')));
+    const legacyCache = join(root, 'legacy-cache'), legacyLayers = join(root, 'legacy-layers');
+    const freshCache = join(root, 'fresh-cache'), freshLayers = join(root, 'fresh-layers');
+    for (const destination of [legacyCache, freshCache]) cpSync(cacheDir, destination, { recursive: true });
+    for (const destination of [legacyLayers, freshLayers]) cpSync(layersDir, destination, { recursive: true });
+    const legacyManifestPath = join(legacyCache, 'manifest.json');
+    const legacyManifest = JSON.parse(readFileSync(legacyManifestPath, 'utf8'));
+    for (const city of Object.values(legacyManifest.cities) as Record<string, unknown>[]) {
+      delete city.geometryDigest;
+      delete city.overviewDigests;
+      delete city.groupDigests;
+    }
+    writeFileSync(legacyManifestPath, JSON.stringify(legacyManifest));
     writeFileSync(join(prefix, 'latest.json'), JSON.stringify({schemaVersion:1,city:'北京市',capturedAt:'2026-11-18T00:00:00Z',
-      lines:[{id:'r1',name:'1路',path:[[116,39],[116.25,39.5]]}],stops:[]}));
+      lines:[{id:'r1',name:'1路',path:[[116,39],[116.25,39.5]]},{id:'r2',name:'2路',path:[[116.55,39.7],[116.8,40.05]]}],stops:[]}));
     git('add', 'city-data'); git('commit', '-m', 'update one city');
-    await mirrorCitySnapshots('HEAD', join(root, 'out3'), root, layersDir, cacheDir);
+    const output = join(root, 'out3');
+    const options = {siteLimit: Infinity, resume: true};
+    const files = TransitTilePublisher.prototype.files;
+    TransitTilePublisher.prototype.files = () => { throw Error('Interrupted after preparing cities'); };
+    try {
+      await assert.rejects(mirrorCitySnapshots('HEAD', output, root, layersDir, cacheDir, options),
+        /Interrupted after preparing cities/);
+    } finally {
+      TransitTilePublisher.prototype.files = files;
+    }
+    const checkpoint = join(output, '.city-checkpoints/北京.json');
+    assert.ok(existsSync(checkpoint));
+    const beforeResume = readFileSync(checkpoint, 'utf8');
+    const resumed = await mirrorCitySnapshots('HEAD', output, root, layersDir, cacheDir, options);
+    const legacyStarted = performance.now();
+    const legacy = await mirrorCitySnapshots('HEAD', join(root, 'out-legacy'), root, legacyLayers, legacyCache, options);
+    const legacyMs = Math.round(performance.now() - legacyStarted);
+    const freshStarted = performance.now();
+    const fresh = await mirrorCitySnapshots('HEAD', join(root, 'out-fresh'), root, freshLayers, freshCache, options);
+    const freshMs = Math.round(performance.now() - freshStarted);
+    assert.deepEqual(fresh.recomputed, resumed.recomputed);
+    assert.ok(fresh.recomputed.overviewTiles < legacy.recomputed.overviewTiles);
+    assert.ok(fresh.recomputed.transitGroups < legacy.recomputed.transitGroups);
+    t.diagnostic(`Legacy fallback ${legacy.recomputed.overviewTiles} overview tiles / ${legacy.recomputed.transitGroups} transit packs / ${legacyMs} ms;
+      incremental ${fresh.recomputed.overviewTiles} overview tiles / ${fresh.recomputed.transitGroups} transit packs / ${freshMs} ms`);
+    assert.equal(resumed.cities, 2);
+    assert.equal(readFileSync(checkpoint, 'utf8'), beforeResume);
     const before = readIndex('out1').tiles, after = readIndex('out3').tiles;
     const readCompact = (folder: string) => JSON.parse(readFileSync(join(root,folder,'city-data/v1/overview-map.json'),'utf8')).tiles;
+    assert.deepEqual(readCompact('out3'), readCompact('out-legacy'));
+    assert.deepEqual(readCompact('out3'), readCompact('out-fresh'));
+    const readTransit = (folder: string) => JSON.parse(readFileSync(join(root,folder,'city-data/v1/transit.json'),'utf8'));
+    assert.deepEqual(readTransit('out3'), readTransit('out-legacy'));
+    assert.deepEqual(readTransit('out3'), readTransit('out-fresh'));
+    const removed = before.keys.find((key: string) => !after.keys.includes(key));
+    assert.ok(removed, 'old geometry leaves at least one tile');
+    assert.ok(!existsSync(join(output, 'city-data/v1/tiles/xyz-v1', removed + '.png')));
     const beforeVersion = overviewTileLookup(readCompact('out1')), afterVersion = overviewTileLookup(readCompact('out3'));
     assert.notEqual(before.revision, after.revision);
     const key = before.keys.find((tile: string) => tile.startsWith('13/') && +tile.split('/')[1] >= 6800);
@@ -144,11 +191,12 @@ test('geographic PNG has transparent background and draws only the original proj
  const {cityOverviewPNG}=await import('../scripts/city-overview-png');
  const {inflateSync}=await import('node:zlib');
  const pixels=new Uint8Array([1,0,0,1]),png=cityOverviewPNG({width:2,height:2,pixels});
- let at=8;const compressed:Buffer[]=[];
- while(at<png.length){const size=png.readUInt32BE(at),type=png.toString('ascii',at+4,at+8);if(type==='IDAT')compressed.push(png.subarray(at+8,at+8+size));at+=size+12;}
+ let at=8;const compressed:Buffer[]=[];let plte=Buffer.alloc(0),trns=Buffer.alloc(0);
+ while(at<png.length){const size=png.readUInt32BE(at),type=png.toString('ascii',at+4,at+8),body=png.subarray(at+8,at+8+size);if(type==='IDAT')compressed.push(body);else if(type==='PLTE')plte=body;else if(type==='tRNS')trns=body;at+=size+12;}
  const rows=inflateSync(Buffer.concat(compressed));
- assert.deepEqual([...rows.subarray(1, 5)], [0x34, 0x6d, 0xb3, 255]);
- assert.equal(rows[4],255);assert.equal(rows[8],0);assert.equal(rows[13],0);assert.equal(rows[17],255);
+ const rgba=(x:number,y:number)=>{const b=rows[y*2+1+(x>>1)],idx=(x&1)?(b&0x0f):(b>>4);return [plte[idx*3],plte[idx*3+1],plte[idx*3+2],trns[idx]];};
+ assert.deepEqual(rgba(0,0), [0x34, 0x6d, 0xb3, 255]);
+ assert.equal(rgba(1,0)[3],0);assert.equal(rgba(0,1)[3],0);assert.equal(rgba(1,1)[3],255);
 });
 
 test('each overview zoom has geographically correct XYZ tiles; missing tiles need no network request',async()=>{
@@ -172,11 +220,13 @@ test('HD XYZ tiles retain original bounds at 3x density and have antialiased tra
  const {inflateSync}=await import('node:zlib');
  const tiles=new CityOverviewTiles();tiles.add({lines:[{path:[[116.1234,39.9876],[116.151,40.001]]}]});
  assert.equal(TILE_PIXEL_RATIO,3);let partial=false,clear=false,solid=false;
+ const rowBytes=Math.ceil(OVERVIEW_RASTER_SIZE/2);
  for(const file of tiles.files('tiles/xyz-v1')){
   assert.equal(file.content.readUInt32BE(16),OVERVIEW_RASTER_SIZE);assert.equal(file.content.readUInt32BE(20),OVERVIEW_RASTER_SIZE);
-  const compressed:Buffer[]=[];for(let at=8;at<file.content.length;){const size=file.content.readUInt32BE(at);if(file.content.toString('ascii',at+4,at+8)==='IDAT')compressed.push(file.content.subarray(at+8,at+8+size));at+=size+12;}
+  const compressed:Buffer[]=[];let trns=Buffer.alloc(0);
+  for(let at=8;at<file.content.length;){const size=file.content.readUInt32BE(at),type=file.content.toString('ascii',at+4,at+8),body=file.content.subarray(at+8,at+8+size);if(type==='IDAT')compressed.push(body);else if(type==='tRNS')trns=body;at+=size+12;}
   const rows=inflateSync(Buffer.concat(compressed));
-  for(let y=0;y<OVERVIEW_RASTER_SIZE;y++)for(let x=0;x<OVERVIEW_RASTER_SIZE;x++){const alpha=rows[y*(OVERVIEW_RASTER_SIZE*4+1)+1+x*4+3];if(alpha===0)clear=true;else if(alpha===255)solid=true;else partial=true;}
+  for(let y=0;y<OVERVIEW_RASTER_SIZE;y++)for(let x=0;x<OVERVIEW_RASTER_SIZE;x++){const b=rows[y*(rowBytes+1)+1+(x>>1)],idx=(x&1)?(b&0x0f):(b>>4),alpha=trns[idx];if(alpha===0)clear=true;else if(alpha===255)solid=true;else partial=true;}
  }
  assert.ok(clear&&solid&&partial);
 });

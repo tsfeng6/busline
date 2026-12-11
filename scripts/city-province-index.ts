@@ -25,6 +25,13 @@ const otherDatasets: Record<string, string[]> = {
 const extraProvinces = new Map(Object.entries(otherDatasets).flatMap(([province, names]) =>
   names.map(name => [cityDataKey(name), province] as const)));
 
+export function validateProvinceOverrides(overrides: Record<string, string> = {}) {
+  const known = new Set([...Object.keys(PROVINCE_CITIES), ...Object.keys(otherDatasets)]);
+  for (const [key, province] of Object.entries(overrides)) {
+    if (province && !known.has(province)) throw Error(`Unknown province for ${key}: ${province}`);
+  }
+}
+
 export async function writeCityProvinceIndex(data: string, overrides: Record<string, string> = {}) {
   const overview = JSON.parse(await readFile(join(data, 'overview-map.json'), 'utf8')) as
     { cities: { city: string; province?: string }[] };
@@ -70,9 +77,15 @@ export async function writeCityProvinceIndex(data: string, overrides: Record<str
   for (const [name, datasets] of [...groups].sort(([a], [b]) => a.localeCompare(b, 'zh-CN'))) {
     const filename = `${name}.json`;
     datasets.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-    await writeFile(join(data, 'provinces', filename), JSON.stringify({ schemaVersion: 1, province: name, datasets }));
+    const target = join(data, 'provinces', filename);
+    const tmp = `${target}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify({ schemaVersion: 1, province: name, datasets }));
+    await rename(tmp, target);
     provinces.push({ name, count: datasets.length, index: encodeURIComponent(filename) });
   }
-  await writeFile(join(data, 'provinces', 'index.json'), JSON.stringify({ schemaVersion: 1, provinces }));
+  const indexTarget = join(data, 'provinces', 'index.json');
+  const indexTmp = `${indexTarget}.${process.pid}.tmp`;
+  await writeFile(indexTmp, JSON.stringify({ schemaVersion: 1, provinces }));
+  await rename(indexTmp, indexTarget);
   return provinces;
 }
