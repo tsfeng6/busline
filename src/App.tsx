@@ -16,6 +16,7 @@ import { useMapPreferences } from './features/map/useMapPreferences';
 import { DrawingTools } from './features/editor/DrawingTools';
 import { useDrawingLayer, type DrawingGroup } from './features/editor/useDrawingLayer';
 import { useTransitEmphasis } from './features/map/useTransitEmphasis';
+import { bindDrawingPointerEvents, drawingNodeAt } from './features/editor/drawingPointer';
 import { DrawingContextMenu } from './features/editor/DrawingContextMenu';
 import { EditorScheduleFields } from './features/editor/EditorScheduleFields';
 import { useEditorSchedule } from './features/editor/useEditorSchedule';
@@ -2404,36 +2405,51 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setUndoStack, setRedoStack, setDrawnPoints, setDrawnEdges, setSelectedEdgeId, setSelectedPointIdx, setDrawingSubMode, showDrawingHint,
   });
 
-  const openDrawingContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+  const openDrawingContextMenu = (event: MouseEvent, surface: HTMLDivElement) => {
     const map = mapRef.current;
-    if (!editorPage || !isDrawingMode || reviewing || !map || editorLineStatus === 'deleted' || isRoutingRef.current) return;
+    if (!editorPage || !isDrawingMode || reviewing || !map || editorLineStatus === 'deleted' || isRoutingRef.current) return false;
     if (stationHold.current || stationMoveId.current) {
       event.preventDefault();
       event.stopPropagation();
       if (!stationHold.current) cancelStationMove();
-      return;
+      return true;
     }
-    const bounds = event.currentTarget.getBoundingClientRect();
+    const bounds = surface.getBoundingClientRect();
     const pixel = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
     const target = event.target instanceof Element ? event.target.closest('[data-drawing-point]') : null;
-    let node = drawnPoints[Number(target?.getAttribute('data-drawing-point') ?? -1)];
-    if (!node) {
-      let nearest = 9;
-      for (const candidate of drawnPoints) {
-        const projected = map.lngLatToContainer([candidate.lng, candidate.lat]);
-        const distance = Math.hypot(projected.x - pixel.x, projected.y - pixel.y);
-        if (distance < nearest) { nearest = distance; node = candidate; }
-      }
-    }
+    const node = drawingNodeAt(drawnPointsRef.current, target?.getAttribute('data-drawing-point') ?? null, pixel,
+      point => map.lngLatToContainer([point.lng, point.lat]));
     const edge = node ? undefined : findDrawingEdge(map, pixel);
-    if (!node && !edge) return;
+    if (!node && !edge) return false;
     event.preventDefault();
     event.stopPropagation();
     const location = { x: Math.max(8, Math.min(event.clientX, window.innerWidth - 170)),
       y: Math.max(8, Math.min(event.clientY, window.innerHeight - (node?.isStop ? 160 : 100))) };
     if (edge) setDrawingMenu({ ...location, edge });
     else if (node) setDrawingMenu({ ...location, nodeId: node.id });
+    return true;
   };
+
+  const drawingPointerActions = {
+    openMenu: openDrawingContextMenu, press: startStationHold, move: trackStationPointer, release: finishStationHold,
+    cancel: cancelStationMove, lost: handleStationCaptureLost, leave: handleStationPointerLeave, click: handleStationPlacementClick,
+  };
+  const drawingPointerActionsRef = useRef(drawingPointerActions);
+  drawingPointerActionsRef.current = drawingPointerActions;
+  useEffect(() => {
+    const surface = containerRef.current;
+    if (!surface || !editorPage || !mapInstance || !isDrawingMode || reviewing || editorLineStatus === 'deleted') return;
+    return bindDrawingPointerEvents(window, surface, {
+      openMenu: (...args) => drawingPointerActionsRef.current.openMenu(...args),
+      press: (...args) => drawingPointerActionsRef.current.press(...args),
+      move: event => drawingPointerActionsRef.current.move(event),
+      release: event => drawingPointerActionsRef.current.release(event),
+      cancel: () => drawingPointerActionsRef.current.cancel(),
+      lost: event => drawingPointerActionsRef.current.lost(event),
+      leave: () => drawingPointerActionsRef.current.leave(),
+      click: event => drawingPointerActionsRef.current.click(event),
+    });
+  }, [editorPage, mapInstance, isDrawingMode, reviewing, editorLineStatus]);
 
   const handleDrawingMapClick = useCallback((e: any) => {
     const AMap = (window as any).AMap;
@@ -4538,10 +4554,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
             minute={exploreMinute}
             thin={lineThickness === 'thin'}
           />
-          <div ref={containerRef} onContextMenuCapture={openDrawingContextMenu}
-            onPointerDownCapture={startStationHold} onPointerMoveCapture={trackStationPointer} onPointerUpCapture={finishStationHold}
-            onPointerCancelCapture={cancelStationMove} onLostPointerCapture={handleStationCaptureLost} onPointerLeave={handleStationPointerLeave}
-            onClickCapture={handleStationPlacementClick} data-moving-station={isMovingStation}
+          <div ref={containerRef} data-moving-station={isMovingStation}
             className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
           {editorPage && !reviewing && (
             <div

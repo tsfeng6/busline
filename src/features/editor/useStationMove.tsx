@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type MouseEvent, type PointerEvent, type RefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { drawingNodeAt } from './drawingPointer';
 import { createPortal } from 'react-dom';
 import type { ViewportTransitSelection } from '../../components/ViewportTransitLayer';
 import { findStopMoveDestination, moveStopOnDrawingEdge, nodeDegree, type DrawingPixel, type LatLngPoint, type DrawnNode, type DrawnEdge } from '../../utils/routeDrawingGraph';
@@ -148,15 +149,23 @@ export function useStationMove({
     showDrawingHint(target.preview.merge ? '已吸附并合并同名站点。' : '站点已移到新位置。');
   };
 
-  const startStationHold = (event: PointerEvent<HTMLDivElement>) => {
+  const startStationHold = (event: PointerEvent, container: HTMLDivElement) => {
     if (!enabled || event.button !== 0 || !event.isPrimary || stationMoveId.current || isRoutingRef.current) return;
     const target = event.target instanceof Element ? event.target.closest('[data-drawing-point]') : null;
-    const point = drawnPointsRef.current[Number(target?.getAttribute('data-drawing-point') ?? -1)];
-    if (!point?.isStop || !nodeDegree(drawnEdgesRef.current, point.id)) return;
+    const map = mapRef.current;
+    if (!map) return;
+    const bounds = container.getBoundingClientRect();
     const origin = { x: event.clientX, y: event.clientY };
-    const container = event.currentTarget;
+    const point = drawingNodeAt(drawnPointsRef.current, target?.getAttribute('data-drawing-point') ?? null,
+      { x: origin.x - bounds.left, y: origin.y - bounds.top }, node => map.lngLatToContainer([node.lng, node.lat]));
+    if (!point?.isStop || !nodeDegree(drawnEdgesRef.current, point.id)) return;
     const pointerId = event.pointerId;
     const hold = { pointerId, origin, timer: 0, revealTimer: 0, dragging: false } as NonNullable<typeof stationHold.current>;
+    if (map.setStatus) {
+      hold.lockedMap = map;
+      hold.wasDraggable = map.getStatus?.()?.dragEnable ?? true;
+      map.setStatus({ dragEnable: false });
+    }
     hold.revealTimer = window.setTimeout(() => {
       if (stationHold.current === hold) setHoldingStation(origin);
     }, 200);
@@ -166,18 +175,12 @@ export function useStationMove({
       beginStationMove(point.id);
       if (!stationMoveId.current) { resetStationHold(); return; }
       hold.dragging = true;
-      const map = mapRef.current;
-      if (map?.setStatus) {
-        hold.lockedMap = map;
-        hold.wasDraggable = map.getStatus?.()?.dragEnable ?? true;
-        map.setStatus({ dragEnable: false });
-      }
       try { container.setPointerCapture(pointerId); } catch { /* pointer already released */ }
     }, 720);
     stationHold.current = hold;
   };
 
-  const trackStationPointer = (event: PointerEvent<HTMLDivElement>) => {
+  const trackStationPointer = (event: PointerEvent) => {
     const hold = stationHold.current;
     if (hold?.pointerId === event.pointerId && !hold.dragging &&
       Math.hypot(event.clientX - hold.origin.x, event.clientY - hold.origin.y) > 8) resetStationHold();
@@ -198,7 +201,7 @@ export function useStationMove({
     });
   };
 
-  const finishStationHold = (event: PointerEvent<HTMLDivElement>) => {
+  const finishStationHold = (event: PointerEvent) => {
     const hold = stationHold.current;
     if (!hold || hold.pointerId !== event.pointerId) return;
     resetStationHold();
@@ -211,14 +214,14 @@ export function useStationMove({
     }
   };
 
-  const handleStationPlacementClick = (event: MouseEvent<HTMLDivElement>) => {
+  const handleStationPlacementClick = (event: MouseEvent) => {
     if (!stationMoveId.current && Date.now() >= suppressStationMoveClick.current) return;
     event.preventDefault();
     event.stopPropagation();
     if (Date.now() >= suppressStationMoveClick.current) placeMovingStation(event.clientX, event.clientY);
   };
 
-  const handleStationCaptureLost = (event: PointerEvent<HTMLDivElement>) => {
+  const handleStationCaptureLost = (event: PointerEvent) => {
     if (stationHold.current?.pointerId === event.pointerId) cancelStationMove();
   };
   const handleStationPointerLeave = () => {

@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { bindDrawingPointerEvents, drawingNodeAt } from '../src/features/editor/drawingPointer';
+
+function fixture() {
+  const input = new EventTarget();
+  const surface = new EventTarget();
+  const outside = new EventTarget();
+  const calls: string[] = [];
+  const unbind = bindDrawingPointerEvents(input as unknown as Window, surface as unknown as HTMLDivElement, {
+    openMenu: event => { event.preventDefault(); calls.push('menu'); return true; },
+    press: () => calls.push('press'), move: () => calls.push('move'), release: () => calls.push('release'),
+    cancel: () => calls.push('cancel'), lost: () => calls.push('lost'), leave: () => calls.push('leave'), click: () => calls.push('click'),
+  });
+  function emit(type: string, button = 2, x = 10, target = surface) {
+    const event = Object.assign(new Event(type, { cancelable: true }), {
+      button, pointerId: 1, clientX: x, clientY: 10, composedPath: () => [target, input],
+    });
+    input.dispatchEvent(event);
+    return event;
+  }
+  return { emit, calls, unbind, outside };
+}
+
+test('right button release restores a swallowed context menu and suppresses duplicate events', () => {
+  const { emit, calls, unbind } = fixture();
+  emit('pointerdown');
+  emit('pointerup');
+  assert.equal(emit('contextmenu').defaultPrevented, true);
+  assert.deepEqual(calls, ['menu']);
+  unbind();
+  emit('contextmenu');
+  assert.deepEqual(calls, ['menu']);
+});
+
+test('context menus work before pointer release and right drags and outside clicks do not open one', () => {
+  const { emit, calls, outside } = fixture();
+  emit('pointerdown');
+  emit('contextmenu');
+  emit('pointerup');
+  emit('pointerdown');
+  emit('pointerup', 2, 40);
+  emit('pointerdown', 2, 10, outside);
+  emit('pointerup', 2, 10, outside);
+  assert.deepEqual(calls, ['menu']);
+});
+
+test('primary press and release use the map surface and still release outside it', () => {
+  const { emit, calls, outside } = fixture();
+  emit('pointerdown', 0);
+  emit('pointermove', 0);
+  emit('pointerup', 0, 10, outside);
+  emit('click', 0, 10, outside);
+  assert.deepEqual(calls, ['press', 'move', 'release']);
+});
+
+test('projected station can be picked when the map event targets a canvas instead of the marker', () => {
+  const nodes = [
+    { id: 'station', lng: 50, lat: 60, name: '甲', isStop: true },
+    { id: 'node', lng: 90, lat: 90, name: '', isStop: false },
+  ];
+  const project = (node: typeof nodes[number]) => ({ x: node.lng, y: node.lat });
+  assert.equal(drawingNodeAt(nodes, null, { x: 58, y: 63 }, project)?.id, 'station');
+  assert.equal(drawingNodeAt(nodes, '1', { x: 50, y: 60 }, project)?.id, 'node');
+  assert.equal(drawingNodeAt(nodes, '', { x: 70, y: 65 }, project), undefined);
+});
