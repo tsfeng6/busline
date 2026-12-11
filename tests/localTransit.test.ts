@@ -6,7 +6,7 @@ import {regularGameRoute,eligibleGameLines,clipRouteToRadius,distanceMeters,near
 import {COUNTY_GAME_RADIUS_METERS,createOfflineQuestion,gameStage,nearbyStationChoices} from '../src/utils/offlineGame';
 import {getContestTotalTime, getGameTimeLimit, recordGameAnswer} from '../src/utils/gameTimer';
 import {CityDataCache} from '../src/utils/cityDataCache';
-import {expandSavedStationCoverage} from '../src/utils/stationCoverage';
+import {expandSavedStationCoverage, extractCoverageStops, type CoverageReachableStop} from '../src/utils/stationCoverage';
 import {contestRules, contestPrompts} from '../src/utils/contestRules';
 import {drawContestQuestion} from '../src/utils/contestDrawing';
 import {createSimulationQuestion} from '../src/utils/simulationQuestion';
@@ -198,7 +198,10 @@ test('box and station connectivity draw complete priority routes without changin
   const source = fs.readFileSync('src/App.tsx', 'utf8');
   const ast = ts.createSourceFile('App.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const declarations = new Map<string, ts.VariableDeclaration>();
-  const names = ['drawPriorityRoutes', 'showStopConnectivity', 'executeStationConnectivity'];
+  const names = [
+    'COVERAGE_COLORS', 'COVERAGE_WEIGHTS', 'COVERAGE_OPACITIES',
+    'drawPriorityRoutes', 'showStopConnectivity', 'executeStationConnectivity',
+  ];
   const visit = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && names.includes(node.name.getText(ast))) declarations.set(node.name.getText(ast), node);
     ts.forEachChild(node, visit);
@@ -207,30 +210,39 @@ test('box and station connectivity draw complete priority routes without changin
   for (const name of names) assert.ok(declarations.has(name));
   const code = ts.transpile(names.map(name => `const ${declarations.get(name)!.getText(ast)};`).join('\n'), { target: ts.ScriptTarget.ES2022 });
   const line = data().lines[0];
-  const drawn: any[] = [], cities: string[] = [];
+  const origin = { city: '北京市', name: '海淀区政府', location: center };
+  let renderedStops: CoverageReachableStop[] = [];
+  type PolylineOptions = { path: (typeof line.path)[]; zIndex: number };
+  const drawn: PolylineOptions[] = [], cities: string[] = [];
   let camera = 0;
-  const scope: any = {
-    window: { AMap: { Polyline: class { constructor(public options: unknown) {} } } },
+  const scope = {
+    window: { AMap: { Polyline: class { constructor(public options: PolylineOptions) {} } } },
     currentCity: '北京市', lineThickness: 'thick', lineGroupRef: { current: {} }, markerGroupRef: { current: {} },
     mapRef: { current: { setFitView() { camera++; }, setZoom() { camera++; }, setCenter() { camera++; } } },
-    priorityCoverageRef: { current: { addOverlay: (overlay: any) => drawn.push(overlay.options) } },
+    priorityCoverageRef: { current: { addOverlay: (overlay: { options: PolylineOptions }) => drawn.push(overlay.options) } },
+    coveragePolylinesRef: { current: [] },
+    coverageOriginRef: { current: null as typeof origin | null },
+    coverageLayersRef: { current: [] as (typeof line)[][] },
     coverageVersionRef: { current: 0 }, searchVersionRef: { current: 0 }, isMinigameActiveRef: { current: false },
     boxSelectedStops: [{ city: '保定市', lines: ['1路'] }, { city: '廊坊市', lines: ['1路'] }],
     clearPriorityCoverage() { scope.coverageVersionRef.current++; },
     cityDataCache: { get: async (city: string) => { cities.push(city); return { ...data(), lines: [line] }; } },
     loadPublishedCities: async () => [],
-    expandSavedStationCoverage,
+    expandSavedStationCoverage, extractCoverageStops,
+    renderCoverageStops(stops: CoverageReachableStop[]) { renderedStops = stops; },
     coverageLines: async (city: string) => { cities.push(city); return [line]; },
     setTimeout,
     fetch: () => { throw new Error('connectivity should not fetch AI summaries or live data'); },
   };
   const proxy = new Proxy(scope, {
     has: (target, key) => key in target || (typeof key === 'string' && key.startsWith('set')),
-    get: (target, key) => key in target ? target[key] : typeof key === 'string' && key.startsWith('set') ? () => {} : undefined,
+    get: (target, key) => key in target ? Reflect.get(target, key) : typeof key === 'string' && key.startsWith('set') ? () => {} : undefined,
   });
   const run = Function('scope', `with(scope){${code};return {showStopConnectivity,executeStationConnectivity};}`)(proxy);
   await run.showStopConnectivity(['1路']);
-  await run.executeStationConnectivity({ city: '北京市', name: '海淀区政府', location: center }, 0);
+  await run.executeStationConnectivity(origin, 0);
+  assert.equal(scope.coverageOriginRef.current, origin);
+  assert.deepEqual(renderedStops.map(stop => stop.name), ['海淀区政府', '东站']);
   assert.deepEqual(cities, ['保定市', '廊坊市', '北京市']);
   assert.equal(drawn.length, 3);
   assert.ok(drawn.every(overlay => overlay.zIndex >= 75));
