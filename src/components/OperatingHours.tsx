@@ -3,17 +3,20 @@ import React from 'react';
 import { formatOperatingTime, operatingHoursRows } from '../utils/operatingHours';
 
 export function OperatingHours({ first, last, description, departures, fixedSchedule, serviceCalendar, datedSchedule, align = 'right', compact = false }: { first?: unknown; last?: unknown; description?: string; departures?: string[]; fixedSchedule?: boolean; serviceCalendar?: ServiceCalendar; datedSchedule?: boolean; align?: 'left' | 'right'; compact?: boolean }) {
-  if (serviceCalendar || datedSchedule) return (
-    <div className="text-[10px] leading-relaxed text-m3-secondary">
-      <span className="font-bold text-m3-primary">{fixedSchedule || serviceCalendar?.mode === 'fixed' ? '定班车 · 分日期运营' : '分日期运营'}</span>
-      {!compact && serviceCalendar && <ul aria-label="分日期运营计划" className="mt-1 max-h-32 space-y-1 overflow-y-auto tabular-nums">
-        {serviceCalendar.plans.map((plan, index) => <li key={index} className="rounded-md bg-m3-surface-container px-2 py-1">
-          <span className="mr-2 font-bold">{serviceDayLabel(plan.day)}</span>
-          {'departures' in plan ? plan.departures.join('、') : `首班 ${plan.first} · 末班 ${plan.last}`}
-        </li>)}
-      </ul>}
-    </div>
-  );
+  if (serviceCalendar || datedSchedule) {
+    const fixed = fixedSchedule || serviceCalendar?.mode === 'fixed';
+    return (
+      <div className="text-[10px] leading-relaxed text-m3-secondary">
+        <span className="font-bold text-m3-primary">{!compact && fixed ? '定班车 · 分日期运营' : '分日期运营'}</span>
+        {!compact && serviceCalendar && <ul aria-label="分日期运营计划" className="mt-1 max-h-32 space-y-1 overflow-y-auto tabular-nums">
+          {serviceCalendar.plans.map((plan, index) => <li key={index} className="rounded-md bg-m3-surface-container px-2 py-1">
+            <span className="mr-2 font-bold">{serviceDayLabel(plan.day)}</span>
+            {'departures' in plan ? plan.departures.join('、') : `首班 ${plan.first} · 末班 ${plan.last}`}
+          </li>)}
+        </ul>}
+      </div>
+    );
+  }
   if (fixedSchedule || departures?.length) return (
     <div className="text-[10px] leading-relaxed text-m3-secondary">
       <span className="font-bold text-m3-primary">定班车</span>
