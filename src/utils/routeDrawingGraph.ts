@@ -237,12 +237,23 @@ export function cutBetweenNodes(
   };
 }
 
+function runsAgainstReference(nodes: readonly DrawnNode[], reference: readonly DrawnNode[], loop = false) {
+  const ranks = new Map(reference.map((node, index) => [node.id, index]));
+  const positions = nodes.flatMap(node => ranks.get(node.id) ?? []);
+  return positions.slice(1).reduce((score, position, index) => {
+    const step = position - positions[index];
+    if (!loop) return score + Math.sign(step);
+    return score + (Math.abs(step) > reference.length / 2 ? -Math.sign(step) : Math.sign(step));
+  }, 0) < 0;
+}
+
 /**
  * Serializes a DrawingGraph into a single ordered polyline and ordered stop list.
  * Rejects disconnected graphs or branched graphs (degree > 2).
  */
 export function serializeDrawingGraph(
   graph: DrawingGraph,
+  reference: readonly DrawnNode[] = [],
 ): { polyline: LatLngPoint[]; stops: { name: string; location: LatLngPoint }[] } | { error: string } {
   const { nodes, edges } = graph;
   if (nodes.length < 2 || edges.length === 0) {
@@ -274,7 +285,9 @@ export function serializeDrawingGraph(
     return { error: '线路存在未连接的断点，请先将断点重新连接后再提交。' };
   }
 
-  const startNode = endpoints[0] ?? activeNodes.find(n => n.isStop) ?? activeNodes[0];
+  const loopStart = endpoints.length === 0 && reference.find(node => adj.get(node.id)?.length);
+  const startNode = endpoints[0] ?? (loopStart ? activeNodes.find(node => node.id === loopStart.id) : undefined)
+    ?? activeNodes.find(n => n.isStop) ?? activeNodes[0];
   const nodeById = new Map(nodes.map(n => [n.id, n]));
   const visitedEdges = new Set<string>();
   const visitedNodes = new Set<string>([startNode.id]);
@@ -315,6 +328,13 @@ export function serializeDrawingGraph(
     return { error: '线路不完整，存在未连接的断点或孤立节点，请先连接完整后再提交。' };
   }
 
+  // A rebuilt terminal can be appended to nodes. Determine travel direction
+  // from the surviving original nodes, independently of insertion order.
+  if (runsAgainstReference(orderedNodes, reference, Boolean(loopStart))) {
+    orderedNodes.reverse();
+    polyline.reverse();
+    if (loopStart) orderedNodes.unshift(orderedNodes.pop()!);
+  }
   const stops = orderedNodes
     .filter(n => n.isStop)
     .map(n => ({ name: n.name, location: { lng: n.lng, lat: n.lat } }));
@@ -371,7 +391,7 @@ export function swapDrawingStopNames(nodes: DrawnNode[], firstId: string, second
 }
 
 /** Return indices of stop nodes ordered along the drawn path from top to bottom. */
-export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[]): number[] {
+export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[], reference: readonly DrawnNode[] = []): number[] {
   if (!nodes.length) return [];
   const indexById = new Map<string, number>();
   const adj = new Map<string, DrawnEdge[]>();
@@ -388,11 +408,12 @@ export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[]):
   const orderedIndices: number[] = [];
 
   const walkFrom = (startId: string) => {
+    const indices: number[] = [];
     let currId: string | null = startId;
     while (currId && !visited.has(currId)) {
       visited.add(currId);
       const idx = indexById.get(currId);
-      if (idx !== undefined && nodes[idx].isStop) orderedIndices.push(idx);
+      if (idx !== undefined) indices.push(idx);
       const nextEdge = (adj.get(currId) ?? []).find(e => {
         const other = e.fromId === currId ? e.toId : e.fromId;
         return !visited.has(other);
@@ -400,6 +421,7 @@ export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[]):
       if (!nextEdge) break;
       currId = nextEdge.fromId === currId ? nextEdge.toId : nextEdge.fromId;
     }
+    return indices;
   };
 
   // Keep disconnected pieces in their original order, including isolated terminal stops.
@@ -415,7 +437,13 @@ export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[]):
         if (indexById.has(nextId)) component.add(nextId);
       }
     }
-    walkFrom(firstEnd ?? node.id);
+    const loopStart = !firstEnd && reference.find(original => component.has(original.id));
+    const indices = walkFrom(firstEnd ?? (loopStart ? loopStart.id : node.id));
+    if (runsAgainstReference(indices.map(index => nodes[index]), reference, Boolean(loopStart))) {
+      indices.reverse();
+      if (loopStart) indices.unshift(indices.pop()!);
+    }
+    orderedIndices.push(...indices.filter(index => nodes[index].isStop));
   }
   return orderedIndices;
 }

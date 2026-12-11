@@ -180,6 +180,13 @@ test('stream decoder keeps compact route operating hours and accepts pre-existin
   assert.equal(legacy.routes[0].etime, undefined);
 });
 
+test('transit tiles carry the fixed-schedule flag without distributing departure times', async () => {
+  const stream = new Blob([JSON.stringify([0, '北京市', 'fixed', '定班测试线', '', '', [[1, 2, 3, 4]], 2]) + '\n']).stream();
+  const tile = await decodeTransitTile(stream, new AbortController().signal);
+  assert.equal(tile.routes[0].fixedSchedule, true);
+  assert.equal(tile.routes[0].suspended, undefined);
+  assert.equal(tile.routes[0].stime, undefined);
+});
 test('viewport cache bounds decoded memory, cancels irrelevant work and defers prefetch until idle', async () => {
   const requests: { key: string; signal: AbortSignal; done: (tile: TransitTileData) => void }[] = [];
   const data = (bytes: number): TransitTileData => ({ bytes, routes: [], stops: [] });

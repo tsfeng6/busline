@@ -127,9 +127,10 @@ export class TransitTilePublisher {
         // avoids a second AMap request after a map click, so dropping these fields
         // makes an otherwise complete route look like it has no operating hours.
         for (const [key, paths] of tileRoutePaths(line.path, z)) {
-          add(key, line.suspended
-            ? [0, data.city, line.id ?? '', line.name, line.stime ?? '', line.etime ?? '', paths, 1]
-            : [0, data.city, line.id ?? '', line.name, line.stime ?? '', line.etime ?? '', paths]);
+          const record = [0, data.city, line.id ?? '', line.name, line.stime ?? '', line.etime ?? '', paths];
+          const flags = (line.suspended ? 1 : 0) | (line.departures?.length ? 2 : 0);
+          if (flags) record.push(flags);
+          add(key, record);
         }
       }
       for (const stop of z === TIMELINE_TILE_ZOOM ? [] : stops.values()) {

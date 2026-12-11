@@ -1,3 +1,5 @@
+import { normalizeRouteDepartures } from './utils/routeDepartures';
+import { orientPublishedRoute } from './utils/routeDirectionOrder';
 import { TermsDocument } from './components/TermsDocument';
 import type { Contribution } from './utils/contributionAgreement';
 import { findMapCity, loadMapCityBoundaries } from './utils/mapCityBoundaries';
@@ -1650,6 +1652,8 @@ export default function App() {
   const openedEditorLine = useRef('');
   const [editorFirst, setEditorFirst] = useState('');
   const [editorLast, setEditorLast] = useState('');
+  const [editorScheduleType, setEditorScheduleType] = useState<'frequency' | 'fixed'>('frequency');
+  const [editorDepartures, setEditorDepartures] = useState<string[]>([]);
   const [drawnEdges, setDrawnEdges] = useState<DrawnEdge[]>([]);
   const drawnPointsRef = useRef<DrawnNode[]>(drawnPoints);
   const drawnEdgesRef = useRef<DrawnEdge[]>(drawnEdges);
@@ -1753,7 +1757,6 @@ export default function App() {
   };
 
   const [submitCity, setSubmitCity] = useState('');
-  const [submitDistrict, setSubmitDistrict] = useState('');
   const [submitLineName, setSubmitLineName] = useState('');
   const [submitUserNickname, setSubmitUserNickname] = useState('');
   const [submitDataSourceText, setSubmitDataSourceText] = useState('');
@@ -3125,7 +3128,9 @@ export default function App() {
 
   const renderBusLine = (line: any, AMap: any, map: any, clear = true, showMarkers = true, shouldFitView = true, color?: string) => {
     const lineCity = line.city || currentCity;
-    const path = line.path.map((p: any) => Array.isArray(p) ? p : [p.lng, p.lat]);
+    const normalizedPath = line.path.map((p: any) => Array.isArray(p) ? p : [p.lng, p.lat]);
+    if (!line.isUserSubmitted) line = orientPublishedRoute({ ...line, path: normalizedPath });
+    const path = line.isUserSubmitted ? normalizedPath : line.path;
     if (!line.isUserSubmitted) {
       line = { ...line, city: (typeof line.city === 'string' && line.city.trim()) || currentCity, ...getOperatingHours(line) };
       const cachedLine = { ...line, path, stops: [], scheduleFetched: true,
@@ -3638,7 +3643,7 @@ export default function App() {
       for (const [name, line] of buslineSearchLines) {
         publishedRoutes.set(name, {
           city: line.city || city, id: line.id, name,
-          stime: line.stime, etime: line.etime, scheduleDescription: line.scheduleDescription,
+          stime: line.stime, etime: line.etime, scheduleDescription: line.scheduleDescription, fixedSchedule: Boolean(line.departures?.length),
         });
       }
       return {
@@ -3659,7 +3664,7 @@ export default function App() {
         cardRoutes.push(line);
         publishedRoutes.set(line.name, {
           city: line.city || city, id: line.id, name: line.name,
-          stime: line.stime, etime: line.etime, scheduleDescription: line.scheduleDescription,
+          stime: line.stime, etime: line.etime, scheduleDescription: line.scheduleDescription, fixedSchedule: Boolean(line.departures?.length),
         });
       }
     }
@@ -4485,6 +4490,7 @@ export default function App() {
           originalSuspended: target?.line.suspended, siblings: target?.siblings, applyToAll: Boolean(report) && !editQuery.has('family') },
       };
     }
+    if (entry.target) entry = { ...entry, line: orientPublishedRoute(entry.line) };
     const initialGraph = entry.workspace?.graph ?? graphFromBusLine(entry.line);
     setEditorDrafts(drafts => drafts.some(item => item.localId === entry.localId) ? drafts : [...drafts, entry]);
     setEditorTarget({ ...entry, draft: entry, siblings: target?.siblings ?? entry.workspace?.siblings,
@@ -4493,11 +4499,12 @@ export default function App() {
     setApplyToAllDirections(report ? !editQuery.has('family') : entry.workspace?.applyToAll ?? false);
     restoreEditorInfo.current = null;
     setSubmitCity(entry.city);
-    setSubmitDistrict(entry.line.district || '');
     setSubmitLineName(entry.line.name);
     setSubmitDataSourceText(entry.reason);
     setSubmitDataSourceImages(entry.photos ?? []);
     setEditorFirst(entry.line.stime || ''); setEditorLast(entry.line.etime || '');
+    setEditorScheduleType(entry.line.departures?.length ? 'fixed' : 'frequency');
+    setEditorDepartures(entry.line.departures ?? []);
     const AMap = (window as any).AMap;
     if (mapInstance && AMap && entry.line.path.length > 1) {
       const [west, south, east, north] = entry.line.path.reduce(
@@ -4534,7 +4541,10 @@ export default function App() {
     && (direction.id ? draft.line.id === direction.id : draft.line.name === direction.name));
   const workspaceRouteChanged = Boolean(isDrawingMode && editorTarget && (
     editorTarget.originalPoints !== drawnPoints || editorTarget.originalEdges !== drawnEdges
-    || (editorTarget.line.stime || '').trim() !== editorFirst.trim() || (editorTarget.line.etime || '').trim() !== editorLast.trim()
+    || (editorScheduleType === 'fixed'
+      ? JSON.stringify(editorTarget.line.departures ?? []) !== JSON.stringify(normalizeRouteDepartures(editorDepartures))
+      : Boolean(editorTarget.line.departures?.length) || (editorTarget.line.stime || '').trim() !== editorFirst.trim()
+        || (editorTarget.line.etime || '').trim() !== editorLast.trim())
     || editorTarget.line.name !== submitLineName.trim()
     || editorLineStatus !== (editorTarget.draft?.action === 'delete' ? 'deleted' : editorTarget.line.suspended ? 'suspended' : 'normal')
   ));
@@ -4647,11 +4657,22 @@ export default function App() {
       nodes: drawnPoints,
       edges: drawnEdges,
       startNodeId: selectedPointIdx !== null ? drawnPoints[selectedPointIdx]?.id ?? null : null,
-    });
+    }, editorTarget?.originalPoints);
     if ('error' in res) return res.error;
     if (res.stops.length < 2) return '请至少设置两个站点后再提交。';
     return '';
   }, [editorLineStatus, editorPage, editorTarget, drawnPoints, drawnEdges, selectedPointIdx]);
+
+  const editorScheduleIncomplete = editorScheduleType === 'fixed' &&
+    (!editorDepartures.length || editorDepartures.some(time => !normalizeRouteDepartures([time]).length));
+  const editedSchedule = (original: BusLine): Pick<BusLine, 'departures' | 'stime' | 'etime' | 'scheduleDescription'> => {
+    if (editorScheduleType === 'fixed') return {
+      departures: normalizeRouteDepartures(editorDepartures), stime: undefined, etime: undefined, scheduleDescription: undefined,
+    };
+    const stime = editorFirst.trim(), etime = editorLast.trim();
+    return { departures: undefined, stime, etime,
+      scheduleDescription: (original.stime || '') === stime && (original.etime || '') === etime ? original.scheduleDescription : undefined };
+  };
 
   const workspaceSnapshot = (): EditorDraft | undefined => {
     const entry = isDrawingMode ? editorTarget?.draft : undefined;
@@ -4661,12 +4682,10 @@ export default function App() {
     const graph = { nodes: drawnPoints, edges: drawnEdges,
       startNodeId: selectedPointIdx === null ? null : drawnPoints[selectedPointIdx]?.id ?? null };
     const action = editorLineStatus === 'deleted' && (entry.target || entry.missingTarget) ? 'delete' : undefined;
-    const serialized = graphChanged && !action ? serializeDrawingGraph(graph) : undefined;
+    const serialized = graphChanged && !action ? serializeDrawingGraph(graph, editorTarget.originalPoints) : undefined;
     const line: BusLine = {
-      ...original, name: submitLineName.trim(), city: submitCity.trim(), district: submitDistrict.trim(),
-      stime: editorFirst.trim(), etime: editorLast.trim(), suspended: editorLineStatus === 'suspended' || undefined,
-      scheduleDescription: (original.stime || '') !== editorFirst.trim() || (original.etime || '') !== editorLast.trim()
-        ? undefined : original.scheduleDescription,
+      ...original, ...editedSchedule(original), name: submitLineName.trim(), city: submitCity.trim(),
+      suspended: editorLineStatus === 'suspended' || undefined,
     };
     if (serialized && 'polyline' in serialized) {
       line.path = serialized.polyline.map(point => [point.lng, point.lat]);
@@ -4675,7 +4694,7 @@ export default function App() {
     const changed = (entry.workspace?.changed ?? true) || workspaceRouteChanged;
     return { ...entry, action, line, city: line.city || '', reason: submitDataSourceText, photos: submitDataSourceImages,
       workspace: { ...entry.workspace, graph: graphChanged || entry.workspace?.graph ? graph : undefined,
-        incomplete: Boolean(drawingCompleteError || !line.city || line.city === '全国' || !line.name),
+        incomplete: Boolean((!action && editorScheduleIncomplete) || drawingCompleteError || !line.city || line.city === '全国' || !line.name),
         changed, siblings: editorTarget.siblings, applyToAll: applyToAllDirections } };
   };
 
@@ -4692,18 +4711,29 @@ export default function App() {
       startEditorDrawing(undefined, undefined, draft);
       restoreEditorInfo.current = null;
     } else if (info) {
-      const before = { submitCity, submitDistrict, submitLineName, editorFirst, editorLast,
+      const before = { submitCity, submitLineName, editorFirst, editorLast, editorScheduleType, editorDepartures,
         submitDataSourceText, submitDataSourceImages, applyToAllDirections };
       restoreEditorInfo.current = () => {
-        setSubmitCity(before.submitCity); setSubmitDistrict(before.submitDistrict); setSubmitLineName(before.submitLineName);
-        setEditorFirst(before.editorFirst); setEditorLast(before.editorLast); setSubmitDataSourceText(before.submitDataSourceText);
+        setSubmitCity(before.submitCity); setSubmitLineName(before.submitLineName);
+        setEditorFirst(before.editorFirst); setEditorLast(before.editorLast);
+        setEditorScheduleType(before.editorScheduleType); setEditorDepartures(before.editorDepartures);
+        setSubmitDataSourceText(before.submitDataSourceText);
         setSubmitDataSourceImages(before.submitDataSourceImages); setApplyToAllDirections(before.applyToAllDirections);
       };
     }
+    if (info && !restoreEditorInfo.current) restoreEditorInfo.current = () => {
+      setSubmitCity(draft.city); setSubmitLineName(draft.line.name);
+      setEditorFirst(draft.line.stime || ''); setEditorLast(draft.line.etime || '');
+      setEditorScheduleType(draft.line.departures?.length ? 'fixed' : 'frequency');
+      setEditorDepartures(draft.line.departures ?? []);
+      setSubmitDataSourceText(draft.reason); setSubmitDataSourceImages(draft.photos ?? []);
+      setApplyToAllDirections(draft.workspace?.applyToAll ?? false);
+    };
     if (info) setShowSubmitModal(true);
   };
 
   const saveWorkspaceInfo = () => {
+    if (editorScheduleIncomplete && editorLineStatus !== 'deleted') { alert('请填写每一班的发车时间。'); return; }
     if (!submitLineName.trim()) { alert('请填写线路名称。'); return; }
     if (!submitCity.trim() || submitCity.trim() === '全国') { alert('请填写线路所在城市。'); return; }
     if (editorDrafts.some(draft => draft.localId !== editorTarget?.draft?.localId && !draft.target && !editorTarget?.target
@@ -4738,16 +4768,13 @@ export default function App() {
         if (status === 'complete' && result.regeocode) {
           const ac = result.regeocode.addressComponent;
           setSubmitCity(ac.city || ac.province || currentCity || '未知城市');
-          setSubmitDistrict(ac.district || '未知区域');
         } else {
           setSubmitCity(currentCity || '未知城市');
-          setSubmitDistrict('');
         }
         setShowSubmitModal(true);
       });
     } else {
       setSubmitCity(currentCity || '未知城市');
-      setSubmitDistrict('');
       setShowSubmitModal(true);
     }
   };
@@ -4791,7 +4818,7 @@ export default function App() {
       name: lineName,
       creatorNickname: nickname,
       city: submitCity,
-      district: submitDistrict,
+      district: '',
       path: fullPolyline,
       via_stops: stops,
       status: 'pending',
@@ -5378,7 +5405,7 @@ export default function App() {
         const publishedRoutes = new Map<string, ViewportRoute>();
         for (const [name, line] of lineMap) publishedRoutes.set(name, {
           city: line.city || local.city, id: line.id, name,
-          stime: line.stime, etime: line.etime, scheduleDescription: line.scheduleDescription,
+          stime: line.stime, etime: line.etime, scheduleDescription: line.scheduleDescription, fixedSchedule: Boolean(line.departures?.length),
         });
         const stopKey = `tile:search:${local.city}:${local.location.join(',')}`;
         const initialLines = lineMap.size > 0
@@ -6759,13 +6786,10 @@ export default function App() {
   const activeWorkspace = editorTarget?.draft?.localId;
   const workspaceRows = editorDrafts.map(draft => draft.localId !== activeWorkspace ? draft : {
     ...draft,
-    line: { ...draft.line, name: submitLineName, stime: editorFirst, etime: editorLast,
-      suspended: editorLineStatus === 'suspended',
-      scheduleDescription: (draft.line.stime || '') !== editorFirst || (draft.line.etime || '') !== editorLast
-        ? undefined : draft.line.scheduleDescription },
+    line: { ...draft.line, ...editedSchedule(draft.line), name: submitLineName, suspended: editorLineStatus === 'suspended' },
     action: editorLineStatus === 'deleted' ? 'delete' as const : undefined,
     workspace: { ...draft.workspace, changed: (draft.workspace?.changed ?? true) || workspaceRouteChanged,
-      incomplete: Boolean(drawingCompleteError || !submitCity.trim() || submitCity === '全国' || !submitLineName.trim()) },
+      incomplete: Boolean((editorLineStatus !== 'deleted' && editorScheduleIncomplete) || drawingCompleteError || !submitCity.trim() || submitCity === '全国' || !submitLineName.trim()) },
   });
   const readyWorkspaceRows = workspaceRows.filter(draft => (draft.workspace?.changed ?? true) && !draft.workspace?.incomplete && !draft.missingTarget);
   const beginWorkspaceLine = () => {
@@ -7449,7 +7473,7 @@ export default function App() {
             </div>
           )}
           {editorPage && !reviewing && isDrawingMode && !isEditorDeleted && (() => {
-            const orderedStopIndices = orderDrawingStopIndices(drawnPoints, drawnEdges);
+            const orderedStopIndices = orderDrawingStopIndices(drawnPoints, drawnEdges, editorTarget?.originalPoints);
             if (!orderedStopIndices.length) return null;
             return (
               <div
@@ -8200,23 +8224,34 @@ export default function App() {
                       className="px-3 py-2 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none text-xs font-bold w-full"
                     />
                   </div>
-                  <div className="flex-1 min-w-0 flex flex-col gap-1">
-                    <label className="text-[10px] font-bold text-slate-400">辖区</label>
-                    <input
-                      type="text"
-                      value={submitDistrict}
-                      onChange={e => setSubmitDistrict(e.target.value)}
-                      className="px-3 py-2 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none text-xs font-bold w-full"
-                    />
-                  </div>
                 </div>
 
-                {editorPage && <div className="flex gap-2">
-                  <label className="flex-1 text-xs">首班时间<input aria-label="首班时间" type="text" placeholder="06:00" value={editorFirst}
-                    onChange={event => setEditorFirst(event.target.value)} className="w-full rounded-xl border p-2" maxLength={20} /></label>
-                  <label className="flex-1 text-xs">末班时间<input aria-label="末班时间" type="text" placeholder="21:00" value={editorLast}
-                    onChange={event => setEditorLast(event.target.value)} className="w-full rounded-xl border p-2" maxLength={20} /></label>
-                </div>}
+                {editorPage && <fieldset className="space-y-2">
+                  <legend className="text-xs font-bold">运营方式</legend>
+                  <div className="flex gap-3 text-xs">
+                    <label><input type="radio" name="editor-schedule" checked={editorScheduleType === 'frequency'}
+                      onChange={() => setEditorScheduleType('frequency')} /> 定频车</label>
+                    <label><input type="radio" name="editor-schedule" checked={editorScheduleType === 'fixed'}
+                      onChange={() => setEditorScheduleType('fixed')} /> 定班车</label>
+                  </div>
+                  {editorScheduleType === 'frequency' ? <div className="flex gap-2">
+                    <label className="flex-1 text-xs">首班时间<input type="text" placeholder="06:00" value={editorFirst}
+                      onChange={event => setEditorFirst(event.target.value)} className="w-full rounded-xl border p-2" maxLength={20} /></label>
+                    <label className="flex-1 text-xs">末班时间<input type="text" placeholder="21:00" value={editorLast}
+                      onChange={event => setEditorLast(event.target.value)} className="w-full rounded-xl border p-2" maxLength={20} /></label>
+                  </div> : <div className="space-y-2">
+                    <div className="flex max-h-32 flex-wrap gap-2 overflow-y-auto">
+                      {editorDepartures.map((departure, index) => <div key={index} className="flex items-center gap-1">
+                        <input aria-label={`第 ${index + 1} 班发车时间`} type="time" value={departure} className="rounded-lg border p-1.5 text-xs"
+                          onChange={event => setEditorDepartures(values => values.map((time, i) => i === index ? event.target.value : time))} />
+                        <button type="button" aria-label={`移除第 ${index + 1} 班`} className="rounded-lg p-1 text-m3-secondary"
+                          onClick={() => setEditorDepartures(values => values.filter((_, i) => i !== index))}><X size={14} /></button>
+                      </div>)}
+                    </div>
+                    <button type="button" className="rounded-lg bg-m3-surface-container px-2.5 py-1.5 text-xs font-bold text-m3-primary"
+                      onClick={() => setEditorDepartures(values => [...values, ''])}>添加班次</button>
+                  </div>}
+                </fieldset>}
                 <div className="flex flex-col gap-1">
                   <label className="text-[10px] font-bold text-slate-400">线路名称 (必填)</label>
                   <input
@@ -9280,7 +9315,7 @@ export default function App() {
                           const local = group.directions.map(({ route, saved, info, line }) => ({
                             city, id: route?.id || saved?.id || '', name: line, startStop: info.start === '-' ? undefined : info.start,
                             endStop: info.end === '-' ? undefined : info.end, stime: route?.stime || saved?.stime,
-                            etime: route?.etime || saved?.etime, suspended: saved?.suspended,
+                            etime: route?.etime || saved?.etime, fixedSchedule: route?.fixedSchedule || Boolean(saved?.departures?.length), suspended: saved?.suspended,
                           }));
                           setRouteFamily({ city, name: group.name, local });
                         }}>
@@ -9289,7 +9324,7 @@ export default function App() {
                       </button>
                       <ul className="divide-y divide-m3-outline-variant/35 border-t border-m3-outline-variant/35 px-2">
                         {group.directions.map(({ key, line, info, route, saved }) => {
-                          const schedule = (route && (route.stime || route.etime) ? route : undefined)
+                          const schedule = (route && (route.stime || route.etime || route.fixedSchedule) ? route : undefined)
                             || fetchedLinesCache.current.get(line) || route || timelineLines.find(candidate => candidate.name === line);
                           const inactive = showTimeline && !!schedule && isLineOperating(schedule, timelineMinute) === false;
                           const isUserSub = saved?.isUserSubmitted || fetchedLinesCache.current.get(line)?.isUserSubmitted
@@ -9308,7 +9343,7 @@ export default function App() {
                                 <p className="break-words text-xs font-bold text-slate-700">{info.start === '-' ? t('noDirection') : `${info.start} → ${info.end}`}</p>
                                 {isUserSub && <p className="mt-0.5 text-[10px] font-bold text-[#9C7A97]">用户添加</p>}
                               </div>
-                              <div className="shrink-0"><OperatingHours compact first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} /></div>
+                              <div className="shrink-0"><OperatingHours compact first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} fixedSchedule={schedule && 'fixedSchedule' in schedule ? schedule.fixedSchedule : undefined} departures={schedule && 'departures' in schedule ? schedule.departures : undefined} /></div>
                             </button>
                           </li>;
                         })}
@@ -9519,7 +9554,7 @@ export default function App() {
                   <p className="text-xs text-slate-600 font-semibold truncate">
                     {lineInfo.start !== '-' ? `${lineInfo.start} → ${lineInfo.end}` : '环线 / 方向未知'}
                   </p>
-                  <OperatingHours align="left" first={activeBusLine.stime} last={activeBusLine.etime} description={activeBusLine.scheduleDescription} />
+                  <OperatingHours align="left" first={activeBusLine.stime} last={activeBusLine.etime} description={activeBusLine.scheduleDescription} departures={activeBusLine.departures} />
                   <RouteSourceBadge key={editParams.toString()} city={activeBusLine.city || currentCity}
                     id={activeBusLine.id} name={activeBusLine.name} lookup={routeEditorEnabled}
                     legacyCreator={activeBusLine.isUserSubmitted ? activeBusLine.creatorNickname || '线路贡献者' : undefined} />

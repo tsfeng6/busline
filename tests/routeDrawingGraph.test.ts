@@ -109,3 +109,19 @@ test('swapping stop names keeps the nodes and route geometry in place', () => {
   assert.deepEqual(after.stops.map(stop => stop.location), before.stops.map(stop => stop.location));
   assert.equal(swapDrawingStopNames(nodes, 'n1', 'missing'), nodes);
 });
+
+test('rebuilding the first terminal keeps existing direction in the editor and submission', () => {
+  const original = sampleGraph();
+  const replacement = { ...original.nodes[0], id: 'rebuilt', name: '新始发站' };
+  const graph = {
+    ...original,
+    nodes: [...original.nodes.slice(1), replacement],
+    edges: [original.edges[1], { ...original.edges[0], fromId: 'n2', toId: 'rebuilt', path: [...original.edges[0].path].reverse() }],
+  };
+  const expected = ['新始发站', '站点2', '站点3'];
+  assert.deepEqual(orderDrawingStopIndices(graph.nodes, graph.edges, original.nodes).map(index => graph.nodes[index].name), expected);
+  const actual = serializeDrawingGraph(graph, original.nodes);
+  assert.ok('stops' in actual);
+  assert.deepEqual(actual.stops.map(stop => stop.name), expected);
+  assert.deepEqual(actual.polyline.map(point => point.lng), [116.1, 116.2, 116.3]);
+});

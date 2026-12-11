@@ -9,7 +9,7 @@ import {
 } from '../utils/transitTiles';
 
 export type ViewportStop = TileStop & { location: { lng: number; lat: number }; key: string; isBusStop: true };
-export type ViewportRoute = Pick<TileRoute, 'city' | 'id' | 'name' | 'stime' | 'etime'> & { scheduleDescription?: string };
+export type ViewportRoute = Pick<TileRoute, 'city' | 'id' | 'name' | 'stime' | 'etime' | 'fixedSchedule'> & { scheduleDescription?: string };
 export type ViewportTransitSelection = {
   stops(): ViewportStop[];
   routesAt(point: TransitPoint): ViewportRoute[];
@@ -393,7 +393,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
               if (options.current.timelineMinute !== undefined && isLineOperating(route, 0) === null) continue;
               if (!options.current.blocked(route.name) && route.paths.some(path => pathNear(path, x, y, tolerance))) {
                 matches.set(`${route.city}\0${route.id || route.name}`, {
-                  city: route.city, id: route.id, name: route.name, stime: route.stime, etime: route.etime,
+                  city: route.city, id: route.id, name: route.name, stime: route.stime, etime: route.etime, fixedSchedule: route.fixedSchedule,
                 });
               }
             }

@@ -159,7 +159,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     const { result: { target } } = await api('/line?city=广州&id=line&name=1路');
     const modified = await create({ ...original.lines[0], stime: '06:30' }, target);
     const conflict = await create({ ...original.lines[0], stime: '06:45' }, target);
-    const added = await create({ ...original.lines[0], id: 'new-route', name: '11路' });
+    const added = await create({ ...original.lines[0], id: 'new-route', name: '11路', departures: ['18:00', '7:05', '18:00'] });
     // The later edit supersedes the earlier pending one; only the latest pending edit needs review.
     await api('/orders/review', { ids: [conflict, added] }, 'owner');
     await assert.rejects(drainRoutePublications(root, undefined, async () => { throw Error('Publishing interrupted'); }), /Publishing interrupted/);
@@ -174,6 +174,14 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.deepEqual(city.lines.map(line => line.id), ['line', 'new-route']);
     assert.ok(['06:30','06:45'].includes(city.lines[0].stime ?? ''));
     assert.equal(city.lines[1].communityAdded, true);
+    assert.deepEqual(city.lines[1].departures, ['07:05', '18:00']);
+    assert.equal(city.lines[1].stime, undefined);
+    assert.equal(city.lines[1].etime, undefined);
+    const { result: departureDirections } = await api('/search/directions?city=广州&name=11路');
+    assert.equal(departureDirections.directions[0].fixedSchedule, true);
+    const { result: departureDetails } = await api('/search/line?city=广州&id=new-route&name=11路');
+    assert.deepEqual(departureDetails.line.departures, ['07:05', '18:00']);
+
     assert.ok(city.lines.every(line => !line.creatorNickname));
     const ledgerBytes = await readFile(join(live, manifest.contributions.path));
     const readEvents = async (pointer: typeof manifest) => {

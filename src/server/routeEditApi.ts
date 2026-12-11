@@ -1,3 +1,5 @@
+import { orientPublishedRoute } from '../utils/routeDirectionOrder';
+import { contestRouteEndpoints } from '../utils/contestRouteName';
 import { AmapKeyStore, amapKeyFormat, isAmapKeyKind } from './amapKeyStore';
 import { contributionSources, contributionVersion, requiresSourceNote, reviewerContributionVersion, reviewerCreditCutoff, type Contribution } from '../utils/contributionAgreement';
 import express, { type Request, type Response } from 'express';
@@ -2135,7 +2137,12 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       if (!name || name.length > 200) throw fail(400, '缺少线路名称。');
       const indexed = searchService.getDirections(city, name);
       const directions = indexed.length ? indexed : await baseline.directions(city, name);
-      res.set('Cache-Control', 'public, max-age=60').json({ directions });
+      res.set('Cache-Control', 'public, max-age=60').json({ directions: directions.map(direction => {
+        const named = contestRouteEndpoints(direction.name);
+        if (!named || stopNameKey(named.start) !== stopNameKey(direction.endStop ?? '')
+          || stopNameKey(named.end) !== stopNameKey(direction.startStop ?? '')) return direction;
+        return { ...direction, startStop: direction.endStop, endStop: direction.startStop };
+      }) });
     } catch (error) { next(error); }
   });
 
@@ -2155,7 +2162,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         if (catalog) line = (await baseline.publishedDirection(catalog, id, name))?.line ?? null;
       }
       if (!line) throw fail(404, '未找到该线路。');
-      res.json({ line });
+      res.json({ line: orientPublishedRoute(line) });
     } catch (error) { next(error); }
   });
 

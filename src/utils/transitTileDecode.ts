@@ -12,9 +12,10 @@ export async function decodeTransitTile(stream: ReadableStream<Uint8Array>, sign
       // v1 tiles originally stored [paths]. Newer tiles store [stime, etime,
       // paths]. Continue accepting the former until every static deployment has
       // been regenerated.
-      const [rawStart, rawEnd, rawPaths, rawSuspended] = fields.length === 1
-        ? ['', '', fields[0], false]
-        : [fields[0], fields[1], fields[2], fields[3] === 1 || fields[3] === true];
+      const [rawStart, rawEnd, rawPaths, rawFlags = 0] = fields.length === 1
+        ? ['', '', fields[0]]
+        : fields;
+      const flags = Number(rawFlags);
       if (typeof rawStart !== 'string' || typeof rawEnd !== 'string' || !Array.isArray(rawPaths)) {
         throw Error('Invalid transit route');
       }
@@ -27,7 +28,8 @@ export async function decodeTransitTile(stream: ReadableStream<Uint8Array>, sign
         city, id, name,
         ...(rawStart ? { stime: rawStart } : {}),
         ...(rawEnd ? { etime: rawEnd } : {}),
-        ...(rawSuspended ? { suspended: true } : {}),
+        ...(flags & 1 ? { suspended: true } : {}),
+        ...(flags & 2 ? { fixedSchedule: true } : {}),
         paths,
       });
     } else if (kind === 1) {

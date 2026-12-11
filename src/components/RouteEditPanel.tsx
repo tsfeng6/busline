@@ -635,7 +635,8 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
           const route = line as BusLine | null;
           return <div key={String(caption)} className="mt-2"><strong>{String(caption)}</strong>
             {route ? <><p>{route.name} · {route.via_stops?.length ?? 0} 站{route.suspended ? ' · 停运线路' : ''}</p>
-              <p>首末班：{route.stime || '—'} / {route.etime || '—'}</p>
+              <OperatingHours align="left" first={route.stime} last={route.etime}
+                description={route.scheduleDescription} departures={route.departures} />
               <p>{route.via_stops?.map(stop => stop.name).join(' → ')}</p></>
               : <p>{caption === '修改后' ? '将删除此线路（不存在线路）' : '无对应基准线路'}</p>}
           </div>;
@@ -787,7 +788,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
                   onClick={() => { removePreview(previewId); onRemoveDraft(draft.localId); }}><X size={16}/></button>
               </div>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs">
-                <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription}/>
+                <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription} departures={draft.line.departures} compact/>
                 {draft.line.path.length >= 2 && !draft.workspace?.incomplete && !active &&
                   <button type="button" className="workspace-control inline-flex items-center gap-1 rounded p-1 text-m3-primary"
                     aria-pressed={preview} disabled={!mapReady || submitting || openingDraft} onClick={() => toggleLocalPreview(draft)}>

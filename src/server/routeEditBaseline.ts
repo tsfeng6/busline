@@ -1,3 +1,4 @@
+import { normalizeRouteDepartures } from '../utils/routeDepartures';
 import { createHash } from 'node:crypto';
 import { readFile, readlink, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -26,7 +27,7 @@ export function fingerprints(line: BusLine): Fingerprints {
     name: hash(key(line.name)),
     geometry: hash(line.path.map(([lng, lat]) => [coordinate(lng), coordinate(lat)])),
     stops: hash((line.via_stops ?? []).map(stop => [key(stop.name || ''), coordinate(stop.location.lng), coordinate(stop.location.lat)])),
-    schedule: hash([time(line.stime), time(line.etime), (line.scheduleDescription || '').trim()]),
+    schedule: hash([time(line.stime), time(line.etime), (line.scheduleDescription || '').trim(), ...(line.departures?.length ? [line.departures] : [])]),
     status: hash(line.suspended === true),
   };
 }
@@ -46,6 +47,10 @@ export function normalizeProposedRoute(city: string, value: unknown) {
   const line = value as BusLine;
   if (!line || typeof line.name !== 'string' || !line.name.trim() || !Array.isArray(line.via_stops) || line.via_stops.length < 2
     || line.via_stops.length > 5000 || line.via_stops.some(stop => !stop?.name?.trim?.())) throw Error('请填写线路名称并至少添加两个有名称的站点。');
+  if (line.departures !== undefined && (!Array.isArray(line.departures)
+    || !line.departures.length || line.departures.some(departure => !normalizeRouteDepartures([departure]).length))) {
+    throw Error('请填写有效的定班车发车时间。');
+  }
   return normalizeCityDataset({
     schemaVersion: 1, scope: 'city', coverage: 'observed', filtered: false, retrievalComplete: false,
     capturedAt: new Date().toISOString(), city, lines: [{ ...line, isUserSubmitted: false, communityAdded: false }], stops: line.via_stops,
@@ -272,7 +277,7 @@ export class RouteEditBaseline {
       .map(async entry => {
         const line = (await catalog.readPart(entry.part)).lines[entry.index];
         return { id: line.id, name: line.name, city: line.city || city, stime: line.stime, etime: line.etime,
-          startStop: line.start_stop || line.via_stops?.[0]?.name, endStop: line.end_stop || line.via_stops?.at(-1)?.name,
+          fixedSchedule: Boolean(line.departures?.length), startStop: line.start_stop || line.via_stops?.[0]?.name, endStop: line.end_stop || line.via_stops?.at(-1)?.name,
           suspended: Boolean(line.suspended) };
       }));
   }

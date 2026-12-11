@@ -4,7 +4,7 @@ import type { DrawingGraph } from './routeDrawingGraph';
 
 export type RouteDirection = {
   id: string; name: string; city: string; startStop?: string; endStop?: string;
-  stime?: string; etime?: string; suspended?: boolean;
+  stime?: string; etime?: string; suspended?: boolean; fixedSchedule?: boolean;
 };
 
 export type RouteDataSource = { type: 'amap' } | { type: 'contributor'; name: string; avatarUrl?: string };

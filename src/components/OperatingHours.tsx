@@ -1,7 +1,15 @@
 import React from 'react';
 import { formatOperatingTime, operatingHoursRows } from '../utils/operatingHours';
 
-export function OperatingHours({ first, last, description, align = 'right', compact = false }: { first?: unknown; last?: unknown; description?: string; align?: 'left' | 'right'; compact?: boolean }) {
+export function OperatingHours({ first, last, description, departures, fixedSchedule, align = 'right', compact = false }: { first?: unknown; last?: unknown; description?: string; departures?: string[]; fixedSchedule?: boolean; align?: 'left' | 'right'; compact?: boolean }) {
+  if (fixedSchedule || departures?.length) return (
+    <div className="text-[10px] leading-relaxed text-m3-secondary">
+      <span className="font-bold text-m3-primary">定班车</span>
+      {!compact && Boolean(departures?.length) && <ul aria-label="始发站发车班次" className="mt-1 flex max-h-24 flex-wrap gap-1 overflow-auto tabular-nums">
+        {departures?.map(time => <li key={time} className="rounded-md bg-m3-surface-container px-1.5 py-0.5">{time}</li>)}
+      </ul>}
+    </div>
+  );
   const start = formatOperatingTime(first), end = formatOperatingTime(last);
   const rows = compact ? [] : operatingHoursRows(description);
   const remark = description?.includes('分日期运营') ? undefined : description?.trim();

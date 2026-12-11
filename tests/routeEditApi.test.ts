@@ -969,7 +969,7 @@ test('a route family lists all its directions and resolves their stops with or w
   const root = await mkdtemp(join(tmpdir(), 'route-directions-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const data = join(root, 'release', 'city-data', 'v1', '上海');
-  const reverse = { ...baseLine, id: 'reverse', name: '1路(乙--甲)', via_stops: baseLine.via_stops!.toReversed() };
+  const reverse = { ...baseLine, id: 'reverse', name: '1路(乙--甲)' };
   const variant = { ...baseLine, id: 'variant', name: '1路(区间)(甲--乙)' };
   await mkdir(data, { recursive: true });
   await symlink('release', join(root, 'current'));
@@ -989,7 +989,11 @@ test('a route family lists all its directions and resolves their stops with or w
       assert.deepEqual(directions.map((direction: { id: string }) => direction.id), [baseLine.id, reverse.id]);
       const detail = await search('line', { id: reverse.id, name: reverse.name });
       assert.equal(detail.status, 200);
-      assert.deepEqual((await detail.json()).line.via_stops, reverse.via_stops);
+      assert.deepEqual(directions.map((direction: { startStop: string; endStop: string }) => [direction.startStop, direction.endStop]),
+        [['甲','乙'],['乙','甲']]);
+      const { line } = await detail.json();
+      assert.deepEqual(line.via_stops, baseLine.via_stops!.toReversed());
+      assert.deepEqual(line.path, baseLine.path.toReversed());
     };
     await checkFamily();
     assert.equal((await syncSearchIndex(root)).updatedCities, 1);
