@@ -8,7 +8,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
-import { handleEdgeOneGateway, type UploadStore } from '../edgeone/city-gateway/handler';
+import { handleAccountGateway, type UploadStore } from '../src/server/accountGateway/handler';
 
 const gatewayOrigin = 'https://upload.busline.cc';
 const paths = new Set([
@@ -124,7 +124,7 @@ export function createTokyoAccountGateway(env: NodeJS.ProcessEnv, storage: strin
       for (const [name, value] of Object.entries(req.headers)) {
         if (typeof value === 'string') headers.set(name, value);
       }
-      const response = await handleEdgeOneGateway(new Request(url, {
+      const response = await handleAccountGateway(new Request(url, {
         method: req.method, headers,
         body: req.method !== 'GET' && req.method !== 'HEAD' && req.body?.length
           ? new Uint8Array(req.body) : undefined,

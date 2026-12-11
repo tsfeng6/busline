@@ -1,13 +1,13 @@
 import { brotliDecompressSync } from 'node:zlib';
 import { createHash, randomInt } from 'node:crypto';
-import { CITY_BVPK_BLOCK_LIMIT, cityBvpkPartPath, readCityBvpkPart, resolveCityStorage } from '../../src/utils/cityBvpk';
-import { cityDataKey, normalizeCityDataset } from '../../src/utils/cityDataset';
-import { normalizeQuizCatalog, validCityOverview } from '../../src/utils/cityOverview';
-import type { PublishedCity } from '../../src/utils/localTransit';
-import { shuffle, type GameMode, type OfflineQuestion } from '../../src/utils/offlineGame';
-import { createCityContestQuestion, createLocalContestQuestion, createNetworkContestQuestion, contestDistrictPolygons } from '../../src/utils/contestQuestions';
-import { createSimulationQuestion, rankedQuestionRandom } from '../../src/utils/simulationQuestion';
-import type { ContestRules } from '../../src/utils/contestRules';
+import { CITY_BVPK_BLOCK_LIMIT, cityBvpkPartPath, readCityBvpkPart, resolveCityStorage } from '../../utils/cityBvpk';
+import { cityDataKey, normalizeCityDataset } from '../../utils/cityDataset';
+import { normalizeQuizCatalog, validCityOverview } from '../../utils/cityOverview';
+import type { PublishedCity } from '../../utils/localTransit';
+import { shuffle, type GameMode, type OfflineQuestion } from '../../utils/offlineGame';
+import { createCityContestQuestion, createLocalContestQuestion, createNetworkContestQuestion, contestDistrictPolygons } from '../../utils/contestQuestions';
+import { createSimulationQuestion, rankedQuestionRandom } from '../../utils/simulationQuestion';
+import type { ContestRules } from '../../utils/contestRules';
 
 export async function createRankedQuestion(
   appOrigin: string, fetcher: typeof fetch, mode: GameMode,

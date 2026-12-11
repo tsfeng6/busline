@@ -14,8 +14,7 @@
     "lint": "tsc --noEmit",
     "city-data:update": "tsx scripts/update-city-data.ts",
     "test:city-data": "node --import tsx --test tests/cityData.test.ts tests/sharedCityFlow.test.ts tests/cityActions.test.ts tests/staticCityData.test.ts tests/mapMemory.test.ts tests/cityOverview.test.ts tests/localTransit.test.ts tests/publishCityStatic.test.ts tests/geometryEncoding.test.ts tests/bvpDecoder.test.ts tests/routeCoverage.test.ts tests/transitTiles.test.ts tests/plannerTiles.test.ts tests/amapCredentials.test.ts tests/tokyoData.test.ts tests/routeEditApi.test.ts tests/routeDrawingGraph.test.ts tests/routeDirectionOrder.test.ts tests/routeServiceCalendar.test.ts tests/mapCityBoundaries.test.ts",
-    "test:edgeone": "node --import tsx --test tests/edgeOneGateway.test.ts",
-    "lint:edgeone": "tsc -p edgeone/city-gateway/tsconfig.json"
+    "test:account-gateway": "node --import tsx --test tests/accountGateway.test.ts tests/tokyoAccountGateway.test.ts"
   },
   "dependencies": {
     "@amap/amap-jsapi-loader": "^1.0.1",

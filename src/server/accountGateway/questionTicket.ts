@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
-import type { OfflineQuestion } from '../../src/utils/offlineGame';
-import type { RankedPuzzle } from '../../src/utils/rankedGame';
+import type { OfflineQuestion } from '../../utils/offlineGame';
+import type { RankedPuzzle } from '../../utils/rankedGame';
 
 type PreparedQuestion = { question: OfflineQuestion; drawing: RankedPuzzle['drawing'] };
 const maxDecodedBytes = 32 * 1024 * 1024;

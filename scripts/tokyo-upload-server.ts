@@ -10,7 +10,7 @@ import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { gatewaySignature, handleEdgeOneGateway, type UploadStore } from '../edgeone/city-gateway/handler';
+import { gatewaySignature, handleAccountGateway, type UploadStore } from '../src/server/accountGateway/handler';
 import { prepareCitySnapshot, planCitySnapshot } from '../src/server/cityData';
 import { CITY_CHUNK_BYTES } from '../src/utils/cityTransfer';
 import { readCityUpload } from './read-city-upload';
@@ -57,7 +57,7 @@ const dispatch = async (entries: Upload[]) => {
   return new Response(null, { status: 202 });
 };
 const internalFetch: typeof fetch = (input, init) =>
-  handleEdgeOneGateway(new Request(input, init), env, store, fetch, '', dispatch);
+  handleAccountGateway(new Request(input, init), env, store, fetch, '', dispatch);
 async function report(entry: Upload, state: string, message: string, result?: unknown) {
   const body = JSON.stringify({ ...entry, state, message, result, at: Date.now() });
   const response = await internalFetch(new URL('/jobs/callback', origin), {
@@ -277,7 +277,7 @@ app.use(async (req, res, next) => {
     }
     if (req.method === 'GET' && path.startsWith('/jobs/') && !headers.has('origin'))
       headers.set('origin', origin);
-    const response = await handleEdgeOneGateway(new Request(new URL(req.url, origin), {
+    const response = await handleAccountGateway(new Request(new URL(req.url, origin), {
       method: req.method, headers, body: req.body?.length ? new Uint8Array(req.body) : undefined,
     }), env, store, fetch, req.ip, dispatch);
     res.status(response.status);

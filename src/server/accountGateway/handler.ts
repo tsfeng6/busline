@@ -1,16 +1,16 @@
-import { accountBackendUrl } from '../../src/utils/accountBackend';
-import { contestRules, contests, contestPrompts } from '../../src/utils/contestRules';
+import { accountBackendUrl } from '../../utils/accountBackend';
+import { contestRules, contests, contestPrompts } from '../../utils/contestRules';
 import { createRankedQuestion } from './rankedGame';
-import { drawContestQuestion } from '../../src/utils/contestDrawing';
+import { drawContestQuestion } from '../../utils/contestDrawing';
 import { openAnswer, openQuestion, QUESTION_TICKET_LIMIT, sealAnswer, sealQuestion } from './questionTicket';
-import { isGameAnswerCorrect } from '../../src/utils/gameAnswers';
-import { getGameHint, isGameHintComplete } from '../../src/utils/gameHint';
+import { isGameAnswerCorrect } from '../../utils/gameAnswers';
+import { getGameHint, isGameHintComplete } from '../../utils/gameHint';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { cityDataKey } from '../../src/utils/cityDataset';
-import { COCOMAP_API_PATHS, isCocomapKey } from '../../src/utils/cocomap';
-import { isBeijingPilotRoute } from '../../src/utils/beijingRealtime';
+import { cityDataKey } from '../../utils/cityDataset';
+import { COCOMAP_API_PATHS, isCocomapKey } from '../../utils/cocomap';
+import { isBeijingPilotRoute } from '../../utils/beijingRealtime';
 import { readBeijingPilot } from './beijingRealtime';
-import { MAX_CITY_BYTES, MAX_PARALLEL_CITY_UPLOADS, CITY_CHUNK_BYTES, CITY_UPLOAD_FORMAT, CITY_RECORD_FORMAT } from '../../src/utils/cityTransfer';
+import { MAX_CITY_BYTES, MAX_PARALLEL_CITY_UPLOADS, CITY_CHUNK_BYTES, CITY_UPLOAD_FORMAT, CITY_RECORD_FORMAT } from '../../utils/cityTransfer';
 
 export interface UploadStore {
   get(key:string,options?:any):Promise<any>;
@@ -675,7 +675,7 @@ async function serial<T>(key:string,action:()=>Promise<T>):Promise<T>{
   const previous=tasks.get(key)||Promise.resolve();const task=previous.catch(()=>{}).then(action);tasks.set(key,task);
   try{return await task;}finally{if(tasks.get(key)===task)tasks.delete(key);}
 }
-export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadStore,transport:typeof fetch=fetch,clientIp='', localDispatch?: (entries: {id: string; city: string}[]) => Promise<Response>, isAccountBanned?: (id: string) => boolean){
+export async function handleAccountGateway(request:Request,env:Env,store:UploadStore,transport:typeof fetch=fetch,clientIp='', localDispatch?: (entries: {id: string; city: string}[]) => Promise<Response>, isAccountBanned?: (id: string) => boolean){
   const destination = localDispatch ? '服务器' : 'GitHub';
   const origin=request.headers.get('Origin')||'';
   const allowed=(env.ALLOWED_ORIGINS||'https://busline.cc,https://www.busline.cc').split(',').map(x=>x.trim());
@@ -717,7 +717,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
   };
   try{
     const path=new URL(request.url).pathname;
-    if(path==='/health'&&request.method==='GET')return json({service:'busline-city-gateway',platform:'edgeone',version:1,
+    if(path==='/health'&&request.method==='GET')return json({service:'busline-city-gateway',platform:'tokyo',version:1,
       configured:(!!localDispatch || !!env.GITHUB_DISPATCH_TOKEN)&&(env.CALLBACK_SECRET?.length||0)>=32&&(env.RATE_LIMIT_SALT?.length||0)>=16});
     if(request.method==='OPTIONS')return new Response(null,{status:204,headers:{...cors,'Access-Control-Allow-Methods':'GET,POST,PUT,DELETE,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization,x-admin-session,x-city-upload-token','Access-Control-Max-Age':'600'}});
     if (path === '/transit/realtime/beijing') {
@@ -865,7 +865,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
           const response = await (localDispatch ? localDispatch(entries) : transport(`https://api.github.com/repos/${repo}/actions/workflows/update-city-data.yml/dispatches`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`, Accept: 'application/vnd.github+json',
-              'User-Agent': 'Busline-EdgeOne-Gateway', 'Content-Type': 'application/json' },
+              'User-Agent': 'Busline-Tokyo-Gateway', 'Content-Type': 'application/json' },
             body: JSON.stringify({ ref, inputs: { city: first.city, request_id: first.id, uploaded: true, batch: JSON.stringify(entries) } }),
             signal: AbortSignal.timeout(15000),
           })).catch(() => null);
@@ -980,7 +980,7 @@ export async function handleEdgeOneGateway(request:Request,env:Env,store:UploadS
       }
       await put(jobKey(id),{...job,submitted:true,message:`上传完成，等待校验并保存到 ${destination}。`,updatedAt:Date.now()});
       let response:Response;
-      try{response=localDispatch ? await localDispatch([{ id, city: session.city }]) : await transport(`https://api.github.com/repos/${repo}/actions/workflows/update-city-data.yml/dispatches`,{method:'POST',headers:{Authorization:`Bearer ${env.GITHUB_DISPATCH_TOKEN}`,Accept:'application/vnd.github+json','User-Agent':'Busline-EdgeOne-Gateway','Content-Type':'application/json'},body:JSON.stringify({ref,inputs:{city:session.city,request_id:id,uploaded:true}}),signal:AbortSignal.timeout(15000)});}catch{response=new Response(null,{status:502});}
+      try{response=localDispatch ? await localDispatch([{ id, city: session.city }]) : await transport(`https://api.github.com/repos/${repo}/actions/workflows/update-city-data.yml/dispatches`,{method:'POST',headers:{Authorization:`Bearer ${env.GITHUB_DISPATCH_TOKEN}`,Accept:'application/vnd.github+json','User-Agent':'Busline-Tokyo-Gateway','Content-Type':'application/json'},body:JSON.stringify({ref,inputs:{city:session.city,request_id:id,uploaded:true}}),signal:AbortSignal.timeout(15000)});}catch{response=new Response(null,{status:502});}
       if(!response.ok){await put(jobKey(id),{...job,submitted:true,state:'failed',message:'无法确认远端保存任务是否启动，请稍后检查任务。',updatedAt:Date.now()});throw fail(502,'无法启动远端保存；本地地图不受影响。');}
       return json({id,city:job.city,state:'queued',message:`已提交，等待校验并保存到 ${destination}。`},202);
     });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
-import {handleEdgeOneGateway,gatewaySignature,type UploadStore} from '../edgeone/city-gateway/handler';
+import {handleAccountGateway,gatewaySignature,type UploadStore} from '../src/server/accountGateway/handler';
 import {publishCityImportBatch, uploadCitySnapshot, type StagedCityUpload} from '../src/utils/cityUploadClient';
 import {readCityUpload} from '../scripts/read-city-upload';
 import {cityBlobHash,CITY_CHUNK_BYTES} from '../src/utils/cityTransfer';
@@ -21,7 +21,7 @@ function fixture(options: Record<string, string> = {}){
   async list(options){return {blobs:[...data.keys()].filter(k=>k.startsWith(options?.prefix||'')).map(key=>({key}))};}
  };
  const upstream:typeof fetch=async(input,init)=>{requests.push(String(input));assert.ok(String(input).startsWith('https://api.github.com/repos/tsfeng6/busline/actions/'));const body=JSON.parse(String(init?.body));assert.equal(body.inputs.uploaded,true);return new Response(null,{status:204});};
- const transport:typeof fetch=async(input,init)=>handleEdgeOneGateway(new Request(String(input),init),{...env,...options},store,upstream);
+ const transport:typeof fetch=async(input,init)=>handleAccountGateway(new Request(String(input),init),{...env,...options},store,upstream);
  const browser:typeof fetch=(input,init)=>transport(input,{...init,headers:{...Object.fromEntries(new Headers(init?.headers)),Origin:'https://busline.cc'}});
  return {data,store,transport,browser,requests};
 }
@@ -50,7 +50,7 @@ test('Beijing pilot separates directions, removes stale positions and shares one
    ] });
  };
  const request = (routeId: string, config = pilotEnv) =>
-   handleEdgeOneGateway(new Request('https://gateway.example/transit/realtime/beijing?routeId=' + routeId), config, store, upstream);
+   handleAccountGateway(new Request('https://gateway.example/transit/realtime/beijing?routeId=' + routeId), config, store, upstream);
  assert.equal((await request('unknown')).status, 404);
  const disabled = await request('110100015388', { BEIJING_REALTIME_FEED_URL: '', BEIJING_REALTIME_FEED_TOKEN: '' });
  assert.deepEqual(await disabled.json(), { state: 'unconfigured' });
@@ -88,7 +88,7 @@ test('Cocomap credentials reach only the provider and its REST results work with
      districts: [{ name: '北京市', districts: [{ name: '房山区', adcode: '110111' }] }] } });
    return Response.json({ ok: false, error: 'QUOTA_EXHAUSTED' }, { status: 402 });
  };
- const gateway: typeof fetch = (url, init) => handleEdgeOneGateway(new Request(url, {
+ const gateway: typeof fetch = (url, init) => handleAccountGateway(new Request(url, {
    ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), Origin: 'https://busline.cc' },
  }), {}, store, upstream);
  const services = createCocomapSearchServices('https://gateway.example', key, gateway);
@@ -132,7 +132,7 @@ test('session restore rejects anonymous and empty profiles, and resolves IDs for
    paths.push(path);
    return Response.json(path === '/auth/v1/user' ? {id} : profile);
  };
- const restore = (cookie?: string) => handleEdgeOneGateway(new Request('https://gateway.example/game-auth/me', {
+ const restore = (cookie?: string) => handleAccountGateway(new Request('https://gateway.example/game-auth/me', {
    headers: cookie ? {Cookie: 'busline_game_session=' + cookie} : {},
  }), accountEnv, store, upstream);
  assert.equal((await restore()).status, 401);
@@ -145,7 +145,7 @@ test('session restore rejects anonymous and empty profiles, and resolves IDs for
  profile = [{display_name:'旧版用户'}];
  assert.deepEqual(await (await restore('test-session')).json(), {account:{id, displayName:'旧版用户'}});
  assert.equal(paths.at(-1), '/auth/v1/user');
- const logout = await handleEdgeOneGateway(new Request('https://gateway.example/game-auth/logout',{method:'POST'}), accountEnv, store, upstream);
+ const logout = await handleAccountGateway(new Request('https://gateway.example/game-auth/logout',{method:'POST'}), accountEnv, store, upstream);
  assert.match(logout.headers.get('Set-Cookie') || '', /busline_game_session=;.*Max-Age=0/);
  assert.equal((await restore()).status, 401);
 });
@@ -163,7 +163,7 @@ test('password login and callback return the verified profile with the session c
    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-token');
    return Response.json(profile);
  };
- const signIn = (path: string, init: RequestInit) => handleEdgeOneGateway(
+ const signIn = (path: string, init: RequestInit) => handleAccountGateway(
    new Request('https://gateway.example/game-auth/' + path, {...init, method:'POST'}), accountEnv, store, upstream,
  );
  const password = () => signIn('password-login', {body:JSON.stringify({accountName:'test_user', password:'test-password'})});
@@ -183,7 +183,7 @@ test('password login and callback return the verified profile with the session c
  assert.equal(denied.headers.has('Set-Cookie'), false);
 });
 
-test('EdgeOne browser upload -> HMAC Actions download preserves exact coordinates without AMap or Cloudflare',async()=>{
+test('Tokyo gateway browser upload -> HMAC Actions download preserves exact coordinates without querying AMap',async()=>{
  const f=fixture();const original=sample();const job=await uploadCitySnapshot('https://upload.example',original,()=>{},f.browser);
  assert.equal(f.requests.length,1);
  const restored=await readCityUpload(new URL('https://upload.example'),job.id!,original.city,env.CALLBACK_SECRET,f.transport);
@@ -218,7 +218,7 @@ test('file imports from the same IP can queue different cities without replacing
  const {store} = fixture();
  const queued: string[] = [];
  const config = {...env, CITY_FILE_UPLOAD_KEY:key};
- const browser: typeof fetch = (input, init) => handleEdgeOneGateway(new Request(String(input), {
+ const browser: typeof fetch = (input, init) => handleAccountGateway(new Request(String(input), {
    ...init, headers:{...Object.fromEntries(new Headers(init?.headers)), Origin:'https://busline.cc'},
  }), config, store, async (_input, options) => {
    queued.push(JSON.parse(String(options?.body)).inputs.city);
@@ -415,7 +415,7 @@ test('GTFS uses the recorded shape and orders the trips and stations without fab
  assert.equal(data.lines[0].start_stop, '甲');
 });
 
-test('EdgeOne rejects unauthorized origins, forged signatures, oversized manifests and wrong tokens',async()=>{
+test('Tokyo gateway rejects unauthorized origins, forged signatures, oversized manifests and wrong tokens',async()=>{
  const f=fixture();assert.equal((await f.transport('https://upload.example/uploads',{method:'POST',body:'{}'})).status,403);
  assert.equal((await f.browser('https://upload.example/jobs/callback',{method:'POST',body:'{}'})).status,401);
  assert.equal((await f.browser('https://upload.example/uploads',{method:'POST',body:JSON.stringify({city:'北京',bytes:2**31,parts:1,sha256:'a'.repeat(64)})})).status,400);
@@ -424,14 +424,14 @@ test('EdgeOne rejects unauthorized origins, forged signatures, oversized manifes
  assert.equal((await f.browser(`https://upload.example/uploads/${job.id}/chunks/0`,{method:'PUT',headers:{'x-city-upload-token':'wrong'},body:'bad'})).status,401);
  assert.equal((await f.transport(`https://upload.example/uploads/${job.id}`)).status,401);
 });
-test('EdgeOne verifies the admin key at the gateway and throttles incorrect attempts',async()=>{
+test('Tokyo gateway verifies the admin key at the gateway and throttles incorrect attempts',async()=>{
  const f=fixture(),request=(password:string)=>new Request('https://gateway.example/admin/verify',{method:'POST',headers:{Origin:'https://busline.cc','Content-Type':'application/json'},body:JSON.stringify({password})});
- assert.equal((await handleEdgeOneGateway(request('incorrect'),env,f.store,fetch,'192.0.2.9')).status,401);
- const accepted=await handleEdgeOneGateway(request('buslineadmin'),env,f.store,fetch,'192.0.2.9');assert.equal(accepted.status,200);const body=await accepted.json();assert.ok(body.sessionToken);assert.equal(body.expiresIn,21600000);
- for(let i=0;i<5;i++)assert.equal((await handleEdgeOneGateway(request('incorrect'),env,f.store,fetch,'192.0.2.10')).status,401);
- assert.equal((await handleEdgeOneGateway(request('buslineadmin'),env,f.store,fetch,'192.0.2.10')).status,429);
+ assert.equal((await handleAccountGateway(request('incorrect'),env,f.store,fetch,'192.0.2.9')).status,401);
+ const accepted=await handleAccountGateway(request('buslineadmin'),env,f.store,fetch,'192.0.2.9');assert.equal(accepted.status,200);const body=await accepted.json();assert.ok(body.sessionToken);assert.equal(body.expiresIn,21600000);
+ for(let i=0;i<5;i++)assert.equal((await handleAccountGateway(request('incorrect'),env,f.store,fetch,'192.0.2.10')).status,401);
+ assert.equal((await handleAccountGateway(request('buslineadmin'),env,f.store,fetch,'192.0.2.10')).status,429);
 });
-test('EdgeOne validates part lengths, missing parts, retries completion once and blocks expired HMAC',async()=>{
+test('Tokyo gateway validates part lengths, missing parts, retries completion once and blocks expired HMAC',async()=>{
  const f=fixture(),blob=new Blob(['test']);
  const meta={city:'北京',bytes:4,parts:1,sha256:await cityBlobHash(blob),format:'city-records-v1'};
  const created=await(await f.browser('https://upload.example/uploads',{method:'POST',body:JSON.stringify(meta)})).json();
@@ -444,18 +444,18 @@ test('EdgeOne validates part lengths, missing parts, retries completion once and
  assert.equal((await f.browser(base+'/complete',{method:'POST',headers})).status,202);assert.equal(f.requests.length,1);
  const at=Date.now()-600000;assert.equal((await f.transport(base,{headers:{'x-city-timestamp':String(at),'x-city-signature':gatewaySignature(env.CALLBACK_SECRET,`${created.id}:manifest:${at}`)}})).status,401);
 });
-test('EdgeOne failed dispatch keeps local map intact, reports failure and does not leak secrets',async()=>{
- const f=fixture();const broken:typeof fetch=(input,init)=>handleEdgeOneGateway(new Request(String(input),{...init,headers:{...Object.fromEntries(new Headers(init?.headers)),Origin:'https://busline.cc'}}),env,f.store,async()=>new Response(null,{status:403}));
+test('Tokyo gateway failed dispatch keeps local map intact, reports failure and does not leak secrets',async()=>{
+ const f=fixture();const broken:typeof fetch=(input,init)=>handleAccountGateway(new Request(String(input),{...init,headers:{...Object.fromEntries(new Headers(init?.headers)),Origin:'https://busline.cc'}}),env,f.store,async()=>new Response(null,{status:403}));
  await assert.rejects(uploadCitySnapshot('https://upload.example',sample(),()=>{},broken),/本地地图不受影响/);
  const job=JSON.parse(String([...f.data.entries()].find(([k])=>k.startsWith('jobs/'))![1]));assert.equal(job.state,'failed');
  const response=await broken('https://upload.example/jobs/'+job.id);assert.ok(!(await response.text()).includes(env.GITHUB_DISPATCH_TOKEN));
 });
 
-test('EdgeOne expiry, cancellation, browser preflight and best-effort per-IP throttling',async()=>{
+test('Tokyo gateway expiry, cancellation, browser preflight and best-effort per-IP throttling',async()=>{
  const f=fixture(),blob=new Blob(['test']);
  const request=()=>new Request('https://upload.example/uploads',{method:'POST',headers:{Origin:'https://busline.cc'},body:JSON.stringify({city:'北京',bytes:4,parts:1,sha256:'a'.repeat(64)})});
- const first=await handleEdgeOneGateway(request(),env,f.store,fetch,'192.0.2.1');const session=await first.json();assert.equal(first.status,200);
- assert.equal((await handleEdgeOneGateway(request(),env,f.store,fetch,'192.0.2.1')).status,429);
+ const first=await handleAccountGateway(request(),env,f.store,fetch,'192.0.2.1');const session=await first.json();assert.equal(first.status,200);
+ assert.equal((await handleAccountGateway(request(),env,f.store,fetch,'192.0.2.1')).status,429);
  assert.equal((await f.browser(`https://upload.example/uploads/${session.id}`,{method:'DELETE',headers:{'x-city-upload-token':session.token}})).status,200);
  assert.ok(!f.data.has(`sessions/${session.id}.json`));
  const preflight=await f.browser('https://upload.example/uploads',{method:'OPTIONS'});assert.equal(preflight.status,204);assert.equal(preflight.headers.get('Access-Control-Allow-Origin'),'https://busline.cc');
@@ -464,7 +464,7 @@ test('EdgeOne expiry, cancellation, browser preflight and best-effort per-IP thr
  assert.equal((await f.browser(`https://upload.example/uploads/${next.id}/chunks/0`,{method:'PUT',headers:{'x-city-upload-token':next.token},body:blob})).status,409);
 });
 
-test('EdgeOne Actions reader rejects payload hash tampering before publication',async()=>{
+test('Tokyo gateway Actions reader rejects payload hash tampering before publication',async()=>{
  const f=fixture();const job=await uploadCitySnapshot('https://upload.example',sample(),()=>{},f.browser);
  const key=`chunks/${job.id}/0`,part=new Uint8Array(f.data.get(key) as ArrayBuffer);part[0]^=1;f.data.set(key,part.buffer);
  await assert.rejects(readCityUpload(new URL('https://upload.example'),job.id!,'北京市',env.CALLBACK_SECRET,f.transport));
@@ -474,7 +474,7 @@ test('Node function request adapters without a Web stream body can submit valid 
  const f=fixture();
  const raw=JSON.stringify({city:'北京',bytes:2,parts:1,sha256:'a'.repeat(64)});
  const request={url:'https://upload.example/uploads',method:'POST',headers:new Headers({Origin:'https://busline.cc','Content-Length':String(Buffer.byteLength(raw))}),body:undefined,arrayBuffer:async()=>new TextEncoder().encode(raw).buffer} as unknown as Request;
- const response=await handleEdgeOneGateway(request,env,f.store);
+ const response=await handleAccountGateway(request,env,f.store);
  assert.equal(response.status,200);assert.ok((await response.json()).token);
 });
 
@@ -492,9 +492,9 @@ test('WeChat callback verifies its signature and sends first-time users a regist
  };
  const timestamp=String(Math.floor(Date.now()/1000)),nonce='nonce-1',signature=createHash('sha1').update([wechatEnv.WECHAT_CALLBACK_TOKEN!,timestamp,nonce].sort().join('')).digest('hex');
  const raw='<xml><ToUserName><![CDATA[busline]]></ToUserName><FromUserName><![CDATA[openid-123]]></FromUserName><CreateTime>1</CreateTime><MsgType><![CDATA[text]]></MsgType><Content><![CDATA[注册账号]]></Content><MsgId>42</MsgId></xml>';
- const response=await handleEdgeOneGateway(new Request(`https://gateway.example/wechat/callback?timestamp=${timestamp}&nonce=${nonce}&signature=${signature}`,{method:'POST',body:raw}),wechatEnv,store,transport);
+ const response=await handleAccountGateway(new Request(`https://gateway.example/wechat/callback?timestamp=${timestamp}&nonce=${nonce}&signature=${signature}`,{method:'POST',body:raw}),wechatEnv,store,transport);
  assert.equal(response.status,200);const body=await response.text();assert.match(body,/完成注册/);assert.match(body,/wechat=register&token=/);assert.doesNotMatch(body,/&amp;token=/);
- assert.equal((await handleEdgeOneGateway(new Request('https://gateway.example/wechat/callback?timestamp='+timestamp+'&nonce='+nonce+'&signature=bad',{method:'POST',body:raw}),wechatEnv,store,transport)).status,401);
+ assert.equal((await handleAccountGateway(new Request('https://gateway.example/wechat/callback?timestamp='+timestamp+'&nonce='+nonce+'&signature=bad',{method:'POST',body:raw}),wechatEnv,store,transport)).status,401);
 });
 
 test('WeChat replies with the configured file upload key after verifying and claiming the message', async () => {
@@ -507,7 +507,7 @@ test('WeChat replies with the configured file upload key after verifying and cla
  const nonce = 'upload-key-test';
  const signature = createHash('sha1').update([wechatEnv.WECHAT_CALLBACK_TOKEN,timestamp,nonce].sort().join('')).digest('hex');
  const body = '<xml><ToUserName>busline</ToUserName><FromUserName>reader</FromUserName><MsgType>text</MsgType><Content><![CDATA[上传密钥]]></Content><MsgId>48</MsgId></xml>';
- const send = (configuredKey: string, signed = signature, claimed = true) => handleEdgeOneGateway(
+ const send = (configuredKey: string, signed = signature, claimed = true) => handleAccountGateway(
    new Request(`https://gateway.example/wechat/callback?timestamp=${timestamp}&nonce=${nonce}&signature=${signed}`, {method:'POST',body}),
    {...wechatEnv, CITY_FILE_UPLOAD_KEY:configuredKey}, store, async input => {
      assert.equal(new URL(String(input)).pathname, '/rest/v1/rpc/claim_wechat_inbound');
@@ -563,7 +563,7 @@ test('ranked gateway exposes only the drawing until the server grades the answer
    }
    throw Error('unexpected action');
  };
- const post = (path: string, body: unknown) => handleEdgeOneGateway(new Request('https://gateway.example' + path, {
+ const post = (path: string, body: unknown) => handleAccountGateway(new Request('https://gateway.example' + path, {
    method:'POST', headers:{Cookie:'busline_game_session=test-session'}, body:JSON.stringify(body),
  }), accountEnv, store, upstream);
  assert.equal((await post('/ranked-game-runs', { game:'line', scope:'广州市' })).status, 400);
@@ -622,7 +622,7 @@ test('ranked gateway exposes only the drawing until the server grades the answer
  assert.equal((await post(prefix + '/pack', {number:2})).status, 200);
  const { answerTicket } = JSON.parse(metadata);
  assert.match(answerTicket, /^[A-Za-z0-9_-]+$/);
- const { openAnswer } = await import('../edgeone/city-gateway/questionTicket');
+ const { openAnswer } = await import('../src/server/accountGateway/questionTicket');
  assert.throws(() => openAnswer(answerTicket, accountEnv.SUPABASE_SECRET_KEY, run, id, run));
  assert.throws(() => openAnswer(answerTicket, accountEnv.SUPABASE_SECRET_KEY, run, run, questionId));
  const readsBeforeAnswer = stateReads;
@@ -644,7 +644,7 @@ test('S1 county standings use the Hebei contest scope', async () => {
    calls.push(JSON.parse(String(init?.body)));
    return Response.json([]);
  };
- const board = (scope: string) => handleEdgeOneGateway(new Request(
+ const board = (scope: string) => handleAccountGateway(new Request(
    'https://gateway.example/contest-leaderboards?' + new URLSearchParams({game:'county', scope}),
  ), accountEnv, store, upstream);
  assert.equal((await board('河南省')).status, 400);
@@ -683,7 +683,7 @@ test('local contest results save the best score for the authenticated player', a
    return new Response(null, {status:204});
  };
  const submit = (correctCount: number, cookie = 'busline_game_session=session', game = 'line', tags = ['all-city']) =>
-   handleEdgeOneGateway(new Request('https://gateway.example/contest-results', {
+   handleAccountGateway(new Request('https://gateway.example/contest-results', {
      method:'POST', headers:{Cookie:cookie},
      body:JSON.stringify({game,scope:'北京市',tags,correctCount,score:999999}),
    }), accountEnv, store, upstream);

@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import {
   isBeijingPilotRoute, isFreshVehicle, VEHICLE_POLL_MS,
   type BeijingPilotRoute, type BeijingPilotResponse, type LiveVehicle,
-} from '../../src/utils/beijingRealtime';
+} from '../../utils/beijingRealtime';
 
 type Snapshot = { source: string; routes: Map<BeijingPilotRoute, Map<string, LiveVehicle>> };
 const markerSecret = randomBytes(32);
