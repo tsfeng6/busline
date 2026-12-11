@@ -1,3 +1,4 @@
+import { buslineDataRoot } from './scriptRuntime';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -5,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const mode = process.argv[2] === 'weekly' ? 'weekly' : 'daily';
-const root = process.env.BUSLINE_DATA_ROOT || '/srv/busline-data';
+const root = buslineDataRoot();
 const dbPath = join(root, 'route-edits.sqlite');
 const log = (...args: unknown[]) => console.log(new Date().toISOString(), mode, ...args);
 const run = (command: string, args: string[], options: Record<string, unknown> = {}) => execFileSync(command, args, { encoding: 'utf8', ...options });

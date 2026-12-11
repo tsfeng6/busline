@@ -1,8 +1,8 @@
+import { buslineDataRoot, isScriptEntry, runScript } from './scriptRuntime';
 import { execFile, execFileSync } from 'node:child_process';
 import { cp, mkdir, readFile, readdir, readlink, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
 import { mirrorCitySnapshots } from './publish-city-static';
 import { validateProvinceOverrides, writeCityProvinceIndex } from './city-province-index';
 import { syncSearchIndex } from '../src/server/searchIndex';
@@ -175,9 +175,9 @@ export async function publishTokyoData(root: string) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const root = resolve(process.env.BUSLINE_DATA_ROOT || '/srv/busline-data');
-  try {
+if (isScriptEntry(import.meta.url)) {
+  const root = resolve(buslineDataRoot());
+  await runScript(async () => {
     if (process.argv[2] === 'seed' && process.argv[3]) await seedTokyoData(root, resolve(process.argv[3]));
     else if (process.argv[2] === 'publish') await publishTokyoData(root);
     else if (process.argv[2] === 'reorganize') await reorganizeTokyoData(root);
@@ -186,5 +186,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(`Done: ${stats.totalCities} cities (${stats.updatedCities} updated, ${stats.removedCities} removed)`);
     }
     else throw Error('Usage: tokyo-city-data.ts seed EXISTING_WEB_ROOT | publish | reorganize | sync-search [--force]');
-  } catch (error) { console.error(error); process.exitCode = 1; }
+  });
 }

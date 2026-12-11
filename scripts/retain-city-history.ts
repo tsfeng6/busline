@@ -1,6 +1,6 @@
+import { isScriptEntry, runScript } from './scriptRuntime';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { cityDataKey, normalizeCityDataset, type CitySnapshotMeta } from '../src/utils/cityDataset';
 import { resolveCityStorage } from '../src/utils/cityBvpk';
 import { readNodeCityBvpkPart } from './city-bvpk-files';
@@ -38,9 +38,6 @@ export async function retainCityHistory(root: string) {
   }
   return { cities, snapshots };
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  retainCityHistory(process.argv[2] || process.cwd()).then(console.log).catch(error => {
-    console.error(error.message);
-    process.exitCode = 1;
-  });
+if (isScriptEntry(import.meta.url)) {
+  await runScript(async () => console.log(await retainCityHistory(process.argv[2] || process.cwd())));
 }

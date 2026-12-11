@@ -1,7 +1,7 @@
+import { buslineDataRoot, isScriptEntry, runScript } from './scriptRuntime';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import type { PublicationActivity } from '../src/server/routeEditApi';
 import { compareLine, fingerprints } from '../src/server/routeEditBaseline';
@@ -560,21 +560,23 @@ export async function backfillContributionSnapshots(root: string, repo = join(ro
   } finally { db.close(); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isScriptEntry(import.meta.url)) {
   const mode = process.argv[2];
   const offset = mode === 'prepare' || mode === 'backfill-contributions' ? 3 : 2;
-  const root = resolve(process.argv[offset] || process.env.BUSLINE_DATA_ROOT || '/srv/busline-data');
+  const root = resolve(process.argv[offset] || buslineDataRoot());
   const repo = resolve(process.argv[offset + 1] || join(root, 'snapshots'));
-  if (mode === 'backfill-contributions') {
-    console.log(`Contribution backfill files: ${await backfillContributionSnapshots(root, repo)}`);
-  } else if (mode === 'prepare') {
-    const orders = await prepareRoutePublications(root, repo, (phase, cities) => {
-      process.send?.({ type: 'progress', phase, cities });
-    });
-    process.send?.({ type: 'prepared', orders });
-  } else {
-    await drainRoutePublications(root, repo, publishTokyoData, (phase, cities) => {
-      process.send?.({ type: 'progress', phase, cities });
-    });
-  }
+  await runScript(async () => {
+    if (mode === 'backfill-contributions') {
+      console.log(`Contribution backfill files: ${await backfillContributionSnapshots(root, repo)}`);
+    } else if (mode === 'prepare') {
+      const orders = await prepareRoutePublications(root, repo, (phase, cities) => {
+        process.send?.({ type: 'progress', phase, cities });
+      });
+      process.send?.({ type: 'prepared', orders });
+    } else {
+      await drainRoutePublications(root, repo, publishTokyoData, (phase, cities) => {
+        process.send?.({ type: 'progress', phase, cities });
+      });
+    }
+  });
 }

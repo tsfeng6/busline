@@ -6,7 +6,7 @@ import { copyFile, cp, link, mkdir, mkdtemp, readdir, readFile, readlink, rename
 import { readdirSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { errorMessage, isScriptEntry, runScript } from './scriptRuntime';
 import { isCityParts, validateCityPart, CITY_FILE_BYTES } from '../src/utils/cityStorage';
 import { cityDataKey } from '../src/utils/cityDataset';
 import {CityOverviewTiles,LOW_ZOOM_MAX,TILE_MIN_ZOOM,TILE_MAX_ZOOM,TILE_PIXEL_RATIO,serializeTileRecords,tileZoom} from './city-overview-tiles';
@@ -693,7 +693,8 @@ export function authenticatedUrl(url: string, token: string | undefined): string
 }
 
 export function redact(text: string, token: string | undefined): string {
-  return token ? text.split(token).join('[REDACTED]') : text;
+  if (!token) return text;
+  return text.split(encodeURIComponent(token)).join('[REDACTED]').split(token).join('[REDACTED]');
 }
 
 function describeGitError(stderr: string, phase: '查询' | '拉取'): string {
@@ -710,29 +711,40 @@ function describeGitError(stderr: string, phase: '查询' | '拉取'): string {
   return `${phase} busline-data 分支失败：${line}`;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function gitFailure(error: unknown, token: string | undefined, phase: '查询' | '拉取') {
+  const stderr = error && typeof error === 'object' && 'stderr' in error ? error.stderr : '';
+  return Error(describeGitError(redact(String(stderr || ''), token), phase));
+}
+
+if (isScriptEntry(import.meta.url)) {
   const token = process.env.GITHUB_TOKEN || undefined;
-  const { url, via } = resolveRepoUrl();
-  const remote = authenticatedUrl(url, token);
-  console.log(`Publishing shared city snapshots from ${url} (busline-data, resolved via ${via})`);
-  try {
-    execFileSync('git', ['ls-remote', '--exit-code', '--heads', remote, 'busline-data'], { stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (error: any) {
-    if (error?.status === 2) { console.log('No shared city data branch yet.'); process.exit(0); }
-    console.error(describeGitError(redact(String(error?.stderr || ''), token), '查询'));
-    process.exit(1);
-  }
-  try {
-    // Full shallow fetch by explicit URL: `git show` then needs no lazy blob fetch from a promisor remote.
-    execFileSync('git', ['fetch', '--depth=1', remote, 'busline-data'], { stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (error: any) {
-    console.error(describeGitError(redact(String(error?.stderr || ''), token), '拉取'));
-    process.exit(1);
-  }
-  try {
-    console.log(await mirrorCitySnapshots('FETCH_HEAD', 'public', process.cwd(), process.env.CITY_LAYERS_DIR || '.city-layers', process.env.CITY_PUBLICATION_CACHE_DIR || '.city-publication-cache'));
-  } catch (error: any) {
-    console.error('Unable to publish shared city snapshots:', redact(error.message, token));
-    process.exit(1);
-  }
+  await runScript(async () => {
+    const { url, via } = resolveRepoUrl();
+    const remote = authenticatedUrl(url, token);
+    console.log(`Publishing shared city snapshots from ${redact(url, token)} (busline-data, resolved via ${via})`);
+    try {
+      execFileSync('git', ['ls-remote', '--exit-code', '--heads', remote, 'busline-data'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      if (error && typeof error === 'object' && 'status' in error && error.status === 2) {
+        console.log('No shared city data branch yet.');
+        return;
+      }
+      throw gitFailure(error, token, '查询');
+    }
+    try {
+      // Full shallow fetch by explicit URL: git show then needs no lazy blob fetch.
+      execFileSync('git', ['fetch', '--depth=1', remote, 'busline-data'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      throw gitFailure(error, token, '拉取');
+    }
+    try {
+      console.log(await mirrorCitySnapshots(
+        'FETCH_HEAD', 'public', process.cwd(),
+        process.env.CITY_LAYERS_DIR || '.city-layers',
+        process.env.CITY_PUBLICATION_CACHE_DIR || '.city-publication-cache',
+      ));
+    } catch (error) {
+      throw Error(`Unable to publish shared city snapshots: ${errorMessage(error)}`);
+    }
+  }, error => redact(errorMessage(error), token));
 }

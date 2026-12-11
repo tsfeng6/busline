@@ -1,9 +1,10 @@
+import { buslineDataRoot } from './scriptRuntime';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { clearCityHistorySnapshots } from '../src/server/citySnapshots';
 
-const root = process.env.BUSLINE_DATA_ROOT || '/srv/busline-data';
+const root = buslineDataRoot();
 const repo = join(root, 'snapshots');
 if (!existsSync(join(repo, '.git'))) {
   console.log('cleanup-snapshots: no git repository, skip');

@@ -1,3 +1,4 @@
+import { buslineDataRoot } from './scriptRuntime';
 import express from 'express';
 import { accountBackendUrl } from '../src/utils/accountBackend';
 import { randomUUID } from 'node:crypto';
@@ -49,7 +50,7 @@ export function createTokyoAccountGateway(env: NodeJS.ProcessEnv, storage: strin
   const config: NodeJS.ProcessEnv = { ...env, PUBLIC_APP_URL: 'https://busline.cc', PUBLIC_GATEWAY_URL: gatewayOrigin,
     DISABLE_ONLINE_TRANSIT_SEARCH: 'true' };
   const store = createAttemptStore(join(storage, 'admin-attempts'));
-  const bansPath = join(env.BUSLINE_DATA_ROOT || '/srv/busline-data', 'route-edits.sqlite');
+  const bansPath = join(buslineDataRoot(env), 'route-edits.sqlite');
   let bansDb: DatabaseSync | undefined;
   let banLookup: StatementSync | undefined;
   let bansFile: { dev: number; ino: number } | undefined;

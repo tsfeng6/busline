@@ -1,3 +1,4 @@
+import { buslineDataRoot } from './scriptRuntime';
 import express from 'express';
 import { contributionPath, signContributionSnapshot, verifyContributionFile, type SignedContributionManifest } from './city-contributions';
 import { cityBvpkManifest } from '../src/utils/cityBvpk';
@@ -16,7 +17,7 @@ import { readCityUpload } from './read-city-upload';
 import { commitTokyoSnapshot, git, optionalRead } from './tokyo-city-data';
 
 type Upload = { id: string; city: string };
-const root = resolve(process.env.BUSLINE_DATA_ROOT || '/srv/busline-data');
+const root = resolve(buslineDataRoot());
 const origin = new URL(process.env.BUSLINE_PUBLIC_ORIGIN || 'https://busline.cc').origin;
 const env: NodeJS.ProcessEnv = { ...process.env, ALLOWED_ORIGINS: origin };
 const storage = join(root, 'uploads');

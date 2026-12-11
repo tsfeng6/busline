@@ -1,7 +1,8 @@
+import { requireAmapServiceKey } from './cityUpdateConfig';
 import { writeFile } from 'node:fs/promises';
 /** Two fixed, small requests to diagnose permissions/quota without launching a city collection. */
 export async function diagnoseCityData(key:string,city='北京市',transport:typeof fetch=fetch){
-  if(!key)throw new Error('未配置高德 Web 服务 Key。');
+  requireAmapServiceKey(key, '未配置高德 Web 服务 Key。');
   const results=[];
   for(const [service,path,params] of [
     ['站点搜索','/v3/place/text',{city,citylimit:'true',types:'150700',offset:'1',page:'1'}],
