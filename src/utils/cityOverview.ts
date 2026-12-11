@@ -1,4 +1,5 @@
 import { provinceForCity, type PublishedCity } from './localTransit';
+export const TRANSIT_STOP_RADIUS = 5.5;
 export const CITY_DETAIL_ZOOM = 13;
 const DEFAULT_DETAIL_STROKE_PX = 3.75;
 const DISTANT_OVERVIEW_STROKE_PX = .875;

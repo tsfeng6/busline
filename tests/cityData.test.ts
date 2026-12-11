@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { previewableCityDataset, normalizeCityDataset, cityDataKey, cityDatasetExpiresAt, usableCityDataset } from '../src/utils/cityDataset';
 import { GithubCityStore, handleCityDataRequest, mapLimit } from '../src/server/cityData';
-import { handleEdgeOneGateway, type UploadStore } from '../edgeone/city-gateway/handler';
+import { handleAccountGateway, type UploadStore } from '../src/server/accountGateway/handler';
 import { publishCityImportBatch, uploadCitySnapshot, type StagedCityUpload } from '../src/utils/cityUploadClient';
 import { runCityUpdate } from '../scripts/update-city-data';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -169,7 +169,7 @@ for (const count of [3, 24]) test(`batch of ${count} uploads validates all citie
     dispatches.push(JSON.parse(String(init?.body)).inputs);
     return new Response(null, { status: 204 });
   };
-  const browser: typeof fetch = (url, init) => handleEdgeOneGateway(new Request(String(url), {
+  const browser: typeof fetch = (url, init) => handleAccountGateway(new Request(String(url), {
     ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), Origin: 'https://busline.cc' },
   }), env, store, dispatch);
   const base = 'https://upload.example';
@@ -202,7 +202,7 @@ for (const count of [3, 24]) test(`batch of ${count} uploads validates all citie
       await new Promise(resolve => setTimeout(resolve, 5));
       reading--;
     }
-    return handleEdgeOneGateway(new Request(String(url), init), env, store, dispatch);
+    return handleAccountGateway(new Request(String(url), init), env, store, dispatch);
   };
   const batch = dispatches[0];
   assert.deepEqual(await runCityUpdate({ ...env, CITY_UPDATE_CITY: batch.city, CITY_UPDATE_REQUEST_ID: batch.request_id,

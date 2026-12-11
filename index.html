@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="zh-CN">
   <head>
@@ -9,13 +8,39 @@
     <link rel="alternate icon" type="image/svg+xml" href="/favicon.svg?v=5.5.1" />
     <link rel="apple-touch-icon" href="/favicon.svg?v=5.5.1" />
 
-    <title>巴士线路图</title>
+    <title>巴士线路图 - 全国城市公交线路网地图查询</title>
 
-    <meta name="description" content="中国公交线路地图，查看每个城市的公交线路网" />
+    <meta name="description" content="巴士线路图（busline.cc）是一个覆盖中国 340+ 城市的公交线路网可视化地图，支持全国公交线路与站点搜索、城市线网探索、首末班时间轴、站点通达度分析与巴士猜线小游戏。" />
+    <meta name="keywords" content="巴士线路图,公交线路图,中国公交地图,城市公交线网,公交查询,公交通达度,巴士猜线,busline" />
     <meta name="robots" content="index, follow" />
-    <link rel="canonical" href="https://www.busline.cc/" />  </head>
+    <link rel="canonical" href="https://busline.cc/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="巴士线路图" />
+    <meta property="og:title" content="巴士线路图 - 全国城市公交线路网地图查询" />
+    <meta property="og:description" content="覆盖中国 340+ 城市的公交线路网可视化地图，支持全国公交线路与站点搜索、城市线网探索、运营时间轴与巴士猜线。" />
+    <meta property="og:url" content="https://busline.cc/" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "巴士线路图",
+        "alternateName": "Busline",
+        "url": "https://busline.cc/",
+        "description": "覆盖中国 340+ 城市的公交线路网可视化地图，支持全国公交线路与站点搜索、城市线网探索、首末班时间轴与巴士猜线。"
+      }
+    </script>
+    <style>
+      @keyframes busline-spin { to { transform: rotate(360deg); } }
+      .busline-loader { width: 32px; height: 32px; border-radius: 9999px; border: 3px solid rgba(59, 107, 145, .2); border-top-color: #3b6b91; animation: busline-spin .8s linear infinite; }
+    </style>
+  </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f1e7">
+        <div class="busline-loader" role="status" aria-label="加载中"></div>
+      </div>
+      <noscript><div style="text-align:center;padding:24px;color:#162743">请启用 JavaScript 以使用巴士线路图。</div></noscript>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

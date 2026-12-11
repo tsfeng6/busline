@@ -1,8 +1,9 @@
+import { cityUpdateStoreConfig, requireAmapServiceKey, secureJobEndpoint } from './cityUpdateConfig';
+import { errorMessage, isScriptEntry, runScript } from './scriptRuntime';
 import { readCityUpload } from './read-city-upload';
 import { diagnoseCityData } from './diagnose-city-data';
 import { createHmac } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
 import { GithubCityStore } from '../src/server/cityData';
 import { cityDataKey, usableCityDataset } from '../src/utils/cityDataset';
 import { collectCityDataset } from './collect-city-data';
@@ -11,11 +12,10 @@ import { MAX_BATCH_EXPANDED_BYTES, MAX_PARALLEL_CITY_UPLOADS } from '../src/util
 export async function loadCityUpdateAmapKey(env: NodeJS.ProcessEnv, transport: typeof fetch = fetch) {
   const fallback = env.AMAP_WEB_SERVICE_KEY || '';
   if (!env.CITY_UPDATE_AMAP_CONFIG_URL) return fallback;
-  const endpoint = new URL(env.CITY_UPDATE_AMAP_CONFIG_URL);
   const secret = env.CITY_UPDATE_AMAP_CONFIG_SECRET || '';
-  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || secret.length < 32) {
-    throw Error('采集 Key 配置地址或任务密钥无效。');
-  }
+  const configError = '采集 Key 配置地址或任务密钥无效。';
+  const endpoint = secureJobEndpoint(env.CITY_UPDATE_AMAP_CONFIG_URL, configError);
+  if (secret.length < 32) throw Error(configError);
   const timestamp = String(Date.now());
   const signature = createHmac('sha256', secret).update('amap-service-key:' + timestamp).digest('hex');
   const response = await transport(endpoint, {
@@ -36,10 +36,11 @@ export async function runCityUpdate(env:NodeJS.ProcessEnv=process.env,transport:
   const city=env.CITY_UPDATE_CITY||'',id=env.CITY_UPDATE_REQUEST_ID||'';
   cityDataKey(city);
   if(!/^[a-f0-9-]{36}$/.test(id))throw new Error('更新任务编号无效。');
-  const endpoint=new URL(env.CITY_UPDATE_GATEWAY_URL||'https://invalid.local');
-  if(endpoint.protocol!=='https:'||endpoint.hostname==='invalid.local'||endpoint.username||endpoint.password)throw new Error('未配置安全的任务回调地址。');
-  const secret=env.CITY_UPDATE_CALLBACK_SECRET||'';
-  if(secret.length<32)throw new Error('未配置任务回调密钥。');
+  const secret = env.CITY_UPDATE_CALLBACK_SECRET || '';
+  const endpointError = '未配置安全的任务回调地址。';
+  const endpoint = secureJobEndpoint(env.CITY_UPDATE_GATEWAY_URL, endpointError);
+  if (endpoint.hostname === 'invalid.local') throw Error(endpointError);
+  if (secret.length < 32) throw Error('未配置任务回调密钥。');
   const reportTo=async(id:string,city:string,state:string,message:string,result?:unknown)=>{
     const body=JSON.stringify({id,city,state,message,result,at:Date.now()});
     const signature=createHmac('sha256',secret).update(body).digest('hex');
@@ -49,8 +50,7 @@ export async function runCityUpdate(env:NodeJS.ProcessEnv=process.env,transport:
   const report=(state:string,message:string,result?:unknown)=>reportTo(id,city,state,message,result);
   if (env.CITY_UPDATE_BATCH) {
     if (env.CITY_UPDATE_UPLOADED !== 'true' || !env.GITHUB_TOKEN) throw Error('批量导入任务配置无效。');
-    const store = new GithubCityStore({ repo: env.GITHUB_REPOSITORY || 'tsfeng6/busline',
-      branch: env.CITY_DATA_GITHUB_BRANCH || 'busline-data', token: env.GITHUB_TOKEN, enabled: true }, transport);
+    const store = new GithubCityStore(cityUpdateStoreConfig(env, env.GITHUB_TOKEN), transport);
     return runImportBatch(env.CITY_UPDATE_BATCH, endpoint, secret, transport, store, reportTo, reportPath);
   }
   let claimed=false;
@@ -59,7 +59,7 @@ export async function runCityUpdate(env:NodeJS.ProcessEnv=process.env,transport:
     await report('running','任务已开始，正在检查已有城市数据。');claimed=true;
     const token=env.GITHUB_TOKEN;
     if(!token)throw new Error('未配置仓库写入权限。');
-    const store=new GithubCityStore({repo:env.GITHUB_REPOSITORY||'tsfeng6/busline',branch:env.CITY_DATA_GITHUB_BRANCH||'busline-data',token,enabled:true},transport);
+    const store=new GithubCityStore(cityUpdateStoreConfig(env, token), transport);
     const old=await store.latest(city);
     if(env.CITY_UPDATE_UPLOADED!=='true'&&old&&usableCityDataset(old)){
       await report('completed','共享数据仍然有效，已跳过重复检索。',{promoted:true,lineDirections:old.lines.length,stops:old.stops.length});
@@ -72,7 +72,7 @@ export async function runCityUpdate(env:NodeJS.ProcessEnv=process.env,transport:
       collection={counts:{district:0,poi:0,line:0},failedQueries:[],interruptions:[],candidateNames:0,source:fileImport?'file-import':'browser-upload',...(fileImport&&importSource?{importSource}:{})};
     }else{
       const amapKey = await loadCityUpdateAmapKey(env, transport);
-      if (!amapKey) throw new Error('未配置 Web 服务类型的高德 Key。');
+      requireAmapServiceKey(amapKey, '未配置 Web 服务类型的高德 Key。');
       const collected=await collectCityDataset(city,amapKey,{
         fetcher:transport,seed:old||undefined,searchPages:Number(env.CITY_SEARCH_PAGE_LIMIT)||400,lineRequests:Number(env.CITY_LINE_QUERY_LIMIT)||1500,
         onProgress:message=>report('running',message),
@@ -88,9 +88,14 @@ export async function runCityUpdate(env:NodeJS.ProcessEnv=process.env,transport:
       promoted:published,lineDirections:after?.lines.length ?? dataset.lines.length,stops:after?.stops.length ?? dataset.stops.length,snapshotId:saved.id||'',
     });
     return {skipped:false,...saved};
-  } catch(error:any) {
-    if(error.collectionReport)await writeFile(reportPath,JSON.stringify(error.collectionReport,null,2));
-    if(claimed)try{await report('failed',String(error.message||'城市更新失败，请稍后重试。').slice(0,180));}catch{/* Expired tasks cannot be revived. */}
+  } catch (error) {
+    if (error && typeof error === 'object' && 'collectionReport' in error && error.collectionReport) {
+      await writeFile(reportPath, JSON.stringify(error.collectionReport, null, 2));
+    }
+    if (claimed) {
+      try { await report('failed', errorMessage(error, '城市更新失败，请稍后重试。').slice(0, 180)); }
+      catch { /* Expired tasks cannot be revived. */ }
+    }
     throw error;
   }
 }
@@ -116,7 +121,7 @@ async function runImportBatch(
   let bytesInUse = 0;
   const outcomes = new Map<string, { city: string; state: string; message: string; source?: string }>();
   const failed = async (entry: BatchCity, error: unknown, claimed = true) => {
-    const message = (error instanceof Error ? error.message : '城市更新失败，请稍后重试。').slice(0, 180);
+    const message = errorMessage(error, '城市更新失败，请稍后重试。').slice(0, 180);
     outcomes.set(entry.id, { city: entry.city, state: 'failed', message });
     if (claimed) await report(entry.id, entry.city, 'failed', message).catch(() => {});
   };
@@ -171,8 +176,13 @@ async function runImportBatch(
   return { saved, failed: entries.length - saved };
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
-  (process.env.CITY_UPDATE_DIAGNOSTIC_ONLY==='true'
-    ?loadCityUpdateAmapKey(process.env).then(key => diagnoseCityData(key, process.env.CITY_UPDATE_CITY || '北京市'))
-    :runCityUpdate()).catch(error=>{console.error(String(error.message||'城市更新失败。'));process.exitCode=1;});
+if (isScriptEntry(import.meta.url)) {
+  await runScript(async () => {
+    if (process.env.CITY_UPDATE_DIAGNOSTIC_ONLY === 'true') {
+      const key = await loadCityUpdateAmapKey(process.env);
+      await diagnoseCityData(key, process.env.CITY_UPDATE_CITY || '北京市');
+    } else {
+      await runCityUpdate();
+    }
+  }, error => errorMessage(error, '城市更新失败。'));
 }

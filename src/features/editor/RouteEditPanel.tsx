@@ -1,0 +1,414 @@
+import { ContributionFields } from '../review/ContributionFields';
+import { BatchImport } from './BatchImport';
+import { ReviewerApplication } from '../review/ReviewerApplication';
+import { useEditorReview } from '../review/useEditorReview';
+import type { BusLine } from '../../types';
+import type { EditorDrawer, EditorTab, RouteComparison } from '../../types/editorReview';
+export type { EditorTab, RouteComparison } from '../../types/editorReview';
+import { contributionForSubmit, contributionSources, emptyContribution, reviewerContributionNotice, type Contribution } from '../../utils/contributionAgreement';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, ClipboardList, Edit3, Ellipsis, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
+import { routeEditFields, routeEditRequest, routeEditStates, type EditDelta, type EditItem, type EditorDraft } from '../../utils/routeEditClient';
+import { OperatingHours } from '../../components/OperatingHours';
+import { useWorkspaceDrafts, type DraftPreview } from './useWorkspaceDrafts';
+export type { DraftPreview } from './useWorkspaceDrafts';
+
+const button = 'workspace-control rounded-xl px-3 py-2 text-sm font-bold bg-m3-primary-container text-m3-on-primary-container disabled:opacity-40';
+const input = 'w-full rounded-xl border border-m3-outline-variant bg-m3-surface px-3 py-2 text-sm';
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : '操作失败，请稍后重试。';
+const primary = 'workspace-control editor-primary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold';
+const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
+
+export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
+  tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, readyDraftIds, directions }: {
+  signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; version: number;
+  tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
+  drafts: EditorDraft[]; activeDraftId?: string; readyDraftIds: string[]; directions?: ReactNode;
+  accountId?: string; onEditDraft: (draft: EditorDraft) => void; onEditInfo: (draft: EditorDraft) => void; onBranchDraft: (draft: EditorDraft) => Promise<void>;
+  submitting: boolean; submitNotice: string; onSubmitDrafts: (all: boolean, contribution: Contribution) => Promise<void>; onRemoveDraft: (id: string) => void;
+  onPreviewDrafts?: (previews: DraftPreview[]) => void;
+  tools: ReactNode; editing: boolean; editorName?: string; familyName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [drawer, setDrawer] = useState<EditorDrawer>();
+  const [submitAll, setSubmitAll] = useState(false);
+  const [contributionInput, setContributionInput] = useState(emptyContribution);
+  const contribution = contributionForSubmit(contributionInput);
+  function confirmSubmission(all: boolean) {
+    setSubmitAll(all);
+    setContributionInput(emptyContribution);
+    setDrawer('submit');
+  }
+  const {
+    returnedPage, returnedOffset, setReturnedOffset, returnedError, openingDraft, branchMenu, setBranchMenu,
+    creatingBranch, branchNotice, setBranchNotice, previews, setPreviews, previewBusy, dismissing, createBranch, removePreview,
+    toggleLocalPreview, toggleReturnedPreview, reopenDraft, editReturned, dismissReturned, returnedDrafts,
+  } = useWorkspaceDrafts({
+    accountId, version, drafts, onBranchDraft, onPreviewDrafts, onEditDraft, setDrawer,
+  });
+  const [importOpened, setImportOpened] = useState(false);
+  useEffect(() => {
+    const modal = dialog.current;
+    if (drawer && modal && !modal.open) modal.showModal();
+    else if (!drawer && modal?.open) modal.close();
+  }, [drawer]);
+  const {
+    user, city, setCity, orders, history, open, setOpen, clearItem, reviewDetailsHeading, reviewDetailsScroller, reviewQueueTrigger,
+    offset, listOffset, setListOffset, hasMore, kind, setKind, field, setField, item, setComparison,
+    comparison, message, setMessage, note, setNote, busy, setBusy, setRefresh, publishedCities,
+    reviewerCredit, creditBusy, catalogError, selectedOrders, setSelectedOrders, cities, currentCity,
+    ordersLoading, acceptReviewerCredit, backToReviewQueue, resetSelection, preview, detail, review, approveSelection,
+  } = useEditorReview({ signedIn, tab, drawer, version, onComparison });
+
+  const orderButtons = orders.map(order => <div key={order.id} className="flex items-center gap-2">
+    {tab === 'review' && order.state === 'pending' && <input type="checkbox" aria-label={`选择审核项 ${order.id.slice(0, 8)}`}
+      checked={selectedOrders.includes(order.id)} disabled={busy} onChange={event =>
+        setSelectedOrders(ids => event.target.checked ? [...ids, order.id] : ids.filter(id => id !== order.id))}/>}
+    <button key={order.id} className="workspace-control editor-order"
+    aria-pressed={open?.order.id === order.id} disabled={busy} onClick={event => {
+      if (tab === 'review') reviewQueueTrigger.current = event.currentTarget;
+      setKind(''); setField(''); setNote(''); void detail(order.id);
+    }}>
+    <span><strong className="block">{order.city}</strong><span className="text-xs text-m3-secondary">{order.count} 个方向</span></span>
+    <span className="text-xs font-semibold text-m3-secondary">{routeEditStates[order.state]}</span>
+  </button></div>);
+  const details = open && <div className={tab === 'review' ? 'space-y-2' : 'workspace-enter space-y-2 border-t border-m3-outline-variant pt-3'}>
+    {tab === 'draw' && <div className="flex items-center justify-between gap-2">
+      <strong>{open.order.city} · {routeEditStates[open.order.state]}</strong>
+      <button className={button} disabled={busy} onClick={() => { setOpen(undefined); clearItem(); }}>关闭</button>
+    </div>}
+    {open.order.authorName && <p className="text-sm">提交者 · {open.order.authorName}</p>}
+    {open.order.reviewerName && <p className="text-sm">审核员 · {open.order.reviewerName}</p>}
+    {open.contribution && <div className="space-y-1 break-words text-sm">
+      <p>资料来源 · {contributionSources[open.contribution.source]}</p>
+      {open.contribution.sourceNote && <p className="whitespace-pre-wrap text-m3-secondary">{open.contribution.sourceNote}</p>}
+      <p className="text-xs text-m3-secondary">已同意贡献者协议 · {open.contribution.version} ·
+        {new Date(open.contribution.acceptedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}</p>
+    </div>}
+    {open.order.decision && <p className="break-words whitespace-pre-wrap text-sm">{open.order.state === 'rejected' ? '驳回理由' : '审核意见'} · {open.order.decision}</p>}
+    {open.order.publicationError && <p className="editor-feedback" role="status">{open.order.publicationError}</p>}
+    {!!open.evidence.filter(name => !name.includes('_')).length && <div className="flex flex-wrap gap-2">{open.evidence.filter(name => !name.includes('_')).map((name, index) =>
+      <a key={name} target="_blank" rel="noreferrer" href={`/route-editor/orders/${open.order.id}/evidence/${encodeURIComponent(name)}`}>
+        <img loading="lazy" className="h-12 max-w-20 rounded-lg object-contain" alt={`审核图片 ${index + 1}`}
+          src={`/route-editor/orders/${open.order.id}/evidence/${encodeURIComponent(name)}`} /></a>)}</div>}
+    <div className="flex gap-1">
+      <select aria-label="变更分类" className={input} value={kind} disabled={busy}
+        onChange={event => { setKind(event.target.value); void detail(open.order.id, 0, event.target.value, field); }}>
+        <option value="">全部分类</option><option value="new">新增</option><option value="modified">修改</option><option value="deleted">删除</option>
+      </select>
+      <select aria-label="变更类型" className={input} value={field} disabled={busy}
+        onChange={event => { setField(event.target.value); void detail(open.order.id, 0, kind, event.target.value); }}>
+        <option value="">全部变化</option>
+        {Object.entries(routeEditFields).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
+    </div>
+    {open.items.map(row => <div key={row.item_id} className="space-y-1">
+      <button className={button + ' w-full text-left'} disabled={busy || tab !== 'review'} aria-pressed={item?.item_id === row.item_id}
+        onClick={async () => {
+          setBusy(true); setMessage('');
+          try { await preview(open.order, row); } catch (error) { setMessage(errorMessage(error)); } finally { setBusy(false); }
+        }}>{row.kind === 'new' ? '新增' : row.kind === 'deleted' ? '删除' : '修改'} · {row.name}
+        {row.kind === 'deleted' && <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">不存在线路</span>}
+        {!!row.sameName && <span className="block text-xs font-normal">已有同名线路，请核对方向</span>}
+        {!!row.fields.length && <span className="block text-xs font-normal">{row.fields.map(f => routeEditFields[f]).join('、')}</span>}
+      </button>
+      {(item?.item_id === row.item_id || tab === 'draw') && <div className="flex flex-wrap gap-2">
+        {open.evidence.filter(name => name.startsWith(row.item_id + '_')).map((name, index) => <a key={name} target="_blank"
+          rel="noreferrer" href={`/route-editor/orders/${open.order.id}/evidence/${encodeURIComponent(name)}`}>
+          <img loading="lazy" className="h-12 max-w-20 rounded-lg object-contain" alt={`${row.name} · 图片 ${index + 1}`}
+            src={`/route-editor/orders/${open.order.id}/evidence/${encodeURIComponent(name)}`}/></a>)}
+      </div>}
+      {(item?.item_id === row.item_id || tab === 'draw') && row.reason &&
+        <p className="break-words whitespace-pre-wrap px-2 text-xs">理由：{row.reason}</p>}
+      {item?.item_id === row.item_id && comparison && !!comparison.options?.length && <label className="block px-2 text-xs">
+        发布方式
+        <select className={input + ' block w-full'} disabled={busy} value={comparison.replacement ?? ''} onChange={async event => {
+          const target = event.target.value || null;
+          setBusy(true); setMessage('');
+          try {
+            await routeEditRequest(`/orders/${open.order.id}/items/${row.item_id}/replacement`, {
+              method: 'PUT', body: { target, revision: comparison.revision },
+            });
+            await preview(open.order, row);
+          } catch (error) { setMessage(errorMessage(error)); }
+          finally { setBusy(false); }
+        }}>
+          <option value="">保留旧线路，新增此方向</option>
+          {comparison.options.map(option => <option key={option.target} value={option.target}>覆盖 {option.name}</option>)}
+        </select>
+      </label>}
+      {item?.item_id === row.item_id && comparison && <details className="rounded-xl bg-m3-surface-container p-2 text-xs">
+        <summary className="cursor-pointer font-bold">线路信息</summary>
+        {comparison.baselineChanged && <p className="mt-1">城市基准已更新。</p>}
+        {[['修改前', comparison.old], ['修改后', comparison.proposed]].map(([caption, line]) => {
+          const route = line as BusLine | null;
+          return <div key={String(caption)} className="mt-2"><strong>{String(caption)}</strong>
+            {route ? <><p>{route.name} · {route.via_stops?.length ?? 0} 站{route.suspended ? ' · 停运线路' : ''}</p>
+              <OperatingHours align="left" first={route.stime} last={route.etime}
+                description={route.scheduleDescription} departures={route.departures} serviceCalendar={route.serviceCalendar} />
+              <p>{route.via_stops?.map(stop => stop.name).join(' → ')}</p></>
+              : <p>{caption === '修改后' ? '将删除此线路（不存在线路）' : '无对应基准线路'}</p>}
+          </div>;
+        })}
+      </details>}
+    </div>)}
+    {open.total > 100 && <div className="flex gap-2">
+      <button className={button} disabled={busy || offset === 0} onClick={() => void detail(open.order.id, offset - 100, kind, field)}>上一页</button>
+      <button className={button} disabled={busy || offset + 100 >= open.total} onClick={() => void detail(open.order.id, offset + 100, kind, field)}>下一页</button>
+    </div>}
+    {tab === 'review' && open.canReview !== false && open.order.state === 'pending' && <>
+      <textarea className={input} value={note} placeholder="驳回必填理由" aria-label="审核意见" maxLength={2000} onChange={event => setNote(event.target.value)} />
+      <div className="flex flex-wrap gap-2"><button className={primary} disabled={busy} onClick={() => void review('approved')}>批准</button>
+        <button className={secondary} disabled={busy || !note.trim()} onClick={() => void review('rejected')}>驳回</button></div>
+    </>}
+  </div>;
+  return <>
+    <header className="editor-topbar">
+      <a className="workspace-control editor-navlink" href="/" aria-label="返回地图" onClick={event => {
+        if (!onBack || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        event.preventDefault();
+        onBack();
+      }}>
+        <ArrowLeft size={19}/><span className="hidden sm:inline">返回地图</span>
+      </a>
+      <nav aria-label="编辑版块" className="editor-tabs">
+        <button className="workspace-control" aria-pressed={tab === 'draw'} disabled={busy}
+          onClick={() => { if (tab !== 'draw') resetSelection(); onTab('draw'); }}><PencilLine size={16}/>绘制</button>
+        <button className="workspace-control" aria-pressed={tab === 'review'} disabled={busy}
+          onClick={() => { if (tab !== 'review') resetSelection(); onTab('review'); }}><ShieldCheck size={16}/>审核</button>
+      </nav>
+      <div className="flex min-w-0 items-center justify-end gap-1">
+        <button className="workspace-control editor-navlink" onClick={onSignIn} aria-label={signedIn ? '打开个人主页' : '登录'}>
+          <UserRound size={18}/><span className="hidden max-w-24 truncate sm:inline">{accountName || '登录'}</span>
+        </button>
+      </div>
+    </header>
+    {tab === 'review' && (currentCity || user?.canManage) ? <aside className="editor-review editor-review-split workspace-enter flex flex-col" aria-label={open ? '审核详情' : '审核队列'}>
+      <div hidden={Boolean(open)} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="editor-review-heading">
+          <label className="text-xs font-bold text-m3-secondary" htmlFor="route-review-city">审核城市</label>
+          <select id="route-review-city" className={input} value={currentCity} disabled={busy} onChange={event => { resetSelection(); setCity(event.target.value); }}>
+            {user?.canManage && <option value="">全部城市</option>}
+            {cities.map(value => <option key={value}>{value}</option>)}</select>
+        </div>
+        <div className="space-y-2 p-3 sm:p-4">
+          {user?.canManage && catalogError && <p role="alert" className="editor-feedback">{catalogError}</p>}
+          {message && <p className="editor-feedback" role="status">{message}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-bold"><ClipboardList size={16}/>审核队列</h2>
+            {user && !user.canManage && <button type="button" className={secondary} onClick={() => setDrawer('application')}>申请其他城市</button>}
+            {!!selectedOrders.length && <button type="button" className={primary} disabled={busy} onClick={() => void approveSelection()}>批准所选 · {selectedOrders.length}</button>}
+          </div>
+          {user && (user.canManage || user.reviewerCities.length > 0) && reviewerCredit && (
+            reviewerCredit.accepted
+              ? <p className="text-xs text-m3-secondary">已同意公开审核署名</p>
+              : <div className="space-y-1.5 rounded-xl border border-m3-outline-variant/60 bg-m3-surface-container px-3 py-2 text-xs">
+                <p className="leading-5 text-m3-secondary">{reviewerContributionNotice}</p>
+                <button type="button" className={secondary} disabled={creditBusy} onClick={() => void acceptReviewerCredit()}>
+                  {creditBusy ? '正在保存…' : '同意公开审核署名'}
+                </button>
+              </div>
+          )}
+          {orderButtons.length ? orderButtons : <p className="editor-empty">{ordersLoading ? '正在读取…' : '暂无待审核线路。'}</p>}
+          {(listOffset > 0 || hasMore) && <div className="flex gap-2">
+            <button className={button} disabled={busy || !listOffset} onClick={() => { setOpen(undefined); clearItem(); setSelectedOrders([]); setListOffset(listOffset - 50); }}>上一批</button>
+            <button className={button} disabled={busy || !hasMore} onClick={() => { setOpen(undefined); clearItem(); setSelectedOrders([]); setListOffset(listOffset + 50); }}>下一批</button>
+          </div>}
+          {!!history.length && <details className="border-t border-m3-outline-variant pt-3"><summary className="cursor-pointer text-sm font-bold">最近变更</summary>
+            {history.map(record => <button key={record.id} className={button + ' mt-1 w-full text-left'} disabled={busy} onClick={event => {
+              reviewQueueTrigger.current = event.currentTarget;
+              setKind(''); setField(''); setNote(''); void detail(record.id);
+            }}>
+              {new Date(record.updated).toLocaleString('zh-CN')} · {record.count} 个方向{record.reviewerName ? ' · ' + record.reviewerName : ''}</button>)}</details>}
+        </div>
+      </div>
+      {open && <>
+        <div className="editor-review-heading shrink-0">
+          <button type="button" className={secondary + ' justify-self-start'} disabled={busy} onClick={backToReviewQueue}>
+            <ArrowLeft size={15}/>返回审核队列
+          </button>
+          <h2 ref={reviewDetailsHeading} tabIndex={-1} className="break-words text-sm font-bold">
+            {open.order.city} · {routeEditStates[open.order.state]}
+          </h2>
+        </div>
+        <div key={open.order.id} ref={reviewDetailsScroller} className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3 sm:p-4">
+          {message && <p className="editor-feedback" role="status">{message}</p>}
+          {details}
+        </div>
+      </>}
+    </aside> : tab === 'review' ? <aside className="editor-review workspace-enter flex flex-col items-center justify-center p-6 text-center" aria-label="审核队列">
+      <div className="mx-auto flex max-w-[240px] flex-col items-center gap-3">
+        <span className="grid h-12 w-12 place-items-center rounded-2xl bg-m3-primary-container text-m3-primary">
+          {!signedIn ? <LockKeyhole size={22} /> : <ShieldCheck size={22} />}
+        </span>
+        <h2 className="text-base font-extrabold text-m3-on-surface">审核队列</h2>
+        {!signedIn ? <>
+          <p className="text-xs leading-5 text-m3-secondary">登录后可查看授权城市的待审线路并进行对比审核。</p>
+          <button className={primary + ' mt-1'} onClick={onSignIn}>登录账号</button>
+        </> : user && !user.canManage ? <>
+          <p className="text-xs leading-5 text-m3-secondary">您暂无城市审核权限，可提交资料申请成为所在城市的审核员。</p>
+          <button className={primary + ' mt-1'} onClick={() => setDrawer('application')}>申请成为审核员</button>
+        </> : <p className="text-xs leading-5 text-m3-secondary">{message || '正在读取审核权限和城市…'}</p>}
+      </div>
+    </aside> : <section className="editor-dock" aria-label="绘制工具">
+      <div className="editor-dock-heading">
+        <div className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto sm:shrink-0">
+          <span className="editor-dock-icon">{loading ? <Loader2 size={19} className="animate-spin"/> : signedIn ? <PencilLine size={19}/> : <LockKeyhole size={18}/>}</span>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-sm font-bold sm:text-base">{editing ? editorName || '新线路' : familyName || linkedRouteName || '线路绘制'}</h1>
+            <p className="truncate text-xs text-m3-secondary">{loading ? '正在检查登录…' : !signedIn ? '登录后即可绘制或提交线路。' : !mapReady ? '正在准备地图…' : editing ? '点地图添加节点，拖动查看周边。' : familyName ? '选择方向后即可编辑。' : ''}</p>
+          </div>
+        </div>
+        {!signedIn && !loading && <button className={primary + ' shrink-0'} onClick={onSignIn}>登录</button>}
+        {signedIn && <div className="editor-dock-actions">
+          {user?.canManage && !editing && <button className={secondary}
+            onClick={() => { setImportOpened(true); setDrawer('import'); }}><FileUp size={16}/>批量导入</button>}
+          <button className={secondary} onClick={() => { setOpen(undefined); clearItem(); setDrawer('orders'); }}><ClipboardList size={16}/>我的提交</button>
+        </div>}
+      </div>
+      {tools}
+      {message && !drawer && <p role="status" className="editor-feedback">{message}</p>}
+    </section>}
+    {tab === 'draw' && <aside aria-label="线路工作区" className="editor-review editor-family-directions editor-review-split workspace-enter flex flex-col">
+      <div className="editor-review-heading editor-workspace-heading shrink-0">
+        <h2 className="text-sm font-extrabold">线路工作区</h2>
+        {signedIn && <button type="button" className={primary + ' justify-self-start'}
+          onClick={onDraw} disabled={!mapReady || submitting || openingDraft}><PencilLine size={15}/>绘制新线路</button>}
+        <p className="editor-mobile-drawing-hint w-full text-xs font-medium text-m3-secondary">建议使用电脑进行绘制操作</p>
+      </div>
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
+        {signedIn && <>
+          <ul className="space-y-2">
+          {drafts.map(draft => {
+            const active = activeDraftId === draft.localId;
+            const changed = draft.workspace?.changed ?? true;
+            const previewId = 'd:' + draft.localId;
+            const preview = previews.some(entry => entry.id === previewId);
+            const menuOpen = branchMenu === draft.localId;
+            const menuId = 'workspace-branch-' + draft.localId;
+            return <li key={draft.localId} data-active={active}
+              className="editor-workspace-card group relative rounded-xl border border-m3-outline-variant p-2 transition-colors data-[active=false]:hover:bg-m3-primary/8 data-[active=true]:border-m3-primary data-[active=true]:bg-m3-primary data-[active=true]:text-m3-on-primary"
+              onKeyDown={event => { if (event.key === 'Escape' && menuOpen && !creatingBranch) setBranchMenu(undefined); }}>
+              <button type="button" className="workspace-control absolute inset-0 z-10 cursor-pointer rounded-xl text-m3-primary"
+                aria-label={`切换编辑 · ${draft.line.name}`} aria-pressed={active} disabled={!mapReady || submitting || openingDraft}
+                onClick={() => { setBranchMenu(undefined); reopenDraft(draft); }} />
+              <div className="flex items-start justify-between gap-1">
+                <strong className="min-w-0 flex-1 break-words p-1 text-sm">{draft.line.name}</strong>
+                <button type="button" className="workspace-control relative z-20 shrink-0 rounded p-1 text-m3-primary group-data-[active=true]:text-m3-on-primary"
+                  aria-label={`编辑线路信息 · ${draft.line.name}`} title="线路信息与证明材料"
+                  disabled={!mapReady || submitting || openingDraft} onClick={() => { removePreview(previewId); onEditInfo(draft); }}><Edit3 size={16}/></button>
+                <button type="button" className="workspace-control relative z-20 shrink-0 rounded p-1 text-m3-secondary group-data-[active=true]:text-m3-on-primary"
+                  aria-label={`线路更多操作 · ${draft.line.name}`} title="更多操作" aria-expanded={menuOpen} aria-controls={menuId}
+                  disabled={submitting || openingDraft || creatingBranch}
+                  onClick={() => { setBranchNotice(''); setBranchMenu(menuOpen ? undefined : draft.localId); }}><Ellipsis size={16}/></button>
+                <button type="button" className="workspace-control relative z-20 shrink-0 rounded p-1 text-m3-secondary group-data-[active=true]:text-m3-on-primary"
+                  aria-label={`移除 ${draft.line.name}`} disabled={submitting || openingDraft}
+                  onClick={() => { removePreview(previewId); onRemoveDraft(draft.localId); }}><X size={16}/></button>
+              </div>
+              {menuOpen && <div id={menuId} className="my-1 flex justify-end">
+                <button type="button" className={secondary + ' relative z-20'} disabled={submitting || openingDraft || creatingBranch}
+                  onClick={() => void createBranch(draft)}>{creatingBranch ? '正在创建…' : '基于此线路新建'}</button>
+              </div>}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs">
+                <div className="editor-workspace-card-hours w-full">
+                  <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription} departures={draft.line.departures} serviceCalendar={draft.line.serviceCalendar} compact/>
+                </div>
+                {draft.line.path.length >= 2 && !draft.workspace?.incomplete && !active &&
+                  <button type="button" className="workspace-control relative z-20 inline-flex items-center gap-1 rounded p-1 text-m3-primary"
+                    aria-pressed={preview} disabled={!mapReady || submitting || openingDraft} onClick={() => toggleLocalPreview(draft)}>
+                    <Eye size={13}/>{preview ? '取消预览' : '预览'}
+                  </button>}
+              </div>
+              {active && <p className="px-1 text-xs font-semibold">当前线路</p>}
+              {draft.source && <p className="break-words px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">已被驳回，请重新修改{draft.rejectionReason && ` · ${draft.rejectionReason}`}</p>}
+              {draft.missingTarget ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">原线路方向已无法匹配。</p>
+                : draft.workspace?.incomplete ? <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">待完善</p>
+                : draft.action === 'delete' ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">申请删除</p>
+                : changed && <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">待提交</p>}
+            </li>;
+          })}
+            {returnedDrafts.map(row => {
+              const previewId = `r:${row.orderId}:${row.itemId}`;
+              const preview = previews.find(item => item.id === previewId);
+              const previewLoading = previewBusy === previewId;
+              return <li key={row.orderId + ':' + row.itemId} className="flex flex-wrap items-start justify-between gap-2 py-2">
+                <div className="min-w-0">
+                  <strong className="break-words">{row.name}</strong>
+                  <p className="text-xs">{row.city}</p>
+                  <p className="break-words whitespace-pre-wrap text-sm text-m3-error">已被驳回，请重新修改{row.rejectionReason && ` · ${row.rejectionReason}`}</p>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <button className={secondary} disabled={submitting || openingDraft || previewLoading || !mapReady}
+                    aria-pressed={Boolean(preview)} title="在地图上预览" onClick={() => void toggleReturnedPreview(row)}>
+                    <span className="h-2.5 w-2.5 rounded-full border" style={{ backgroundColor: preview?.color ?? 'transparent', borderColor: preview?.color ?? 'currentColor' }} />
+                    <Eye size={15}/>{previewLoading ? '读取…' : preview ? '取消' : '预览'}
+                  </button>
+                  <button className={secondary} disabled={submitting || openingDraft || dismissing === row.orderId + ':' + row.itemId || !mapReady}
+                    onClick={() => void editReturned(row)}>继续修改</button>
+                  <button className={secondary} aria-label={`移除 ${row.name}`} title="从待提交中移除"
+                    disabled={submitting || openingDraft || dismissing === row.orderId + ':' + row.itemId}
+                    onClick={() => void dismissReturned(row)}><X size={16}/></button>
+                </div>
+              </li>;
+            })}</ul>
+            {!!previews.length && <div className="flex items-center justify-between gap-2 rounded-xl border border-m3-outline-variant/40 bg-m3-surface-container px-3 py-2 text-xs">
+              <span className="font-semibold text-slate-600">已预览 {previews.length} 条线路</span>
+              <button type="button" className="font-bold text-m3-primary" onClick={() => setPreviews([])}>清除预览</button>
+            </div>}
+            {!returnedPage && !returnedError && <p role="status" className="editor-feedback">正在读取退回线路…</p>}
+            {returnedPage && !returnedPage.drafts.length && !drafts.length && <p className="editor-empty">搜索线路或绘制新线路。</p>}
+            {returnedError && <p role="alert" className="editor-feedback">{returnedError}</p>}
+            {(returnedOffset > 0 || returnedPage?.next != null) && <div className="flex gap-2">
+              <button className={secondary} disabled={!returnedOffset || openingDraft} onClick={() => setReturnedOffset(Math.max(0, returnedOffset - 30))}>上一页退回线路</button>
+              <button className={secondary} disabled={returnedPage?.next == null || openingDraft}
+                onClick={() => returnedPage?.next != null && setReturnedOffset(returnedPage.next)}>下一页退回线路</button>
+            </div>}
+          {directions}
+        </>}
+      </div>
+      {signedIn && <div className="shrink-0 space-y-2 border-t border-m3-outline-variant p-3">
+        {branchNotice && <p role="status" className="editor-feedback">{branchNotice}</p>}
+        {submitNotice && <p role="status" className="editor-feedback">{submitNotice}</p>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={primary} disabled={submitting || openingDraft ||
+            !(activeDraftId ? readyDraftIds.includes(activeDraftId) : readyDraftIds.length === 1)}
+            onClick={() => confirmSubmission(false)}>{submitting ? '正在提交…' : '提交审核'}</button>
+          {readyDraftIds.length > 1 && <button type="button" className={secondary}
+            disabled={submitting || openingDraft} onClick={() => confirmSubmission(true)}>批量提交</button>}
+        </div>
+      </div>}
+    </aside>}
+    <dialog ref={dialog} className="workspace-dialog editor-dialog" aria-labelledby="editor-dialog-title"
+      onCancel={event => { event.preventDefault(); if (!busy && !openingDraft) setDrawer(undefined); }}
+      onClick={event => { if (event.currentTarget === event.target && !busy && !openingDraft) setDrawer(undefined); }}>
+      <div className="editor-dialog-inner">
+        <header className="editor-dialog-heading">
+          <h2 id="editor-dialog-title" className="text-lg font-bold">{drawer === 'orders' ? '我的提交' : drawer === 'application' ? '申请成为审核员' : drawer === 'submit' ? '提交审核' : '批量导入'}</h2>
+          <button type="button" aria-label="关闭" title="关闭" className={secondary + ' workspace-icon'} disabled={busy || openingDraft} onClick={() => setDrawer(undefined)}><X size={17}/></button>
+        </header>
+        <div className="p-4 sm:p-5">
+          {drawer === 'submit' && signedIn && <form className="space-y-4" onSubmit={event => {
+            event.preventDefault();
+            if (!contribution || submitting) return;
+            setPreviews([]);
+            setDrawer(undefined);
+            void onSubmitDrafts(submitAll, contribution);
+          }}>
+            <ContributionFields value={contributionInput} onChange={setContributionInput} multiple={submitAll} />
+            <div className="flex justify-end gap-2">
+              <button type="button" className={secondary} onClick={() => setDrawer(undefined)}>取消</button>
+              <button type="submit" className={primary} disabled={!contribution || submitting}>确认提交</button>
+            </div>
+          </form>}
+          {drawer === 'application' && signedIn && user && !user.canManage &&
+            <ReviewerApplication catalog={publishedCities} catalogError={catalogError} reviewerCities={user.reviewerCities}/>}
+          {signedIn && user?.canManage && importOpened && <div hidden={drawer !== 'import'}><BatchImport onSent={() => setRefresh(value => value + 1)} /></div>}
+          {drawer === 'orders' && <div className="space-y-2">
+            {message && <p role="status" className="editor-feedback">{message}</p>}
+            {orderButtons.length ? orderButtons : <p className="editor-empty">{ordersLoading ? '正在读取…' : '暂无提交记录。'}</p>}{details}
+          </div>}
+        </div>
+      </div>
+    </dialog>
+  </>;
+}

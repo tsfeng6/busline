@@ -1,6 +1,7 @@
-# Content-addressed files can be reused across visits. Stable URLs for JSON
-# pointers and overview images are revalidated after a dataset publication.
-map $uri $busline_data_cache {
+# Content-addressed files and ?v=<digest> tiles can be reused across visits.
+# Stable URLs for JSON pointers and unversioned images are revalidated after publication.
+map $request_uri $busline_data_cache {
     default "no-cache";
-    "~/(?:bvpk/[0-9a-f]{64}\.bvpk|tiles/transit-v1/[0-9]+/[0-9]+/[0-9]+-[0-9a-f]{16}\.pack)$" "public, max-age=2592000, immutable";
+    "~/(?:bvpk/[0-9a-f]{64}\.bvpk|tiles/transit-v1/[0-9]+/[0-9]+/[0-9]+-[0-9a-f]{16}\.pack)(?:\?|$)" "public, max-age=2592000, immutable";
+    "~/tiles/xyz-v1/[0-9]+/[0-9]+/[0-9]+\.(?:png|webp)\?v=[0-9a-f]{8,}" "public, max-age=2592000, immutable";
 }

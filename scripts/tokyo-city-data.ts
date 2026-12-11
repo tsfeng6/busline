@@ -1,10 +1,11 @@
-import { execFileSync } from 'node:child_process';
+import { buslineDataRoot, isScriptEntry, runScript } from './scriptRuntime';
+import { execFile, execFileSync } from 'node:child_process';
 import { cp, mkdir, readFile, readdir, readlink, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
 import { mirrorCitySnapshots } from './publish-city-static';
-import { writeCityProvinceIndex } from './city-province-index';
+import { validateProvinceOverrides, writeCityProvinceIndex } from './city-province-index';
+import { syncSearchIndex } from '../src/server/searchIndex';
 
 const dataPath = 'city-data/v1';
 export const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
@@ -36,6 +37,7 @@ async function publishRelease(root: string, build: (output: string) => Promise<v
     const data = join(release, dataPath);
     const manifest = JSON.parse(await readFile(join(data, 'publication.json'), 'utf8'));
     const overrides = JSON.parse((await optionalRead(join(root, 'province-overrides.json')))?.toString() ?? '{}');
+    await rm(join(data, 'provinces.json'), { force: true });
     const provinces = await writeCityProvinceIndex(data, overrides);
     if (!provinces.length || provinces.reduce((sum, province) => sum + province.count, 0) !== manifest.cities) {
       throw Error('Province index count does not match the publication manifest');
@@ -51,7 +53,9 @@ async function publishRelease(root: string, build: (output: string) => Promise<v
       for (const entry of await readdir(releases, { withFileTypes: true })) {
         if (entry.isDirectory() && /^[a-f0-9-]{36}$/.test(entry.name)
           && entry.name !== id && join('releases', entry.name) !== previous) {
-          await rm(join(releases, entry.name), { recursive: true });
+          const oldRelease = join(releases, entry.name);
+          if (process.platform === 'win32') await rm(oldRelease, { recursive: true });
+          else await new Promise<void>(resolve => execFile('rm', ['-rf', '--', oldRelease], () => resolve()));
         }
       }
     } catch (error) { console.warn('Could not remove old data releases', error); }
@@ -119,17 +123,68 @@ export async function publishTokyoData(root: string) {
   const repo = join(root, 'snapshots');
   const head = git(repo, 'rev-parse', 'HEAD');
   const active = JSON.parse((await optionalRead(join(root, 'current', dataPath, 'publication.json')))?.toString() ?? '{}');
-  if (active.commit === head) return;
-  await publishRelease(root, output => mirrorCitySnapshots(head, output, repo, join(root, 'layers'), join(root, 'cache'),
-    { siteLimit: Infinity }).then(() => undefined));
+  const output = join(root, 'builds', head);
+  if (active.commit === head) {
+    await rm(output, { recursive: true, force: true });
+    return;
+  }
+  const currentTarget = await currentRelease(root);
+  const activeDir = currentTarget ? join(root, currentTarget) : '';
+  const hasLiveStatic = Boolean(activeDir
+    && await optionalRead(join(activeDir, dataPath, 'transit.json'))
+    && await optionalRead(join(activeDir, dataPath, 'overview.json')));
+  if (hasLiveStatic) {
+    const overrides = JSON.parse((await optionalRead(join(root, 'province-overrides.json')))?.toString() ?? '{}');
+    validateProvinceOverrides(overrides);
+    // True in-place dirty-tile incremental update: atomically replace only
+    // modified tiles/packs and indexes directly in the live release directory
+    // without copying or deleting 300k unchanged static files.
+    await mirrorCitySnapshots(head, activeDir, repo, join(root, 'layers'), join(root, 'cache'),
+      { siteLimit: Infinity, resume: false, inPlace: true });
+    const data = join(activeDir, dataPath);
+    const manifest = JSON.parse(await readFile(join(data, 'publication.json'), 'utf8'));
+    const provinces = await writeCityProvinceIndex(data, overrides);
+    if (!provinces.length || provinces.reduce((sum, province) => sum + province.count, 0) !== manifest.cities) {
+      throw Error('Province index count does not match the publication manifest');
+    }
+    try {
+      const stats = await syncSearchIndex(root);
+      if (stats.updatedCities || stats.removedCities) {
+        console.log(`Search index synced: ${stats.updatedCities} updated, ${stats.removedCities} removed (${stats.totalCities} cities)`);
+      }
+    } catch (error) {
+      console.error('Search index sync warning:', error);
+    }
+    return;
+  }
+  await mirrorCitySnapshots(head, output, repo, join(root, 'layers'), join(root, 'cache'), { siteLimit: Infinity, resume: true });
+  await publishRelease(root, async release => {
+    try {
+      await rename(join(output, 'city-data'), join(release, 'city-data'));
+    } catch (error: any) {
+      if (error?.code !== 'EXDEV') throw error;
+      await cp(join(output, 'city-data'), join(release, 'city-data'), { recursive: true });
+    }
+  });
+  await rm(output, { recursive: true, force: true });
+  try {
+    const stats = await syncSearchIndex(root);
+    console.log(`Search index synced: ${stats.updatedCities} updated, ${stats.removedCities} removed (${stats.totalCities} cities)`);
+  } catch (error) {
+    console.error('Search index sync warning:', error);
+  }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const root = resolve(process.env.BUSLINE_DATA_ROOT || '/srv/busline-data');
-  try {
+if (isScriptEntry(import.meta.url)) {
+  const root = resolve(buslineDataRoot());
+  await runScript(async () => {
     if (process.argv[2] === 'seed' && process.argv[3]) await seedTokyoData(root, resolve(process.argv[3]));
     else if (process.argv[2] === 'publish') await publishTokyoData(root);
     else if (process.argv[2] === 'reorganize') await reorganizeTokyoData(root);
-    else throw Error('Usage: tokyo-city-data.ts seed EXISTING_WEB_ROOT | publish | reorganize');
-  } catch (error) { console.error(error); process.exitCode = 1; }
+    else if (process.argv[2] === 'sync-search') {
+      const stats = await syncSearchIndex(root, { force: process.argv.includes('--force'), log: msg => console.log(msg) });
+      console.log(`Done: ${stats.totalCities} cities (${stats.updatedCities} updated, ${stats.removedCities} removed)`);
+    }
+    else throw Error('Usage: tokyo-city-data.ts seed EXISTING_WEB_ROOT | publish | reorganize | sync-search [--force]');
+  });
 }

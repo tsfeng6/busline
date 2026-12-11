@@ -1,0 +1,22 @@
+[Unit]
+Description=Busline Tokyo account and map gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=busline-data
+Group=busline-data
+WorkingDirectory=/opt/busline-server
+EnvironmentFile=/etc/busline-gateway.env
+ExecStart=/usr/bin/env node --import tsx scripts/tokyo-account-gateway.ts
+StateDirectory=busline-gateway
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+MemoryMax=384M
+
+[Install]
+WantedBy=multi-user.target

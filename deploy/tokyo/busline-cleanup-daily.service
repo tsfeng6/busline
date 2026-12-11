@@ -1,0 +1,9 @@
+[Unit]
+Description=Busline daily storage cleanup
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/busline-server
+Environment=BUSLINE_DATA_ROOT=/srv/busline-data
+ExecStart=/usr/bin/env node --import tsx scripts/cleanup-storage.ts daily

@@ -27,6 +27,7 @@ test('redact removes the token from log text', () => {
   assert.equal(redact('https://x-access-token:SECRET@github.com/a/b.git', 'SECRET'), 'https://x-access-token:[REDACTED]@github.com/a/b.git');
   assert.equal(redact('no token here', 'SECRET'), 'no token here');
   assert.equal(redact('plain text', undefined), 'plain text');
+  assert.equal(redact('raw a:b and encoded a%3Ab', 'a:b'), 'raw [REDACTED] and encoded [REDACTED]');
 });
 
 test('resolveRepoUrl prefers an existing origin remote', () => {

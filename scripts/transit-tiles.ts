@@ -90,7 +90,7 @@ export class TransitTilePublisher {
 
   constructor(private directory: string) {}
 
-  add(data: CityDataset) {
+  add(data: CityDataset, onTile?: (key: string, bytes: string) => void) {
     const stops = new Map<string, { id: string; name: string; lng: number; lat: number; address: string; lines: Set<string>; terminal: boolean }>();
     const stopKey = (name: string, lng: number, lat: number) => `${name}\0${lng},${lat}`;
     for (const stop of data.stops ?? []) {
@@ -122,12 +122,16 @@ export class TransitTilePublisher {
       };
       for (const line of data.lines ?? []) {
         if (!line.name || !line.path?.length) continue;
-        if (z === TIMELINE_TILE_ZOOM && (!formatOperatingTime(line.stime) || !formatOperatingTime(line.etime))) continue;
+        if (z === TIMELINE_TILE_ZOOM && (line.suspended || line.serviceCalendar || !formatOperatingTime(line.stime) || !formatOperatingTime(line.etime))) continue;
         // Keep the two compact display times with the tile. The viewport deliberately
         // avoids a second AMap request after a map click, so dropping these fields
         // makes an otherwise complete route look like it has no operating hours.
         for (const [key, paths] of tileRoutePaths(line.path, z)) {
-          add(key, [0, data.city, line.id ?? '', line.name, line.stime ?? '', line.etime ?? '', paths]);
+          const record = [0, data.city, line.id ?? '', line.name, line.stime ?? '', line.etime ?? '', paths];
+          const flags = (line.suspended ? 1 : 0) | (line.departures?.length || line.serviceCalendar?.mode === 'fixed' ? 2 : 0)
+            | (line.serviceCalendar ? 4 : 0);
+          if (flags) record.push(flags);
+          add(key, record);
         }
       }
       for (const stop of z === TIMELINE_TILE_ZOOM ? [] : stops.values()) {
@@ -139,7 +143,9 @@ export class TransitTilePublisher {
       for (const [key, lines] of records) {
         const path = join(this.directory, key + '.ndjson');
         mkdirSync(dirname(path), { recursive: true });
-        appendFileSync(path, lines.join('\n') + '\n');
+        const content = lines.join('\n') + '\n';
+        appendFileSync(path, content);
+        onTile?.(key, content);
         this.keys.add(key);
       }
     }

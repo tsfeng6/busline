@@ -27,7 +27,5 @@ jobs:
       - name: Check types
         run: |
           npm run lint
-          npm run lint:gateway
-          npm run lint:edgeone
       - name: Build frontend and server
         run: npm run build
