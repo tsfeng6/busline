@@ -104,6 +104,7 @@ import {
   swapDrawingStopNames,
   type DrawingEdgePosition,
   type DrawingPixel,
+  type LatLngPoint,
   type DrawnEdge,
   type DrawnNode,
 } from './utils/routeDrawingGraph';
@@ -116,78 +117,6 @@ import type { GameViewProps } from './types/gameView';
 import { isEditPath } from './pages/pagePath';
 import { contestRouteEndpoints, fullContestRouteName } from './utils/contestRouteName';
 
-const isFirebaseEnabled = () => true;
-
-const submitLineToFirebase = async (data: any) => {
-  const response = await fetch(`${API_BASE_URL}/api/submissions/submit`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
-  if (!response.ok) throw new Error('Submission failed');
-  return response.json();
-};
-
-const fetchApprovedLinesFromFirebase = async () => {
-  const response = await fetch(`${API_BASE_URL}/api/submissions/approved`);
-  if (!response.ok) throw new Error('Failed to fetch approved lines');
-  return response.json();
-};
-
-const checkSubmissionStatusFromFirebase = async (ids: string[]) => {
-  const response = await fetch(`${API_BASE_URL}/api/submissions/status?ids=${ids.join(',')}`);
-  if (!response.ok) return {};
-  return response.json();
-};
-
-const getPendingSubmissionsFromFirebase = async (adminSession?: string) => {
-  const response = await fetch(`${API_BASE_URL}/api/admin/pending`, {
-    headers: { 'x-admin-session': adminSession || '' }
-  });
-  if (!response.ok) throw new Error('Failed to fetch pending lines (Unauthorized)');
-  return response.json();
-};
-
-const updateSubmissionStatusInFirebase = async (id: string, status: string, rejectReason?: string, adminSession?: string) => {
-  const endpoint = status === 'approved' ? '/api/admin/approve' : '/api/admin/reject';
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    method: 'POST',
-    headers: { 
-      'Content-Type': 'application/json',
-      'x-admin-session': adminSession || ''
-    },
-    body: JSON.stringify({ id, rejectReason }),
-  });
-  if (!response.ok) throw new Error('Failed to update status (Unauthorized)');
-  return response.json();
-};
-
-const editApprovedLineInFirebase = async (id: string, name: string, adminSession?: string) => {
-  const response = await fetch(`${API_BASE_URL}/api/admin/edit-approved`, {
-    method: 'POST',
-    headers: { 
-      'Content-Type': 'application/json',
-      'x-admin-session': adminSession || ''
-    },
-    body: JSON.stringify({ id, name }),
-  });
-  if (!response.ok) throw new Error('Failed to edit approved line (Unauthorized)');
-  return response.json();
-};
-
-const deleteApprovedLineInFirebase = async (id: string, adminSession?: string) => {
-  const response = await fetch(`${API_BASE_URL}/api/admin/delete-approved`, {
-    method: 'POST',
-    headers: { 
-      'Content-Type': 'application/json',
-      'x-admin-session': adminSession || ''
-    },
-    body: JSON.stringify({ id }),
-  });
-  if (!response.ok) throw new Error('Failed to delete approved line (Unauthorized)');
-  return response.json();
-};
-
 const getInitialAmapConfig = () => {
   const defaultKey = import.meta.env.VITE_AMAP_KEY || '20f5c6b65349e5d4cb5f58c7e0c4a4ba'; 
   const defaultSecurityCode = import.meta.env.VITE_AMAP_SECURITY_CODE || '312d8a4369a48971f1f9e2b19280d075';
@@ -199,8 +128,7 @@ const getInitialAmapConfig = () => {
 const initialAmapConfig = getInitialAmapConfig();
 const AMAP_KEY = initialAmapConfig.key;
 const SECURITY_CODE = initialAmapConfig.securityCode;
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
-const ADMIN_GATEWAY_URL = (import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || API_BASE_URL || '').replace(/\/$/, '');
+const ADMIN_GATEWAY_URL = (import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || '').replace(/\/$/, '');
 const cocomapGateway = gatewayBase || ADMIN_GATEWAY_URL;
 const getSavedCocomapKey = () => {
   try { return readCocomapKey(typeof window === 'undefined' ? undefined : window.localStorage); }
@@ -536,82 +464,13 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   // WeChat Group QR Code management
   const [showWeChatQR, setShowWeChatQR] = useState(false);
   const [showQQGroup, setShowQQGroup] = useState(false);
-  const [adminSessionToken, setAdminSessionToken] = useState('');
-  const [wechatQRImg, setWechatQRImg] = useState(() => {
+  const [wechatQRImg] = useState(() => {
     return localStorage.getItem('app_wechat_qr_img') || '';
   });
-  const [wechatUploadTime, setWechatUploadTime] = useState(() => {
+  const [wechatUploadTime] = useState(() => {
     const saved = localStorage.getItem('app_wechat_qr_upload_time');
     return saved ? parseInt(saved, 10) : Date.now();
   });
-  const wechatFileInputRef = useRef<HTMLInputElement>(null);
-
-  // Load WeChat QR from server database on component mount
-  useEffect(() => {
-    // The legacy group-QR admin endpoint is not part of the static site.
-    // Avoid a noisy same-origin 404 when no separate API server is configured.
-    if (!API_BASE_URL) return;
-    const loadWeChatQR = async () => {
-      try {
-        const res = await fetch(`${API_BASE_URL}/api/settings/wechat_qr`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.value) {
-            if (data.value === 'DEFAULT_PLACEHOLDER') {
-              setWechatQRImg('');
-            } else {
-              setWechatQRImg(data.value);
-              if (data.updatedAt) {
-                setWechatUploadTime(data.updatedAt);
-                localStorage.setItem('app_wechat_qr_upload_time', data.updatedAt.toString());
-                localStorage.setItem('app_wechat_qr_img', data.value);
-              }
-            }
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load WeChat QR from database:', err);
-      }
-    };
-    loadWeChatQR();
-  }, []);
-
-  const handleWeChatQRUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      const base64 = event.target?.result as string;
-      if (base64) {
-        try {
-          const response = await fetch(`${API_BASE_URL}/api/settings/wechat_qr`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-admin-session': adminSessionToken },
-            body: JSON.stringify({
-              value: base64,
-            }),
-          });
-
-          if (response.ok) {
-            localStorage.setItem('app_wechat_qr_img', base64);
-            const now = Date.now();
-            localStorage.setItem('app_wechat_qr_upload_time', now.toString());
-            setWechatQRImg(base64);
-            setWechatUploadTime(now);
-            alert('微信群二维码图已成功保存至服务器云端数据库！');
-          } else {
-            const errData = await response.json();
-            alert(`上传失败：${errData.error || '服务器拒绝请求'}`);
-          }
-        } catch (err) {
-          console.error('Upload wechat QR error:', err);
-          alert('上传失败，无法连接到服务器数据库。');
-        }
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
   const getWeChatExpiryDate = () => {
     let baseTime = wechatUploadTime;
     if (!localStorage.getItem('app_wechat_qr_upload_time')) {
@@ -713,7 +572,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
 
   // --- USER DEFINED DRAWING AND ADMIN STATES ---
   // Switch to show user submitted data (defaults to false / disabled)
-  const [showUserSubmittedData, setShowUserSubmittedData] = useState<boolean>(false);
+  const [showUserSubmittedData] = useState<boolean>(false);
   const [isDrawingMode, setIsDrawingMode] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const isDrawingModeRef = useRef(isDrawingMode);
@@ -882,22 +741,9 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
 
   const [submitCity, setSubmitCity] = useState('');
   const [submitLineName, setSubmitLineName] = useState('');
-  const [submitUserNickname, setSubmitUserNickname] = useState('');
   const [submitDataSourceText, setSubmitDataSourceText] = useState('');
   const [submitDataSourceImages, setSubmitDataSourceImages] = useState<string[]>([]);
-  const [rejectingSubId, setRejectingSubId] = useState<string | null>(null);
-  const [rejectReasonValue, setRejectReasonValue] = useState('');
-  const [notification, setNotification] = useState<{ show: boolean, approved: number, rejected: number, timeStr: string } | null>(null);
-  const [collapsedCities, setCollapsedCities] = useState<Record<string, boolean>>({});
-
-  const [showHistoryModal, setShowHistoryModal] = useState(false);
-  const [historicalSubmissions, setHistoricalSubmissions] = useState<any[]>(() => {
-    const saved = localStorage.getItem('user_drawn_lines_history');
-    return saved ? JSON.parse(saved) : [];
-  });
-
   const [approvedUserLines, setApprovedUserLines] = useState<any[]>([]);
-  const [submissionStatuses, setSubmissionStatuses] = useState<Record<string, string>>({});
 
   const [filterUserSubmissions, setFilterUserSubmissions] = useState(() => {
     const saved = localStorage.getItem('app_filter_user_submissions');
@@ -1043,13 +889,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   // Admin and stats
   const [showAdminLogin, setShowAdminLogin] = useState(false);
   const [adminPassword, setAdminPassword] = useState('');
-  const [adminMode, setAdminMode] = useState(false); // keep for compatibility or reference if needed
-  const [showAuditModal, setShowAuditModal] = useState(false);
-  const [showManageModal, setShowManageModal] = useState(false);
-  const [editingLineId, setEditingLineId] = useState<string | null>(null);
-  const [deletingLineId, setDeletingLineId] = useState<string | null>(null);
-  const [editingLineName, setEditingLineName] = useState('');
-  const [pendingSubmissions, setPendingSubmissions] = useState<any[]>([]);
   const [connectivityToast, setConnectivityToast] = useState<string | null>(null);
   const [apiErrorNotification, setApiErrorNotification] = useState<string | null>(null);
 
@@ -1311,169 +1150,34 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     return () => { if (markers.length) mapInstance.remove(markers); };
   }, [boxSelectedStops, mapInstance, showMinigameModal, showTimeline]);
 
-  // Status check & approved lines fetch
-  const fetchApprovedLines = async () => {
-    try {
-      let list: any[] = [];
-      if (isFirebaseEnabled()) {
-        console.log("Server is active, fetching approved lines from backend API...");
-        list = await fetchApprovedLinesFromFirebase();
-      } else {
-        const url = `${API_BASE_URL}/api/submissions/approved`;
-        const res = await fetch(url);
-        if (!res.ok) {
-          throw new Error(`HTTP error! status: ${res.status}`);
-        }
-        const data = await res.json();
-        list = data || [];
-      }
-
-      setApprovedUserLines(showUserSubmittedData ? list : []);
-
-      // Load user submitted lines into fetchedLinesCache
-      list.forEach((ul: any) => {
-        fetchedLinesCache.current.set(ul.name, {
-          id: ul.id,
-          name: ul.name,
-          path: ul.path.map((p: any) => Array.isArray(p) ? p : [p.lng, p.lat]),
-          stops: [],
-          start_stop: ul.via_stops[0]?.name || '始发站',
-          end_stop: ul.via_stops[ul.via_stops.length - 1]?.name || '终点站',
-          via_stops: ul.via_stops || [],
-          isUserSubmitted: true,
-          creatorNickname: ul.creatorNickname
-        } as any);
-      });
-      setCacheUpdateTick(value => value + 1);
-    } catch (err) {
-      console.error('Failed to fetch approved user lines:', err);
-      // Clean fallback from localStorage if backend is purely offline or unreachable
-      const localSaved = localStorage.getItem('client_approved_user_lines');
-      let list: any[] = [];
-      if (localSaved) {
-        try {
-          list = JSON.parse(localSaved);
-        } catch (e) {
-          console.error(e);
-        }
-      }
-      setApprovedUserLines(showUserSubmittedData ? list : []);
-      list.forEach((ul: any) => {
-        fetchedLinesCache.current.set(ul.name, {
-          id: ul.id,
-          name: ul.name,
-          path: ul.path.map((p: any) => Array.isArray(p) ? p : [p.lng, p.lat]),
-          stops: [],
-          start_stop: ul.via_stops[0]?.name || '始发站',
-          end_stop: ul.via_stops[ul.via_stops.length - 1]?.name || '终点站',
-          via_stops: ul.via_stops || [],
-          isUserSubmitted: true,
-          creatorNickname: ul.creatorNickname
-        } as any);
-      });
-      setCacheUpdateTick(value => value + 1);
-    }
-  };
-
-  const checkSubmissionStatuses = async (historicalList: any[]) => {
-    if (!historicalList || !Array.isArray(historicalList) || historicalList.length === 0) return;
-    try {
-      const validIds = historicalList
-        .map((h: any) => h && h.id)
-        .filter((id): id is string => typeof id === 'string' && id.trim() !== '');
-
-      if (validIds.length === 0) return;
-
-      let data: Record<string, string> = {};
-      if (isFirebaseEnabled()) {
-        data = await checkSubmissionStatusFromFirebase(validIds);
-      } else {
-        const ids = validIds.join(',');
-        const url = `${API_BASE_URL}/api/submissions/status?ids=${encodeURIComponent(ids)}`;
-        const res = await fetch(url);
-        if (!res.ok) {
-          throw new Error(`HTTP error! status: ${res.status}`);
-        }
-        data = await res.json();
-      }
-
-      // Compare with existing local statuses to find newly processed items
-      let newlyApproved = 0;
-      let newlyRejected = 0;
-      let transitionTime: number | null = null;
-
-      historicalList.forEach((h: any) => {
-        if (h && h.id && data[h.id]) {
-          const prevStatus = h.status || 'pending';
-          const newStatus = data[h.id];
-          if (prevStatus === 'pending' && (newStatus === 'approved' || newStatus === 'rejected')) {
-            if (newStatus === 'approved') newlyApproved++;
-            if (newStatus === 'rejected') newlyRejected++;
-            if (!transitionTime || h.timestamp > transitionTime) {
-              transitionTime = h.timestamp;
-            }
-          }
-        }
-      });
-
-      if (newlyApproved > 0 || newlyRejected > 0) {
-        const d = transitionTime ? new Date(transitionTime) : new Date();
-        const timeStr = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
-        setNotification({
-          show: true,
-          approved: newlyApproved,
-          rejected: newlyRejected,
-          timeStr
-        });
-      }
-
-      // Merge with custom statuses of lines locally saved/approved
-      const mergedStatuses = { ...data };
-      historicalList.forEach((h: any) => {
-        if (h && h.id && !mergedStatuses[h.id]) {
-          mergedStatuses[h.id] = h.status || 'approved';
-        }
-      });
-      setSubmissionStatuses(mergedStatuses);
-
-      // Save transitions to local storage immediately so notification only triggers once on this page session
-      const updatedHistory = historicalList.map((h: any) => {
-        if (h && h.id && data[h.id]) {
-          const reasonKey = h.id + '_reason';
-          const rejectReason = data[reasonKey];
-          return {
-            ...h,
-            status: data[h.id],
-            rejectReason: rejectReason || h.rejectReason || undefined
-          };
-        }
-        return h;
-      });
-      setHistoricalSubmissions(updatedHistory);
-      localStorage.setItem('user_drawn_lines_history', JSON.stringify(updatedHistory));
-    } catch (err) {
-      console.error('Failed to check statuses, using local fallback:', err);
-      // Fallback: assume all local history items are 'approved' or keep original status
-      const localStatuses: Record<string, string> = {};
-      historicalList.forEach((h: any) => {
-        if (h && h.id) {
-          localStatuses[h.id] = h.status || 'approved';
-        }
-      });
-      setSubmissionStatuses(localStatuses);
-    }
-  };
-
-  // Periodic triggers or initial trigger
+  // Older clients could save approved lines locally. Keep these readable without
+  // requesting the retired submissions API or rewriting the saved data.
   useEffect(() => {
-    void fetchApprovedLines();
+    let lines: BusLine[] = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem('client_approved_user_lines') || '[]');
+      if (Array.isArray(saved)) lines = saved;
+    } catch {
+      return;
+    }
+    setApprovedUserLines(showUserSubmittedData ? lines : []);
+    for (const line of lines) {
+      if (!line?.name || !Array.isArray(line.path)) continue;
+      const stops = Array.isArray(line.via_stops) ? line.via_stops : [];
+      fetchedLinesCache.current.set(line.name, {
+        id: line.id,
+        name: line.name,
+        path: line.path.map((point: [number, number] | LatLngPoint) => Array.isArray(point) ? point : [point.lng, point.lat]),
+        stops: [],
+        start_stop: stops[0]?.name || '始发站',
+        end_stop: stops.at(-1)?.name || '终点站',
+        via_stops: stops,
+        isUserSubmitted: true,
+        creatorNickname: line.creatorNickname,
+      });
+    }
+    setCacheUpdateTick(value => value + 1);
   }, [showUserSubmittedData]);
-
-  useEffect(() => {
-    if (showUserSubmittedData && historicalSubmissions.length > 0) {
-      checkSubmissionStatuses(historicalSubmissions);
-    }
-  }, [historicalSubmissions, showUserSubmittedData]);
 
   // Translation dictionary (Simplified for Chinese)
   const translations: Record<string, string> = {
@@ -3301,141 +3005,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   };
 
   const handleOpenSubmitDialog = () => {
-    if (editorPage && editorTarget?.draft) { openWorkspaceDraft(editorTarget.draft, true); return; }
-    if (drawingCompleteError) {
-      showDrawingHint(drawingCompleteError);
-      return;
-    }
-    if (drawnPoints.length < 2 && editorLineStatus !== 'deleted') return;
-    if (editorPage && editorTarget) {
-      setSubmitCity(editorTarget.line.city || editQuery.get('city') || currentCity);
-      setShowSubmitModal(true);
-      return;
-    }
-
-    const AMap = (window as any).AMap;
-    if (AMap && AMap.Geocoder) {
-      const geocoder = new (amapSearch(AMap).Geocoder)();
-      setLoading(true);
-      geocoder.getAddress([drawnPoints[0].lng, drawnPoints[0].lat], (status: string, result: any) => {
-        setLoading(false);
-        if (status === 'complete' && result.regeocode) {
-          const ac = result.regeocode.addressComponent;
-          setSubmitCity(ac.city || ac.province || currentCity || '未知城市');
-        } else {
-          setSubmitCity(currentCity || '未知城市');
-        }
-        setShowSubmitModal(true);
-      });
-    } else {
-      setSubmitCity(currentCity || '未知城市');
-      setShowSubmitModal(true);
-    }
-  };
-
-  const handleSubmitSubmission = async () => {
-    const lineName = submitLineName.trim();
-    const nickname = editorPage ? gameAccount?.displayName || gameAccount?.id || '' : submitUserNickname.trim();
-
-    if (editorPage) { saveWorkspaceInfo(); return; }
-    if (!lineName || !nickname) {
-      alert('全部文本字段（线路名称、绘图者昵称）均为必填项！');
-      return;
-    }
-
-    const preserveGeometry = Boolean(
-      editorPage && editorTarget && editorTarget.originalPoints === drawnPoints && editorTarget.originalEdges === drawnEdges,
-    );
-    const serialized = preserveGeometry && editorTarget
-      ? {
-          polyline: editorTarget.line.path.map(([lng, lat]) => ({ lng, lat })),
-          stops: editorTarget.line.via_stops.map(s => ({ name: s.name, location: s.location })),
-        }
-      : serializeDrawingGraph({
-          nodes: drawnPoints,
-          edges: drawnEdges,
-          startNodeId: selectedPointIdx !== null ? drawnPoints[selectedPointIdx]?.id ?? null : null,
-        });
-
-    if ('error' in serialized) {
-      alert(serialized.error);
-      return;
-    }
-
-    const fullPolyline = serialized.polyline;
-    const stops = serialized.stops;
-
-    const submissionId = 'line_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
-
-    const submissionData = {
-      id: submissionId,
-      name: lineName,
-      creatorNickname: nickname,
-      city: submitCity,
-      district: '',
-      path: fullPolyline,
-      via_stops: stops,
-      status: 'pending',
-      dataSourceText: submitDataSourceText || '',
-      dataSourceImage: submitDataSourceImages.length > 0 ? JSON.stringify(submitDataSourceImages) : null,
-      timestamp: Date.now()
-    };
-
-    // Save locally
-    const updatedHistory = [submissionData, ...historicalSubmissions];
-    setHistoricalSubmissions(updatedHistory);
-    localStorage.setItem('user_drawn_lines_history', JSON.stringify(updatedHistory));
-
-    // Submit to Firebase or Express backend folder
-    try {
-      setLoading(true);
-      if (isFirebaseEnabled()) {
-        const result = await submitLineToFirebase(submissionData);
-        setLoading(false);
-        if (result.success) {
-          alert('您的自绘线路已成功通过服务器提交至审核列表中！后续可在“查看历史提交”中跟踪动态审核结果。');
-          setDrawnPoints([]);
-          setUndoStack([]);
-          setRedoStack([]);
-          setSelectedPointIdx(null);
-          setIsDrawingMode(false);
-          setShowSubmitModal(false);
-          setSubmitLineName('');
-          setSubmitDataSourceText('');
-          setSubmitDataSourceImages([]);
-          checkSubmissionStatuses(updatedHistory);
-        } else {
-          alert(`提交失败：${result.error || '无法保存该路线到服务器，请检查网络后重试。'}`);
-        }
-      } else {
-        const res = await fetch(`${API_BASE_URL}/api/submissions/submit`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(submissionData)
-        });
-        const resData = await res.json();
-        setLoading(false);
-
-        if (resData.success) {
-          alert('您的自绘线路已成功提交至“审核”文件夹！后续可在“查看历史提交”中查看审核结果状态。');
-          setDrawnPoints([]);
-          setUndoStack([]);
-          setRedoStack([]);
-          setSelectedPointIdx(null);
-          setIsDrawingMode(false);
-          setShowSubmitModal(false);
-          setSubmitLineName('');
-          setSubmitDataSourceText('');
-          setSubmitDataSourceImages([]);
-        } else {
-          alert('提交失败: ' + (resData.error || '未知错误'));
-        }
-      }
-    } catch (err: any) {
-      setLoading(false);
-      console.error('Submission error:', err);
-      alert('提交失败，无法连接到服务器进行审核提交，请稍后再试。');
-    }
+    if (editorTarget?.draft) { openWorkspaceDraft(editorTarget.draft, true); return; }
+    if (drawingCompleteError) { showDrawingHint(drawingCompleteError); return; }
+    if (!editorTarget || (drawnPoints.length < 2 && editorLineStatus !== 'deleted')) return;
+    setSubmitCity(editorTarget.line.city || editQuery.get('city') || currentCity);
+    setShowSubmitModal(true);
   };
 
   const handleFooterClick = () => {
@@ -3446,9 +3020,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       if (nextCount >= 3) {
         if (isAdminVerified) {
           setIsAdminVerified(false);
-          setAdminSessionToken('');
-          setShowAuditModal(false);
-          setShowManageModal(false);
           alert('管理员模式已退出！');
         } else {
           setShowAdminLogin(true);
@@ -3485,10 +3056,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           throw new Error('管理员会话创建失败');
         }
         setIsAdminVerified(true);
-        setAdminSessionToken(payload.sessionToken);
         setShowAdminLogin(false);
         setAdminPassword('');
-        fetchPendingSubmissions(payload.sessionToken);
         alert('安全密码验证成功！管理员模式已激活。');
       } else {
         alert('安全凭据校验失败！请确定输入正确的管理员私钥。');
@@ -3497,222 +3066,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       setLoading(false);
       console.error(err);
       alert('密码校验异常，无法连接到后台服务器进行验证。');
-    }
-  };
-
-  const fetchPendingSubmissions = async (customSession?: string) => {
-    try {
-      const session = customSession || adminSessionToken;
-      if (!session) return;
-
-      if (isFirebaseEnabled()) {
-        const data = await getPendingSubmissionsFromFirebase(session);
-        setPendingSubmissions(data || []);
-      } else {
-        const res = await fetch(`${API_BASE_URL}/api/admin/pending`, {
-          headers: { 'x-admin-session': session }
-        });
-        const data = await res.json();
-        setPendingSubmissions(data || []);
-      }
-    } catch (err) {
-      console.error('Failed to query pending registrations:', err);
-    }
-  };
-
-  const handleAdminAction = async (id: string, action: 'approve' | 'reject', rejectReason?: string) => {
-    try {
-      setLoading(true);
-      if (isFirebaseEnabled()) {
-        const success = await updateSubmissionStatusInFirebase(id, action === 'approve' ? 'approved' : 'rejected', rejectReason, adminSessionToken);
-        setLoading(false);
-        if (success) {
-          alert(action === 'approve' ? '审核通过，已将该线路设置为正式发布状态！所有人现在都可以实时看到了！' : '线路已被拒绝，其退回原因已记录。');
-          fetchPendingSubmissions();
-          fetchApprovedLines();
-          checkSubmissionStatuses(historicalSubmissions);
-        } else {
-          alert('管理员执行操作发生服务器数据库错误，请检查服务器日志后重试。');
-        }
-      } else {
-        const pathUrl = action === 'approve' ? `${API_BASE_URL}/api/admin/approve` : `${API_BASE_URL}/api/admin/reject`;
-        const res = await fetch(pathUrl, {
-          method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'x-admin-session': adminSessionToken
-          },
-          body: JSON.stringify({ id, rejectReason })
-        });
-        const data = await res.json();
-        setLoading(false);
-
-        if (data.success) {
-          alert(action === 'approve' ? '审核通过，已将该线路从“审核”文件夹移至正式发布的“用户提交”文件夹！' : '线路已被拒绝，其退回原因已记录。');
-          fetchPendingSubmissions();
-          fetchApprovedLines();
-          checkSubmissionStatuses(historicalSubmissions);
-        } else {
-          alert('管理员执行操作发生错误: ' + (data.error || '未知错误'));
-        }
-      }
-    } catch (err: any) {
-      setLoading(false);
-      alert('请求网络发生网络错误: ' + err.message);
-    }
-  };
-
-  const handleEditApprovedLine = async (id: string, newName: string) => {
-    if (!newName.trim()) {
-      alert('线路名称不能为空！');
-      return;
-    }
-    try {
-      setLoading(true);
-      if (isFirebaseEnabled()) {
-        const success = await editApprovedLineInFirebase(id, newName.trim(), adminSessionToken);
-        setLoading(false);
-        if (success) {
-          alert('线路名称在云数据库中更新成功！');
-          setEditingLineId(null);
-          fetchApprovedLines();
-        } else {
-          alert('修改名称失败：云数据库写入异常。');
-        }
-      } else {
-        const res = await fetch(`${API_BASE_URL}/api/admin/edit-approved`, {
-          method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'x-admin-session': adminSessionToken
-          },
-          body: JSON.stringify({ id, name: newName.trim() })
-        });
-        const data = await res.json();
-        setLoading(false);
-        if (data.success) {
-          alert('线路名称已更新成功！');
-          setEditingLineId(null);
-          fetchApprovedLines();
-        } else {
-          alert('修改名称失败: ' + (data.error || '未知错误'));
-        }
-      }
-    } catch (err: any) {
-      setLoading(false);
-      console.warn('Backend unavailable, falling back to local edit:', err);
-      const localSaved = localStorage.getItem('client_approved_user_lines');
-      if (localSaved) {
-        try {
-          let list = JSON.parse(localSaved);
-          list = list.map((item: any) => item.id === id ? { ...item, name: newName.trim() } : item);
-          localStorage.setItem('client_approved_user_lines', JSON.stringify(list));
-
-          // Also edit history if it exists
-          const histSaved = localStorage.getItem('user_drawn_lines_history');
-          if (histSaved) {
-            let hist = JSON.parse(histSaved);
-            hist = hist.map((item: any) => item.id === id ? { ...item, name: newName.trim() } : item);
-            localStorage.setItem('user_drawn_lines_history', JSON.stringify(hist));
-            setHistoricalSubmissions(hist);
-          }
-
-          alert('【本地修改成功】线路名已在本地缓存中更新！');
-          setEditingLineId(null);
-          fetchApprovedLines();
-        } catch (e) {
-          console.error(e);
-        }
-      } else {
-        alert('网络连接错误: ' + err.message);
-      }
-    }
-  };
-
-  const handleDeleteApprovedLine = async (id: string) => {
-    try {
-      setLoading(true);
-      if (isFirebaseEnabled()) {
-        const success = await deleteApprovedLineInFirebase(id, adminSessionToken);
-        setLoading(false);
-        if (success) {
-          alert('线路从云数据库中删除成功！');
-          setDeletingLineId(null);
-          fetchApprovedLines();
-          checkSubmissionStatuses(historicalSubmissions);
-        } else {
-          alert('删除线路失败：云数据库删除操作异常。');
-        }
-      } else {
-        const res = await fetch(`${API_BASE_URL}/api/admin/delete-approved`, {
-          method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'x-admin-session': adminSessionToken
-          },
-          body: JSON.stringify({ id })
-        });
-        const data = await res.json();
-        setLoading(false);
-        if (data.success) {
-          setDeletingLineId(null);
-          fetchApprovedLines();
-          checkSubmissionStatuses(historicalSubmissions);
-        } else {
-          alert('删除线路失败: ' + (data.error || '未知错误'));
-        }
-      }
-    } catch (err: any) {
-      setLoading(false);
-      console.warn('Backend unavailable, falling back to local delete:', err);
-      const localSaved = localStorage.getItem('client_approved_user_lines');
-      const histSaved = localStorage.getItem('user_drawn_lines_history');
-
-      let deletedFromLocal = false;
-      if (localSaved) {
-        try {
-          let list = JSON.parse(localSaved);
-          const initialLength = list.length;
-          list = list.filter((item: any) => item.id !== id);
-          if (list.length !== initialLength) {
-            localStorage.setItem('client_approved_user_lines', JSON.stringify(list));
-            deletedFromLocal = true;
-          }
-        } catch (e) {
-          console.error(e);
-        }
-      }
-
-      if (histSaved) {
-        try {
-          let hist = JSON.parse(histSaved);
-          hist = hist.filter((item: any) => item.id !== id);
-          localStorage.setItem('user_drawn_lines_history', JSON.stringify(hist));
-          setHistoricalSubmissions(hist);
-          deletedFromLocal = true;
-        } catch (e) {
-          console.error(e);
-        }
-      }
-
-      if (deletedFromLocal) {
-        setDeletingLineId(null);
-        fetchApprovedLines();
-        checkSubmissionStatuses(historicalSubmissions);
-      } else {
-        alert('网络连接错误: ' + err.message);
-      }
-    }
-  };
-
-  const handlePreviewLineOnMap = (line: any) => {
-    const AMap = (window as any).AMap;
-    if (AMap && mapInstance) {
-      const lineToRender = {
-        ...line,
-        isUserSubmitted: true
-      };
-      renderBusLine(lineToRender, AMap, mapInstance, true, true, true);
     }
   };
 
@@ -5050,62 +4403,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                   event.preventDefault();
                   enterEditor('/edit/');
                 }}><Edit3 size={18} /></a>}
-              {!routeEditorEnabled && showUserSubmittedData && (
-                <div className="pointer-events-auto shrink-0">
-                  <button 
-                    onClick={() => {
-                      setIsDrawingMode(true);
-                      setDrawnPoints([]);
-                      setUndoStack([]);
-                      setRedoStack([]);
-                      setSelectedPointIdx(null);
-                      setShowExitConfirm(false);
-                      setIsBoxSelectMode(false);
-                      setBoxSelectedStops([]);
-                    }}
-                    className="backdrop-blur-md bg-m3-surface/90 border border-m3-outline-variant/30 w-[42px] h-[42px] rounded-2xl shadow-sm flex items-center justify-center text-slate-700 hover:bg-m3-surface-container-high hover:scale-105 transition-all duration-200 active:scale-90 group"
-                    title="进入线路绘制模式"
-                  >
-                    <Paintbrush className="w-4.5 h-4.5 text-slate-700 group-hover:text-m3-primary transition-transform group-hover:scale-110" />
-                  </button>
-                </div>
-              )}
-
-              {/* Admin-only buttons if verified */}
-              {isAdminVerified && (
-                <>
-                  {/* Audit Review FAB */}
-                  <div className="pointer-events-auto shrink-0">
-                    <button 
-                      onClick={() => {
-                        setShowAuditModal(p => !p);
-                        setShowManageModal(false);
-                        fetchPendingSubmissions();
-                      }}
-                      className={`backdrop-blur-md border border-m3-outline-variant/30 w-[42px] h-[42px] rounded-2xl shadow-sm flex items-center justify-center transition-all duration-200 active:scale-90 group ${showAuditModal ? 'bg-amber-600 text-white hover:scale-105' : 'bg-m3-surface/90 text-amber-700 hover:bg-m3-surface-container-high hover:scale-105'}`}
-                      title="自绘线路待审核中心"
-                    >
-                      <ClipboardCheck className="w-4.5 h-4.5 transition-transform group-hover:scale-110" />
-                    </button>
-                  </div>
-
-                  {/* Data Management FAB */}
-                  <div className="pointer-events-auto shrink-0">
-                    <button 
-                      onClick={() => {
-                        setShowManageModal(p => !p);
-                        setShowAuditModal(false);
-                        fetchApprovedLines();
-                      }}
-                      className={`backdrop-blur-md border border-m3-outline-variant/30 w-[42px] h-[42px] rounded-2xl shadow-sm flex items-center justify-center transition-all duration-200 active:scale-90 group ${showManageModal ? 'bg-m3-primary text-m3-on-primary hover:scale-105' : 'bg-m3-surface/90 text-slate-700 hover:bg-m3-surface-container-high hover:scale-105'}`}
-                      title="批量管理已发布的用户数据"
-                    >
-                      <Database className="w-4.5 h-4.5 transition-transform group-hover:scale-110" />
-                    </button>
-                  </div>
-                </>
-              )}
-
               <a href="/game"
                 className="workspace-control pointer-events-auto inline-flex h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-m3-primary px-3.5 text-[12px] font-extrabold text-white transition hover:bg-[#285489] active:scale-95 md:gap-2 md:px-4 md:text-[13px]">
                 <Gamepad2 className="h-4 w-4" aria-hidden="true" />
@@ -5824,163 +5121,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         {showTimeline && <TimelineBar minute={timelineMinute} onChange={minute => { setTimelinePlaying(false); setTimelineMinute(minute); setSelectedSegmentLines(null); setSelectedStop(null); }} onClose={() => setShowTimeline(false)} onTogglePlayback={() => setTimelinePlaying(value => !value)} playing={timelinePlaying}
           viewport={tiledTimeline} overview={tiledTimeline && timelineTileStats.overview} active={tiledTimeline ? timelineTileStats.active : timelineActiveCount} total={tiledTimeline ? timelineTileStats.total : timelineLines.length} />}
 
-        {/* Custom Drawing Mode HUD Floating Toolbar Panel */}
-        {!editorPage && isDrawingMode && (
-          <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-30 w-[95%] max-w-3xl backdrop-blur-2xl bg-slate-900/95 text-white border border-slate-700/80 rounded-3xl p-4 shadow-[0_20px_50px_rgba(0,0,0,0.5)] flex flex-col md:flex-row items-center justify-between gap-4 pointer-events-auto">
-            {/* Left instructions or stats */}
-            <div className="flex items-center gap-3">
-              <button
-                onClick={openNoticeManually}
-                className="backdrop-blur-md bg-slate-800 hover:bg-slate-700/80 border border-slate-700/80 p-2 rounded-xl text-emerald-400 hover:text-emerald-300 transition-all active:scale-95 flex items-center justify-center shrink-0"
-                title="查看绘制功能提示"
-              >
-                <Info className="w-3.5 h-3.5" />
-              </button>
-              <div className="flex flex-col">
-                <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider">绘制模式</span>
-                <span className="text-xs font-bold text-slate-200">
-                  {drawnPoints.length === 0 
-                    ? '点击地图即可绘制' 
-                    : `已绘: ${drawnPoints.length}点 | 站台: ${drawnPoints.filter(p => p.isStop).length}个`
-                  }
-                </span>
-              </div>
-            </div>
-
-            {/* Button groups */}
-            <div className="flex items-center flex-wrap gap-2 md:gap-2.5">
-              <button
-                onClick={() => setShowHistoryModal(true)}
-                className="px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold hover:bg-slate-700 active:scale-95 transition-all text-slate-300"
-                title="查看历史提交"
-              >
-                查看历史提交
-              </button>
-
-              {/* Mode Switcher Group */}
-              <div className="flex items-center bg-slate-850 border border-slate-800 rounded-xl p-0.5 shadow-inner shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setDrawingSubMode('snap')}
-                  className={`px-3 py-1.5 rounded-lg flex items-center gap-1 text-xs font-black transition-all ${
-                    drawingSubMode === 'snap'
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-                  }`}
-                  title="智能吸附：沿道路智能寻路吸附"
-                >
-                  <Magnet className="w-3.5 h-3.5" />
-                  <span>智能吸附</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDrawingSubMode('straight')}
-                  className={`px-3 py-1.5 rounded-lg flex items-center gap-1 text-xs font-black transition-all ${
-                    drawingSubMode === 'straight'
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-                  }`}
-                  title="直线：点击位置直接连直线"
-                >
-                  <GitCommit className="w-3.5 h-3.5" />
-                  <span>直线</span>
-                </button>
-              </div>
-
-              <button
-                onClick={handleAddStopAtSelected}
-                disabled={selectedPointIdx === null}
-                className="p-2.5 rounded-xl bg-blue-600/95 text-white border border-blue-500 hover:bg-blue-600 disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition-all shrink-0"
-                title={selectedPointIdx !== null && drawnPoints[selectedPointIdx]?.isStop ? '修改站点名称' : '设为站点并命名'}
-              >
-                <MapPin className="w-4 h-4" />
-              </button>
-
-              <button
-                onClick={handleOpenSubmitDialog}
-                disabled={drawnPoints.length < 2}
-                className="p-2.5 rounded-xl bg-emerald-600 text-white border border-emerald-500 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition-all shrink-0"
-                title="提交路线"
-              >
-                <Check className="w-4 h-4" />
-              </button>
-
-              {showExitConfirm ? (
-                <div className="flex items-center gap-1 bg-m3-error-container/20 border border-m3-error/20 p-1 rounded-xl shrink-0">
-                  <span className="text-[9px] font-black text-m3-error px-1">确认退出?</span>
-                  <button
-                    onClick={() => {
-                      setIsDrawingMode(false);
-                      setDrawnPoints([]);
-                      setUndoStack([]);
-                      setRedoStack([]);
-                      setSelectedPointIdx(null);
-                      setShowExitConfirm(false);
-                    }}
-                    className="px-2 py-1 bg-m3-error hover:opacity-90 text-white font-black text-[9px] rounded-lg transition-all text-center leading-none"
-                  >
-                    确认
-                  </button>
-                  <button
-                    onClick={() => setShowExitConfirm(false)}
-                    className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-[9px] rounded-lg transition-all text-center leading-none"
-                  >
-                    取消
-                  </button>
-                </div>
-              ) : (
-                <button
-                  onClick={() => {
-                    if (drawnPoints.length === 0) {
-                      setIsDrawingMode(false);
-                      setDrawnPoints([]);
-                      setUndoStack([]);
-                      setRedoStack([]);
-                      setSelectedPointIdx(null);
-                    } else {
-                      setShowExitConfirm(true);
-                    }
-                  }}
-                  className="p-2.5 rounded-xl bg-m3-error-container/20 text-m3-error border border-m3-error/30 hover:bg-m3-error-container/40 active:scale-95 transition-all shrink-0"
-                  title="退出"
-                >
-                  <LogOut className="w-4 h-4" />
-                </button>
-              )}
-
-              {/* 上一步和下一步放到最边缘并且为一个模块里 */}
-              <div className="flex items-center bg-slate-800 border border-slate-700 rounded-xl divide-x divide-slate-700 overflow-hidden shrink-0 ml-auto select-none">
-                <button
-                  onClick={handleUndo}
-                  disabled={undoStack.length === 0}
-                  className="p-2 md:p-2.5 text-slate-300 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
-                  title="上一步"
-                >
-                  <Undo className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={handleRedo}
-                  disabled={redoStack.length === 0}
-                  className="p-2 md:p-2.5 text-slate-300 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
-                  title="下一步"
-                >
-                  <Redo className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {stationMoveOverlay}
-
-        {drawingMenu && editorPage && !reviewing && isDrawingMode && !isEditorDeleted && <DrawingContextMenu
-          menu={drawingMenu} menuRef={drawingMenuRef} points={drawnPoints} onClose={closeDrawingMenu}
-          onInsert={edge => { setStationInsertion(edge); setNamingValue(''); }}
-          onMove={beginStationMove}
-          onRename={(index, name) => { setNamingStopIdx(index); setNamingValue(name); }}
-          onClearStop={handleClearStopAtIndex} onDeleteEdge={handleDeleteDrawingEdge} onDeletePoint={handleDeletePointAtIndex}
-        />}
-
         {/* Naming Station Overlay Pop-up Modal */}
         {(namingStopIdx !== null || stationInsertion) && createPortal(
           <div className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-slate-950/20 backdrop-blur-sm pointer-events-auto">
@@ -6025,7 +5165,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
             <div className={`bg-slate-900 border border-slate-700 px-6 py-6 rounded-[2.5rem] shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
               <div className="flex items-center gap-2">
                 <span className={`w-2 h-2 rounded-full ${editorLineStatus === 'deleted' ? 'bg-red-500' : editorLineStatus === 'suspended' ? 'bg-slate-400' : 'bg-emerald-500 animate-pulse'}`} />
-                <h3 className="text-base font-black tracking-tight">{editorPage ? '线路信息与证明材料' : '提交线路'}</h3>
+                <h3 className="text-base font-black tracking-tight">线路信息与证明材料</h3>
                 {editorPage && editorLineStatus === 'suspended' && (
                   <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-700">停运线路</span>
                 )}
@@ -6033,7 +5173,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                   <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">不存在线路 · 审核后删除</span>
                 )}
               </div>
-              {!editorPage && <p className="text-xs text-slate-400">核对线路信息后提交审核。</p>}
 
               {editorPage && editorTarget?.siblings && editorTarget.siblings.length > 0 && (() => {
                 const isUnsuspending = Boolean(editorTarget.draft?.workspace?.originalSuspended && editorLineStatus === 'normal');
@@ -6091,17 +5230,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                     className="px-3 py-2.5 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-emerald-500 text-xs font-bold placeholder:text-slate-500 w-full"
                   />
                 </div>
-
-                {!editorPage && <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400">署名 (必填)</label>
-                  <input
-                    type="text"
-                    placeholder="您的昵称"
-                    value={submitUserNickname}
-                    onChange={e => setSubmitUserNickname(e.target.value)}
-                    className="px-3 py-2.5 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-emerald-500 text-xs font-bold placeholder:text-slate-500 w-full"
-                  />
-                </div>}
 
                 <div className="flex flex-col gap-1">
                   <label className="text-[10px] font-bold text-slate-400">{editorPage ? '变更理由（可选）' : '数据来源（可选）'}</label>
@@ -6207,10 +5335,10 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                   取消
                 </button>
                 <button
-                  onClick={handleSubmitSubmission}
+                  onClick={saveWorkspaceInfo}
                   className="px-5 py-2 rounded-xl bg-emerald-600 border border-emerald-500 hover:bg-emerald-500 text-xs text-white font-black shadow-lg shadow-emerald-500/15"
                 >
-                  {editorPage ? '保存' : '提交'}
+                  保存
                 </button>
               </div>
             </div>
@@ -6263,76 +5391,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           document.body
         )}
 
-        {/* User Submission Local & Net Status History Modal */}
-        {showHistoryModal && (
-          <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/40 backdrop-blur-sm pointer-events-auto">
-            <div className="bg-slate-900 border border-slate-700 px-6 py-6 rounded-[2.5rem] shadow-2xl w-full max-w-lg h-[460px] flex flex-col text-white">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-3">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-blue-500" />
-                  <h3 className="text-base font-black tracking-tight">自绘历史提交</h3>
-                </div>
-                <button 
-                  onClick={() => setShowHistoryModal(false)}
-                  className="p-1 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-white"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto pr-1 flex flex-col gap-2.5">
-                {historicalSubmissions.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-slate-500 py-12 gap-1.5 text-xs">
-                    <span>暂无提交记录</span>
-                    <span className="text-[10px] text-slate-600">点击画笔按钮可在地图绘制线路。</span>
-                  </div>
-                ) : (
-                  historicalSubmissions.map((hist) => {
-                    const status = submissionStatuses[hist.id] || hist.status || 'pending';
-                    return (
-                      <div key={hist.id} className="p-3.5 bg-slate-800/80 border border-slate-700/50 rounded-xl flex items-center justify-between gap-3 text-xs">
-                        <div className="flex flex-col gap-1.5 flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-extrabold text-white text-sm">{hist.name}</span>
-                            <span className="text-[10px] text-slate-400">By {hist.creatorNickname}</span>
-                          </div>
-                          <span className="text-[10px] text-slate-300 font-medium truncate">
-                            途经: {(hist.via_stops || []).map((vs: any) => vs.name).join(' → ')}
-                          </span>
-                          {status === 'rejected' && (hist.rejectReason || submissionStatuses[hist.id + '_reason']) && (
-                            <span className="text-[10px] text-m3-error font-bold bg-m3-error-container/20 px-2 py-1 rounded border border-m3-error/25 block mt-0.5 max-w-full break-words">
-                              未通过原因: {hist.rejectReason || submissionStatuses[hist.id + '_reason']}
-                            </span>
-                          )}
-                          <span className="text-[9px] text-slate-500">
-                            城市: {hist.city} {hist.district} • {new Date(hist.timestamp).toLocaleString()}
-                          </span>
-                        </div>
-
-                        <div>
-                          {status === 'approved' ? (
-                            <span className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/25 text-[10px] font-black">
-                              已通过
-                            </span>
-                          ) : status === 'rejected' ? (
-                            <span className="px-2.5 py-1.5 rounded-lg bg-m3-error-container/20 text-m3-error border border-m3-error/25 text-[10px] font-black">
-                              未通过 (已删)
-                            </span>
-                          ) : (
-                            <span className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 text-amber-400 border border-amber-500/25 text-[10px] font-black">
-                              待审核
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Admin Login Modal Overlay Trigger */}
         {showAdminLogin && (
           <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/30 backdrop-blur-sm pointer-events-auto">
@@ -6364,378 +5422,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                 >
                   确定
                 </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Admin Review Dashboard Overlay Panel */}
-        {showAuditModal && (
-          <div className="fixed top-20 right-4 z-[100] flex flex-col pointer-events-auto w-[400px] h-[550px] max-w-[calc(100vw-32px)]">
-            <div className="bg-slate-900/95 backdrop-blur-2xl border border-slate-700/50 p-5 rounded-3xl shadow-2xl flex flex-col text-white h-full">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-3 shrink-0">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                  <h3 className="text-sm font-black tracking-tight">审核</h3>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button 
-                    onClick={() => fetchPendingSubmissions()}
-                    className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded-md text-slate-300 text-[10px] font-bold"
-                  >
-                    刷新
-                  </button>
-                  <button 
-                    onClick={() => {
-                      setShowAuditModal(false);
-                      setRejectingSubId(null);
-                      setRejectReasonValue('');
-                    }}
-                    className="p-1 hover:bg-slate-800 rounded-md text-slate-400 hover:text-white"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <p className="text-[10px] text-slate-500 mb-2 shrink-0">
-                提示：点击任意卡片即可在地图加载预览。
-              </p>
-
-              <div className="flex-1 overflow-y-auto pr-1 flex flex-col gap-2.5">
-                {pendingSubmissions.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-slate-500 py-16 gap-2 text-xs">
-                    <span>审核队列已全部清空 ✨</span>
-                  </div>
-                ) : (
-                  pendingSubmissions.map((sub) => (
-                    <div 
-                      key={sub.id} 
-                      onClick={() => handlePreviewLineOnMap(sub)}
-                      className="p-3 bg-slate-850/80 border border-slate-850 hover:border-amber-500/50 rounded-xl flex flex-col gap-3 text-xs transition-all cursor-pointer hover:bg-slate-800 group relative"
-                      title="点击进行地图预览"
-                    >
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-extrabold text-blue-400 text-sm truncate max-w-[170px]">{sub.name}</span>
-                          <span className="px-1.5 py-0.5 rounded-md bg-slate-700 text-[8px] font-black text-slate-300 shrink-0">
-                            {sub.city} • {sub.district || '所有区'}
-                          </span>
-                        </div>
-                        <div className="text-slate-400 text-[9px]">
-                          投递：{sub.creatorNickname || '匿名'}
-                        </div>
-                        <div className="text-slate-300 text-[10px] line-clamp-2 leading-relaxed">
-                          <span className="font-bold text-slate-400">途经站点: </span>
-                          {sub.via_stops && sub.via_stops.length > 0 ? (
-                            (sub.via_stops || []).map((vs: any) => vs.name).join(' → ')
-                          ) : (
-                            <span className="italic text-slate-500">仅有轨迹</span>
-                          )}
-                        </div>
-
-                        {sub.dataSourceText && (
-                          <div className="mt-1 p-2 rounded bg-slate-800/60 text-slate-300 text-[9px] border border-slate-750">
-                            <span className="font-bold text-slate-450">数据来源: </span>
-                            {sub.dataSourceText}
-                          </div>
-                        )}
-
-                        {sub.dataSourceImage && (() => {
-                          const imgs = parseDataSourceImages(sub.dataSourceImage);
-                          if (imgs.length === 0) return null;
-                          return (
-                            <div className="mt-1.5" onClick={e => e.stopPropagation()}>
-                              <span className="font-bold text-slate-400 block text-[9px] mb-1">照片凭证 ({imgs.length} 张):</span>
-                              <div className="flex flex-wrap gap-1.5">
-                                {imgs.map((imgSrc, imgIdx) => (
-                                  <div key={imgIdx} className="relative group/pic overflow-hidden w-[60px] h-[60px] rounded-lg border border-slate-750 bg-slate-900 transition hover:border-emerald-500/50">
-                                    <img 
-                                      src={imgSrc} 
-                                      alt={`Proof ${imgIdx + 1}`} 
-                                      className="w-full h-full object-cover cursor-zoom-in"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        const w = window.open();
-                                        w?.document.write(`<html><body style="margin:0;background:#0f172a;display:flex;align-items:center;justify-content:center"><img src="${imgSrc}" style="max-width:100%;max-height:100%;object-fit:contain"/></body></html>`);
-                                      }}
-                                    />
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </div>
-
-                      {rejectingSubId === sub.id ? (
-                        <div className="w-full flex flex-col gap-1.5 mt-1 bg-slate-900/80 p-2.5 rounded-xl border border-m3-error/30" onClick={(e) => e.stopPropagation()}>
-                          <span className="text-[9px] text-m3-error font-bold">退回因由 (可选)：</span>
-                          <input 
-                            type="text"
-                            placeholder="请填写原因（例如：部分节点走向不够平滑）"
-                            value={rejectReasonValue}
-                            onChange={(e) => setRejectReasonValue(e.target.value)}
-                            className="w-full px-2 py-1 bg-slate-850 text-white rounded-lg border border-slate-700 outline-none text-[10px] font-bold"
-                            autoFocus
-                          />
-                          <div className="flex justify-end gap-1.5">
-                            <button
-                              onClick={() => {
-                                setRejectingSubId(null);
-                                setRejectReasonValue('');
-                              }}
-                              className="px-2 py-0.5 text-[9px] text-slate-400 hover:text-white"
-                            >
-                              取消
-                            </button>
-                            <button
-                              onClick={() => {
-                                handleAdminAction(sub.id, 'reject', rejectReasonValue);
-                                setRejectingSubId(null);
-                                setRejectReasonValue('');
-                              }}
-                              className="px-2 py-0.5 text-[9px] bg-m3-error hover:opacity-90 text-white font-extrabold rounded-md shadow"
-                            >
-                              确认退回
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-1.5 justify-end shrink-0" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setRejectingSubId(sub.id);
-                              setRejectReasonValue('');
-                            }}
-                            className="px-2.5 py-1.5 border border-m3-error/20 text-m3-error hover:bg-m3-error-container/15 rounded-lg font-bold transition-all text-[10px]"
-                          >
-                            拒绝
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleAdminAction(sub.id, 'approve');
-                            }}
-                            className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500 rounded-lg font-black transition-all text-[10px]"
-                          >
-                            批准发布
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Audit Status Notification Banner */}
-        {notification && notification.show && (
-          <div className="fixed top-20 right-4 z-[110] w-[320px] bg-slate-900 border border-emerald-500/40 p-4 rounded-2xl shadow-2xl flex flex-col gap-2.5 pointer-events-auto text-white">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-2 text-emerald-400 font-extrabold text-xs">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                <span>发布审核结果提醒</span>
-              </div>
-              <button 
-                onClick={() => setNotification(null)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-[11px] leading-relaxed text-slate-300 font-medium">
-              您在 <span className="font-bold text-amber-300">{notification.timeStr}</span> 上传的线路：已通过审核 <span className="text-emerald-400 font-extrabold">{notification.approved}</span> 个，不通过 <span className="text-m3-error font-extrabold">{notification.rejected}</span> 个。
-            </p>
-            <button
-              onClick={() => {
-                setShowHistoryModal(true);
-                setNotification(null);
-              }}
-              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 hover:border-emerald-400 text-white rounded-xl text-[10px] font-extrabold text-center cursor-pointer transition shadow shadow-emerald-600/20"
-            >
-              点击以查看详情
-            </button>
-          </div>
-        )}
-
-        {/* Admin Data Management Dashboard Overlay Panel */}
-        {showManageModal && (
-          <div className="fixed top-20 right-4 z-[100] flex flex-col pointer-events-auto w-[360px] h-[550px] max-w-[calc(100vw-32px)]">
-            <div className="bg-slate-900/95 backdrop-blur-2xl border border-slate-700/50 p-5 rounded-3xl shadow-2xl flex flex-col text-white h-full">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-3 shrink-0">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-purple-500 animate-pulse" />
-                  <h3 className="text-sm font-black tracking-tight">数据管理</h3>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button 
-                    onClick={fetchApprovedLines}
-                    className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded-md text-slate-300 text-[10px] font-bold"
-                  >
-                    刷新
-                  </button>
-                  <button 
-                    onClick={() => {
-                      setShowManageModal(false);
-                      setEditingLineId(null);
-                    }}
-                    className="p-1 hover:bg-slate-800 rounded-md text-slate-400 hover:text-white"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <p className="text-[10px] text-slate-500 mb-2 shrink-0">
-                提示：点击任意卡片加载预览；支持编辑与删除。
-              </p>
-
-              <div className="flex-1 overflow-y-auto pr-1 flex flex-col gap-3">
-                {approvedUserLines.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-slate-500 py-16 gap-2 text-xs">
-                    <span>正式发布的线路列表为空</span>
-                  </div>
-                ) : (() => {
-                  const groups: Record<string, any[]> = {};
-                  approvedUserLines.forEach(line => {
-                    const city = line.city || '其他城市';
-                    if (!groups[city]) groups[city] = [];
-                    groups[city].push(line);
-                  });
-
-                  return Object.entries(groups).map(([city, lines]) => {
-                    const isCollapsed = collapsedCities[city];
-                    return (
-                      <div key={city} className="flex flex-col gap-2 border border-slate-800/40 p-2.5 rounded-2xl bg-slate-900/45 shrink-0">
-                        {/* City Accordion Header */}
-                        <div 
-                          onClick={() => setCollapsedCities(prev => ({ ...prev, [city]: !prev[city] }))}
-                          className="flex items-center justify-between text-[11px] font-extrabold text-blue-400 bg-slate-850 px-3 py-2 rounded-xl cursor-pointer hover:bg-slate-800 select-none"
-                        >
-                          <span className="flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                            <span>{city} ({lines.length} 个线路)</span>
-                          </span>
-                          <span className="text-[9px] text-slate-500 font-bold">
-                            {isCollapsed ? '展开▼' : '折叠▲'}
-                          </span>
-                        </div>
-
-                        {/* Collapsible Line Items */}
-                        {!isCollapsed && (
-                          <div className="flex flex-col gap-2 pl-0.5 mt-0.5">
-                            {lines.map((line) => {
-                              const isEditing = editingLineId === line.id;
-                              return (
-                                <div 
-                                  key={line.id} 
-                                  onClick={() => handlePreviewLineOnMap(line)}
-                                  className="p-2.5 bg-slate-850 hover:bg-slate-800 border border-slate-800 hover:border-purple-500/30 rounded-xl flex flex-col gap-2 transition-all cursor-pointer relative"
-                                  title="点击进行地图预览"
-                                >
-                                  <div className="flex flex-col gap-0.5">
-                                    {isEditing ? (
-                                      <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                                        <input 
-                                          type="text"
-                                          value={editingLineName}
-                                          onChange={(e) => setEditingLineName(e.target.value)}
-                                          className="px-2 py-0.5 bg-slate-800 border border-slate-600 rounded text-[11px] text-white max-w-[120px] font-bold"
-                                          autoFocus
-                                        />
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleEditApprovedLine(line.id, editingLineName);
-                                          }}
-                                          className="px-1.5 py-0.5 bg-purple-600 hover:bg-purple-500 text-white text-[8px] font-black rounded"
-                                        >
-                                          保存
-                                        </button>
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setEditingLineId(null);
-                                          }}
-                                          className="px-1.5 py-0.5 bg-slate-700 hover:bg-slate-600 text-slate-300 text-[8px] font-bold rounded"
-                                        >
-                                          取消
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <div className="flex items-center justify-between gap-1">
-                                        <span className="font-extrabold text-white text-[11px] truncate max-w-[150px]">{line.name}</span>
-                                        <span className="px-1.5 py-0.5 rounded bg-slate-700 text-[8px] font-black text-slate-400 shrink-0">
-                                          {line.district || '全区'}
-                                        </span>
-                                      </div>
-                                    )}
-                                    <div className="text-slate-500 text-[8px]">
-                                      发布者: {line.creatorNickname || '匿名'}
-                                    </div>
-                                  </div>
-
-                                  <div className="flex items-center gap-1 justify-end shrink-0 mt-0.5" onClick={(e) => e.stopPropagation()}>
-                                    {!isEditing && (
-                                      <button
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setEditingLineId(line.id);
-                                          setEditingLineName(line.name);
-                                        }}
-                                        className="px-1.5 py-0.5 border border-slate-700 text-slate-400 hover:text-white hover:bg-slate-700 rounded font-bold transition-all text-[8px] flex items-center gap-0.5"
-                                      >
-                                        <Edit3 className="w-2 h-2" />
-                                        <span>名</span>
-                                      </button>
-                                    )}
-                                    {deletingLineId === line.id ? (
-                                      <div className="flex items-center gap-1 shrink-0 bg-m3-error-container/20 p-0.5 rounded border border-m3-error/20">
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleDeleteApprovedLine(line.id);
-                                          }}
-                                          className="px-1.5 py-0.5 bg-m3-error hover:opacity-90 text-white rounded font-bold text-[8px] transition-colors"
-                                        >
-                                          确认
-                                        </button>
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setDeletingLineId(null);
-                                          }}
-                                          className="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded font-bold text-[8px] transition-colors"
-                                        >
-                                          否
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <button
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setDeletingLineId(line.id);
-                                        }}
-                                        className="px-1.5 py-0.5 border border-m3-error/20 text-m3-error hover:bg-m3-error-container/15 rounded font-bold transition-all text-[8px] flex items-center gap-0.5"
-                                      >
-                                        <Trash2 className="w-2 h-2" />
-                                        <span>删</span>
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  });
-                })()}
               </div>
             </div>
           </div>
@@ -6930,25 +5616,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                     )}
                   </div>
 
-                  {/* Operator Action Buttons */}
-                  {isAdminVerified && (
-                    <div className="mt-5 w-full flex items-center justify-center gap-2 pb-1">
-                      <input 
-                        type="file" 
-                        ref={wechatFileInputRef} 
-                        onChange={handleWeChatQRUpload} 
-                        accept="image/*" 
-                        className="hidden" 
-                      />
-                      <button
-                        onClick={() => wechatFileInputRef.current?.click()}
-                        className="flex-1 py-2.5 px-4 rounded-2xl text-[12px] font-black text-white bg-[#07c160] hover:bg-[#06ae54] transition-all flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/10 hover:shadow-emerald-500/20 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-                      >
-                        <ImagePlus className="w-3.5 h-3.5" />
-                        上传
-                      </button>
-                    </div>
-                  )}
                 </div>
               </motion.div>
             </>

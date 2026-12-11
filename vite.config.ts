@@ -2,7 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import {defineConfig} from 'vite';
-import { viteApiPlugin } from './vite-api-plugin';
+import { viteGeometryDebug } from './src/server/viteGeometryDebug';
 
 export default defineConfig({
   base: './',
@@ -10,7 +10,7 @@ export default defineConfig({
     rollupOptions: { input: { map: path.resolve(__dirname, 'index.html'), game: path.resolve(__dirname, 'game/index.html'),
       edit: path.resolve(__dirname, 'edit/index.html'), admin: path.resolve(__dirname, 'admin/index.html') } },
   },
-  plugins: [react(), tailwindcss(), viteApiPlugin()],
+  plugins: [react(), tailwindcss(), viteGeometryDebug()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, '.'),
