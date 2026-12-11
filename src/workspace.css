@@ -211,6 +211,9 @@
   bottom: calc(var(--editor-inset) + var(--editor-gap) * 2 + var(--editor-family-height) + var(--editor-dock));
 }
 .editor-workspace-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.editor-workspace-card[data-active="true"] .editor-workspace-card-hours :is(div, span) {
+  color: var(--color-m3-on-primary);
+}
 .editor-family-directions {
   bottom: calc(var(--editor-inset) + var(--editor-dock) + var(--editor-gap));
   height: var(--editor-family-height);

@@ -791,42 +791,45 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
             const preview = previews.some(entry => entry.id === previewId);
             const menuOpen = branchMenu === draft.localId;
             const menuId = 'workspace-branch-' + draft.localId;
-            return <li key={draft.localId} className="rounded-xl border border-m3-outline-variant p-2"
+            return <li key={draft.localId} data-active={active}
+              className="editor-workspace-card group relative rounded-xl border border-m3-outline-variant p-2 transition-colors data-[active=false]:hover:bg-m3-primary/8 data-[active=true]:border-m3-primary data-[active=true]:bg-m3-primary data-[active=true]:text-m3-on-primary"
               onKeyDown={event => { if (event.key === 'Escape' && menuOpen && !creatingBranch) setBranchMenu(undefined); }}>
+              <button type="button" className="workspace-control absolute inset-0 z-10 cursor-pointer rounded-xl text-m3-primary"
+                aria-label={`切换编辑 · ${draft.line.name}`} aria-pressed={active} disabled={!mapReady || submitting || openingDraft}
+                onClick={() => { setBranchMenu(undefined); reopenDraft(draft); }} />
               <div className="flex items-start justify-between gap-1">
-                <button type="button" className="workspace-control min-w-0 flex-1 rounded p-1 text-left text-sm font-bold hover:bg-m3-primary-container"
-                  aria-pressed={active} disabled={!mapReady || submitting || openingDraft} onClick={() => reopenDraft(draft)}>
-                  <span className="break-words">{draft.line.name}</span>
-                </button>
-                <button type="button" className="workspace-control shrink-0 rounded p-1 text-m3-primary"
+                <strong className="min-w-0 flex-1 break-words p-1 text-sm">{draft.line.name}</strong>
+                <button type="button" className="workspace-control relative z-20 shrink-0 rounded p-1 text-m3-primary group-data-[active=true]:text-m3-on-primary"
                   aria-label={`编辑线路信息 · ${draft.line.name}`} title="线路信息与证明材料"
                   disabled={!mapReady || submitting || openingDraft} onClick={() => { removePreview(previewId); onEditInfo(draft); }}><Edit3 size={16}/></button>
-                <button type="button" className="workspace-control shrink-0 rounded p-1 text-m3-secondary"
+                <button type="button" className="workspace-control relative z-20 shrink-0 rounded p-1 text-m3-secondary group-data-[active=true]:text-m3-on-primary"
                   aria-label={`线路更多操作 · ${draft.line.name}`} title="更多操作" aria-expanded={menuOpen} aria-controls={menuId}
                   disabled={submitting || openingDraft || creatingBranch}
                   onClick={() => { setBranchNotice(''); setBranchMenu(menuOpen ? undefined : draft.localId); }}><Ellipsis size={16}/></button>
-                <button type="button" className="workspace-control shrink-0 rounded p-1 text-m3-secondary"
+                <button type="button" className="workspace-control relative z-20 shrink-0 rounded p-1 text-m3-secondary group-data-[active=true]:text-m3-on-primary"
                   aria-label={`移除 ${draft.line.name}`} disabled={submitting || openingDraft}
                   onClick={() => { removePreview(previewId); onRemoveDraft(draft.localId); }}><X size={16}/></button>
               </div>
               {menuOpen && <div id={menuId} className="my-1 flex justify-end">
-                <button type="button" className={secondary} disabled={submitting || openingDraft || creatingBranch}
+                <button type="button" className={secondary + ' relative z-20'} disabled={submitting || openingDraft || creatingBranch}
                   onClick={() => void createBranch(draft)}>{creatingBranch ? '正在创建…' : '基于此线路新建'}</button>
               </div>}
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs">
-                <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription} departures={draft.line.departures} compact/>
+                <div className="editor-workspace-card-hours w-full">
+                  <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription} departures={draft.line.departures} compact/>
+                </div>
                 {draft.line.path.length >= 2 && !draft.workspace?.incomplete && !active &&
-                  <button type="button" className="workspace-control inline-flex items-center gap-1 rounded p-1 text-m3-primary"
+                  <button type="button" className="workspace-control relative z-20 inline-flex items-center gap-1 rounded p-1 text-m3-primary"
                     aria-pressed={preview} disabled={!mapReady || submitting || openingDraft} onClick={() => toggleLocalPreview(draft)}>
                     <Eye size={13}/>{preview ? '取消预览' : '预览'}
                   </button>}
               </div>
-              {active && <p className="px-1 text-xs font-semibold text-m3-primary">当前线路</p>}
-              {draft.source && <p className="break-words px-1 text-xs text-m3-error">已被驳回，请重新修改{draft.rejectionReason && ` · ${draft.rejectionReason}`}</p>}
-              {draft.missingTarget ? <p className="px-1 text-xs text-m3-error">原线路方向已无法匹配。</p>
-                : draft.workspace?.incomplete ? <p className="px-1 text-xs text-m3-secondary">待完善</p>
-                : draft.action === 'delete' ? <p className="px-1 text-xs text-m3-error">申请删除</p>
-                : changed && <p className="px-1 text-xs text-m3-secondary">待提交</p>}
+              {active && <p className="px-1 text-xs font-semibold">当前线路</p>}
+              {draft.source && <p className="break-words px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">已被驳回，请重新修改{draft.rejectionReason && ` · ${draft.rejectionReason}`}</p>}
+              {draft.missingTarget ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">原线路方向已无法匹配。</p>
+                : draft.workspace?.incomplete ? <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">待完善</p>
+                : draft.action === 'delete' ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">申请删除</p>
+                : changed && <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">待提交</p>}
             </li>;
           })}
             {returnedDrafts.map(row => {
