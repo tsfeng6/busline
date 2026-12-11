@@ -108,7 +108,7 @@ test('station distractors stay local and favour the nearest stops',()=>{
  assert.ok(options.includes('目标站'));assert.deepEqual(options.filter(name=>name!=='目标站'),['最近甲','最近乙','最近丙']);
 });
 test('actual game generation never invokes provider search services and accepts only catalog cities',async()=>{
- const source=fs.readFileSync('src/App.tsx','utf8'),ast=ts.createSourceFile('App.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let declaration:ts.VariableDeclaration|undefined;
+ const source=fs.readFileSync('src/features/game/useGameSession.ts','utf8'),ast=ts.createSourceFile('useGameSession.ts',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);let declaration:ts.VariableDeclaration|undefined;
  const visit=(node:ts.Node)=>{if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='generateQuestion')declaration=node;ts.forEachChild(node,visit);};visit(ast);assert.ok(declaration);
  const code=ts.transpile(`const ${declaration.getText(ast)};`,{target:ts.ScriptTarget.ES2022}),snapshot=data(),seat=savedCountySeats(snapshot)[0];
  let question: any;
@@ -122,9 +122,7 @@ test('actual game generation never invokes provider search services and accepts 
   loadPublishedCities: async () => [{city: snapshot.city, province: '北京市', countySeats: [seat]}],
   loadGameCity: async (city: string) => { assert.equal(city, snapshot.city); return snapshot; },
   loadGameCityImage: async () => 'fixture-image',
-  roadViewportCleanupRef: ref(null), activeRawMarkersRef: ref([]), roadStopMarkersRef: ref([]),
-  allMapStopsRef: ref(new Map()), roadStopsDataRef: ref(new Map()), lineGroupRef: ref(null), markerGroupRef: ref(null),
-  clearStopMarkerGroup() {}, setCountyGameMask() {},
+  resetQuestionMap() {},
   createSimulationQuestion, drawContestQuestion, contestPrompts,
   gameTimeRemainingMsRef: ref(180000), questionShownAtRef: ref<number | null>(null), currentGameQuestionRef: ref<{correctAnswer:string} | null>(null),
   contestDeadlineRef: ref<number | null>(null), totalTimeLimitRef: ref<number | null>(null),
@@ -195,8 +193,8 @@ test('county mask replacement and removal do not leave overlays on the normal ma
 });
 
 test('box and station connectivity draw complete priority routes without changing camera or zoom', async () => {
-  const source = fs.readFileSync('src/App.tsx', 'utf8');
-  const ast = ts.createSourceFile('App.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const source = fs.readFileSync('src/features/map/useStationCoverage.ts', 'utf8');
+  const ast = ts.createSourceFile('useStationCoverage.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const declarations = new Map<string, ts.VariableDeclaration>();
   const names = [
     'COVERAGE_COLORS', 'COVERAGE_WEIGHTS', 'COVERAGE_OPACITIES',
@@ -217,7 +215,7 @@ test('box and station connectivity draw complete priority routes without changin
   let camera = 0;
   const scope = {
     window: { AMap: { Polyline: class { constructor(public options: PolylineOptions) {} } } },
-    currentCity: '北京市', lineThickness: 'thick', lineGroupRef: { current: {} }, markerGroupRef: { current: {} },
+    readCurrentCity: () => '北京市', lineThickness: 'thick', lineGroupRef: { current: {} }, markerGroupRef: { current: {} },
     mapRef: { current: { setFitView() { camera++; }, setZoom() { camera++; }, setCenter() { camera++; } } },
     priorityCoverageRef: { current: { addOverlay: (overlay: { options: PolylineOptions }) => drawn.push(overlay.options) } },
     coveragePolylinesRef: { current: [] },
