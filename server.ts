@@ -1,5 +1,5 @@
-import { handleCityDataRequest } from './src/server/cityData';
-import { runBuslineAI } from './src/server/buslineAI';
+import { legacyAiChatResponse, legacyCityDataResponse } from './src/server/legacyApi';
+import { legacySubmissionIds, readLegacySubmission, readLegacySubmissionId, readLegacySubmissionRename } from './src/server/legacySubmissions';
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
@@ -29,7 +29,7 @@ async function startServer() {
   // Middleware
   app.use(cors());
   app.use('/api/city-data', express.json({ limit: '1gb' }), async (req, res) => {
-    const result = await handleCityDataRequest(req.method, '/api/city-data' + req.path, req.body, String(req.headers['x-admin-password'] || ''), String(req.headers['x-city-refresh-token'] || ''));
+    const result = await legacyCityDataResponse(req.method, '/api/city-data' + req.path, req.body, req.headers);
     res.status(result.status).json(result.body);
   });
 
@@ -164,46 +164,18 @@ async function startServer() {
     }
   });
 
-  // Helper to sanitize filename
-  const sanitizeId = (id: string) => id.replace(/[^a-zA-Z0-9_\-]/g, '');
-
   // API 1: Submit a line
   app.post('/api/submissions/submit', async (req, res) => {
     try {
-      const { id, name, creatorNickname, city, district, path: linePath, via_stops, status, timestamp, dataSourceText, dataSourceImage } = req.body;
-      if (!id || !name || !creatorNickname || !city) {
-        return res.status(400).json({ error: 'Missing required fields' });
-      }
+      const submission = readLegacySubmission(req.body);
+      if (!submission) return res.status(400).json({ error: 'Missing required fields' });
 
-      const fileId = sanitizeId(id);
-      
+      const { id, district, timestamp, ...fields } = submission.data;
+      const values = { ...fields, ...submission.evidence, area: district, timestamp: new Date(timestamp) };
       try {
-        await db.insert(submissions).values({
-          id: fileId,
-          name,
-          creatorNickname,
-          city,
-          area: district || '',
-          path: linePath || [],
-          via_stops: via_stops || [],
-          status: status || 'pending',
-          dataSourceText: dataSourceText || null,
-          dataSourceImage: dataSourceImage || null,
-          timestamp: new Date(timestamp || Date.now())
-        }).onConflictDoUpdate({
+        await db.insert(submissions).values({ id, ...values }).onConflictDoUpdate({
           target: submissions.id,
-          set: {
-            name,
-            creatorNickname,
-            city,
-            area: district || '',
-            path: linePath || [],
-            via_stops: via_stops || [],
-            status: status || 'pending',
-            dataSourceText: dataSourceText || null,
-            dataSourceImage: dataSourceImage || null,
-            timestamp: new Date(timestamp || Date.now())
-          }
+          set: values,
         });
       } catch (dbErr: any) {
         if (!process.env.DATABASE_URL) {
@@ -228,7 +200,7 @@ async function startServer() {
         return res.json({});
       }
 
-      const ids = idsStr.split(',').map(sanitizeId);
+      const ids = legacySubmissionIds(idsStr);
       const statuses: Record<string, string> = {};
 
       if (ids.length > 0) {
@@ -311,10 +283,8 @@ async function startServer() {
   app.post('/api/admin/approve', verifyAdmin, async (req, res) => {
     try {
       if (!process.env.DATABASE_URL) return res.status(500).json({ error: 'DB not setup' });
-      const { id } = req.body;
-      if (!id) return res.status(400).json({ error: 'Missing Id' });
-
-      const fileId = sanitizeId(id);
+      const fileId = readLegacySubmissionId(req.body);
+      if (fileId === null) return res.status(400).json({ error: 'Missing Id' });
       
       await db.update(submissions)
         .set({ 
@@ -335,10 +305,9 @@ async function startServer() {
   app.post('/api/admin/reject', verifyAdmin, async (req, res) => {
     try {
       if (!process.env.DATABASE_URL) return res.status(500).json({ error: 'DB not setup' });
-      const { id, rejectReason } = req.body;
-      if (!id) return res.status(400).json({ error: 'Missing Id' });
-
-      const fileId = sanitizeId(id);
+      const fileId = readLegacySubmissionId(req.body);
+      if (fileId === null) return res.status(400).json({ error: 'Missing Id' });
+      const { rejectReason } = req.body;
       
       await db.update(submissions)
         .set({ 
@@ -360,10 +329,9 @@ async function startServer() {
   app.post('/api/admin/edit-approved', verifyAdmin, async (req, res) => {
     try {
       if (!process.env.DATABASE_URL) return res.status(500).json({ error: 'DB not setup' });
-      const { id, name } = req.body;
-      if (!id || !name) return res.status(400).json({ error: 'Missing required fields' });
-
-      const fileId = sanitizeId(id);
+      const rename = readLegacySubmissionRename(req.body);
+      if (!rename) return res.status(400).json({ error: 'Missing required fields' });
+      const { id: fileId, name } = rename;
       
       await db.update(submissions)
         .set({ name })
@@ -380,10 +348,8 @@ async function startServer() {
   app.post('/api/admin/delete-approved', verifyAdmin, async (req, res) => {
     try {
       if (!process.env.DATABASE_URL) return res.status(500).json({ error: 'DB not setup' });
-      const { id } = req.body;
-      if (!id) return res.status(400).json({ error: 'Missing Id' });
-
-      const fileId = sanitizeId(id);
+      const fileId = readLegacySubmissionId(req.body);
+      if (fileId === null) return res.status(400).json({ error: 'Missing Id' });
       await db.delete(submissions)
         .where(eq(submissions.id, fileId));
 
@@ -395,8 +361,8 @@ async function startServer() {
   });
 
   app.post('/api/ai/chat', async (req, res) => {
-    try { res.json(await runBuslineAI(req.body)); }
-    catch (error: any) { res.status(400).json({ error: error.message || 'Busline AI 暂时不可用。' }); }
+    const result = await legacyAiChatResponse(req.body);
+    res.status(result.status).json(result.body);
   });
 
   // API: AI Summary via DeepSeek

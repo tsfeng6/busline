@@ -1,5 +1,5 @@
-import { handleCityDataRequest } from './src/server/cityData';
-import { runBuslineAI } from './src/server/buslineAI';
+import { legacyAiChatResponse, legacyCityDataResponse } from './src/server/legacyApi';
+import { legacySubmissionIds, readLegacySubmission, readLegacySubmissionId, readLegacySubmissionRename } from './src/server/legacySubmissions';
 import fs from 'fs';
 import path from 'path';
 import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
@@ -253,8 +253,6 @@ export function viteApiPlugin() {
     console.error("Vite API Plugin failed to load firebase config:", e);
   }
 
-  const sanitizeId = (id: string) => id.replace(/[^a-zA-Z0-9_\-]/g, '');
-
   return {
     name: 'vite-api-plugin',
     configureServer(server: any) {
@@ -294,14 +292,15 @@ export function viteApiPlugin() {
 
         try {
           if (pathname.startsWith('/api/city-data/')) {
-            const result = await handleCityDataRequest(method, pathname, method === 'POST' ? await parseBody() : undefined, String(req.headers['x-admin-password'] || ''), String(req.headers['x-city-refresh-token'] || ''));
+            const result = await legacyCityDataResponse(method, pathname, method === 'POST' ? await parseBody() : undefined, req.headers);
             res.statusCode = result.status;
             res.end(JSON.stringify(result.body));
             return;
           }
           if (pathname === '/api/ai/chat' && method === 'POST') {
-            try { res.end(JSON.stringify(await runBuslineAI(await parseBody()))); }
-            catch (error: any) { res.statusCode = 400; res.end(JSON.stringify({ error: error.message || 'Busline AI 暂时不可用。' })); }
+            const result = await legacyAiChatResponse(await parseBody());
+            res.statusCode = result.status;
+            res.end(JSON.stringify(result.body));
             return;
           }
           if (pathname === '/api/health') {
@@ -310,26 +309,14 @@ export function viteApiPlugin() {
           }
 
           if (pathname === '/api/submissions/submit' && method === 'POST') {
-            const body = await parseBody();
-            const { id, name, creatorNickname, city, district, path: linePath, via_stops, status, timestamp } = body;
-            if (!id || !name || !creatorNickname || !city) {
+            const submission = readLegacySubmission(await parseBody());
+            if (!submission) {
               res.statusCode = 400;
               res.end(JSON.stringify({ error: 'Missing required fields' }));
               return;
             }
-
-            const fileId = sanitizeId(id);
-            const data = {
-              id: fileId,
-              name,
-              creatorNickname,
-              city,
-              district: district || '',
-              path: linePath || [],
-              via_stops: via_stops || [],
-              status: status || 'pending',
-              timestamp: timestamp || Date.now()
-            };
+            const { data } = submission;
+            const fileId = data.id;
 
             if (firebaseEnabled) {
               const firestoreDoc = toFirestore(data);
@@ -362,7 +349,7 @@ export function viteApiPlugin() {
               return;
             }
 
-            const ids = idsStr.split(',').map(sanitizeId);
+            const ids = legacySubmissionIds(idsStr);
             const statuses: Record<string, string> = {};
 
             if (firebaseEnabled && ids.length > 0) {
@@ -486,15 +473,12 @@ export function viteApiPlugin() {
           }
 
           if (pathname === '/api/admin/approve' && method === 'POST') {
-            const body = await parseBody();
-            const { id } = body;
-            if (!id) {
+            const fileId = readLegacySubmissionId(await parseBody());
+            if (fileId === null) {
               res.statusCode = 400;
               res.end(JSON.stringify({ error: 'Missing Id' }));
               return;
             }
-
-            const fileId = sanitizeId(id);
 
             if (firebaseEnabled) {
               const url = `${firebaseBaseUrl}/submissions/${fileId}?key=${firebaseApiKey}&updateMask.fieldPaths=status`;
@@ -537,15 +521,12 @@ export function viteApiPlugin() {
           }
 
           if (pathname === '/api/admin/reject' && method === 'POST') {
-            const body = await parseBody();
-            const { id } = body;
-            if (!id) {
+            const fileId = readLegacySubmissionId(await parseBody());
+            if (fileId === null) {
               res.statusCode = 400;
               res.end(JSON.stringify({ error: 'Missing Id' }));
               return;
             }
-
-            const fileId = sanitizeId(id);
 
             if (firebaseEnabled) {
               const url = `${firebaseBaseUrl}/submissions/${fileId}?key=${firebaseApiKey}`;
@@ -574,15 +555,14 @@ export function viteApiPlugin() {
           }
 
           if (pathname === '/api/admin/edit-approved' && method === 'POST') {
-            const body = await parseBody();
-            const { id, name } = body;
-            if (!id || !name) {
+            const rename = readLegacySubmissionRename(await parseBody());
+            if (!rename) {
               res.statusCode = 400;
               res.end(JSON.stringify({ error: 'Missing parameters' }));
               return;
             }
 
-            const fileId = sanitizeId(id);
+            const { id: fileId, name } = rename;
 
             if (firebaseEnabled) {
               const url = `${firebaseBaseUrl}/submissions/${fileId}?key=${firebaseApiKey}&updateMask.fieldPaths=name`;
@@ -620,15 +600,12 @@ export function viteApiPlugin() {
           }
 
           if (pathname === '/api/admin/delete-approved' && method === 'POST') {
-            const body = await parseBody();
-            const { id } = body;
-            if (!id) {
+            const fileId = readLegacySubmissionId(await parseBody());
+            if (fileId === null) {
               res.statusCode = 400;
               res.end(JSON.stringify({ error: 'Missing Id' }));
               return;
             }
-
-            const fileId = sanitizeId(id);
 
             if (firebaseEnabled) {
               const url = `${firebaseBaseUrl}/submissions/${fileId}?key=${firebaseApiKey}`;
