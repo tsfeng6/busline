@@ -198,3 +198,66 @@ test('moving either terminal invalidates the exterior edge and removes the old s
     assert.deepEqual(serialized.polyline.map(point => point.lng), expected);
   }
 });
+
+test('a reversed closed loop keeps its original starting station, direction and full trace', () => {
+  const original = sampleGraph();
+  const [first, second, third] = original.nodes;
+  const close = { id: 'close', fromId: third.id, toId: first.id, path: [third, { lng: 116.2, lat: 39.91 }, first] };
+  const forward = { ...original, edges: [...original.edges, close] };
+  const reversed = { ...forward, nodes: [third, second, first], edges: [close, ...original.edges.toReversed()] };
+  const expected = serializeDrawingGraph(forward, original.nodes);
+  assert.ok('polyline' in expected);
+  assert.equal(expected.polyline.length, 5);
+  assert.deepEqual(orderDrawingStopIndices(reversed.nodes, reversed.edges, original.nodes).map(index => reversed.nodes[index].id),
+    [first.id, second.id, third.id]);
+  assert.deepEqual(serializeDrawingGraph(reversed, original.nodes, true), expected);
+});
+
+test('snapping the first stop to a connected same-name stop marks and trims the whole exterior tail', () => {
+  const graph = sampleGraph();
+  const [start, middle, end] = graph.nodes;
+  const tail = { id: 'waypoint', lng: 116.15, lat: 39.9, name: '', isStop: false };
+  graph.nodes.splice(1, 0, tail);
+  graph.nodes.push({ ...middle, id: 'isolated', lng: 116.201 });
+  start.name = '东门公交站';
+  middle.name = '东门-2';
+  graph.nodes.at(-1)!.name = '东门';
+  graph.edges.splice(0, 1, { id: 'outer', fromId: start.id, toId: tail.id, path: [start, tail] },
+    { id: 'inner', fromId: tail.id, toId: middle.id, path: [tail, middle] });
+
+  const project = ({ lng, lat }: { lng: number; lat: number }) => ({ x: (lng - 116) * 1000, y: (lat - 39.9) * 1000 });
+  const known = [{ name: '东门', location: { lng: 116.201, lat: 39.9 } }];
+  const destination = findStopMoveDestination(graph, start.id, project(known[0].location), project, known);
+  assert.equal(destination?.mergeNodeId, middle.id, 'connected stops win over isolated nodes and external duplicates');
+  assert.ok(destination);
+
+  // The isolated editing point is only a hit-test fixture; disconnected nodes block submission.
+  const connected = { ...graph, nodes: graph.nodes.filter(node => node.id !== 'isolated') };
+  const moved = moveStopOnDrawingEdge(connected, start.id, destination, 'unused');
+  assert.ok(moved);
+  assert.equal(moved.selectedId, middle.id);
+  assert.equal(moved.graph.edges, connected.edges);
+  assert.deepEqual(drawingTerminalTailEdges(moved.graph.nodes, moved.graph.edges), new Set(['outer', 'inner']));
+  assert.equal(moved.graph.nodes.find(node => node.id === start.id)?.wasMovedStop, true);
+
+  const saved = serializeDrawingGraph(moved.graph, connected.nodes, true);
+  assert.ok('polyline' in saved);
+  assert.deepEqual(saved.stops.map(stop => stop.name), [middle.name, end.name]);
+  assert.deepEqual(saved.polyline.map(point => point.lng), [middle.lng, end.lng]);
+  assert.equal(start.isStop, true, 'the undo snapshot retains the original stop');
+});
+
+test('a qualified stop name does not merge, and an off-route match is ignored', () => {
+  const graph = sampleGraph();
+  const [start, middle] = graph.nodes;
+  start.name = '广场（东）';
+  middle.name = '广场';
+  const project = ({ lng, lat }: { lng: number; lat: number }) => ({ x: (lng - 116) * 1000, y: (lat - 39.9) * 1000 });
+  const pointer = { x: 195, y: 0 };
+  const destination = findStopMoveDestination(graph, start.id, pointer, project, [
+    { name: '广场(东)', location: { lng: 116.195, lat: 39.915 } },
+  ]);
+  assert.ok(destination?.position);
+  assert.equal(destination.mergeNodeId, undefined);
+  assert.equal(destination.stationLocation, undefined);
+});
