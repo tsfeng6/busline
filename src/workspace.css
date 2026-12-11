@@ -242,3 +242,12 @@
   background: color-mix(in srgb, var(--route-accent) 22%, var(--color-m3-surface));
 }
 .route-family-group-heading:focus-visible { outline-offset: -3px; }
+
+
+.editor-stop-hold-target { touch-action: none; -webkit-touch-callout: none; user-select: none; }
+#amap-container[data-moving-station="true"] { cursor: crosshair; }
+.editor-station-hold-progress { animation: editor-station-hold 520ms linear both; }
+@keyframes editor-station-hold { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .editor-station-hold-progress { animation-timing-function: steps(4, end); }
+}

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearStopAtNode,
+  findStopMoveDestination,
+  moveStopOnDrawingEdge,
   insertStopOnDrawingEdge,
   orderDrawingStopIndices,
   pickDrawingEdge,
@@ -124,4 +126,51 @@ test('rebuilding the first terminal keeps existing direction in the editor and s
   assert.ok('stops' in actual);
   assert.deepEqual(actual.stops.map(stop => stop.name), expected);
   assert.deepEqual(actual.polyline.map(point => point.lng), [116.1, 116.2, 116.3]);
+});
+
+test('moving a stop along a drawn line keeps the original trace and station order', () => {
+  const graph = sampleGraph();
+  const position = { edgeId: 'e2', segmentIndex: 0, ratio: 0.5 };
+  const moved = moveStopOnDrawingEdge(graph, 'n2', { position, point: { lng: 116.25, lat: 39.9 } }, 'moved');
+  assert.ok(moved);
+  const serialized = serializeDrawingGraph(moved.graph, graph.nodes);
+  assert.ok('stops' in serialized);
+  assert.deepEqual(serialized.stops.map(stop => stop.name), ['站点1', '站点2', '站点3']);
+  assert.equal(serialized.stops[1].location.lng, 116.25);
+  assert.deepEqual(serialized.polyline.map(point => point.lng), [116.1, 116.2, 116.25, 116.3]);
+  assert.equal(graph.nodes[1].isStop, true);
+});
+
+test('dropping on a same-name stop already on the line merges the station without deleting its trace', () => {
+  const graph = sampleGraph();
+  graph.nodes[2].name = graph.nodes[1].name;
+  const moved = moveStopOnDrawingEdge(graph, 'n2', { point: graph.nodes[2], mergeNodeId: 'n3' }, 'unused');
+  assert.ok(moved);
+  assert.equal(moved.selectedId, 'n3');
+  assert.equal(moved.graph.edges, graph.edges);
+  const serialized = serializeDrawingGraph(moved.graph, graph.nodes);
+  assert.ok('stops' in serialized);
+  assert.deepEqual(serialized.stops.map(stop => stop.name), ['站点1', '站点2']);
+  assert.equal(moveStopOnDrawingEdge(graph, 'n2', { point: graph.nodes[0], mergeNodeId: 'n1' }, 'unused'), undefined);
+});
+
+test('a near-route same-name station shares its actual location without pulling the route off the trace', () => {
+  const graph = sampleGraph();
+  const station = { name: '站点2', location: { lng: 116.26, lat: 39.902 } };
+  const project = ({ lng, lat }: { lng: number; lat: number }) => ({
+    x: (lng - 116) * 1000, y: (lat - 39.9) * 1000,
+  });
+  const destination = findStopMoveDestination(graph, 'n2', { x: 264, y: 4 }, project, [
+    { name: '其他站', location: { lng: 116.264, lat: 39.904 } },
+    station,
+  ]);
+  assert.ok(destination);
+  assert.equal(destination.stationLocation, station.location);
+  const moved = moveStopOnDrawingEdge(graph, 'n2', destination, 'moved');
+  assert.ok(moved);
+  const serialized = serializeDrawingGraph(moved.graph, graph.nodes);
+  assert.ok('stops' in serialized);
+  assert.deepEqual(serialized.stops[1].location, station.location);
+  assert.ok(serialized.polyline.every(point => point.lat === 39.9));
+  assert.equal(findStopMoveDestination(graph, 'n2', { x: 264, y: 200 }, project, [station]), undefined);
 });

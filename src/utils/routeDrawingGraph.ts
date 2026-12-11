@@ -1,4 +1,5 @@
 import type { BusLine } from '../types';
+import { stopNameKey } from './stopIdentity';
 
 export type LatLngPoint = { lng: number; lat: number };
 
@@ -8,6 +9,7 @@ export type DrawnNode = {
   lat: number;
   name: string;
   isStop: boolean;
+  stationLocation?: LatLngPoint;
 };
 
 export type DrawnEdge = {
@@ -337,7 +339,7 @@ export function serializeDrawingGraph(
   }
   const stops = orderedNodes
     .filter(n => n.isStop)
-    .map(n => ({ name: n.name, location: { lng: n.lng, lat: n.lat } }));
+    .map(n => ({ name: n.name, location: n.stationLocation ?? { lng: n.lng, lat: n.lat } }));
 
   return { polyline, stops };
 }
@@ -346,7 +348,7 @@ export function serializeDrawingGraph(
 export function clearStopAtNode(graph: DrawingGraph, nodeId: string): DrawingGraph {
   const idx = graph.nodes.findIndex(n => n.id === nodeId);
   if (idx === -1 || !graph.nodes[idx].isStop) return graph;
-  const nodes = graph.nodes.map((n, i) => (i === idx ? { ...n, isStop: false, name: '' } : n));
+  const nodes = graph.nodes.map((n, i) => (i === idx ? { ...n, isStop: false, name: '', stationLocation: undefined } : n));
   return { ...graph, nodes };
 }
 
@@ -449,10 +451,10 @@ export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[], 
 }
 
 export type DrawingEdgePosition = { edgeId: string; segmentIndex: number; ratio: number };
-type Pixel = { x: number; y: number };
+export type DrawingPixel = { x: number; y: number };
 
 export function pickDrawingEdge(
-  edges: DrawnEdge[], pointer: Pixel, project: (point: LatLngPoint) => Pixel, tolerance = 8,
+  edges: DrawnEdge[], pointer: DrawingPixel, project: (point: LatLngPoint) => DrawingPixel, tolerance = 8,
 ): DrawingEdgePosition | undefined {
   let bestDistance = tolerance;
   let hit: DrawingEdgePosition | undefined;
@@ -478,17 +480,23 @@ export function pickDrawingEdge(
   return hit;
 }
 
-export function insertStopOnDrawingEdge(graph: DrawingGraph, position: DrawingEdgePosition, stop: { id: string; name: string }): DrawingGraph {
-  const edge = graph.edges.find(candidate => candidate.id === position.edgeId);
-  const start = edge?.path[position.segmentIndex];
-  const end = edge?.path[position.segmentIndex + 1];
-  if (!edge || !start || !end) return graph;
-
+function pointOnDrawingEdge(edge: DrawnEdge, position: DrawingEdgePosition) {
+  const start = edge.path[position.segmentIndex];
+  const end = edge.path[position.segmentIndex + 1];
+  if (!start || !end) return;
   const { ratio } = position;
-  const point = ratio <= 0 ? start : ratio >= 1 ? end : {
+  return ratio <= 0 ? start : ratio >= 1 ? end : {
     lng: start.lng + ratio * (end.lng - start.lng),
     lat: start.lat + ratio * (end.lat - start.lat),
   };
+}
+
+export function insertStopOnDrawingEdge(graph: DrawingGraph, position: DrawingEdgePosition, stop: { id: string; name: string }): DrawingGraph {
+  const edge = graph.edges.find(candidate => candidate.id === position.edgeId);
+  const point = edge && pointOnDrawingEdge(edge, position);
+  if (!edge || !point) return graph;
+
+  const { ratio } = position;
   const endpoint = graph.nodes.find(node =>
     (node.id === edge.fromId || node.id === edge.toId) && node.lng === point.lng && node.lat === point.lat);
   if (endpoint) {
@@ -513,4 +521,72 @@ export function insertStopOnDrawingEdge(graph: DrawingGraph, position: DrawingEd
     { id: stop.id + ':after', fromId: stop.id, toId: edge.toId, path: secondPath },
   ] : [candidate]);
   return { ...graph, nodes, edges };
+}
+
+
+export type StopMoveDestination = {
+  point: LatLngPoint;
+  position?: DrawingEdgePosition;
+  mergeNodeId?: string;
+  stationLocation?: LatLngPoint;
+};
+
+export function findStopMoveDestination(
+  graph: DrawingGraph, sourceId: string, pointer: DrawingPixel,
+  project: (point: LatLngPoint) => DrawingPixel, knownStops: readonly { name: string; location: LatLngPoint }[],
+): StopMoveDestination | undefined {
+  const source = graph.nodes.find(node => node.id === sourceId && node.isStop);
+  if (!source) return;
+  const name = stopNameKey(source.name);
+  const distance = (point: DrawingPixel) => Math.hypot(point.x - pointer.x, point.y - pointer.y);
+  let bestDistance = 17;
+  let target: StopMoveDestination | undefined;
+  for (const node of graph.nodes) {
+    if (node.id === sourceId || !node.isStop || stopNameKey(node.name) !== name || !nodeDegree(graph.edges, node.id)) continue;
+    const pixelDistance = distance(project(node));
+    if (pixelDistance >= bestDistance) continue;
+    bestDistance = pixelDistance;
+    target = { point: node, mergeNodeId: node.id };
+  }
+  if (target) return target;
+  const original = source.stationLocation ?? source;
+  for (const stop of knownStops) {
+    if (stopNameKey(stop.name) !== name || (stop.location.lng === original.lng && stop.location.lat === original.lat)) continue;
+    const pixel = project(stop.location);
+    const pixelDistance = distance(pixel);
+    if (pixelDistance >= bestDistance) continue;
+    const position = pickDrawingEdge(graph.edges, pixel, project, 14);
+    const edge = position && graph.edges.find(candidate => candidate.id === position.edgeId);
+    const point = edge && position && pointOnDrawingEdge(edge, position);
+    if (!point) continue;
+    bestDistance = pixelDistance;
+    target = { point, position, stationLocation: stop.location };
+  }
+  if (target) return target;
+  const position = pickDrawingEdge(graph.edges, pointer, project, 24);
+  const edge = position && graph.edges.find(candidate => candidate.id === position.edgeId);
+  const point = edge && position && pointOnDrawingEdge(edge, position);
+  return point ? { point, position } : undefined;
+}
+
+/** Move station metadata along the drawn trace without discarding the original geometry. */
+export function moveStopOnDrawingEdge(graph: DrawingGraph, sourceId: string, destination: StopMoveDestination, newId: string) {
+  const source = graph.nodes.find(node => node.id === sourceId && node.isStop);
+  if (!source) return;
+  if (destination.mergeNodeId) {
+    const existing = graph.nodes.find(node => node.id === destination.mergeNodeId && node.isStop);
+    if (!existing || existing.id === sourceId || stopNameKey(existing.name) !== stopNameKey(source.name)) return;
+    return { graph: clearStopAtNode(graph, sourceId), selectedId: existing.id };
+  }
+  if (!destination.position || (destination.point.lng === source.lng && destination.point.lat === source.lat &&
+    !destination.stationLocation)) return;
+  const cleared = clearStopAtNode(graph, sourceId);
+  const inserted = insertStopOnDrawingEdge(cleared, destination.position, { id: newId, name: source.name });
+  if (inserted === cleared) return;
+  const selected = inserted.nodes.find(node => node.isStop && (node.id === newId ||
+    cleared.nodes.some(previous => previous.id === node.id && !previous.isStop)));
+  if (!selected) return;
+  const next = { ...inserted, nodes: inserted.nodes.map(node => node.id === selected.id
+    ? { ...node, stationLocation: destination.stationLocation } : node) };
+  return { graph: next, selectedId: selected.id };
 }

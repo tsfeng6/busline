@@ -74,8 +74,10 @@ import {
   canConnectNodes,
   clearStopAtNode,
   cutBetweenNodes,
+  findStopMoveDestination,
   graphFromBusLine,
   insertStopOnDrawingEdge,
+  moveStopOnDrawingEdge,
   nodeDegree,
   orderDrawingStopIndices,
   pickDrawingEdge,
@@ -83,6 +85,8 @@ import {
   serializeDrawingGraph,
   swapDrawingStopNames,
   type DrawingEdgePosition,
+  type DrawingPixel,
+  type LatLngPoint,
   type DrawnEdge,
   type DrawnNode,
 } from './utils/routeDrawingGraph';
@@ -1673,6 +1677,17 @@ export default function App() {
     { nodeId: string } | { edge: DrawingEdgePosition }
   ) & { x: number; y: number }>();
   const [stationInsertion, setStationInsertion] = useState<DrawingEdgePosition>();
+  const [holdingStation, setHoldingStation] = useState<DrawingPixel>();
+  const [movingStation, setMovingStation] = useState<string>();
+  const stationMoveMarker = useRef<HTMLDivElement>(null);
+  const stationMoveId = useRef<string | undefined>(undefined);
+  const stationHold = useRef<{
+    pointerId: number; origin: DrawingPixel; timer: number; dragging: boolean;
+    lockedMap?: { setStatus: (status: { dragEnable: boolean }) => void }; wasDraggable?: boolean;
+  } | undefined>(undefined);
+  const suppressStationMoveClick = useRef(0);
+  const stationMoveFrame = useRef(0);
+  const stationMoveProjection = useRef(new WeakMap<LatLngPoint, DrawingPixel>());
   const drawingMenuRef = useRef<HTMLDivElement>(null);
   const [swapSource, setSwapSource] = useState<string>();
   const [swapTarget, setSwapTarget] = useState<string>();
@@ -4054,7 +4069,8 @@ export default function App() {
 
   const handleDrawingNodeClick = useCallback(
     (idx: number) => {
-      if (isRoutingRef.current || editorLineStatusRef.current === 'deleted') return;
+      if (isRoutingRef.current || editorLineStatusRef.current === 'deleted' || stationMoveId.current
+        || Date.now() < suppressStationMoveClick.current) return;
       const points = drawnPointsRef.current;
       const edges = drawnEdgesRef.current;
       const targetNode = points[idx];
@@ -4145,9 +4161,181 @@ export default function App() {
   const findDrawingEdge = useCallback((map: any, pixel: { x: number; y: number }) =>
     pickDrawingEdge(drawnEdgesRef.current, pixel, point => map.lngLatToContainer([point.lng, point.lat])), []);
 
+  const resetStationHold = useCallback(() => {
+    const hold = stationHold.current;
+    stationHold.current = undefined;
+    if (hold) {
+      window.clearTimeout(hold.timer);
+      hold.lockedMap?.setStatus({ dragEnable: hold.wasDraggable ?? true });
+    }
+    setHoldingStation(undefined);
+  }, []);
+
+  const cancelStationMove = useCallback(() => {
+    resetStationHold();
+    stationMoveId.current = undefined;
+    cancelAnimationFrame(stationMoveFrame.current);
+    stationMoveFrame.current = 0;
+    setMovingStation(undefined);
+  }, [resetStationHold]);
+
+  useEffect(() => {
+    if (!editorPage || !isDrawingMode || reviewing || editorLineStatus === 'deleted' || drawingSubMode !== 'select') {
+      cancelStationMove();
+    }
+  }, [editorPage, isDrawingMode, reviewing, editorLineStatus, drawingSubMode, cancelStationMove]);
+
+  useEffect(() => {
+    if (!mapInstance) return;
+    const resetProjection = () => { stationMoveProjection.current = new WeakMap(); };
+    for (const event of ['mapmove', 'zoomchange', 'resize']) mapInstance.on(event, resetProjection);
+    window.addEventListener('blur', cancelStationMove);
+    return () => {
+      for (const event of ['mapmove', 'zoomchange', 'resize']) mapInstance.off(event, resetProjection);
+      window.removeEventListener('blur', cancelStationMove);
+      cancelStationMove();
+    };
+  }, [mapInstance, cancelStationMove]);
+
+  const beginStationMove = (id: string) => {
+    const index = drawnPointsRef.current.findIndex(point => point.id === id && point.isStop);
+    if (index < 0 || isRoutingRef.current) return;
+    if (!nodeDegree(drawnEdgesRef.current, id)) {
+      showDrawingHint('该站点没有连接到线路。');
+      return;
+    }
+    stationMoveId.current = id;
+    stationMoveProjection.current = new WeakMap();
+    setMovingStation(id);
+    setSelectedEdgeId(null);
+    setSelectedPointIdx(index);
+    setDrawingSubMode('select');
+    showDrawingHint('将站点拖到线路上，也可点击线路放置。靠近同名站点可合并。');
+  };
+
+  const stationDestinationAt = (x: number, y: number) => {
+    const map = mapRef.current;
+    const container = containerRef.current;
+    const id = stationMoveId.current;
+    if (!map || !container || !id) return;
+    const bounds = container.getBoundingClientRect();
+    const pointer = { x: x - bounds.left, y: y - bounds.top };
+    if (pointer.x < 0 || pointer.y < 0 || pointer.x > bounds.width || pointer.y > bounds.height) return;
+    const nodes = drawnPointsRef.current;
+    const graph = { nodes, edges: drawnEdgesRef.current, startNodeId: id };
+    const project = (point: LatLngPoint) => {
+      const cache = stationMoveProjection.current;
+      let pixel = cache.get(point);
+      if (!pixel) {
+        const position = map.lngLatToContainer([point.lng, point.lat]);
+        pixel = { x: position.x, y: position.y };
+        cache.set(point, pixel);
+      }
+      return pixel;
+    };
+    const stops = viewportSelectionRef.current?.stops() ?? [];
+    const destination = findStopMoveDestination(graph, id, pointer, project, stops);
+    if (!destination) return;
+    const pixel = project(destination.point);
+    return { id, graph, destination, preview: {
+      x: bounds.left + pixel.x, y: bounds.top + pixel.y, merge: Boolean(destination.mergeNodeId || destination.stationLocation),
+    } };
+  };
+
+  const placeMovingStation = (x: number, y: number) => {
+    const target = stationDestinationAt(x, y);
+    const moved = target && moveStopOnDrawingEdge(target.graph, target.id, target.destination, crypto.randomUUID());
+    if (!moved || !target) {
+      showDrawingHint('请选线路上的空白处或同名站点。');
+      return;
+    }
+    setUndoStack(stack => [...stack, { points: target.graph.nodes, edges: target.graph.edges, selectedIdx: selectedPointIdxRef.current }]);
+    setRedoStack([]);
+    setDrawnPoints(moved.graph.nodes);
+    setDrawnEdges(moved.graph.edges);
+    setSelectedPointIdx(moved.graph.nodes.findIndex(node => node.id === moved.selectedId));
+    cancelStationMove();
+    showDrawingHint(target.preview.merge ? '已吸附并合并同名站点。' : '站点已移到新位置。');
+  };
+
+  const startStationHold = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!editorPage || !isDrawingMode || reviewing || editorLineStatus === 'deleted' || drawingSubMode !== 'select'
+      || event.button !== 0 || !event.isPrimary || stationMoveId.current || isRoutingRef.current) return;
+    const target = event.target instanceof Element ? event.target.closest('[data-drawing-point]') : null;
+    const point = drawnPointsRef.current[Number(target?.getAttribute('data-drawing-point') ?? -1)];
+    if (!point?.isStop || !nodeDegree(drawnEdgesRef.current, point.id)) return;
+    const origin = { x: event.clientX, y: event.clientY };
+    const container = event.currentTarget;
+    const pointerId = event.pointerId;
+    const hold = { pointerId, origin, timer: 0, dragging: false } as NonNullable<typeof stationHold.current>;
+    hold.timer = window.setTimeout(() => {
+      if (stationHold.current !== hold) return;
+      setHoldingStation(undefined);
+      beginStationMove(point.id);
+      if (!stationMoveId.current) { resetStationHold(); return; }
+      hold.dragging = true;
+      const map = mapRef.current;
+      if (map?.setStatus) {
+        hold.lockedMap = map;
+        hold.wasDraggable = map.getStatus?.()?.dragEnable ?? true;
+        map.setStatus({ dragEnable: false });
+      }
+      try { container.setPointerCapture(pointerId); } catch { /* pointer already released */ }
+    }, 520);
+    stationHold.current = hold;
+    setHoldingStation(origin);
+  };
+
+  const trackStationPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    const hold = stationHold.current;
+    if (hold?.pointerId === event.pointerId && !hold.dragging &&
+      Math.hypot(event.clientX - hold.origin.x, event.clientY - hold.origin.y) > 8) resetStationHold();
+    if (!stationMoveId.current) return;
+    if (hold?.dragging) { event.stopPropagation(); event.preventDefault(); }
+    const { clientX, clientY } = event;
+    cancelAnimationFrame(stationMoveFrame.current);
+    stationMoveFrame.current = requestAnimationFrame(() => {
+      stationMoveFrame.current = 0;
+      const marker = stationMoveMarker.current;
+      if (!marker) return;
+      const preview = stationDestinationAt(clientX, clientY)?.preview;
+      marker.hidden = !preview;
+      if (!preview) return;
+      marker.style.left = `${preview.x}px`;
+      marker.style.top = `${preview.y}px`;
+      marker.dataset.merge = String(preview.merge);
+    });
+  };
+
+  const finishStationHold = (event: React.PointerEvent<HTMLDivElement>) => {
+    const hold = stationHold.current;
+    if (!hold || hold.pointerId !== event.pointerId) return;
+    resetStationHold();
+    if (!hold.dragging) return;
+    event.preventDefault();
+    event.stopPropagation();
+    suppressStationMoveClick.current = Date.now() + 350;
+    if (Math.hypot(event.clientX - hold.origin.x, event.clientY - hold.origin.y) > 8) {
+      placeMovingStation(event.clientX, event.clientY);
+    }
+  };
+
+  const handleStationPlacementClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!stationMoveId.current && Date.now() >= suppressStationMoveClick.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (Date.now() >= suppressStationMoveClick.current) placeMovingStation(event.clientX, event.clientY);
+  };
+
   const openDrawingContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
     const map = mapRef.current;
     if (!editorPage || !isDrawingMode || reviewing || !map || editorLineStatus === 'deleted' || isRoutingRef.current) return;
+    if (stationHold.current || stationMoveId.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!stationHold.current) cancelStationMove();
+      return;
+    }
     const bounds = event.currentTarget.getBoundingClientRect();
     const pixel = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
     const target = event.target instanceof Element ? event.target.closest('[data-drawing-point]') : null;
@@ -4165,14 +4353,15 @@ export default function App() {
     event.preventDefault();
     event.stopPropagation();
     const location = { x: Math.max(8, Math.min(event.clientX, window.innerWidth - 170)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - (node?.isStop ? 132 : 100))) };
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - (node?.isStop ? 160 : 100))) };
     if (edge) setDrawingMenu({ ...location, edge });
     else if (node) setDrawingMenu({ ...location, nodeId: node.id });
   };
 
   const handleDrawingMapClick = useCallback((e: any) => {
     const AMap = (window as any).AMap;
-    if (!AMap || editorLineStatusRef.current === 'deleted') return;
+    if (!AMap || editorLineStatusRef.current === 'deleted' || stationMoveId.current
+      || Date.now() < suppressStationMoveClick.current) return;
 
     if (drawingSubModeRef.current === 'cut') return;
     if (drawingSubModeRef.current === 'select') {
@@ -4444,7 +4633,8 @@ export default function App() {
   };
 
   const handleUndo = () => {
-    if (undoStack.length === 0) return;
+    if (isRoutingRef.current || undoStack.length === 0) return;
+    cancelStationMove();
     const prev = undoStack[undoStack.length - 1];
     setUndoStack(u => u.slice(0, -1));
     setRedoStack(r => [...r, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
@@ -4456,7 +4646,8 @@ export default function App() {
   };
 
   const handleRedo = () => {
-    if (redoStack.length === 0) return;
+    if (isRoutingRef.current || redoStack.length === 0) return;
+    cancelStationMove();
     const next = redoStack[redoStack.length - 1];
     setRedoStack(r => r.slice(0, -1));
     setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
@@ -4467,8 +4658,35 @@ export default function App() {
     setSelectedPointIdx(next.selectedIdx);
   };
 
+  useEffect(() => {
+    if (!editorPage || !isDrawingMode || reviewing || editorLineStatus === 'deleted') return;
+    const onDrawingKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || isRoutingRef.current || editorSubmitting
+        || showSubmitModal || showSettings || showExitConfirm || namingStopIdx !== null || stationInsertion
+        || document.querySelector('dialog[open]')
+        || (event.target instanceof HTMLElement && (event.target.isContentEditable ||
+          event.target.closest('input, textarea, select, [role="textbox"]')))) return;
+      if (event.key === 'Escape' && (stationMoveId.current || stationHold.current)) {
+        event.preventDefault();
+        cancelStationMove();
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (event.ctrlKey || event.metaKey) {
+        if (key === 'z' && !event.shiftKey) { event.preventDefault(); handleUndo(); }
+        else if (key === 'y' || (key === 'z' && event.shiftKey)) { event.preventDefault(); handleRedo(); }
+      } else if (key === 'delete' && drawingSubMode === 'select' && !stationMoveId.current) {
+        if (selectedEdgeId) { event.preventDefault(); handleDeleteDrawingEdge(selectedEdgeId); }
+        else if (selectedPointIdx !== null) { event.preventDefault(); handleDeletePointAtIndex(selectedPointIdx); }
+      }
+    };
+    window.addEventListener('keydown', onDrawingKey);
+    return () => window.removeEventListener('keydown', onDrawingKey);
+  });
+
   const startEditorDrawing = (target?: EditableLine, report?: 'suspended' | 'deleted', draft?: EditorDraft) => {
     if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
+    cancelStationMove();
     // The search selection highlight no longer matches once the editor graph takes over.
     if (activeBusLinePolylineRef.current && lineGroupRef.current) {
       lineGroupRef.current.removeOverlay(activeBusLinePolylineRef.current);
@@ -5200,7 +5418,7 @@ export default function App() {
       });
       if (drawingSubMode === 'select') {
         poly.on('click', () => {
-          if (isRoutingRef.current) return;
+          if (isRoutingRef.current || stationMoveId.current || Date.now() < suppressStationMoveClick.current) return;
           setSelectedEdgeId(edge.id);
           setSelectedPointIdx(null);
         });
@@ -5222,7 +5440,7 @@ export default function App() {
           anchor: 'center',
           offset: new AMap.Pixel(0, 0),
           content: `
-            <div data-drawing-point="${idx}" class="relative flex items-center justify-center cursor-pointer" style="width: ${isCutPicked || isSelected ? 15 : 12}px; height: ${isCutPicked || isSelected ? 15 : 12}px;">
+            <div data-drawing-point="${idx}" class="relative flex items-center justify-center cursor-pointer ${drawingSubMode === 'select' ? 'editor-stop-hold-target' : ''}" style="width: ${isCutPicked || isSelected ? 15 : 12}px; height: ${isCutPicked || isSelected ? 15 : 12}px;">
               <div class="absolute bottom-full mb-1.5 left-1/2 transform -translate-x-1/2 px-2 py-0.5 ${isCutPicked ? 'bg-red-600 border-red-400' : isSelected ? 'bg-blue-600 border-blue-400' : 'bg-emerald-600 border-emerald-500'} text-white font-bold text-[9px] rounded-lg shadow-xl whitespace-nowrap border z-10">
                 ${nameLabel}
               </div>
@@ -6898,7 +7116,7 @@ export default function App() {
       <div className={toolGroup} role="group" aria-label="绘制模式">
         <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'snap')} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'} title="智能吸附"><Magnet size={14}/><span>吸附</span></button>
         <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'straight')} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'} title="直线连接"><GitCommit size={14}/><span>直线</span></button>
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'select')} onClick={() => setDrawingSubMode('select')} disabled={isEditorDeleted || !drawnPoints.length} aria-pressed={!isEditorDeleted && drawingSubMode === 'select'} title="选择节点或线段"><MousePointer2 size={14}/><span>选择</span></button>
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'select')} onClick={() => setDrawingSubMode('select')} disabled={isEditorDeleted || !drawnPoints.length} aria-pressed={!isEditorDeleted && drawingSubMode === 'select'} title="选择节点或线段，长按站点可移动"><MousePointer2 size={14}/><span>选择</span></button>
       </div>
 
       {/* Standalone: Cut Segment */}
@@ -6949,8 +7167,8 @@ export default function App() {
 
       {/* Group 3: History */}
       <div className={toolGroup} role="group" aria-label="撤销重做">
-        <button type="button" className={groupIconBtn} onClick={handleUndo} disabled={isEditorDeleted || !undoStack.length} aria-label="撤销" title="撤销"><Undo size={16}/></button>
-        <button type="button" className={groupIconBtn} onClick={handleRedo} disabled={isEditorDeleted || !redoStack.length} aria-label="重做" title="重做"><Redo size={16}/></button>
+        <button type="button" className={groupIconBtn} onClick={handleUndo} disabled={isEditorDeleted || !undoStack.length} aria-label="撤销" aria-keyshortcuts="Control+Z Meta+Z" title="撤销（Ctrl/⌘ + Z）"><Undo size={16}/></button>
+        <button type="button" className={groupIconBtn} onClick={handleRedo} disabled={isEditorDeleted || !redoStack.length} aria-label="重做" aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z" title="重做（Ctrl + Y 或 Ctrl/⌘ + Shift + Z）"><Redo size={16}/></button>
       </div>
 
       {/* Group 4: Route Status (existing route only) */}
@@ -7397,7 +7615,16 @@ export default function App() {
             minute={exploreMinute}
             thin={lineThickness === 'thin'}
           />
-          <div ref={containerRef} onContextMenuCapture={openDrawingContextMenu} className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
+          <div ref={containerRef} onContextMenuCapture={openDrawingContextMenu}
+            onPointerDownCapture={startStationHold} onPointerMoveCapture={trackStationPointer} onPointerUpCapture={finishStationHold}
+            onPointerCancelCapture={cancelStationMove} onLostPointerCapture={event => {
+              if (stationHold.current?.pointerId === event.pointerId) cancelStationMove();
+            }} onPointerLeave={() => {
+              if (stationHold.current && !stationHold.current.dragging) resetStationHold();
+              if (!stationHold.current?.dragging && stationMoveMarker.current) stationMoveMarker.current.hidden = true;
+            }}
+            onClickCapture={handleStationPlacementClick} data-moving-station={Boolean(movingStation)}
+            className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
           {editorPage && !reviewing && (
             <div
               ref={editorSearchContainerRef}
@@ -8123,6 +8350,21 @@ export default function App() {
           </div>
         )}
 
+        {holdingStation && createPortal(
+          <svg aria-hidden="true" className="pointer-events-none fixed z-[204] size-9 -translate-x-1/2 -translate-y-1/2"
+            style={{ left: holdingStation.x, top: holdingStation.y }} viewBox="0 0 36 36">
+            <circle cx="18" cy="18" r="14" fill="none" stroke="white" strokeWidth="4" />
+            <circle className="editor-station-hold-progress" cx="18" cy="18" r="14" fill="none" stroke="var(--color-m3-primary)"
+              strokeWidth="4" pathLength="1" strokeDasharray="1" strokeLinecap="round" transform="rotate(-90 18 18)" />
+          </svg>, document.body)}
+        {movingStation && createPortal(
+          <div ref={stationMoveMarker} hidden aria-hidden="true"
+            className="group pointer-events-none fixed z-[204] -translate-x-1/2 -translate-y-1/2">
+            <span className="block size-5 rounded-full border-[3px] border-white bg-m3-primary shadow-lg ring-4 ring-blue-400/60 group-data-[merge=true]:bg-emerald-600 group-data-[merge=true]:ring-emerald-400/60" />
+            <span className="absolute bottom-full left-1/2 mb-2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-m3-primary px-2 py-1 text-xs font-bold text-white shadow group-data-[merge=true]:hidden">移动到这里</span>
+            <span className="absolute bottom-full left-1/2 mb-2 hidden -translate-x-1/2 whitespace-nowrap rounded-lg bg-emerald-700 px-2 py-1 text-xs font-bold text-white shadow group-data-[merge=true]:block">吸附同名站 · 合并</span>
+          </div>, document.body)}
+
         {drawingMenu && editorPage && !reviewing && isDrawingMode && !isEditorDeleted && createPortal((() => {
           const nodeIndex = 'nodeId' in drawingMenu ? drawnPoints.findIndex(node => node.id === drawingMenu.nodeId) : -1;
           const node = drawnPoints[nodeIndex];
@@ -8137,6 +8379,7 @@ export default function App() {
               setNamingValue('');
             })}>在此添加站点</button>}
             {node?.isStop && <>
+              <button className={item} type="button" onClick={() => action(() => beginStationMove(node.id))}>移动站点</button>
               <button className={item} type="button" onClick={() => action(() => {
                 setNamingStopIdx(nodeIndex);
                 setNamingValue(node.name);
