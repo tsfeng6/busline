@@ -117,6 +117,7 @@ test('actual game generation never invokes provider search services and accepts 
  const ref = <T,>(current: T) => ({ current });
  const scope = {
   gameRulesRef: ref(contestRules('line', ['unusual', 'fill'])), questionAbortRef: ref<AbortController | null>(null),
+  gameRunDataRef: ref<{ snapshot?: { city: string; data: typeof snapshot } }>({}),
   gameProvince: '北京市', gameCountyProvince: '北京市', gameSessionIdRef: ref(0), activeContestRef: ref<{scope:string} | null>(null),
   loadPublishedCities: async () => [{city: snapshot.city, province: '北京市', countySeats: [seat]}],
   loadGameCity: async (city: string) => { assert.equal(city, snapshot.city); return snapshot; },
