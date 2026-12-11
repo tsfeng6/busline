@@ -30,6 +30,7 @@ export function createWorkspaceBranch(source: EditorDraft, localId: string, name
     reason: '',
     workspace: {
       graph: source.workspace?.graph ? structuredClone(source.workspace.graph) : undefined,
+      serviceCalendarDraft: source.workspace?.serviceCalendarDraft ? structuredClone(source.workspace.serviceCalendarDraft) : undefined,
       changed: true,
       incomplete: source.workspace?.incomplete ?? (line.path.length < 2 || (line.via_stops?.length ?? 0) < 2),
     },

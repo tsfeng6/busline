@@ -180,10 +180,16 @@ test('stream decoder keeps compact route operating hours and accepts pre-existin
   assert.equal(legacy.routes[0].etime, undefined);
 });
 
-test('transit tiles carry the fixed-schedule flag without distributing departure times', async () => {
-  const stream = new Blob([JSON.stringify([0, '北京市', 'fixed', '定班测试线', '', '', [[1, 2, 3, 4]], 2]) + '\n']).stream();
+test('transit tiles carry fixed and dated schedule flags without distributing departure times', async () => {
+  const stream = new Blob([
+    [0, '北京市', 'fixed', '定班测试线', '', '', [[1, 2, 3, 4]], 6],
+    [0, '北京市', 'frequency', '定频测试线', '', '', [[1, 2, 3, 4]], 4],
+  ].map(record => JSON.stringify(record) + '\n')).stream();
   const tile = await decodeTransitTile(stream, new AbortController().signal);
   assert.equal(tile.routes[0].fixedSchedule, true);
+  assert.equal(tile.routes[0].datedSchedule, true);
+  assert.equal(tile.routes[1].fixedSchedule, undefined);
+  assert.equal(tile.routes[1].datedSchedule, true);
   assert.equal(tile.routes[0].suspended, undefined);
   assert.equal(tile.routes[0].stime, undefined);
 });

@@ -88,7 +88,7 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack,
               setDetail(undefined); setDetailError(''); setSelected({ ...direction });
             }}>
             <span className="min-w-0 break-words font-semibold">{directionLabel(direction)}</span>
-            <span className="shrink-0"><OperatingHours compact first={direction.stime} last={direction.etime} fixedSchedule={direction.fixedSchedule}/></span>
+            <span className="shrink-0"><OperatingHours compact first={direction.stime} last={direction.etime} fixedSchedule={direction.fixedSchedule} datedSchedule={direction.datedSchedule}/></span>
           </button>)}
         </div>
         <RouteRatingSection city={family.city} routeName={family.name} signedIn={signedIn} suspended={suspended}
@@ -109,7 +109,7 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack,
           {detailError ? <p role="alert" className="text-sm text-m3-error">{detailError}</p> :
             !detail ? <p role="status" className="text-sm text-m3-secondary">{selected ? '正在读取站点…' : '请选择方向查看站点。'}</p> :
             !detail.via_stops?.length ? <p className="text-sm text-m3-secondary">暂无站点。</p> :
-            <>{detail.departures?.length ? <div className="mb-3"><OperatingHours align="left" departures={detail.departures} /></div> : null}
+            <>{(detail.departures?.length || detail.serviceCalendar) ? <div className="mb-3"><OperatingHours align="left" departures={detail.departures} serviceCalendar={detail.serviceCalendar} /></div> : null}
               {renderStops(detail)}</>}
         </div>}
       </div>

@@ -30,6 +30,7 @@ export async function decodeTransitTile(stream: ReadableStream<Uint8Array>, sign
         ...(rawEnd ? { etime: rawEnd } : {}),
         ...(flags & 1 ? { suspended: true } : {}),
         ...(flags & 2 ? { fixedSchedule: true } : {}),
+        ...(flags & 4 ? { datedSchedule: true } : {}),
         paths,
       });
     } else if (kind === 1) {

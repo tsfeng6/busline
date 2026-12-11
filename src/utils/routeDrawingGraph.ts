@@ -10,6 +10,7 @@ export type DrawnNode = {
   name: string;
   isStop: boolean;
   stationLocation?: LatLngPoint;
+  wasMovedStop?: true;
 };
 
 export type DrawnEdge = {
@@ -256,6 +257,7 @@ function runsAgainstReference(nodes: readonly DrawnNode[], reference: readonly D
 export function serializeDrawingGraph(
   graph: DrawingGraph,
   reference: readonly DrawnNode[] = [],
+  trimTerminalTails = false,
 ): { polyline: LatLngPoint[]; stops: { name: string; location: LatLngPoint }[] } | { error: string } {
   const { nodes, edges } = graph;
   if (nodes.length < 2 || edges.length === 0) {
@@ -294,6 +296,7 @@ export function serializeDrawingGraph(
   const visitedEdges = new Set<string>();
   const visitedNodes = new Set<string>([startNode.id]);
   const orderedNodes: DrawnNode[] = [startNode];
+  const indexByNode = new Map([[startNode.id, 0]]);
   const polyline: LatLngPoint[] = [{ lng: startNode.lng, lat: startNode.lat }];
 
   let curr = startNode;
@@ -319,6 +322,7 @@ export function serializeDrawingGraph(
     if (!visitedNodes.has(nextNode.id)) {
       visitedNodes.add(nextNode.id);
       orderedNodes.push(nextNode);
+      indexByNode.set(nextNode.id, polyline.length - 1);
       curr = nextNode;
     } else {
       // Closed loop returned to startNode
@@ -330,18 +334,52 @@ export function serializeDrawingGraph(
     return { error: '线路不完整，存在未连接的断点或孤立节点，请先连接完整后再提交。' };
   }
 
-  // A rebuilt terminal can be appended to nodes. Determine travel direction
-  // from the surviving original nodes, independently of insertion order.
-  if (runsAgainstReference(orderedNodes, reference, Boolean(loopStart))) {
+  // Retain the direction given by the original nodes, even when a terminal has moved.
+  const againstReference = runsAgainstReference(orderedNodes, reference, Boolean(loopStart));
+  if (againstReference) {
     orderedNodes.reverse();
-    polyline.reverse();
     if (loopStart) orderedNodes.unshift(orderedNodes.pop()!);
   }
-  const stops = orderedNodes
-    .filter(n => n.isStop)
-    .map(n => ({ name: n.name, location: n.stationLocation ?? { lng: n.lng, lat: n.lat } }));
+  const stopNodes = orderedNodes.filter(node => node.isStop);
+  let validPath = polyline;
+  if (trimTerminalTails && endpoints.length === 2 && stopNodes.length >= 2) {
+    const first = indexByNode.get(stopNodes[0].id)!;
+    const last = indexByNode.get(stopNodes.at(-1)!.id)!;
+    validPath = polyline.slice(Math.min(first, last), Math.max(first, last) + 1);
+  }
+  if (againstReference) validPath.reverse();
+  const stops = stopNodes.map(node => ({ name: node.name, location: node.stationLocation ?? { lng: node.lng, lat: node.lat } }));
+  return { polyline: validPath, stops };
+}
 
-  return { polyline, stops };
+/** Line segments outside the first and last stops of an open direction. */
+export function drawingTerminalTailEdges(nodes: readonly DrawnNode[], edges: readonly DrawnEdge[]) {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const adjacent = new Map<string, DrawnEdge[]>();
+  for (const edge of edges) for (const id of [edge.fromId, edge.toId]) {
+    const incident = adjacent.get(id) ?? [];
+    incident.push(edge);
+    adjacent.set(id, incident);
+  }
+  const invalid = new Set<string>();
+  for (const node of nodes) {
+    const incident = adjacent.get(node.id);
+    if (node.isStop || incident?.length !== 1) continue;
+    const tail: string[] = [];
+    let current = node.id;
+    let edge: DrawnEdge | undefined = incident[0];
+    while (edge) {
+      tail.push(edge.id);
+      current = edge.fromId === current ? edge.toId : edge.fromId;
+      if (byId.get(current)?.isStop) {
+        for (const id of tail) invalid.add(id);
+        break;
+      }
+      const next = adjacent.get(current);
+      edge = next?.length === 2 ? next.find(candidate => candidate.id !== edge?.id) : undefined;
+    }
+  }
+  return invalid;
 }
 
 /** Clear stop metadata on a single node while preserving the node and its incident edges. */
@@ -502,7 +540,7 @@ export function insertStopOnDrawingEdge(graph: DrawingGraph, position: DrawingEd
   if (endpoint) {
     return endpoint.isStop ? graph : {
       ...graph,
-      nodes: graph.nodes.map(node => node.id === endpoint.id ? { ...node, name: stop.name, isStop: true } : node),
+      nodes: graph.nodes.map(node => node.id === endpoint.id ? { ...node, name: stop.name, isStop: true, wasMovedStop: undefined } : node),
     };
   }
 
@@ -573,16 +611,18 @@ export function findStopMoveDestination(
 export function moveStopOnDrawingEdge(graph: DrawingGraph, sourceId: string, destination: StopMoveDestination, newId: string) {
   const source = graph.nodes.find(node => node.id === sourceId && node.isStop);
   if (!source) return;
+  const cleared = clearStopAtNode(graph, sourceId);
+  const retired: DrawingGraph = { ...cleared, nodes: cleared.nodes.map(node =>
+    node.id === sourceId ? { ...node, wasMovedStop: true } : node) };
   if (destination.mergeNodeId) {
     const existing = graph.nodes.find(node => node.id === destination.mergeNodeId && node.isStop);
     if (!existing || existing.id === sourceId || stopNameKey(existing.name) !== stopNameKey(source.name)) return;
-    return { graph: clearStopAtNode(graph, sourceId), selectedId: existing.id };
+    return { graph: retired, selectedId: existing.id };
   }
   if (!destination.position || (destination.point.lng === source.lng && destination.point.lat === source.lat &&
     !destination.stationLocation)) return;
-  const cleared = clearStopAtNode(graph, sourceId);
-  const inserted = insertStopOnDrawingEdge(cleared, destination.position, { id: newId, name: source.name });
-  if (inserted === cleared) return;
+  const inserted = insertStopOnDrawingEdge(retired, destination.position, { id: newId, name: source.name });
+  if (inserted === retired) return;
   const selected = inserted.nodes.find(node => node.isStop && (node.id === newId ||
     cleared.nodes.some(previous => previous.id === node.id && !previous.isStop)));
   if (!selected) return;

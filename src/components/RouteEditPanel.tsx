@@ -651,7 +651,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
           return <div key={String(caption)} className="mt-2"><strong>{String(caption)}</strong>
             {route ? <><p>{route.name} · {route.via_stops?.length ?? 0} 站{route.suspended ? ' · 停运线路' : ''}</p>
               <OperatingHours align="left" first={route.stime} last={route.etime}
-                description={route.scheduleDescription} departures={route.departures} />
+                description={route.scheduleDescription} departures={route.departures} serviceCalendar={route.serviceCalendar} />
               <p>{route.via_stops?.map(stop => stop.name).join(' → ')}</p></>
               : <p>{caption === '修改后' ? '将删除此线路（不存在线路）' : '无对应基准线路'}</p>}
           </div>;
@@ -780,6 +780,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
         <h2 className="text-sm font-extrabold">线路工作区</h2>
         {signedIn && <button type="button" className={primary + ' justify-self-start'}
           onClick={onDraw} disabled={!mapReady || submitting || openingDraft}><PencilLine size={15}/>绘制新线路</button>}
+        <p className="editor-mobile-drawing-hint w-full text-xs font-medium text-m3-secondary">建议使用电脑进行绘制操作</p>
       </div>
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
         {signedIn && <>
@@ -816,7 +817,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
               </div>}
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs">
                 <div className="editor-workspace-card-hours w-full">
-                  <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription} departures={draft.line.departures} compact/>
+                  <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription} departures={draft.line.departures} serviceCalendar={draft.line.serviceCalendar} compact/>
                 </div>
                 {draft.line.path.length >= 2 && !draft.workspace?.incomplete && !active &&
                   <button type="button" className="workspace-control relative z-20 inline-flex items-center gap-1 rounded p-1 text-m3-primary"

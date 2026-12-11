@@ -251,3 +251,9 @@
 @media (prefers-reduced-motion: reduce) {
   .editor-station-hold-progress { animation-timing-function: steps(4, end); }
 }
+
+
+.editor-mobile-drawing-hint { display: none; }
+@media (max-width: 720px), (pointer: coarse) and (max-width: 950px) {
+  .editor-mobile-drawing-hint { display: block; }
+}

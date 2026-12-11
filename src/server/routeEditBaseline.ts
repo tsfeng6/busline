@@ -27,7 +27,7 @@ export function fingerprints(line: BusLine): Fingerprints {
     name: hash(key(line.name)),
     geometry: hash(line.path.map(([lng, lat]) => [coordinate(lng), coordinate(lat)])),
     stops: hash((line.via_stops ?? []).map(stop => [key(stop.name || ''), coordinate(stop.location.lng), coordinate(stop.location.lat)])),
-    schedule: hash([time(line.stime), time(line.etime), (line.scheduleDescription || '').trim(), ...(line.departures?.length ? [line.departures] : [])]),
+    schedule: hash([time(line.stime), time(line.etime), (line.scheduleDescription || '').trim(), ...(line.departures?.length ? [line.departures] : []), ...(line.serviceCalendar ? [line.serviceCalendar] : [])]),
     status: hash(line.suspended === true),
   };
 }
@@ -277,7 +277,8 @@ export class RouteEditBaseline {
       .map(async entry => {
         const line = (await catalog.readPart(entry.part)).lines[entry.index];
         return { id: line.id, name: line.name, city: line.city || city, stime: line.stime, etime: line.etime,
-          fixedSchedule: Boolean(line.departures?.length), startStop: line.start_stop || line.via_stops?.[0]?.name, endStop: line.end_stop || line.via_stops?.at(-1)?.name,
+          fixedSchedule: Boolean(line.departures?.length || line.serviceCalendar?.mode === 'fixed'),
+          datedSchedule: Boolean(line.serviceCalendar), startStop: line.start_stop || line.via_stops?.[0]?.name, endStop: line.end_stop || line.via_stops?.at(-1)?.name,
           suspended: Boolean(line.suspended) };
       }));
   }

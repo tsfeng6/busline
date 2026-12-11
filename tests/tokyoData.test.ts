@@ -159,7 +159,10 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     const { result: { target } } = await api('/line?city=广州&id=line&name=1路');
     const modified = await create({ ...original.lines[0], stime: '06:30' }, target);
     const conflict = await create({ ...original.lines[0], stime: '06:45' }, target);
-    const added = await create({ ...original.lines[0], id: 'new-route', name: '11路', departures: ['18:00', '7:05', '18:00'] });
+    const added = await create({ ...original.lines[0], id: 'new-route', name: '11路', serviceCalendar: { mode: 'fixed', plans: [
+      { day: { kind: 'range', from: 1, through: 5 }, departures: ['18:00', '7:05', '18:00'] },
+      { day: { kind: 'holiday' }, departures: ['09:00'] },
+    ] } });
     // The later edit supersedes the earlier pending one; only the latest pending edit needs review.
     await api('/orders/review', { ids: [conflict, added] }, 'owner');
     await assert.rejects(drainRoutePublications(root, undefined, async () => { throw Error('Publishing interrupted'); }), /Publishing interrupted/);
@@ -174,13 +177,19 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.deepEqual(city.lines.map(line => line.id), ['line', 'new-route']);
     assert.ok(['06:30','06:45'].includes(city.lines[0].stime ?? ''));
     assert.equal(city.lines[1].communityAdded, true);
-    assert.deepEqual(city.lines[1].departures, ['07:05', '18:00']);
+    const fixed = { mode: 'fixed', plans: [
+      { day: { kind: 'range', from: 1, through: 5 }, departures: ['07:05', '18:00'] },
+      { day: { kind: 'holiday' }, departures: ['09:00'] },
+    ] };
+    assert.deepEqual(city.lines[1].serviceCalendar, fixed);
+    assert.equal(city.lines[1].departures, undefined);
     assert.equal(city.lines[1].stime, undefined);
     assert.equal(city.lines[1].etime, undefined);
     const { result: departureDirections } = await api('/search/directions?city=广州&name=11路');
     assert.equal(departureDirections.directions[0].fixedSchedule, true);
     const { result: departureDetails } = await api('/search/line?city=广州&id=new-route&name=11路');
-    assert.deepEqual(departureDetails.line.departures, ['07:05', '18:00']);
+    assert.equal(departureDirections.directions[0].datedSchedule, true);
+    assert.deepEqual(departureDetails.line.serviceCalendar, fixed);
 
     assert.ok(city.lines.every(line => !line.creatorNickname));
     const ledgerBytes = await readFile(join(live, manifest.contributions.path));
@@ -211,7 +220,13 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.equal(orders.filter((order: { state: string }) => order.state === 'published').length, 3);
     assert.equal(orders.filter((order: { state: string }) => order.state === 'merged').length, 0);
     assert.equal(orders.filter((order: { state: string }) => order.state === 'conflict').length, 0);
-    const sameNumber = await create({ ...original.lines[0], id: 'new-direction', name: '1路(甲--新站)' });
+    const frequency = { mode: 'frequency', plans: [
+      { day: { kind: 'weekday', day: 1 }, first: '06:30', last: '22:00' },
+      { day: { kind: 'nonWorkday' }, first: '07:00', last: '21:00' },
+    ] } as const;
+    const sameNumber = await create({ ...original.lines[0], id: 'new-direction', name: '1路(甲--新站)',
+      serviceCalendar: { mode: frequency.mode, plans: [...frequency.plans] },
+    });
     const { result: details } = await api('/orders/' + sameNumber, undefined, 'owner');
     assert.equal(details.items[0].sameName, 1);
     const itemUrl = '/orders/' + sameNumber + '/items/' + details.items[0].item_id;
@@ -227,6 +242,8 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     const overwritten = await readCity();
     assert.deepEqual(overwritten.lines.map(line => line.name), ['1路(甲--新站)', '11路']);
     assert.equal(overwritten.lines[0].id, 'line');
+    assert.deepEqual(overwritten.lines[0].serviceCalendar, frequency);
+    assert.equal(overwritten.lines[0].stime, undefined);
     const nextManifest = JSON.parse(await readFile(join(live, 'latest.json'), 'utf8'));
     const nextLedger = verifyContributionFile(nextManifest, await readFile(join(live, nextManifest.contributions.path)));
     assert.equal(nextLedger.events.length, 1, 'the next receipt stores only the new contribution');

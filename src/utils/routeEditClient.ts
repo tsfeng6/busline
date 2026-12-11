@@ -1,10 +1,11 @@
+import type { ServiceCalendarDraft } from './routeServiceCalendar';
 import type { Contribution } from './contributionAgreement';
 import type { BusLine } from '../types';
 import type { DrawingGraph } from './routeDrawingGraph';
 
 export type RouteDirection = {
   id: string; name: string; city: string; startStop?: string; endStop?: string;
-  stime?: string; etime?: string; suspended?: boolean; fixedSchedule?: boolean;
+  stime?: string; etime?: string; suspended?: boolean; fixedSchedule?: boolean; datedSchedule?: boolean;
 };
 
 export type RouteDataSource = { type: 'amap' } | { type: 'contributor'; name: string; avatarUrl?: string };
@@ -65,7 +66,7 @@ export type RouteSubmissionItem = { line: BusLine; target?: string; action?: 'de
 export type EditorDraft = RouteSubmissionItem & {
   localId: string; city: string; revision?: string; rejectionReason?: string; missingTarget?: boolean;
   workspace?: {
-    graph?: DrawingGraph; changed: boolean; incomplete: boolean;
+    graph?: DrawingGraph; serviceCalendarDraft?: ServiceCalendarDraft; changed: boolean; incomplete: boolean;
     siblings?: EditableLine['siblings']; originalSuspended?: boolean; applyToAll?: boolean;
   };
 };

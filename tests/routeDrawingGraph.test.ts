@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearStopAtNode,
+  drawingTerminalTailEdges,
   findStopMoveDestination,
   moveStopOnDrawingEdge,
   insertStopOnDrawingEdge,
@@ -173,4 +174,27 @@ test('a near-route same-name station shares its actual location without pulling 
   assert.deepEqual(serialized.stops[1].location, station.location);
   assert.ok(serialized.polyline.every(point => point.lat === 39.9));
   assert.equal(findStopMoveDestination(graph, 'n2', { x: 264, y: 200 }, project, [station]), undefined);
+});
+
+test('moving either terminal invalidates the exterior edge and removes the old station from publication', () => {
+  for (const [source, edgeId, lng, expected] of [
+    ['n1', 'e1', 116.15, [116.15, 116.2, 116.3]],
+    ['n3', 'e2', 116.25, [116.1, 116.2, 116.25]],
+  ] as const) {
+    const graph = sampleGraph();
+    const moved = moveStopOnDrawingEdge(graph, source, {
+      position: { edgeId, segmentIndex: 0, ratio: 0.5 }, point: { lng, lat: 39.9 },
+    }, 'moved');
+    assert.ok(moved);
+    const old = moved.graph.nodes.find(node => node.id === source);
+    assert.equal(old?.isStop, false);
+    assert.equal(old?.wasMovedStop, true);
+    assert.equal(old?.name, '');
+    const redEdges = drawingTerminalTailEdges(moved.graph.nodes, moved.graph.edges);
+    assert.deepEqual(moved.graph.edges.filter(edge => redEdges.has(edge.id)).map(edge => [edge.fromId, edge.toId].includes(source)), [true]);
+    const serialized = serializeDrawingGraph(moved.graph, graph.nodes, true);
+    assert.ok('stops' in serialized);
+    assert.deepEqual(serialized.stops.map(stop => stop.name), ['站点1', '站点2', '站点3']);
+    assert.deepEqual(serialized.polyline.map(point => point.lng), expected);
+  }
 });
