@@ -32,6 +32,12 @@ type DrawingToolsProps = {
   endEditorDrawing: () => void;
 };
 
+const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+function shortcut(label: string, letter: string) {
+  const key = 'Shift+' + letter;
+  return { 'aria-keyshortcuts': key, 'data-key': key, title: label + '（' + key + '）' };
+}
+
 const editorControl = 'workspace-control rounded-xl bg-m3-surface-container px-3 py-2 text-sm font-bold text-m3-on-surface hover:bg-m3-primary-container disabled:opacity-40';
 const toolGroup = 'inline-flex items-center gap-1 rounded-xl bg-m3-surface-container/75 p-1 border border-m3-outline-variant/50';
 const segBtn = (active: boolean, danger = false) =>
@@ -56,9 +62,9 @@ export function DrawingTools({
     <div className="editor-tool-row">
       {/* Group 1: Draw & Select Mode */}
       <div className={toolGroup} role="group" aria-label="绘制模式">
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'snap')} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'} title="智能吸附"><Magnet size={14}/><span>吸附</span></button>
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'straight')} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'} title="直线连接"><GitCommit size={14}/><span>直线</span></button>
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'select')} onClick={() => setDrawingSubMode('select')} disabled={isEditorDeleted || !pointCount} aria-pressed={!isEditorDeleted && drawingSubMode === 'select'} title="选择节点或线段，长按站点可移动"><MousePointer2 size={14}/><span>选择</span></button>
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'snap')} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'} {...shortcut('智能吸附', 'S')}><Magnet size={14}/><span>吸附</span></button>
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'straight')} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'} {...shortcut('直线连接', 'L')}><GitCommit size={14}/><span>直线</span></button>
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'select')} onClick={() => setDrawingSubMode('select')} disabled={isEditorDeleted || !pointCount} aria-pressed={!isEditorDeleted && drawingSubMode === 'select'} {...shortcut('选择节点或线段，长按站点可移动', 'V')}><MousePointer2 size={14}/><span>选择</span></button>
       </div>
 
       {/* Standalone: Cut Segment */}
@@ -67,7 +73,7 @@ export function DrawingTools({
         onClick={() => setDrawingSubMode(m => m === 'cut' ? 'snap' : 'cut')}
         disabled={isEditorDeleted || !edgeCount}
         aria-pressed={!isEditorDeleted && drawingSubMode === 'cut'}
-        title="切断两站间线路"
+        {...shortcut('切断两站间线路', 'X')}
         className={`workspace-control inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-35 ${
           !isEditorDeleted && drawingSubMode === 'cut'
             ? 'border-red-600 bg-red-600 text-white shadow-sm'
@@ -77,9 +83,8 @@ export function DrawingTools({
 
       <button type="button" className={segBtn(false) + ' min-h-10 whitespace-nowrap rounded-xl border border-m3-outline-variant/50 bg-m3-surface-container/75'}
         onClick={handleAddStopAtSelected} disabled={isEditorDeleted || editorSubmitting || selectedPointIdx === null}
-        aria-label="添加站点" aria-keyshortcuts="Shift+P" title="添加站点（Shift+P）">
+        aria-label="添加站点" {...shortcut('添加站点', 'P')}>
         <MapPin size={15}/>添加站点
-        <kbd className="ml-1 rounded border border-m3-outline-variant/70 bg-m3-surface px-1 font-sans text-[10px] font-medium text-m3-secondary">Shift+P</kbd>
       </button>
 
       {/* Group 2b: Explicit Delete Stop vs Delete Point */}
@@ -88,7 +93,7 @@ export function DrawingTools({
           type="button"
           onClick={() => selectedPointIdx !== null && handleClearStopAtIndex(selectedPointIdx)}
           disabled={isEditorDeleted || selectedPointIdx === null || !isSelectedStop}
-          title="删除站点：仅清空此点的站数据，保留节点和连线"
+          {...shortcut('删除站点：仅清空此点的站数据，保留节点和连线', 'R')}
           className="workspace-control inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold text-amber-800 transition hover:bg-amber-100/80 disabled:opacity-35"
         >
           <span>删除站点</span>
@@ -100,7 +105,7 @@ export function DrawingTools({
             else if (selectedPointIdx !== null) handleDeletePointAtIndex(selectedPointIdx);
           }}
           disabled={isEditorDeleted || (!selectedEdgeId && selectedPointIdx === null)}
-          title="删除所选节点或线段"
+          {...shortcut('删除所选节点或线段', 'D')}
           className="workspace-control inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-100/80 disabled:opacity-35"
         >
           <Trash2 size={13}/>
@@ -110,8 +115,8 @@ export function DrawingTools({
 
       {/* Group 3: History */}
       <div className={toolGroup} role="group" aria-label="撤销重做">
-        <button type="button" className={groupIconBtn} onClick={handleUndo} disabled={isEditorDeleted || !canUndo} aria-label="撤销" aria-keyshortcuts="Control+Z Meta+Z" title="撤销（Ctrl/⌘ + Z）"><Undo size={16}/></button>
-        <button type="button" className={groupIconBtn} onClick={handleRedo} disabled={isEditorDeleted || !canRedo} aria-label="重做" aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z" title="重做（Ctrl + Y 或 Ctrl/⌘ + Shift + Z）"><Redo size={16}/></button>
+        <button type="button" className={groupIconBtn + ' w-auto gap-1 px-2'} data-key={mac ? '⌘Z' : 'Ctrl+Z'} onClick={handleUndo} disabled={isEditorDeleted || !canUndo} aria-label="撤销" aria-keyshortcuts="Control+Z Meta+Z" title="撤销（Ctrl/⌘ + Z）"><Undo size={16}/></button>
+        <button type="button" className={groupIconBtn + ' w-auto gap-1 px-2'} data-key={mac ? '⇧⌘Z' : 'Ctrl+Y'} onClick={handleRedo} disabled={isEditorDeleted || !canRedo} aria-label="重做" aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z" title="重做（Ctrl + Y 或 Ctrl/⌘ + Shift + Z）"><Redo size={16}/></button>
       </div>
 
       {/* Group 4: Route Status (existing route only) */}
