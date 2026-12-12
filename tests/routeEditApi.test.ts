@@ -1,3 +1,4 @@
+import { createWorkspaceBranch } from '../src/utils/workspaceBranch';
 import { createWorkspaceBranch, nextWorkspaceBranchNumber, workspaceBranchBase } from '../src/utils/workspaceBranch';
 import { contributionVersion, reviewerContributionVersion, reviewerCreditCutoff } from '../src/utils/contributionAgreement';
 import assert from 'node:assert/strict';
@@ -722,6 +723,32 @@ test('pending route edits share an edit pool and later submissions supersede old
     assert.equal(pooled.pool?.authorName, 'author');
     assert.notEqual(pooled.baseHash, published.baseHash);
 
+    const renamed = { ...pooled.line, name: '75路(甲--乙)' };
+    const renameOrder = (await request('tagged', '/orders', 'POST', { city: '上海', mode: 'mixed' }).then(r => r.json())).id;
+    const renameId = randomUUID(), renameItem = `/orders/${renameOrder}/items/${renameId}`;
+    const overwrite = await request('tagged', renameItem, 'PUT', {
+      line: renamed, target: pooled.target, base: pooled.baseHash, reason: '复制为另一条线路',
+    });
+    assert.equal(overwrite.status, 409);
+    assert.deepEqual((await overwrite.json()).routeRename, { item: renameId, from: pooled.line.name, to: renamed.name });
+
+    const newId = randomUUID();
+    const branch = createWorkspaceBranch({ ...pooled, localId: randomUUID(), city: '上海', reason: '' }, newId, renamed.name);
+    assert.equal(branch.target, undefined);
+    assert.equal(branch.line.id, newId);
+    assert.equal((await request('tagged', renameItem, 'PUT', branch)).status, 200);
+    assert.equal((await request('tagged', `/orders/${renameOrder}/submit`, 'POST', consent)).status, 200);
+    assert.equal((await request('author', `/orders/${orderA}`).then(r => r.json())).order.state, 'pending');
+    const branchDetails = await request('reviewer', renameItem).then(r => r.json());
+    assert.equal(branchDetails.kind, 'new');
+    assert.equal(branchDetails.old, null);
+
+    const confirmedOrder = (await request('tagged', '/orders', 'POST', { city: '上海', mode: 'mixed' }).then(r => r.json())).id;
+    assert.equal((await request('tagged', `/orders/${confirmedOrder}/items/${randomUUID()}`, 'PUT', {
+      line: renamed, target: pooled.target, base: pooled.baseHash, reason: '正式改号', confirmedRenameFrom: pooled.line.name,
+    })).status, 200);
+    assert.equal((await request('tagged', `/orders/${confirmedOrder}`, 'DELETE')).status, 200);
+
     const stale = (await request('tagged', '/orders', 'POST', { city: '上海', mode: 'edit', revision: pooled.revision }).then(r => r.json())).id;
     assert.equal((await request('tagged', `/orders/${stale}/items/${randomUUID()}`, 'PUT', {
       line: { ...published.line, etime: '23:00' }, target: published.target, base: published.baseHash, reason: '旧页面',
@@ -801,9 +828,11 @@ test('mixed drafts submit after an unrelated city update using their line base',
   try {
     const lineUrl = '/line?' + new URLSearchParams({ city: '上海', id: baseLine.id, name: baseLine.name });
     const opened = await request(lineUrl).then(r => r.json());
-    await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine, { ...other, stime: '07:00' }] }));
+    await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [{ ...other, stime: '07:00' }, baseLine] }));
     const current = await request(lineUrl).then(r => r.json());
     assert.notEqual(current.revision, opened.revision);
+    assert.notEqual(current.target, opened.target);
+    assert.equal(current.baseHash, opened.baseHash);
 
     const created = await request('/orders', 'POST', { city: '上海', mode: 'mixed', revision: opened.revision });
     assert.equal(created.status, 201);
@@ -812,9 +841,16 @@ test('mixed drafts submit after an unrelated city update using their line base',
     assert.equal((await request(`/orders/${id}/items/${item}`, 'PUT', {
       line: { ...opened.line, stime: '06:10' }, target: opened.target, base: opened.baseHash, reason: '调整首班',
     })).status, 200);
+    const shifted = { ...other, id: 'another-route', name: '3路(甲--乙)' };
+    await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [shifted, other, baseLine] }));
+    const movedAgain = await request(lineUrl).then(r => r.json());
+    assert.notEqual(current.target, movedAgain.target);
     assert.equal((await request(`/orders/${id}/submit`, 'POST', consent)).status, 200);
     const submitted = await request(`/orders/${id}`).then(r => r.json());
     assert.equal(submitted.order.state, 'pending');
+    const latest = await request(lineUrl).then(r => r.json());
+    assert.equal(latest.line.stime, '06:10');
+    assert.equal(latest.target, movedAgain.target);
   } finally {
     server.close();
     await once(server, 'close');

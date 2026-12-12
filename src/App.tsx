@@ -4104,6 +4104,15 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     saveActiveWorkspace();
     startEditorDrawing();
   };
+  const branchToOpen = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const id = branchToOpen.current;
+    if (!id) return;
+    branchToOpen.current = undefined;
+    const draft = editorDrafts.find(entry => entry.localId === id);
+    if (draft && editorPageRef.current) openWorkspaceDraft(draft);
+  });
+
   const branchWorkspaceLine = async (draft: EditorDraft) => {
     if (editorSubmitting || !gameAccount || isRoutingRef.current) return;
     const fresh = saveActiveWorkspace();
@@ -4117,6 +4126,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     if (!editorPageRef.current) return;
     const cityName = source.city.trim().replace(/市$/, '');
     const localId = crypto.randomUUID();
+    branchToOpen.current = localId;
     setEditorDrafts(drafts => {
       const index = drafts.findIndex(entry => entry.localId === draft.localId);
       if (index === -1) return drafts;
