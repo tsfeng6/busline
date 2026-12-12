@@ -433,6 +433,15 @@ export function swapDrawingStopNames(nodes: DrawnNode[], firstId: string, second
 }
 
 /** Return indices of stop nodes ordered along the drawn path from top to bottom. */
+export function drawingRouteEndpoints(
+  graph: Pick<DrawingGraph, 'nodes' | 'edges'>, reference: readonly DrawnNode[] = [],
+) {
+  const stops = orderDrawingStopIndices(graph.nodes, graph.edges, reference)
+    .map(index => graph.nodes[index])
+    .filter(node => node?.isStop && node.name?.trim());
+  return { start: stops[0]?.name.trim(), end: stops.at(-1)?.name.trim() };
+}
+
 export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[], reference: readonly DrawnNode[] = []): number[] {
   if (!nodes.length) return [];
   const indexById = new Map<string, number>();

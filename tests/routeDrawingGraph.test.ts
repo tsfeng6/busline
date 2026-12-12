@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearStopAtNode,
+  drawingRouteEndpoints,
   drawingTerminalTailEdges,
   findStopMoveDestination,
   moveStopOnDrawingEdge,
@@ -28,6 +29,10 @@ function sampleGraph(): DrawingGraph {
     startNodeId: 'n2',
   };
 }
+
+test('drawingRouteEndpoints returns the first and last named stop in route order', () => {
+  assert.deepEqual(drawingRouteEndpoints(sampleGraph()), { start: '站点1', end: '站点3' });
+});
 
 test('clearStopAtNode clears stop metadata while keeping node and both incident edges intact', () => {
   const g = sampleGraph();

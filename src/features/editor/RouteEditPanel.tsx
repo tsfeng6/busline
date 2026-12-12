@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ArrowLeft, ClipboardList, Edit3, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
 import { routeEditFields, routeEditRequest, routeEditStates, type EditDelta, type EditItem, type EditorDraft } from '../../utils/routeEditClient';
 import { OperatingHours } from '../../components/OperatingHours';
+import { drawingRouteEndpoints } from '../../utils/routeDrawingGraph';
 import type { StationDraft, WorkspaceStep } from './workspaceSubmission';
 import { useWorkspaceDrafts, type DraftPreview } from './useWorkspaceDrafts';
 export type { DraftPreview } from './useWorkspaceDrafts';
@@ -317,6 +318,9 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
             const draft = step.draft;
             const active = activeDraftId === draft.localId;
             const changed = draft.workspace?.changed ?? true;
+            const endpoints = draft.workspace?.graph
+              ? drawingRouteEndpoints(draft.workspace.graph)
+              : { start: draft.line.via_stops?.[0]?.name?.trim(), end: draft.line.via_stops?.at(-1)?.name?.trim() };
             const previewId = 'd:' + draft.localId;
             const preview = previews.some(entry => entry.id === previewId);
             return <li key={draft.localId} data-active={active}
@@ -338,6 +342,9 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
                 <div className="editor-workspace-card-hours w-full">
                   <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription} departures={draft.line.departures} serviceCalendar={draft.line.serviceCalendar} compact/>
                 </div>
+                {(endpoints.start || endpoints.end) && <p className="w-full px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">
+                  {endpoints.start || '—'} → {endpoints.end || '—'}
+                </p>}
                 {draft.line.path.length >= 2 && !draft.workspace?.incomplete && !active &&
                   <button type="button" className="workspace-control relative z-20 inline-flex items-center gap-1 rounded p-1 text-m3-primary"
                     aria-pressed={preview} disabled={!mapReady || submitting || openingDraft} onClick={() => toggleLocalPreview(draft)}>
