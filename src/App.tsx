@@ -2789,11 +2789,15 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       if (event.ctrlKey || event.metaKey) {
         if (key === 'z' && !event.shiftKey) { event.preventDefault(); handleUndo(); }
         else if (key === 'y' || (key === 'z' && event.shiftKey)) { event.preventDefault(); handleRedo(); }
-      } else if (event.shiftKey && event.code === 'KeyP' && !event.repeat && !stationMoveId.current
-        && !stationHold.current && selectedPointIdx !== null && drawnPoints[selectedPointIdx]) {
+      } else if (event.shiftKey && /^Key[A-Z]$/.test(event.code)) {
+        if (event.repeat || stationMoveId.current || stationHold.current) return;
+        const button = document.querySelector<HTMLButtonElement>(
+          `.editor-tool-row button[aria-keyshortcuts="Shift+${event.code.slice(3)}"]`,
+        );
+        if (!button || button.disabled) return;
         event.preventDefault();
         closeDrawingMenu();
-        handleAddStopAtSelected();
+        button.click();
       } else if (key === 'delete' && drawingSubMode === 'select' && !stationMoveId.current) {
         if (selectedEdgeId) { event.preventDefault(); handleDeleteDrawingEdge(selectedEdgeId); }
         else if (selectedPointIdx !== null) { event.preventDefault(); handleDeletePointAtIndex(selectedPointIdx); }

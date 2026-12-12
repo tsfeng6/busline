@@ -257,3 +257,22 @@
 @media (max-width: 720px), (pointer: coarse) and (max-width: 950px) {
   .editor-mobile-drawing-hint { display: block; }
 }
+
+.editor-tool-row button[data-key] { width: auto; white-space: nowrap; }
+.editor-tool-row button[data-key]::after {
+  content: attr(data-key);
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: .3rem;
+  padding: .1rem .22rem;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.15;
+  opacity: .84;
+}
+@media (max-width: 1330px) {
+  .editor-tool-row button[data-key] { display: inline-grid; grid-template-columns: auto auto; justify-items: center; row-gap: 1px; padding-block: .2rem; }
+  .editor-tool-row button[data-key]::after { grid-column: 1 / -1; border: none; padding: 0; }
+}
+@media (hover: none) and (pointer: coarse) {
+  .editor-tool-row button[data-key]::after { display: none; }
+}
