@@ -1,3 +1,4 @@
+import { AdminCityCleanup } from './AdminCityCleanup';
 import { AdminAmapKeys } from './AdminAmapKeys';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, Bell, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Globe, History, LayoutDashboard, LockKeyhole, MessageSquare, RefreshCw, RotateCcw, Route, Search, ShieldCheck, SlidersHorizontal, Star, Trash2, UserRound, Upload, Users, X } from 'lucide-react';
@@ -19,10 +20,10 @@ const primary = 'workspace-control inline-flex items-center justify-center gap-2
 const input = 'rounded-xl border border-[#ddd9cb] bg-white px-3 py-2 text-sm text-[#162743] outline-none focus-visible:border-[#346DB3] focus-visible:ring-3 focus-visible:ring-[#346DB3]/15';
 const panel = 'console-panel rounded-2xl border border-[#e5e0d3] bg-[#fffdf8]';
 function currentSection() {
-  const match = /^\/admin\/(users|orders|history|applications|city-replacement|visits|snapshots|ratings|feedback|amap-keys|notification-templates)(?:\/|$)/.exec(window.location.pathname);
+  const match = /^\/admin\/(users|orders|history|applications|city-cleanup|city-replacement|visits|snapshots|ratings|feedback|amap-keys|notification-templates)(?:\/|$)/.exec(window.location.pathname);
   return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
 }
-const sectionTitles: Record<string, string> = { overview: '概览', visits: '访问记录', ratings: '评分与评论', feedback: '意见反馈', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-replacement': '整城覆盖', snapshots: '历史快照', 'amap-keys': '高德 Key', 'notification-templates': '通知模板' };
+const sectionTitles: Record<string, string> = { overview: '概览', visits: '访问记录', ratings: '评分与评论', feedback: '意见反馈', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-cleanup': '线路清理', 'city-replacement': '整城覆盖', snapshots: '历史快照', 'amap-keys': '高德 Key', 'notification-templates': '通知模板' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
 
 type VisitorAnalytics = {
@@ -1825,6 +1826,8 @@ export function RouteAdminPage() {
             href="/admin/notification-templates/"><Bell size={17}/>通知模板</a>
           <a className={navClass(section === 'orders')} aria-current={section === 'orders' ? 'page' : undefined} href="/admin/orders/"><ClipboardCheck size={17}/>审核队列</a>
           <a className={navClass(section === 'applications')} aria-current={section === 'applications' ? 'page' : undefined} href="/admin/applications/"><ShieldCheck size={17}/>审核员申请</a>
+          <a className={navClass(section === 'city-cleanup')} aria-current={section === 'city-cleanup' ? 'page' : undefined}
+            href="/admin/city-cleanup/"><Trash2 size={17}/>线路清理</a>
           <a className={navClass(section === 'city-replacement')} aria-current={section === 'city-replacement' ? 'page' : undefined}
             href="/admin/city-replacement/"><Upload size={17}/>整城覆盖</a>
           <a className={navClass(section === 'snapshots')} aria-current={section === 'snapshots' ? 'page' : undefined}
@@ -1866,6 +1869,7 @@ export function RouteAdminPage() {
           {section === 'visits' && <AdminVisitLogs revision={revision}/>}
           {section === 'ratings' && <AdminRatingsAndComments revision={revision}/>}
           {section === 'feedback' && <AdminFeedback revision={revision}/>}
+          {section === 'city-cleanup' && <AdminCityCleanup key={revision}/>}
           {section === 'city-replacement' && <AdminCityReplacement/>}
           {section === 'snapshots' && <AdminSnapshots revision={revision}/>}
           {section === 'notification-templates' && <NotificationTemplates revision={revision}/>}
