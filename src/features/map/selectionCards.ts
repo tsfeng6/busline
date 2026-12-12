@@ -1,8 +1,7 @@
-import { distanceMeters } from '../../utils/localTransit';
-import { stopNameKey } from '../../utils/stopIdentity';
-import type { ViewportRoute } from '../../components/ViewportTransitLayer';
+import { distanceMeters, type Point } from '../../utils/localTransit';
+import { stationGroupRadius, stopNameKey } from '../../utils/stopIdentity';
+import type { ViewportPlatform, ViewportRoute } from '../../components/ViewportTransitLayer';
 import type { BusLine } from '../../types';
-import type { Point } from '../../utils/localTransit';
 import type { LatLngPoint } from '../../utils/routeDrawingGraph';
 import type { CoveragePathLeg, StationCoverageDepth } from '../../utils/stationCoverage';
 
@@ -15,8 +14,8 @@ export type MapSelectedStop = {
   segmentName?: string;
   location?: LatLngPoint | Point;
   key?: string;
-  platformLocations?: readonly Point[];
-  platformLines?: readonly string[];
+  platforms?: readonly StationPlatform[];
+  platformRoutes?: ReadonlyMap<string, BusLine>;
 };
 export type AddressLookup = { point: Point; status: 'loading' | 'error' };
 export type CoverageSelection = { stop: { name: string; city: string; location: Point }; depth: StationCoverageDepth };
@@ -25,20 +24,88 @@ export type LineCardInfo = { name: string; start: string; end: string };
 export type RouteCardDirection = { key: string; line: string; info: LineCardInfo; route?: ViewportRoute; saved?: BusLine };
 export type RouteCardGroup = { key: string; city: string; name: string; directions: RouteCardDirection[] };
 
-export function splitPlatformLines(stop: MapSelectedStop, groups: readonly RouteCardGroup[]) {
-  const platform: RouteCardGroup[] = [], others: RouteCardGroup[] = [];
-  const lines = new Set(stop.platformLines);
-  const name = stopNameKey(stop.name);
-  for (const group of groups) {
-    const here: RouteCardDirection[] = [], elsewhere: RouteCardDirection[] = [];
-    for (const direction of group.directions) {
-      const matching = direction.saved?.via_stops?.filter(station => stopNameKey(station.name) === name);
-      const isHere = matching?.length ? matching.some(station => stop.platformLocations?.some(point =>
-        distanceMeters([station.location.lng, station.location.lat], point) <= 4)) : lines.has(direction.line);
-      (isHere ? here : elsewhere).push(direction);
+
+const PLATFORM_POSITION_TOLERANCE = 4;
+type StationPlatform = { key: string; locations: readonly Point[]; lines: readonly string[] };
+
+function closestPlatform(point: Point, platforms: readonly StationPlatform[]) {
+  let nearest: StationPlatform | undefined;
+  let minimum = Infinity;
+  for (const platform of platforms) {
+    for (const location of platform.locations) {
+      const distance = distanceMeters(location, point);
+      if (distance > PLATFORM_POSITION_TOLERANCE || distance >= minimum) continue;
+      nearest = platform;
+      minimum = distance;
     }
-    if (here.length) platform.push({ ...group, directions: here });
-    if (elsewhere.length) others.push({ ...group, directions: elsewhere });
   }
-  return { platform, others };
+  return nearest;
+}
+
+export function stationPlatformsAt(name: string, origin: Point, visible: readonly ViewportPlatform[], selectedKey?: string) {
+  const station = stopNameKey(name);
+  const platforms: StationPlatform[] = visible
+    .filter(platform => stopNameKey(platform.name) === station &&
+      distanceMeters([platform.location.lng, platform.location.lat], origin) <= stationGroupRadius)
+    .map(({ key, members, lines }) => ({
+      key, locations: members.map(({ location: { lng, lat } }): Point => [lng, lat]), lines,
+    }));
+  const selected = platforms.find(platform => platform.key === selectedKey)
+    ?? closestPlatform(origin, platforms)
+    ?? { key: `point:${origin.join(',')}`, locations: [origin], lines: [] };
+  return [selected, ...platforms.filter(platform => platform !== selected)];
+}
+
+export function splitPlatformLines(stop: MapSelectedStop, groups: readonly RouteCardGroup[]) {
+  const platforms = [...(stop.platforms ?? [])];
+  const origin = platforms[0]?.locations[0];
+  const name = stopNameKey(stop.name);
+  const assigned = new Map<string, Map<string, RouteCardGroup>>();
+  const tileLines = new Map<string, string[]>();
+  const unlocated = new Map<string, RouteCardGroup>();
+  for (const platform of platforms) {
+    for (const line of platform.lines) {
+      const keys = tileLines.get(line) ?? [];
+      keys.push(platform.key);
+      tileLines.set(line, keys);
+    }
+  }
+
+  for (const group of groups) {
+    for (const direction of group.directions) {
+      const platformKeys = new Set<string>();
+      const route = direction.saved ?? stop.platformRoutes?.get(direction.line);
+      if (origin) for (const station of route?.via_stops ?? []) {
+        if (stopNameKey(station.name) !== name) continue;
+        const point: Point = [station.location.lng, station.location.lat];
+        if (!point.every(Number.isFinite) || distanceMeters(point, origin) > stationGroupRadius) continue;
+        let platform = closestPlatform(point, platforms);
+        if (!platform) {
+          platform = { key: `point:${point.join(',')}`, locations: [point], lines: [] };
+          platforms.push(platform);
+        }
+        platformKeys.add(platform.key);
+      }
+      const destinations = platformKeys.size ? [...platformKeys] : tileLines.get(direction.line);
+      for (const key of destinations ?? [undefined]) {
+        const section = key === undefined ? unlocated : assigned.get(key) ?? new Map<string, RouteCardGroup>();
+        const entry = section.get(group.key) ?? { ...group, directions: [] };
+        entry.directions.push(direction);
+        section.set(group.key, entry);
+        if (key !== undefined) assigned.set(key, section);
+      }
+    }
+  }
+
+  const [selected, ...others] = platforms;
+  if (origin) {
+    others.sort((a, b) =>
+      distanceMeters(a.locations[0], origin) - distanceMeters(b.locations[0], origin) || a.key.localeCompare(b.key));
+  }
+  return {
+    platforms: (selected ? [selected, ...others] : []).map(({ key }, index) => ({
+      key, selected: index === 0, groups: [...(assigned.get(key)?.values() ?? [])],
+    })),
+    unlocated: [...unlocated.values()],
+  };
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { splitPlatformLines, type RouteCardDirection } from '../src/features/map/selectionCards';
+import { splitPlatformLines, stationPlatformsAt, type RouteCardDirection } from '../src/features/map/selectionCards';
 import { groupTransitPlatforms, platformRoad } from '../src/utils/transitPlatforms';
 import { TRANSIT_TILE_EXTENT, tileCoordinates, tileLngLat, type TileRoute, type TileStop } from '../src/utils/transitTiles';
 
@@ -24,22 +24,49 @@ test('a single stroke groups nearby same-name platforms while parallel streets a
   const c = station('人民路', 260, 48, nearbyStreet), d = station('人民路东', 270, 0, first);
   const e = station('人民路', 388, 0, first);
   const subway = station('人民路', 260, 0, line('地铁1号线', 0));
-  assert.deepEqual(groupTransitPlatforms([a, b, c, d, e, subway]), [[a, b], [c], [e], [subway], [d]]);
+  const groups = groupTransitPlatforms([a, b, c, d, e, subway]);
+  assert.deepEqual(groups, [[a, b], [c], [e], [subway], [d]]);
+  const visible = groups.map((members, i) => ({
+    ...members[0], key: String(i), isBusStop: true as const,
+    lines: [...new Set(members.flatMap(stop => stop.lines))],
+    members: members.map(stop => ({ ...stop, key: stop.id, isBusStop: true as const })),
+  }));
+  const chosen = stationPlatformsAt(d.name, [d.location.lng, d.location.lat], visible, '4');
+  assert.deepEqual(chosen.map(platform => platform.key), ['4']);
+  assert.deepEqual(stationPlatformsAt(a.name, [a.location.lng, a.location.lat], visible, '3').map(platform => platform.key), ['3', '0', '1', '2']);
 });
 
-test('the station card partitions directions of one route family by the actual boarding points', () => {
-  const direction = (key: string, line: string, lng?: number): RouteCardDirection => ({
+test('the station card keeps separate boxes for each boarding point', () => {
+  const direction = (key: string, line: string, lngs?: number[]): RouteCardDirection => ({
     key, line, info: { name: '1路', start: '甲', end: '乙' },
-    saved: lng === undefined ? undefined : {
-      id: key, name: line, path: [], stops: [], via_stops: [{ id: key, name: '人民路', location: { lng, lat: 31 } }],
+    saved: lngs && {
+      id: key, name: line, path: [], stops: [],
+      via_stops: lngs.map((lng, i) => ({ id: `${key}-${i}`, name: '人民路', location: { lng, lat: 31 } })),
     },
   });
   const sharedName = '1路(甲--乙)';
-  const here = direction('here', sharedName, 121);
-  const elsewhere = direction('elsewhere', sharedName, 121.0001);
+  const here = direction('here', sharedName, [121.00001]);
+  const elsewhere = direction('elsewhere', sharedName, [121.0001]);
   const tileOnly = direction('tile-only', '1路区间');
-  const result = splitPlatformLines({ name: '人民路', platformLocations: [[121, 31]], platformLines: [sharedName, tileOnly.line] },
-    [{ key: '1', name: '1路', city: '苏州', directions: [here, elsewhere, tileOnly] }]);
-  assert.deepEqual(result.platform[0].directions.map(entry => entry.key), ['here', 'tile-only']);
-  assert.deepEqual(result.others[0].directions.map(entry => entry.key), ['elsewhere']);
+  const outsideView = direction('outside-view', '1路支线', [121.0006]);
+  const legacy = direction('legacy', '1路接驳');
+  const through = direction('through', '1路环线', [121.00021, 121.00061, 121.01]);
+  const unknown = direction('unknown', '1路快车');
+  const result = splitPlatformLines({
+    name: '人民路',
+    platformRoutes: new Map([[legacy.line, direction('cached', legacy.line, [121.0001]).saved!]]),
+    platforms: [
+      { key: 'clicked', locations: [[121, 31], [121.00001, 31]], lines: [sharedName] },
+      { key: 'third', locations: [[121.00021, 31]], lines: [tileOnly.line] },
+      { key: 'second', locations: [[121.0001, 31]], lines: [sharedName] },
+    ],
+  }, [{ key: '1', name: '1路', city: '苏州', directions: [here, elsewhere, tileOnly, outsideView, through, legacy, unknown] }]);
+
+  assert.deepEqual(result.platforms.map(({ selected, groups }) => [selected, groups[0].directions.map(entry => entry.key)]), [
+    [true, ['here']],
+    [false, ['elsewhere', 'legacy']],
+    [false, ['tile-only', 'through']],
+    [false, ['outside-view', 'through']],
+  ]);
+  assert.deepEqual(result.unlocated[0].directions.map(entry => entry.key), ['unknown']);
 });

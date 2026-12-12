@@ -53,12 +53,19 @@ export function MapSelectionCard({
   timelineLines, showTimeline, timelineMinute, approvedUserLines, selectBuslineSearchResult, handleManualSearch,
 }: Props) {
   const [overview, setOverview] = useState<Point | null>(null);
-  const canShowOverview = Boolean(selectedStop?.platformLocations?.length && selectionPos);
+  const canShowOverview = Boolean(selectedStop?.platforms?.length && selectionPos);
   const isOverview = canShowOverview && overview === selectionPos;
   const split = canShowOverview && selectedStop && !isOverview ? splitPlatformLines(selectedStop, cardLineGroups) : undefined;
   const sections = split
-    ? [{ heading: '本站台的线路', groups: split.platform }, { heading: '其他站台的线路', groups: split.others }]
-    : [{ heading: isOverview ? '所有线路' : undefined, groups: cardLineGroups }];
+    ? [
+        ...split.platforms.filter(platform => platform.selected || platform.groups.length)
+          .map(({ key, selected, groups }, index) => ({
+            key, selected, heading: selected ? '本站台的线路' : `其他站台 ${index}`, groups, framed: true,
+          })),
+        ...(split.unlocated.length
+          ? [{ key: 'unlocated', selected: false, heading: '站台未确认', groups: split.unlocated, framed: true }] : []),
+      ]
+    : [{ key: 'routes', selected: false, heading: isOverview ? '所有线路' : undefined, groups: cardLineGroups, framed: false }];
   const title = selectedStop?.name || (selectedSegmentName === '正在获取路段信息...' ? '当前位置' : selectedSegmentName || '当前位置');
 
   return <AnimatePresence>
@@ -169,11 +176,15 @@ export function MapSelectionCard({
           </div>
 
           {stationEditNotice && selectedStop && <p role="status" className="mb-2 text-xs text-m3-primary">{stationEditNotice}</p>}
-          <div key={isOverview ? 'station' : 'selection'} className="custom-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-            {sections.filter(section => section.groups.length || section.heading === '本站台的线路').map(({ heading, groups }) => (
-              <div key={heading ?? 'routes'} className="space-y-2">
-                {heading && <h4 className="px-1 pt-1 text-xs font-bold text-m3-secondary">{heading}</h4>}
-                {!groups.length && <p className="px-1 text-xs text-m3-secondary">暂无线路</p>}
+          <div key={isOverview ? 'station' : 'selection'} className="custom-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+            {sections.map(({ key, selected, heading, groups, framed }) => (
+              <section key={key} aria-label={heading} className={`space-y-2 ${framed
+                ? `rounded-2xl border p-2.5 ${selected
+                  ? 'border-m3-primary/35 bg-m3-primary-container/25'
+                  : 'border-m3-outline-variant bg-m3-surface-container/50'}`
+                : ''}`}>
+                {heading && <h4 className={`px-1 py-0.5 text-xs font-extrabold ${selected ? 'text-m3-primary' : 'text-m3-secondary'}`}>{heading}</h4>}
+                {framed && !groups.length && <p className="px-1 text-xs text-m3-secondary">暂无线路</p>}
                 {groups.map(group => (
                   <section key={group.key} className="route-family-group overflow-hidden rounded-2xl border bg-m3-surface shadow-xs">
                     <button type="button"
@@ -221,7 +232,7 @@ export function MapSelectionCard({
                     </ul>
                   </section>
                 ))}
-              </div>
+              </section>
             ))}
           </div>
         </div>
