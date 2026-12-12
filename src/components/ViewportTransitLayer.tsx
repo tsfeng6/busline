@@ -214,8 +214,8 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
         const stationPaths = new Map<string, Path2D>();
         const stationRadius = TRANSIT_STOP_RADIUS;
         const strokeWidth = transitStrokeWidth(zoom, map.getZooms?.()?.[1] ?? 20, settings.thick);
-        const details = !editorPage && settings.stationMode === 'detail' && timelineMinute === undefined && !settings.subdued
-          ? createTransitDetails(context, width, height, zoom) : undefined;
+        const details = settings.stationMode === 'detail' && timelineMinute === undefined && (editorPage || !settings.subdued)
+          ? createTransitDetails(context, width, height, zoom, editorPage) : undefined;
         const cells = visibleCells();
         const tiles = sources(cells);
         for (const { cell, source, data } of tiles) {
@@ -333,7 +333,12 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
           ...members[0], members, terminal: members.some(stop => stop.terminal),
           lines: [...new Set(members.flatMap(stop => stop.lines))],
         }));
-        details?.draw(visiblePlatforms, stopPixels);
+        if (details) {
+          context.save();
+          if (editorPage && settings.subdued) context.globalAlpha = .68;
+          details.draw(visiblePlatforms, stopPixels);
+          context.restore();
+        }
         for (const platform of visiblePlatforms) {
           const [px, py] = stopPixels.get(platform.key)!;
           const count = platform.lines.length;
