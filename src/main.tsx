@@ -1,3 +1,4 @@
+import { UpdateNotice } from './components/UpdateNotice';
 import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import { MotionConfig } from 'motion/react';
@@ -15,6 +16,7 @@ const Page = pages[pageForPath(window.location.pathname)];
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
+      {import.meta.env.PROD && <UpdateNotice />}
       <Suspense fallback={null}>
         <Page />
       </Suspense>
