@@ -11,10 +11,13 @@ export function useMapPreferences(gamePage: boolean, onStationMode: (mode: Stati
   });
 
   const [stationMode, setStationMode] = useState<StationDisplayMode>(() => {
-    const saved = localStorage.getItem('app_station_mode');
+    // Older clients persisted 'all' even when the user never opened the menu.
+    const saved = localStorage.getItem('app_station_mode_v2');
+    const legacy = localStorage.getItem('app_station_mode');
     if (saved === 'detail' || saved === 'all' || saved === 'terminal' || saved === 'none') return saved;
+    if (legacy === 'terminal' || legacy === 'none' || legacy === 'detail') return legacy;
     if (localStorage.getItem('app_show_stations') === 'false') return 'none';
-    return 'all';
+    return 'detail';
   });
 
   const showBaseMap = mapMode !== 'blank';
@@ -37,7 +40,7 @@ export function useMapPreferences(gamePage: boolean, onStationMode: (mode: Stati
   const setShowStations = (val: boolean | ((p: boolean) => boolean)) => {
     setStationMode(prev => {
       const nextBool = typeof val === 'function' ? val(prev !== 'none') : val;
-      return nextBool ? 'all' : 'none';
+      return nextBool ? 'detail' : 'none';
     });
   };
 
@@ -49,7 +52,7 @@ export function useMapPreferences(gamePage: boolean, onStationMode: (mode: Stati
   }, [gamePage, mapMode]);
 
   useEffect(() => {
-    localStorage.setItem('app_station_mode', stationMode);
+    localStorage.setItem('app_station_mode_v2', stationMode);
     localStorage.setItem('app_show_stations', String(stationMode !== 'none'));
     onStationMode(stationMode);
   }, [stationMode]);
