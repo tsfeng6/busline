@@ -134,7 +134,7 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
     }
   }
 
-  function place(label: string, x: number, y: number, angle: number, color: string) {
+  function place(label: string, x: number, y: number, angle: number, color: string, halo = 3.5) {
     const half = ctx.measureText(label).width / 2 + 4;
     const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
     const halfWidth = cos * half + sin * 9, halfHeight = sin * half + cos * 9;
@@ -145,7 +145,7 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(Math.cos(angle) < 0 ? angle + Math.PI : angle);
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = halo;
     ctx.strokeStyle = '#fffef8';
     ctx.fillStyle = color;
     ctx.strokeText(label, 0, 0);
@@ -167,14 +167,14 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
       if (points.length < 2) continue;
       const outline = stationOutline(points);
       ctx.lineWidth = 28;
-      ctx.strokeStyle = 'rgba(48,62,173,0.17)';
-      ctx.fillStyle = 'rgba(48,62,173,0.09)';
+      ctx.strokeStyle = 'rgba(48,62,173,0.23)';
+      ctx.fillStyle = 'rgba(48,62,173,0.13)';
       ctx.stroke(outline);
       ctx.fill(outline);
     }
     for (const platform of platforms) {
       const [x, y] = pixels.get(platform.key)!;
-      if (!place(platform.name, x, y + 18, 0, '#252c63')) place(platform.name, x, y - 18, 0, '#252c63');
+      if (!place(platform.name, x, y + 18, 0, '#385452', 2.75)) place(platform.name, x, y - 18, 0, '#385452', 2.75);
     }
     ctx.font = '600 12px system-ui, sans-serif';
     const history = new Map<string, Anchor[]>();
