@@ -159,7 +159,7 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
     ctx.lineCap = ctx.lineJoin = 'round';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.font = '500 12px system-ui, sans-serif';
     const relations = stationRelations(platforms);
     for (const group of relations) {
       const points = group.map(stop => pixels.get(stop.key)!);
@@ -172,9 +172,14 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
       ctx.stroke(outline);
       ctx.fill(outline);
     }
-    for (const platform of platforms) {
-      const [x, y] = pixels.get(platform.key)!;
-      if (!place(platform.name, x, y + 18, 0, '#385452', 2.75)) place(platform.name, x, y - 18, 0, '#385452', 2.75);
+    for (const group of relations) {
+      const labelled: Point[] = [];
+      for (const platform of group) {
+        const [x, y] = pixels.get(platform.key)!;
+        if (labelled.some(([u, v]) => Math.hypot(x - u, y - v) < 140)) continue;
+        if (place(platform.name, x, y + 18, 0, '#55585c', 2.75) ||
+            place(platform.name, x, y - 18, 0, '#55585c', 2.75)) labelled.push([x, y]);
+      }
     }
     ctx.font = '600 12px system-ui, sans-serif';
     const history = new Map<string, Anchor[]>();
