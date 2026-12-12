@@ -3064,7 +3064,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     });
   }, [workspaceReady, editorPage, reviewing, editorDrafts, stationDrafts, workspaceOrder,
     editorTarget, isDrawingMode, drawnPoints, drawnEdges, selectedPointIdx, editorLineStatus,
-    applyToAllDirections, submitLineName, submitCity, submitDataSourceText, submitDataSourceImages,
+    applyToAllDirections, submitLineName, submitLineNote, submitCity, submitDataSourceText, submitDataSourceImages,
     editorFirst, editorLast, editorScheduleType, editorDepartures, editorDatedSchedule, editorServicePlans]);
 
   useEffect(() => {
