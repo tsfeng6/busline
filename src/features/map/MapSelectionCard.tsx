@@ -43,6 +43,7 @@ type Props = {
   approvedUserLines: BusLine[];
   selectBuslineSearchResult: (result: BuslineSearchResult) => Promise<void>;
   handleManualSearch: (query: { name: string; type: 'busline'; routeId?: string; sourceCity?: string }) => Promise<void>;
+  onSelectPlatform: (key: string) => void;
 };
 
 export function MapSelectionCard({
@@ -51,6 +52,7 @@ export function MapSelectionCard({
   isTerminalStation, selectedSegmentAddress, addressLookup, lookupSelectionLocation, clearPriorityCoverage,
   setConnectivityToast, setStationConnectivityCard, stationEditNotice, setRouteFamily, fetchedLinesCache,
   timelineLines, showTimeline, timelineMinute, approvedUserLines, selectBuslineSearchResult, handleManualSearch,
+  onSelectPlatform,
 }: Props) {
   const [overview, setOverview] = useState<Point | null>(null);
   const canShowOverview = Boolean(selectedStop?.platforms?.length && selectionPos);
@@ -59,8 +61,8 @@ export function MapSelectionCard({
   const sections = split
     ? [
         ...split.platforms.filter(platform => platform.selected || platform.groups.length)
-          .map(({ key, selected, groups }, index) => ({
-            key, selected, heading: selected ? '本站台的线路' : `其他站台 ${index}`, groups, framed: true,
+          .map(({ key, selected, groups, ordinal }, index) => ({
+            key, selected, heading: selected ? '本站台的线路' : `其他站台 ${ordinal ?? index + 1}`, groups, framed: true,
           })),
         ...(split.unlocated.length
           ? [{ key: 'unlocated', selected: false, heading: '站台未确认', groups: split.unlocated, framed: true }] : []),
@@ -177,16 +179,21 @@ export function MapSelectionCard({
 
           {stationEditNotice && selectedStop && <p role="status" className="mb-2 text-xs text-m3-primary">{stationEditNotice}</p>}
           <div key={isOverview ? 'station' : 'selection'} className="custom-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+            {split && <p className="px-1 text-[10px] leading-4 text-m3-secondary">点击其他站台框可切换；地图上的“站台 N”对应下方分框。</p>}
             {sections.map(({ key, selected, heading, groups, framed }) => (
-              <section key={key} aria-label={heading} className={`space-y-2 ${framed
-                ? `rounded-2xl border p-2.5 ${selected
-                  ? 'border-m3-primary/35 bg-m3-primary-container/25'
-                  : 'border-m3-outline-variant bg-m3-surface-container/50'}`
-                : ''}`}>
+              <section key={key} aria-label={heading}
+                title={framed && !selected ? '切换到该站台' : undefined}
+                onClick={framed && !selected ? () => onSelectPlatform(key) : undefined}
+                className={`space-y-2 ${framed
+                  ? `rounded-2xl border p-2.5 transition ${selected
+                    ? 'border-m3-primary/35 bg-m3-primary-container/25'
+                    : 'cursor-pointer border-m3-outline-variant bg-m3-surface-container/50 hover:border-m3-primary/35 hover:bg-m3-primary-container/15'}`
+                  : ''}`}>
                 {heading && <h4 className={`px-1 py-0.5 text-xs font-extrabold ${selected ? 'text-m3-primary' : 'text-m3-secondary'}`}>{heading}</h4>}
                 {framed && !groups.length && <p className="px-1 text-xs text-m3-secondary">暂无线路</p>}
                 {groups.map(group => (
-                  <section key={group.key} className="route-family-group overflow-hidden rounded-2xl border bg-m3-surface shadow-xs">
+                  <section key={group.key} onClick={event => event.stopPropagation()}
+                    className="route-family-group overflow-hidden rounded-2xl border bg-m3-surface shadow-xs">
                     <button type="button"
                       className="workspace-control flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left route-family-group-heading"
                       onClick={() => {
