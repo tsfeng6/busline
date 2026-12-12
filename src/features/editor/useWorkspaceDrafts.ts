@@ -25,7 +25,6 @@ export function useWorkspaceDrafts({
   const [returnedOffset, setReturnedOffset] = useState(0);
   const [returnedError, setReturnedError] = useState('');
   const [openingDraft, setOpeningDraft] = useState(false);
-  const [branchMenu, setBranchMenu] = useState<string>();
   const [creatingBranch, setCreatingBranch] = useState(false);
   const [branchNotice, setBranchNotice] = useState('');
 
@@ -35,7 +34,6 @@ export function useWorkspaceDrafts({
     setBranchNotice('');
     try {
       await onBranchDraft(draft, reverse);
-      setBranchMenu(undefined);
       setBranchNotice(reverse ? '' : '已添加新分支。');
     } catch (error) { setBranchNotice(errorMessage(error)); }
     finally { setCreatingBranch(false); }
@@ -138,7 +136,7 @@ export function useWorkspaceDrafts({
   const returnedDrafts = returnedPage?.drafts.filter(row =>
     !drafts.some(draft => draft.source?.orderId === row.orderId && draft.source.itemId === row.itemId)) ?? [];
   return {
-    returnedPage, returnedOffset, setReturnedOffset, returnedError, openingDraft, branchMenu, setBranchMenu,
+    returnedPage, returnedOffset, setReturnedOffset, returnedError, openingDraft,
     creatingBranch, branchNotice, setBranchNotice, previews, setPreviews, previewBusy, dismissing, createBranch, removePreview,
     toggleLocalPreview, toggleReturnedPreview, reopenDraft, editReturned, dismissReturned, returnedDrafts,
   };
