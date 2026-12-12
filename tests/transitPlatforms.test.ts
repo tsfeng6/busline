@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { splitPlatformLines, stationPlatformsAt, type RouteCardDirection } from '../src/features/map/selectionCards';
+import { selectStationPlatforms, splitPlatformLines, stationPlatformsAt, type RouteCardDirection } from '../src/features/map/selectionCards';
 import { groupTransitPlatforms, platformRoad } from '../src/utils/transitPlatforms';
 import { TRANSIT_TILE_EXTENT, tileCoordinates, tileLngLat, type TileRoute, type TileStop } from '../src/utils/transitTiles';
 
@@ -33,7 +33,12 @@ test('a single stroke groups nearby same-name platforms while parallel streets a
   }));
   const chosen = stationPlatformsAt(d.name, [d.location.lng, d.location.lat], visible, '4');
   assert.deepEqual(chosen.map(platform => platform.key), ['4']);
-  assert.deepEqual(stationPlatformsAt(a.name, [a.location.lng, a.location.lat], visible, '3').map(platform => platform.key), ['3', '0', '1', '2']);
+  const platforms = stationPlatformsAt(a.name, [a.location.lng, a.location.lat], visible, '3');
+  assert.deepEqual(platforms.map(platform => platform.key), ['3', '0', '1', '2']);
+  assert.deepEqual(platforms.map(platform => platform.ordinal), [1, 2, 3, 4]);
+  const switched = selectStationPlatforms(platforms, '1');
+  assert.deepEqual(switched.map(platform => platform.key), ['1', '3', '0', '2']);
+  assert.deepEqual(switched.map(platform => platform.ordinal), [1, 2, 3, 4]);
 });
 
 test('the station card keeps separate boxes for each boarding point', () => {

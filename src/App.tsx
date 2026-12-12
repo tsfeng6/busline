@@ -1,4 +1,4 @@
-import { stationPlatformsAt } from './features/map/selectionCards';
+import { selectStationPlatforms, stationPlatformsAt } from './features/map/selectionCards';
 import { createRouteCardActions } from './features/map/routeCardActions';
 import { useSelectionPin } from './features/map/useSelectionPin';
 import { useTimelineMap } from './features/map/useTimelineMap';
@@ -3342,8 +3342,18 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   };
 
   const containerPos = useSelectionPin({
-    mapRef, selectionMarkerRef, selectionPos, selectedStop, stationLineStats, getStopColor,
+    mapRef, map: mapInstance, selectionMarkerRef, selectionPos, selectedStop, platforms: selectedStop?.platforms,
+    stationLineStats, getStopColor,
   });
+  const handleSelectPlatform = useCallback((key: string) => {
+    const platforms = selectedStop?.platforms;
+    if (!platforms?.length) return;
+    const next = selectStationPlatforms(platforms, key);
+    if (next === platforms) return;
+    const location = next[0]?.locations[0];
+    if (location) setSelectionPos(location);
+    setSelectedStop((previous: any) => previous ? { ...previous, platforms: next } : previous);
+  }, [selectedStop?.platforms]);
 
   useMapLifecycle({
     gamePage, containerRef, mapRef, initialZoom: zoomLevel, setMapInstance, setLoading, setCurrentCity, setZoomLevel,
@@ -5802,6 +5812,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           setStationConnectivityCard={setStationConnectivityCard} stationEditNotice={stationEditNotice} setRouteFamily={setRouteFamily}
           fetchedLinesCache={fetchedLinesCache} timelineLines={timelineLines} showTimeline={showTimeline} timelineMinute={timelineMinute}
           approvedUserLines={approvedUserLines} selectBuslineSearchResult={selectBuslineSearchResult} handleManualSearch={handleManualSearch}
+          onSelectPlatform={handleSelectPlatform}
         />
 
         {!editorPage && !plannerMapMode && !isAnswering && !stationConnectivityCard && routeFamily && <RouteFamilyWindow key={routeFamily.city + ':' + routeFamily.name}

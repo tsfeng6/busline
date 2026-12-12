@@ -26,7 +26,7 @@ export type RouteCardGroup = { key: string; city: string; name: string; directio
 
 
 const PLATFORM_POSITION_TOLERANCE = 4;
-type StationPlatform = { key: string; locations: readonly Point[]; lines: readonly string[] };
+export type StationPlatform = { key: string; locations: readonly Point[]; lines: readonly string[]; ordinal?: number };
 
 function closestPlatform(point: Point, platforms: readonly StationPlatform[]) {
   let nearest: StationPlatform | undefined;
@@ -53,7 +53,15 @@ export function stationPlatformsAt(name: string, origin: Point, visible: readonl
   const selected = platforms.find(platform => platform.key === selectedKey)
     ?? closestPlatform(origin, platforms)
     ?? { key: `point:${origin.join(',')}`, locations: [origin], lines: [] };
-  return [selected, ...platforms.filter(platform => platform !== selected)];
+  return [selected, ...platforms.filter(platform => platform !== selected)]
+    .map((platform, index) => ({ ...platform, ordinal: index + 1 }));
+}
+
+export function selectStationPlatforms(platforms: readonly StationPlatform[], key: string) {
+  const selected = platforms.find(platform => platform.key === key);
+  if (!selected || platforms[0]?.key === key) return platforms;
+  return [selected, ...platforms.filter(platform => platform !== selected)]
+    .map((platform, index) => ({ ...platform, ordinal: index + 1 }));
 }
 
 export function splitPlatformLines(stop: MapSelectedStop, groups: readonly RouteCardGroup[]) {
@@ -103,8 +111,8 @@ export function splitPlatformLines(stop: MapSelectedStop, groups: readonly Route
       distanceMeters(a.locations[0], origin) - distanceMeters(b.locations[0], origin) || a.key.localeCompare(b.key));
   }
   return {
-    platforms: (selected ? [selected, ...others] : []).map(({ key }, index) => ({
-      key, selected: index === 0, groups: [...(assigned.get(key)?.values() ?? [])],
+    platforms: (selected ? [selected, ...others] : []).map(({ key, ordinal }, index) => ({
+      key, selected: index === 0, ordinal, groups: [...(assigned.get(key)?.values() ?? [])],
     })),
     unlocated: [...unlocated.values()],
   };

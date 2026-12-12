@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { Point } from '../../utils/localTransit';
 
 interface SelectionMap {
@@ -19,19 +19,23 @@ interface SelectionSdk {
   Pixel: new (x: number, y: number) => unknown;
 }
 
+type PlatformPin = { key: string; ordinal?: number; locations: readonly Point[] };
 interface SelectionPinOptions {
   mapRef: RefObject<SelectionMap | null>;
+  map?: SelectionMap | null;
   selectionMarkerRef: RefObject<SelectionMarker | null>;
   selectionPos: Point | null;
   selectedStop: { lines?: string[] } | null;
+  platforms?: readonly PlatformPin[];
   stationLineStats: unknown;
   getStopColor: (count: number, fallback: string) => string;
 }
 
 export function useSelectionPin({
-  mapRef, selectionMarkerRef, selectionPos, selectedStop, stationLineStats, getStopColor,
+  mapRef, map: activeMap, selectionMarkerRef, selectionPos, selectedStop, platforms, stationLineStats, getStopColor,
 }: SelectionPinOptions) {
   const [containerPos, setContainerPos] = useState<{ x: number, y: number } | null>(null);
+  const platformMarkersRef = useRef<SelectionMarker[]>([]);
 
   const updatePopupPos = useCallback(() => {
     const map = mapRef.current;
@@ -94,6 +98,31 @@ export function useSelectionPin({
       }
     }
   }, [selectionPos, selectedStop, stationLineStats, getStopColor]);
+
+  useEffect(() => {
+    const map = activeMap ?? mapRef.current;
+    const AMap = (window as Window & { AMap?: SelectionSdk }).AMap;
+    const clear = () => {
+      for (const marker of platformMarkersRef.current) map?.remove(marker);
+      platformMarkersRef.current = [];
+    };
+    clear();
+    if (!map || !AMap || !platforms?.length) return clear;
+    for (const platform of platforms.slice(1)) {
+      const location = platform.locations[0];
+      if (!location || !location.every(Number.isFinite)) continue;
+      const label = String(platform.ordinal ?? '');
+      const marker = new AMap.Marker({
+        position: location,
+        content: `<div title="站台${label}" style="min-width:34px;height:24px;padding:0 7px;border-radius:999px;background:#fff;border:2px solid #3576bc;color:#1f4e79;font:800 11px/20px system-ui,sans-serif;text-align:center;white-space:nowrap;box-shadow:0 2px 8px rgba(22,39,67,.25)">站台${label}</div>`,
+        offset: new AMap.Pixel(-17, -12),
+        zIndex: 99,
+      });
+      marker.setMap(map);
+      platformMarkersRef.current.push(marker);
+    }
+    return clear;
+  }, [activeMap, mapRef, platforms]);
 
   return containerPos;
 }
