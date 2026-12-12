@@ -4200,7 +4200,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         const completedCities = draft.completedCities ?? [];
         const cities = draft.cities.filter(city => !completedCities.includes(city.city));
         plans.set(draft.localId, await routeEditRequest<StationWorkspacePlan>('/station-rename/workspace', {
-          method: 'POST', body: { ...draft.station, cities, completedCities },
+          method: 'POST', body: { ...draft.station, newName: draft.newName, cities, completedCities },
         }));
       }
       const groups = buildWorkspaceSubmission(steps, plans);

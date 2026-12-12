@@ -52,7 +52,10 @@ function renameLine(line: BusLine, rename: Rename, original?: BusLine) {
     ) <= 2);
     return named || samePosition ? [index] : [];
   });
-  return indices.length ? renameStationOnLine(line, indices, rename.name) : line;
+  if (!indices.length) return line;
+  const updated = renameStationOnLine(line, indices, rename.name);
+  if (updated.name.length > 200) throw Error(`「${line.name}」更名后超过 200 字，请缩短站名。`);
+  return updated;
 }
 
 export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: Map<string, StationWorkspacePlan>) {
