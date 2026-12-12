@@ -3043,9 +3043,16 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     }
     if (!submitLineName.trim()) { alert('请填写线路名称。'); return; }
     if (!submitCity.trim() || submitCity.trim() === '全国') { alert('请填写线路所在城市。'); return; }
+    const sameDirection = (draft: EditorDraft) => {
+      const endpoints = draft.workspace?.graph
+        ? drawingRouteEndpoints(draft.workspace.graph)
+        : { start: draft.line.via_stops?.[0]?.name?.trim(), end: draft.line.via_stops?.at(-1)?.name?.trim() };
+      return (endpoints.start || '') === (editorRouteEndpoints.start || '')
+        && (endpoints.end || '') === (editorRouteEndpoints.end || '');
+    };
     if (editorDrafts.some(draft => draft.localId !== editorTarget?.draft?.localId && !draft.target && !editorTarget?.target
-      && draft.city === submitCity.trim() && draft.line.name === submitLineName.trim())) {
-      alert('工作区已有同名的新线路。');
+      && draft.city === submitCity.trim() && draft.line.name.trim() === submitLineName.trim() && sameDirection(draft))) {
+      alert('工作区已有同名且同始末站的新线路。');
       return;
     }
     saveActiveWorkspace();
