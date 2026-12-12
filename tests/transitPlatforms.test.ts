@@ -105,6 +105,15 @@ test('detail labels stay on the right side of the displayed route and stay uprig
   details.draw([], new Map());
   assert.deepEqual(new Set(labels), new Set(['328路']));
   assert.deepEqual(new Set(positions), new Set([187]));
+
+  // Editor labels must follow the original clickable path, even after display offsets.
+  positions.length = 0;
+  const editor = createTransitDetails(ctx, 800, 400, 17, true);
+  editor.addRoute({ city: '北京', id: '328', name: '328路(甲--乙)',
+    paths: [Float32Array.of(800, 280, 0, 280)], displayPaths: [Float32Array.of(800, 200, 0, 200)],
+  }, (x, y) => [x, y], 0, 0, 4096);
+  editor.draw([], new Map());
+  assert.deepEqual(new Set(positions), new Set([267]));
 });
 
 test('all shared route numbers stay outside both carriageways even with reversed geometry', () => {

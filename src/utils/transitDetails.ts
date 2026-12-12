@@ -46,7 +46,7 @@ function stationOutline(points: Point[]) {
   return outline;
 }
 
-export function createTransitDetails(ctx: CanvasRenderingContext2D, width: number, height: number, zoom: number) {
+export function createTransitDetails(ctx: CanvasRenderingContext2D, width: number, height: number, zoom: number, editorPage = false) {
   const candidates: Anchor[] = [];
   const occupied: Box[] = [];
   const spacing = 48;
@@ -108,7 +108,7 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
     if (candidates.length >= limit) return;
     const label = fullContestRouteName(route.name);
     if (!label) return;
-    for (const path of route.displayPaths ?? route.paths) {
+    for (const path of editorPage ? route.paths : route.displayPaths ?? route.paths) {
       let offset = spacing / 2;
       let [x, y] = project(path[0], path[1]);
       for (let i = 2; i < path.length; i += 2) {

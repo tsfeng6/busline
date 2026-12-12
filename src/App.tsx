@@ -4797,7 +4797,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
             enabled={!reviewing && !exploreCity && sharedCityDataEnabled && (!showTimeline || tiledTimeline) && !showMinigameModal}
             timelineMinute={tiledTimeline ? timelineMinute : undefined} onTimelineStats={setTimelineTileStats}
             suspendNeighborPrefetch={plannerPreloading || tiledTimeline}
-            stationMode={stationMode} thick={lineThickness === 'thick'} stationLineStats={stationLineStats}
+            stationMode={editorPage ? 'detail' : stationMode} thick={lineThickness === 'thick'} stationLineStats={stationLineStats}
             subdued={!tiledTimeline && (foregroundTransit || timelineAvailable)}
             blocked={viewportLineBlocked} selection={viewportSelectionRef} onStats={setViewportStats} onDetailReady={setViewportDetailReady} />
           <ExploreTransitLayer
