@@ -34,7 +34,7 @@ export function savedCountySeats(data:CityDataset):CountySeat[]{
  return [...seats.values()];
 }
 const EARTH=6371008.8,DEG=Math.PI/180;
-function metric(point:Point,center:Point):Point{return [(point[0]-center[0])*DEG*EARTH*Math.cos(center[1]*DEG),(point[1]-center[1])*DEG*EARTH];}
+export function metric(point:Point,center:Point):Point{return [(point[0]-center[0])*DEG*EARTH*Math.cos(center[1]*DEG),(point[1]-center[1])*DEG*EARTH];}
 export function distanceMeters(a:Point,b:Point){const [x,y]=metric(a,b);return Math.hypot(x,y);}
 export function routeDistance(path:Point[],center:Point){
  let best=Infinity;const sx=DEG*EARTH*Math.cos(center[1]*DEG),sy=DEG*EARTH;

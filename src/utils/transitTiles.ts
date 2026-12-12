@@ -20,10 +20,12 @@ export type TileRoute = {
   fixedSchedule?: boolean;
   datedSchedule?: boolean;
   paths: Float32Array[];
+  displayPaths?: Float32Array[];
 };
+export type PlatformRoad = { point: TransitPoint; east: number; north: number };
 export type TileStop = {
   city: string; id: string; name: string; x: number; y: number;
-  address: string; lines: string[]; terminal: boolean;
+  address: string; lines: string[]; terminal: boolean; road?: PlatformRoad;
 };
 export type TransitTileData = { routes: TileRoute[]; stops: TileStop[]; bytes: number };
 export const MAX_TRANSIT_PACK_BYTES = 2 * 1024 * 1024;

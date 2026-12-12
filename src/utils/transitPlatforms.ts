@@ -1,0 +1,54 @@
+import { distanceMeters, metric } from './localTransit';
+import { stopNameKey } from './stopIdentity';
+import { TRANSIT_TILE_EXTENT, tileLngLat, type PlatformRoad, type TileRoute, type TileStop, type TransitTile } from './transitTiles';
+
+const STATION_PLATFORM_RADIUS_METERS = 26;
+type PlatformStop = { name: string; location: { lng: number; lat: number }; road?: PlatformRoad };
+
+export function platformRoad(tile: TransitTile, stop: TileStop, routes: readonly TileRoute[]): PlatformRoad | undefined {
+  const world = (x: number, y: number) => tileLngLat([
+    tile.x + x / TRANSIT_TILE_EXTENT, tile.y + y / TRANSIT_TILE_EXTENT,
+  ], tile.z);
+  const latitude = world(stop.x, stop.y)[1];
+  const tileUnitsPerMeter = TRANSIT_TILE_EXTENT * 2 ** tile.z / (40075017 * Math.cos(latitude * Math.PI / 180));
+  let nearest = (32 * tileUnitsPerMeter) ** 2;
+  let road: PlatformRoad | undefined;
+  for (const route of routes) {
+    for (const path of route.displayPaths ?? route.paths) {
+      for (let i = 2; i < path.length; i += 2) {
+        const x = path[i - 2], y = path[i - 1];
+        const dx = path[i] - x, dy = path[i + 1] - y;
+        const length = Math.hypot(dx, dy);
+        if (!length) continue;
+        const ratio = Math.max(0, Math.min(1, ((stop.x - x) * dx + (stop.y - y) * dy) / length ** 2));
+        const px = x + ratio * dx, py = y + ratio * dy;
+        const square = (stop.x - px) ** 2 + (stop.y - py) ** 2;
+        if (square >= nearest) continue;
+        nearest = square;
+        road = { point: world(px, py), east: dx / length, north: -dy / length };
+      }
+    }
+  }
+  return road;
+}
+
+function samePlatform(left: PlatformStop, right: PlatformStop): boolean {
+  const a = left.road, b = right.road;
+  if (!a || !b || Math.abs(a.east * b.east + a.north * b.north) < 0.94) return false;
+  if (distanceMeters([left.location.lng, left.location.lat], [right.location.lng, right.location.lat]) > STATION_PLATFORM_RADIUS_METERS) return false;
+  const [x, y] = metric(a.point, b.point);
+  return Math.abs(x * a.north - y * a.east) <= 4 && Math.abs(x * b.north - y * b.east) <= 4;
+}
+
+export function groupTransitPlatforms<T extends PlatformStop>(stops: Iterable<T>): T[][] {
+  const byName = new Map<string, T[][]>();
+  for (const stop of stops) {
+    const name = stopNameKey(stop.name);
+    const platforms = byName.get(name) ?? [];
+    const platform = name ? platforms.find(group => group.every(member => samePlatform(member, stop))) : undefined;
+    if (platform) platform.push(stop);
+    else platforms.push([stop]);
+    byName.set(name, platforms);
+  }
+  return [...byName.values()].flat();
+}

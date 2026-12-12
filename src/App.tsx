@@ -1887,15 +1887,34 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     const matchesStop = (stop: any) => stopNameKey(stop?.name) === cleanStopName
       && distanceMeters(getLatLng(stop.location), location) <= stationGroupRadius;
 
+    const platform = viewportSelectionRef.current?.platforms().find(candidate =>
+      stopNameKey(candidate.name) === cleanStopName &&
+      candidate.members.some(member => distanceMeters(getLatLng(member.location), location) <= 4));
+    const platformLocations = platform?.members.map(member => getLatLng(member.location)) ?? [location];
+    const platformLines = new Set(platform?.lines ?? []);
+    const registerPlatform = (line: BusLine) => {
+      if (line.via_stops?.some(stop => stopNameKey(stop.name) === cleanStopName &&
+        platformLocations.some(point => distanceMeters(getLatLng(stop.location), point) <= 4))) platformLines.add(line.name);
+    };
+
     // A viewport tile can contain only the routes available in its currently
     // loaded area. Always consult the complete saved city snapshot as well,
     // otherwise clicking a stop may show merely a subset of its routes.
-    const savedCity = await cityDataCache.get(city || currentCity).catch(() => null);
+    const cityNames = new Set([city || currentCity]);
+    if (publishedOnly) for (const candidate of viewportSelectionRef.current?.platforms() ?? []) {
+      if (stopNameKey(candidate.name) !== cleanStopName ||
+        distanceMeters(getLatLng(candidate.location), location) > stationGroupRadius) continue;
+      for (const member of candidate.members) cityNames.add(member.city);
+    }
+    const savedCities = await Promise.all([...cityNames].map(name => cityDataCache.get(name).catch(() => null)));
+    const savedLines = savedCities.flatMap(dataset => dataset?.lines ?? []);
     if (typeof publishedOnly === 'object') {
       const buslineSearchLines = new Map([[publishedOnly.name, publishedOnly]]);
       const cardRoutes: BusLine[] = [publishedOnly];
-      for (const line of savedCity?.lines ?? []) {
+      registerPlatform(publishedOnly);
+      for (const line of savedLines) {
         if (isLineNameBlockedRef(line.name) || !line.via_stops?.some(matchesStop)) continue;
+        registerPlatform(line);
         if (!buslineSearchLines.has(line.name)) buslineSearchLines.set(line.name, line);
         if (line.id !== publishedOnly.id || line.name !== publishedOnly.name) cardRoutes.push(line);
       }
@@ -1908,18 +1927,21 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       }
       return {
         name, city, address: '', isBusStop: true, lines: [...buslineSearchLines.keys()],
-        publishedRoutes, buslineSearchLines, cardRoutes, key: `tile:search:${city}:${location.join(',')}`,
+        publishedRoutes, buslineSearchLines, cardRoutes, platformLocations, platformLines: [...platformLines], key: `tile:search:${city}:${location.join(',')}`,
       };
     }
     const localLines = new Set<string>();
     const publishedRoutes = new Map<string, ViewportRoute>();
     const cardRoutes: BusLine[] = [];
     for (const line of fetchedLinesCache.current.values()) {
-      if (!isLineNameBlockedRef(line.name) && line.via_stops?.some(matchesStop)) localLines.add(line.name);
-    }
-    for (const line of savedCity?.lines || []) {
       if (isLineNameBlockedRef(line.name) || !line.via_stops?.some(matchesStop)) continue;
       localLines.add(line.name);
+      registerPlatform(line);
+    }
+    for (const line of savedLines) {
+      if (isLineNameBlockedRef(line.name) || !line.via_stops?.some(matchesStop)) continue;
+      localLines.add(line.name);
+      registerPlatform(line);
       if (publishedOnly) {
         cardRoutes.push(line);
         publishedRoutes.set(line.name, {
@@ -1930,10 +1952,12 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     }
     if (showUserSubmittedData) {
       for (const line of approvedUserLines) {
-        if (!isLineNameBlockedRef(line.name) && line.via_stops?.some(matchesStop)) localLines.add(line.name);
+        if (isLineNameBlockedRef(line.name) || !line.via_stops?.some(matchesStop)) continue;
+        localLines.add(line.name);
+        registerPlatform(line);
       }
     }
-    return localLines.size ? { name, address: '', lines: [...localLines], isBusStop: true, publishedRoutes, cardRoutes } : null;
+    return localLines.size ? { name, address: '', lines: [...localLines], isBusStop: true, publishedRoutes, cardRoutes, platformLocations, platformLines: [...platformLines] } : null;
   };
 
   const [addressLookup, setAddressLookup] = useState<{ point: Point; status: 'loading' | 'error' } | null>(null);
@@ -1987,7 +2011,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     const pixel = map.lngLatToContainer(point);
     let nearest = 11;
     let selected;
-    for (const stop of layer.stops()) {
+    for (const stop of layer.platforms()) {
       const where = map.lngLatToContainer(getLatLng(stop.location));
       const distance = Math.hypot(pixel.x - where.x, pixel.y - where.y);
       if (distance < nearest) { nearest = distance; selected = stop; }
@@ -1996,7 +2020,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       const selectedLocation = getLatLng(selected.location);
       const targetName = stopNameKey(selected.name);
       const mergedTileLines = new Set<string>(selected.lines || []);
-      for (const candidate of layer.stops()) {
+      for (const candidate of layer.platforms()) {
         if (stopNameKey(candidate.name) !== targetName) continue;
         if (distanceMeters(getLatLng(candidate.location), selectedLocation) > stationGroupRadius) continue;
         for (const routeName of candidate.lines || []) mergedTileLines.add(routeName);
@@ -2011,6 +2035,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         ...selected,
         address: '',
         lines: [...mergedTileLines],
+        platformLines: selected.lines,
+        platformLocations: selected.members.map(member => getLatLng(member.location)),
       });
       // Keep tile routes visible while merging the full published snapshot.
       // A map click on published data must not fan out into live SDK searches.
@@ -4582,7 +4608,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       }`}>
         <div className="relative w-full h-full">
           <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showTimeline && !showMinigameModal && !exploreCity} detailReady={viewportDetailReady} subdued={foregroundTransit} />
-          <ViewportTransitLayer map={mapInstance}
+          <ViewportTransitLayer map={mapInstance} consolidate={!editorPage}
             enabled={!reviewing && !exploreCity && sharedCityDataEnabled && (!showTimeline || tiledTimeline) && !showMinigameModal}
             timelineMinute={tiledTimeline ? timelineMinute : undefined} onTimelineStats={setTimelineTileStats}
             suspendNeighborPrefetch={plannerPreloading || tiledTimeline}

@@ -1,0 +1,167 @@
+import { TRANSIT_TILE_EXTENT, tileLngLat, type TileRoute, type TransitTile } from './transitTiles';
+
+type Point = { x: number; y: number };
+type Segment = { a: Point; b: Point; dx: number; dy: number; length: number; path: number };
+type Match = Point & { path: number; distance: number; offset: number };
+type Sample = Point & { distance: number; vertex: boolean; narrow?: Match; wide?: Match };
+
+const narrowDistance = 8;
+const wideDistance = 30;
+const stepMeters = 9;
+const maxSamples = 60000;
+const maxChecks = 1500000;
+const angleCosine = Math.cos(12 * Math.PI / 180);
+
+function onTileEdge(point: Point) {
+  return point.x === 0 || point.x === TRANSIT_TILE_EXTENT || point.y === 0 || point.y === TRANSIT_TILE_EXTENT;
+}
+
+function sameTileEdge(a: Point, b: Point) {
+  return (a.x === b.x && (a.x === 0 || a.x === TRANSIT_TILE_EXTENT))
+    || (a.y === b.y && (a.y === 0 || a.y === TRANSIT_TILE_EXTENT));
+}
+
+/** Display-only geometry for close, sustained overlaps. The original tile routes
+ * remain available for station data, detailed overlays and route planning. */
+export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) {
+  const merged = new Map<TileRoute, Float32Array[]>();
+  if (routes.length < 2 || tile.z < 13) return merged;
+
+  const [, latitude] = tileLngLat([tile.x + .5, tile.y + .5], tile.z);
+  const units = TRANSIT_TILE_EXTENT * 2 ** tile.z / (40075017 * Math.cos(latitude * Math.PI / 180));
+  const radius = wideDistance * units;
+  const step = stepMeters * units;
+  const cellSize = 32 * units;
+  const stride = Math.ceil(TRANSIT_TILE_EXTENT / cellSize) + 4;
+  const cell = (x: number, y: number) => (x + 2) + (y + 2) * stride;
+  const grid = new Map<number, Segment[]>();
+  let samples = 0, checks = 0, nextPath = 0;
+
+  function indexPath(points: Float32Array, path: number) {
+    for (let i = 2; i < points.length; i += 2) {
+      const a = { x: points[i - 2], y: points[i - 1] }, b = { x: points[i], y: points[i + 1] };
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const length = Math.hypot(dx, dy);
+      if (!length) continue;
+      const segment = { a, b, dx, dy, length, path };
+      // Subdivide for indexing only, avoiding a large bounding box for long diagonals.
+      const sections = Math.ceil(length / cellSize);
+      const occupied = new Set<number>();
+      for (let j = 0; j < sections; j++) {
+        const x1 = a.x + dx * j / sections, y1 = a.y + dy * j / sections;
+        const x2 = a.x + dx * (j + 1) / sections, y2 = a.y + dy * (j + 1) / sections;
+        for (let x = Math.floor(Math.min(x1, x2) / cellSize); x <= Math.floor(Math.max(x1, x2) / cellSize); x++) {
+          for (let y = Math.floor(Math.min(y1, y2) / cellSize); y <= Math.floor(Math.max(y1, y2) / cellSize); y++) {
+            occupied.add(cell(x, y));
+          }
+        }
+      }
+      for (const key of occupied) {
+        const bucket = grid.get(key);
+        if (bucket) bucket.push(segment);
+        else grid.set(key, [segment]);
+      }
+    }
+  }
+
+  function findMatches(point: Point, ux: number, uy: number) {
+    let narrow: Match | undefined, wide: Match | undefined;
+    const boundary = onTileEdge(point);
+    for (let x = Math.floor((point.x - radius) / cellSize); x <= Math.floor((point.x + radius) / cellSize); x++) {
+      for (let y = Math.floor((point.y - radius) / cellSize); y <= Math.floor((point.y + radius) / cellSize); y++) {
+        for (const segment of grid.get(cell(x, y)) ?? []) {
+          if (++checks > maxChecks) return { narrow, wide };
+          const { a, b, dx, dy, length, path } = segment;
+          if (Math.abs((dx * ux + dy * uy) / length) < angleCosine) continue;
+          const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length ** 2));
+          let px = a.x + dx * t, py = a.y + dy * t;
+          if (boundary) {
+            const edge = sameTileEdge(point, a) ? a : sameTileEdge(point, b) ? b : undefined;
+            if (!edge) continue;
+            ({ x: px, y: py } = edge);
+          }
+          const distance = Math.hypot(px - point.x, py - point.y);
+          if (distance > radius) continue;
+          const nearer = distance <= narrowDistance * units && (!narrow || distance < narrow.distance);
+          // Keep the oldest shared reference across both carriageways. Picking
+          // the closest route alone leaves one reference per carriageway.
+          const preferred = !wide || path < wide.path || (path === wide.path && distance < wide.distance);
+          if (nearer || preferred) {
+            const match = { x: px, y: py, path, distance, offset: ((py - point.y) * ux - (px - point.x) * uy) / units };
+            if (nearer) narrow = match;
+            if (preferred) wide = match;
+          }
+        }
+      }
+    }
+    return { narrow, wide };
+  }
+
+  function snap(points: Float32Array) {
+    const trace: Sample[] = [];
+    let distance = 0;
+    for (let i = 2; i < points.length; i += 2) {
+      const x = points[i - 2], y = points[i - 1], dx = points[i] - x, dy = points[i + 1] - y;
+      const length = Math.hypot(dx, dy);
+      if (!length) continue;
+      const sections = Math.ceil(length / step);
+      for (let j = trace.length ? 1 : 0; j <= sections; j++) {
+        if (++samples > maxSamples || checks >= maxChecks) return points;
+        const f = j / sections;
+        const point = { x: x + dx * f, y: y + dy * f };
+        trace.push({ ...point, vertex: j === 0 || j === sections, distance: distance + f * length,
+          ...findMatches(point, dx / length, dy / length) });
+      }
+      distance += length;
+    }
+    const selected = new Map<number, Match>();
+    // Wide roads need a longer parallel run and a stable signed offset. This
+    // keeps ordinary crossings and paths fanning out at a junction separate.
+    for (const [mode, minimum, spread] of [['wide', 90, 9], ['narrow', 20, 10]] as const) {
+      let start = 0;
+      while (start < trace.length) {
+        const first = trace[start][mode];
+        if (!first || selected.has(start)) { start++; continue; }
+        let end = start + 1, low = first.offset, high = first.offset;
+        for (; end < trace.length; end++) {
+          const candidate = trace[end][mode];
+          if (!candidate || candidate.path !== first.path || selected.has(end)) break;
+          const nextLow = Math.min(low, candidate.offset), nextHigh = Math.max(high, candidate.offset);
+          if (nextHigh - nextLow > spread) break;
+          const previous = trace[end - 1][mode]!;
+          const progress = trace[end].distance - trace[end - 1].distance;
+          if (Math.hypot(candidate.x - previous.x, candidate.y - previous.y) > progress * 1.7 + units) break;
+          low = nextLow;
+          high = nextHigh;
+        }
+        if (trace[end - 1].distance - trace[start].distance >= minimum * units) {
+          for (let i = start; i < end; i++) selected.set(i, trace[i][mode]!);
+        }
+        start = end;
+      }
+    }
+    if (![...selected.values()].some(match => match.distance > .01)) return points;
+    const result: number[] = [];
+    trace.forEach((point, index) => {
+      const match = selected.get(index);
+      if (match) result.push(match.x, match.y);
+      // Stay on the original geometry immediately after a shared segment, even
+      // when the next original vertex is hundreds of metres past the split.
+      else if (point.vertex || selected.has(index - 1) || selected.has(index + 1)) result.push(point.x, point.y);
+    });
+    return Float32Array.from(result);
+  }
+
+  const ordered = [...routes].sort((a, b) => {
+    const keyA = a.city + '\0' + (a.id || a.name), keyB = b.city + '\0' + (b.id || b.name);
+    return keyA < keyB ? -1 : keyA > keyB ? 1 : 0;
+  });
+  for (const route of ordered) {
+    if (samples >= maxSamples || checks >= maxChecks) break;
+    // Match against other routes only, so a loop cannot fold onto itself.
+    const paths = route.paths.map(points => grid.size ? snap(points) : points);
+    paths.forEach(points => indexPath(points, nextPath++));
+    if (paths.some((points, index) => points !== route.paths[index])) merged.set(route, paths);
+  }
+  return merged;
+}

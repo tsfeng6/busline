@@ -11,7 +11,7 @@ const styles: Record<StopChange, { dot: string; line: string; label: string }> =
 };
 
 export function ReviewStopComparison({ before, after, checkGeometry }: {
-  before: BusLine; after: BusLine; checkGeometry: boolean;
+  before: BusLine | null; after: BusLine | null; checkGeometry: boolean;
 }) {
   const rows = useMemo(() => reviewStopDiff(before, after, checkGeometry), [before, after, checkGeometry]);
   const active = [...new Set(rows.flatMap(row => [row.change, row.fromPrevious]))].filter(change => change !== 'same');
