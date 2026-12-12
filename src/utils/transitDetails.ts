@@ -51,9 +51,9 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
   const occupied: Box[] = [];
   const spacing = 48;
   const limit = Math.min(4000, Math.ceil(width * height / 180));
-  const repeat = zoom >= 16 ? 340 : 440;
+  const repeat = zoom >= 16 ? 240 : 320;
   const buckets = new Map<number, Anchor[]>();
-  const stride = Math.ceil(width / spacing) + 2;
+  const stride = Math.ceil(width / spacing) + 4;
   // Only bundle text on the same directed stroke, even on a divided road.
   function sample(x: number, y: number, angle: number, label: string, suspended: boolean) {
     const key = Math.floor(y / spacing) * stride + Math.floor(x / spacing);
@@ -77,6 +77,33 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
     bucket.push(anchor);
     buckets.set(key, bucket);
   }
+  // Use the normal pointing away from the neighbouring carriageway.
+  // Isolated strokes default to the right of travel in screen coordinates.
+  function outside({ x, y, angle }: Anchor) {
+    const key = Math.floor(y / spacing) * stride + Math.floor(x / spacing);
+    const sin = Math.sin(angle), cos = Math.cos(angle);
+    let side = 1, best = Infinity;
+    for (let row = -2; row <= 2; row++) {
+      for (let col = -2; col <= 2; col++) {
+        const nearby = buckets.get(key + row * stride + col);
+        if (!nearby) continue;
+        for (const other of nearby) {
+          const alignment = Math.cos(other.angle - angle);
+          if (Math.abs(alignment) < 0.98) continue;
+          const dx = other.x - x, dy = other.y - y;
+          const along = Math.abs(dx * cos + dy * sin);
+          const across = dy * cos - dx * sin;
+          if (along > 32 || Math.abs(across) < 4 || Math.abs(across) > 80) continue;
+          const score = Math.abs(across) + along / 4 + (alignment > 0 ? 90 : 0);
+          if (score >= best) continue;
+          best = score;
+          side = -Math.sign(across);
+        }
+      }
+    }
+    return side;
+  }
+
   function addRoute(route: TileRoute, project: (x: number, y: number) => Point, left: number, top: number, size: number) {
     if (candidates.length >= limit) return;
     const label = fullContestRouteName(route.name);
@@ -150,33 +177,27 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
       if (!place(platform.name, x, y + 18, 0, '#252c63')) place(platform.name, x, y - 18, 0, '#252c63');
     }
     ctx.font = '600 12px system-ui, sans-serif';
-    const placed: Anchor[] = [];
-    const order = new Intl.Collator('zh-CN', { numeric: true });
-    // Prefer shared sections. Suppress repeats across both sides and tile boundaries.
-    candidates.sort((a, b) => b.labels.size - a.labels.size);
+    const history = new Map<string, Anchor[]>();
     for (const anchor of candidates) {
       const { x, y, angle, labels, suspended } = anchor;
-      let duplicate = false;
-      for (const prior of placed) {
-        const d2 = (prior.x - x) ** 2 + (prior.y - y) ** 2;
-        if (d2 < 146 ** 2) { duplicate = true; break; }
-        if (d2 >= repeat ** 2 || Math.abs(Math.cos(angle - prior.angle)) < 0.9) continue;
-        if (prior.suspended === suspended && [...labels].every(name => prior.labels.has(name))) {
-          duplicate = true;
-          break;
+      const sin = Math.sin(angle), cos = Math.cos(angle);
+      // Keep one label per slot. Give every line a turn before repeating nearby.
+      const choices = [...labels].map(label => {
+        let distance = Infinity;
+        for (const prior of history.get(label) ?? []) {
+          if (Math.cos(prior.angle - angle) < 0.9 || prior.suspended !== suspended) continue;
+          distance = Math.min(distance, Math.hypot(prior.x - x, prior.y - y));
         }
-      }
-      if (duplicate) continue;
-      const names = [...labels].sort(order.compare);
-      const visible = names.slice(0, 3);
-      const format = () => visible.join(' · ') + (names.length > visible.length ? ' +' + (names.length - visible.length) : '');
-      while (visible.length > 1 && ctx.measureText(format()).width > Math.min(168, width * 0.55)) visible.pop();
-      const label = format();
-      const preferred = placed.length % 2 ? 1 : -1;
-      for (const side of [preferred, -preferred]) {
-        if (!place(label, x - side * 13 * Math.sin(angle), y + side * 13 * Math.cos(angle),
-          angle, suspended ? '#516074' : '#154779')) continue;
-        placed.push(anchor);
+        return { label, distance };
+      }).filter(entry => entry.distance >= repeat).sort((a, b) => b.distance - a.distance);
+      if (!choices.length) continue;
+      const side = outside(anchor);
+      for (const { label } of choices) {
+        if (!place(label, x - side * 13 * sin, y + side * 13 * cos, angle,
+          suspended ? '#516074' : '#154779')) continue;
+        const previous = history.get(label) ?? [];
+        previous.push(anchor);
+        history.set(label, previous);
         break;
       }
     }
