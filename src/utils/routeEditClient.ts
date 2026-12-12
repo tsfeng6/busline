@@ -77,7 +77,7 @@ export type ReturnedDraft = ReturnedSource & {
 };
 
 export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'batch' | 'mixed',
-  items: RouteSubmissionItem[], contribution: Contribution, revision?: string, signal?: AbortSignal) {
+  items: RouteSubmissionItem[], contribution: Contribution, revision?: string, signal?: AbortSignal, sharedPhotos: string[] = []) {
   const { id } = await routeEditRequest<{ id: string }>('/orders', { method: 'POST', body: { city, mode, revision } }, signal);
   try {
     const entries = items.map(({ photos, ...item }) => ({
@@ -101,6 +101,9 @@ export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'bat
       for (const image of photos ?? []) {
         await routeEditRequest(`/orders/${id}/evidence`, { method: 'POST', body: { item: item.id, image } }, signal);
       }
+    }
+    for (const image of sharedPhotos) {
+      await routeEditRequest(`/orders/${id}/evidence`, { method: 'POST', body: { image } }, signal);
     }
     return await routeEditRequest<{ id: string; state: string }>(`/orders/${id}/submit`, { method: 'POST', body: { contribution } }, signal);
   } catch (error) {

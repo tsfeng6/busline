@@ -1,0 +1,139 @@
+import type { BusLine } from '../../types';
+import type { EditorDraft, RouteSubmissionItem } from '../../utils/routeEditClient';
+import { renameStationOnLine, stationStopMatches, type StationToRename } from '../../utils/stationRename';
+import { distanceMeters } from '../../utils/localTransit';
+import { stopNameKey } from '../../utils/stopIdentity';
+
+export type StationDraft = {
+  localId: string;
+  station: StationToRename;
+  newName: string;
+  reason: string;
+  photos: string[];
+  cities: { city: string; directions: number }[];
+  completedCities?: string[];
+};
+
+export type WorkspaceStep = { type: 'route'; draft: EditorDraft } | { type: 'station'; draft: StationDraft };
+export type StationWorkspacePlan = {
+  groups: { city: string; lines: { line: BusLine; target: string; base: string }[] }[];
+};
+
+type CitySubmission = {
+  items: RouteSubmissionItem[];
+  photos: string[];
+  stepIds: Set<string>;
+  stationBaselines: Map<string, BusLine>;
+};
+type Rename = { station: StationToRename; name: string; aliases: string[]; city: string; reason: string };
+
+const cityKey = (city: string) => city.trim().replace(/市$/, '');
+const unique = (values: string[]) => [...new Set(values)];
+
+export function orderedWorkspaceSteps(routes: EditorDraft[], stations: StationDraft[], order: string[]): WorkspaceStep[] {
+  const steps = new Map<string, WorkspaceStep>();
+  routes.forEach(draft => steps.set(draft.localId, { type: 'route', draft }));
+  stations.forEach(draft => steps.set(draft.localId, { type: 'station', draft }));
+  return unique([...order, ...steps.keys()]).flatMap(id => {
+    const step = steps.get(id);
+    return step ? [step] : [];
+  });
+}
+
+function renameLine(line: BusLine, rename: Rename, original?: BusLine) {
+  const keys = [rename.station.name, ...rename.aliases].map(stopNameKey);
+  const oldStops = original?.via_stops?.filter(stop =>
+    stationStopMatches(stop, stopNameKey(rename.station.name), rename.station.location)) ?? [];
+  const indices = (line.via_stops ?? []).flatMap((stop, index) => {
+    if (stop.name === rename.name) return [];
+    const named = keys.some(key => stationStopMatches(stop, key, rename.station.location));
+    const samePosition = oldStops.some(old => distanceMeters(
+      [old.location.lng, old.location.lat], [stop.location.lng, stop.location.lat],
+    ) <= 2);
+    return named || samePosition ? [index] : [];
+  });
+  return indices.length ? renameStationOnLine(line, indices, rename.name) : line;
+}
+
+export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: Map<string, StationWorkspacePlan>) {
+  const cities = new Map<string, CitySubmission>();
+  const history: Rename[] = [];
+  const getCity = (name: string) => {
+    const city = cityKey(name);
+    let group = cities.get(city);
+    if (!group) {
+      group = { items: [], photos: [], stepIds: new Set(), stationBaselines: new Map() };
+      cities.set(city, group);
+    }
+    return group;
+  };
+
+  for (const step of steps) {
+    if (step.type === 'route') {
+      const { city, line, target, action, base, reason, photos, source, localId } = step.draft;
+      const group = getCity(city);
+      let next = line;
+      const reasons = [reason];
+      if (action !== 'delete') {
+        for (const rename of history) {
+          if (rename.city !== cityKey(city)) continue;
+          const renamed = renameLine(next, rename);
+          if (renamed !== next) reasons.push(rename.reason);
+          next = renamed;
+        }
+      }
+      const previous = target ? group.items.findIndex(item => item.target === target
+        || Boolean(base && item.base === base && item.line.id && item.line.id === line.id)) : -1;
+      if (previous >= 0) {
+        const item = group.items[previous];
+        if (item.base !== base) throw Error(`「${line.name}」的两步修改使用了不同版本，请重新打开该方向。`);
+        if (item.target && !group.stationBaselines.delete(item.target))
+          throw Error(`「${line.name}」有两份线路草稿，请合成一份后再提交。`);
+        group.items[previous] = { line: next, target, action, base, reason: unique([...reasons, item.reason].filter(Boolean)).join('\n'),
+          photos: unique([...(item.photos ?? []), ...(photos ?? [])]), source };
+      } else group.items.push({ line: next, target, action, base, reason: unique(reasons.filter(Boolean)).join('\n'), photos, source });
+      group.stepIds.add(localId);
+      continue;
+    }
+
+    const draft = step.draft;
+    const plan = stationPlans.get(draft.localId);
+    if (!plan) throw Error(`请重新核对「${draft.station.name}」的途经线路。`);
+    for (const { city, lines } of plan.groups) {
+      const group = getCity(city);
+      const related = history.filter(rename => rename.city === cityKey(city)
+        && stationStopMatches({ name: rename.station.name, location: rename.station.location },
+          stopNameKey(draft.station.name), draft.station.location));
+      const rename: Rename = { station: draft.station, name: draft.newName, aliases: related.map(change => change.name), city: cityKey(city), reason: draft.reason };
+      history.push(rename);
+      const sourceByTarget = new Map<string, BusLine>();
+      for (const entry of lines) {
+        const item = group.items.find(item => item.target === entry.target
+          || Boolean(item.target && item.base === entry.base && item.line.id && item.line.id === entry.line.id));
+        sourceByTarget.set(item?.target ?? entry.target, entry.line);
+        if (item) continue;
+        group.items.push({ line: entry.line, target: entry.target, base: entry.base, reason: '' });
+        group.stationBaselines.set(entry.target, entry.line);
+      }
+      group.items = group.items.map(item => {
+        if (item.action === 'delete') return item;
+        const line = renameLine(item.line, rename, item.target ? sourceByTarget.get(item.target) : undefined);
+        return line === item.line ? item : { ...item, line, reason: unique([item.reason, draft.reason].filter(Boolean)).join('\n') };
+      });
+      group.photos = unique([...group.photos, ...draft.photos]);
+      group.stepIds.add(draft.localId);
+    }
+  }
+
+  for (const [city, group] of cities) {
+    group.items = group.items.filter(item => {
+      const before = item.target && group.stationBaselines.get(item.target);
+      return !before || before.name !== item.line.name
+        || before.via_stops?.some((stop, index) => stop.name !== item.line.via_stops?.[index]?.name);
+    });
+    if (group.photos.length > 5) throw Error(`${city}的站名修改最多共用 5 张证明图片。`);
+    if (group.items.some(item => item.reason.length > 2000 || (item.photos?.length ?? 0) > 5))
+      throw Error(`${city}有方向合并后的理由或图片超过上限。`);
+  }
+  return cities;
+}
