@@ -23,7 +23,8 @@ test('a single stroke groups nearby same-name platforms while parallel streets a
   const a = station('人民路', 260, 0, first), b = station('人民路', 320, 12, close);
   const c = station('人民路', 260, 48, nearbyStreet), d = station('人民路东', 270, 0, first);
   const e = station('人民路', 388, 0, first);
-  assert.deepEqual(groupTransitPlatforms([a, b, c, d, e]), [[a, b], [c], [e], [d]]);
+  const subway = station('人民路', 260, 0, line('地铁1号线', 0));
+  assert.deepEqual(groupTransitPlatforms([a, b, c, d, e, subway]), [[a, b], [c], [e], [subway], [d]]);
 });
 
 test('the station card partitions directions of one route family by the actual boarding points', () => {

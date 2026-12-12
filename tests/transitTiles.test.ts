@@ -50,7 +50,8 @@ test('viewport strokes share sustained carriageways and ramps while keeping cros
   const separate = route('e', 300, 1670, 3500, 1670);
   const ramp = route('f', 2100, 2200, 3200, 2700);
   const sameRamp = route('g', 2100, 2225, 3200, 2725);
-  const merged = mergeTransitRoadStrokes([separate, opposite, anotherOpposite, main, diverges, crossing, ramp, sameRamp], tile);
+  const subway = { ...route('0', 0, 1530, 4096, 1530), name: '地铁1号线' };
+  const merged = mergeTransitRoadStrokes([separate, opposite, anotherOpposite, main, diverges, crossing, ramp, sameRamp, subway], tile);
   const oppositeDisplay = [...merged.get(opposite)![0]];
   assert.ok(oppositeDisplay.filter((_, i) => i % 2).every(y => y === 1500));
   assert.deepEqual(oppositeDisplay.slice(0, 2), [4096, 1500]);
@@ -59,6 +60,7 @@ test('viewport strokes share sustained carriageways and ramps while keeping cros
   assert.deepEqual([...opposite.paths[0]], [4096, 1570, 0, 1570]);
   assert.deepEqual([...merged.get(diverges)![0].slice(-2)], [2200, 2000]);
   assert.equal(merged.has(crossing), false);
+  assert.equal(merged.has(subway), false);
   assert.equal(merged.has(separate), false);
   assert.equal(merged.has(sameRamp), true);
 });

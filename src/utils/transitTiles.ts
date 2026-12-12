@@ -22,7 +22,7 @@ export type TileRoute = {
   paths: Float32Array[];
   displayPaths?: Float32Array[];
 };
-export type PlatformRoad = { point: TransitPoint; east: number; north: number };
+export type PlatformRoad = { point: TransitPoint; east: number; north: number; rail: boolean };
 export type TileStop = {
   city: string; id: string; name: string; x: number; y: number;
   address: string; lines: string[]; terminal: boolean; road?: PlatformRoad;

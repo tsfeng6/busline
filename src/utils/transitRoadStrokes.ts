@@ -1,3 +1,4 @@
+import { isRailRoute } from './lineIdentity';
 import { TRANSIT_TILE_EXTENT, tileLngLat, type TileRoute, type TransitTile } from './transitTiles';
 
 type Point = { x: number; y: number };
@@ -152,7 +153,7 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
     return Float32Array.from(result);
   }
 
-  const ordered = [...routes].sort((a, b) => {
+  const ordered = routes.filter(route => !isRailRoute(route.name)).sort((a, b) => {
     const keyA = a.city + '\0' + (a.id || a.name), keyB = b.city + '\0' + (b.id || b.name);
     return keyA < keyB ? -1 : keyA > keyB ? 1 : 0;
   });
