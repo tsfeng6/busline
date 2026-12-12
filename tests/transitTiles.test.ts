@@ -37,27 +37,33 @@ test('a path crossing tiles retains matching clipped endpoints and full-resoluti
   assert.ok(paths.has(tileKey({ z, x: x + 1, y })));
 });
 
-test('viewport strokes share sustained carriageways and ramps while keeping crossings and branches', () => {
+test('viewport strokes merge same-direction carriageways and ramps while preserving opposing tracks', () => {
   const route = (id: string, ...path: number[]): TileRoute => ({
     city: '北京', id, name: id, paths: [Float32Array.from(path)],
   });
   const tile = { z: 15, x: 26982, y: 12410 };
   const main = route('a', 0, 1500, 4096, 1500);
-  const opposite = route('b', 4096, 1570, 0, 1570);
-  const anotherOpposite = route('bb', 4096, 1575, 0, 1575);
+  const sameDirection = route('ab', 0, 1541, 4096, 1541);
+  const opposite = route('b', 4096, 1520, 0, 1520);
+  const anotherOpposite = route('bb', 4096, 1525, 0, 1525);
+  const distantParallel = route('bc', 0, 1549, 4096, 1549);
   const diverges = route('c', 400, 1520, 1400, 1520, 2200, 2000);
   const crossing = route('d', 900, 1000, 900, 2000);
   const separate = route('e', 300, 1670, 3500, 1670);
   const ramp = route('f', 2100, 2200, 3200, 2700);
   const sameRamp = route('g', 2100, 2225, 3200, 2725);
   const subway = { ...route('0', 0, 1530, 4096, 1530), name: '地铁1号线' };
-  const merged = mergeTransitRoadStrokes([separate, opposite, anotherOpposite, main, diverges, crossing, ramp, sameRamp, subway], tile);
-  const oppositeDisplay = [...merged.get(opposite)![0]];
-  assert.ok(oppositeDisplay.filter((_, i) => i % 2).every(y => y === 1500));
-  assert.deepEqual(oppositeDisplay.slice(0, 2), [4096, 1500]);
-  assert.deepEqual(oppositeDisplay.slice(-2), [0, 1500]);
-  assert.ok([...merged.get(anotherOpposite)![0]].filter((_, i) => i % 2).every(y => y === 1500));
-  assert.deepEqual([...opposite.paths[0]], [4096, 1570, 0, 1570]);
+  const merged = mergeTransitRoadStrokes([
+    separate, opposite, anotherOpposite, main, sameDirection, distantParallel, diverges, crossing, ramp, sameRamp, subway,
+  ], tile);
+  assert.ok([...merged.get(sameDirection)![0]].filter((_, i) => i % 2).every(y => y === 1500));
+  assert.equal(merged.has(opposite), false);
+  assert.equal(merged.has(distantParallel), false);
+  const opposingDisplay = [...merged.get(anotherOpposite)![0]];
+  assert.ok(opposingDisplay.filter((_, i) => i % 2).every(y => y === 1520));
+  assert.deepEqual(opposingDisplay.slice(0, 2), [4096, 1520]);
+  assert.deepEqual(opposingDisplay.slice(-2), [0, 1520]);
+  assert.deepEqual([...anotherOpposite.paths[0]], [4096, 1525, 0, 1525]);
   assert.deepEqual([...merged.get(diverges)![0].slice(-2)], [2200, 2000]);
   assert.equal(merged.has(crossing), false);
   assert.equal(merged.has(subway), false);
