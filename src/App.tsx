@@ -1,3 +1,4 @@
+import { captureWorkspace, openWorkspace } from './features/editor/workspaceStorage';
 import { selectStationPlatforms, stationPlatformsAt } from './features/map/selectionCards';
 import { createRouteCardActions } from './features/map/routeCardActions';
 import { useSelectionPin } from './features/map/useSelectionPin';
@@ -598,6 +599,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const [editorVersion, setEditorVersion] = useState(0);
   const nextNewLineNumber = useRef(1);
   const restoreEditorInfo = useRef<(() => void) | null>(null);
+  const beforeEditorBack = useRef<() => void>(() => {});
   const [editorDrafts, setEditorDrafts] = useState<EditorDraft[]>([]);
   const [stationDrafts, setStationDrafts] = useState<StationDraft[]>([]);
   const [workspaceOrder, setWorkspaceOrder] = useState<string[]>([]);
@@ -1421,6 +1423,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       setEditorSearch(window.location.search);
       setEditorTab(new URLSearchParams(window.location.search).get('mode') === 'review' ? 'review' : 'draw');
       if (!nextEditor) {
+        beforeEditorBack.current();
         setReviewComparison(null);
         setEditorTarget(null);
         setEditorLineStatus('normal');
@@ -2882,21 +2885,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   };
 
   useEffect(() => {
-    const name = editQuery.get('name');
-    if (!editorPage || reviewing || !gameAccount || !mapInstance || !name || openedEditorLine.current === editorSearch) return;
-    const controller = new AbortController();
-    openedEditorLine.current = editorSearch;
-    const report = editQuery.get('report');
-    let pending = true;
-    void openWorkspaceDirection({ city: editQuery.get('city') || currentCity, id: editQuery.get('id') || '', name },
-      report === 'suspended' || report === 'deleted' ? report : undefined, controller.signal).finally(() => { pending = false; });
-    return () => {
-      controller.abort();
-      if (pending && openedEditorLine.current === editorSearch) openedEditorLine.current = '';
-    };
-  }, [editorPage, reviewing, gameAccount, mapInstance, editorSearch, editQuery]);
-
-  useEffect(() => {
     const AMap = (window as any).AMap;
     if (!reviewing || !reviewComparison || !mapInstance || !AMap) return;
     const info = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -8) });
@@ -3008,6 +2996,96 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     if (next) setEditorDrafts(drafts => drafts.map(draft => draft.localId === next.localId ? next : draft));
     return next;
   };
+
+  beforeEditorBack.current = saveActiveWorkspace;
+  const owner = gameAccount?.id;
+  const [loadedOwner, setLoadedOwner] = useState<string>();
+  const workspaceReady = Boolean(owner && loadedOwner === owner);
+  const storage = useRef<Awaited<ReturnType<typeof openWorkspace>> | undefined>(undefined);
+  const restoreRoute = useRef<string | undefined>(undefined);
+  const [storageWarning, setStorageWarning] = useState('');
+  const workspaceOwner = useRef(owner);
+  useEffect(() => {
+    if (workspaceOwner.current !== owner) {
+      if (workspaceOwner.current) {
+        setEditorDrafts([]); setStationDrafts([]); setWorkspaceOrder([]);
+        if (editorTarget) {
+          setEditorTarget(null); setIsDrawingMode(false); setDrawnPoints([]); setDrawnEdges([]);
+          setShowSubmitModal(false);
+        }
+      }
+      workspaceOwner.current = owner;
+      openedEditorLine.current = '';
+      setLoadedOwner(undefined);
+      setStorageWarning('');
+    }
+    return () => {
+      storage.current?.close();
+      storage.current = undefined;
+      restoreRoute.current = undefined;
+    };
+  }, [owner]);
+
+  useEffect(() => {
+    if (!owner || !editorPage || workspaceReady) return;
+    let cancelled = false;
+    void openWorkspace(owner).then(session => {
+      if (cancelled) return session.close();
+      storage.current = session;
+      const saved = session.initial;
+      if (saved) {
+        setEditorDrafts(saved.routes);
+        setStationDrafts(current => [...saved.stations, ...current]);
+        setWorkspaceOrder(saved.order);
+        if (saved.search === editorSearch || !editQuery.has('name')) {
+          restoreRoute.current = saved.active;
+          openedEditorLine.current = editorSearch;
+        }
+      }
+      setLoadedOwner(owner);
+    }).catch(() => {
+      if (cancelled) return;
+      setStorageWarning('无法读取本地草稿，本次编辑不会自动保存。');
+      setLoadedOwner(owner);
+    });
+    return () => { cancelled = true; };
+  }, [owner, editorPage, workspaceReady, editorSearch, editQuery]);
+
+  useEffect(() => {
+    const session = storage.current;
+    if (!workspaceReady || !session || !editorPage || reviewing || restoreRoute.current) return;
+    const snapshot = captureWorkspace(editorDrafts, stationDrafts, workspaceOrder, editorSearch, workspaceSnapshot());
+    void session.save(snapshot).then(() => {
+      if (storage.current === session) setStorageWarning('');
+    }, () => {
+      if (storage.current === session) setStorageWarning('本地保存失败，请勿刷新。请检查存储空间或其他编辑窗口。');
+    });
+  }, [workspaceReady, editorPage, reviewing, editorDrafts, stationDrafts, workspaceOrder,
+    editorTarget, isDrawingMode, drawnPoints, drawnEdges, selectedPointIdx, editorLineStatus,
+    applyToAllDirections, submitLineName, submitCity, submitDataSourceText, submitDataSourceImages,
+    editorFirst, editorLast, editorScheduleType, editorDepartures, editorDatedSchedule, editorServicePlans]);
+
+  useEffect(() => {
+    const name = editQuery.get('name');
+    if (!workspaceReady || !editorPage || reviewing || !gameAccount || !mapInstance) return;
+    const pendingId = restoreRoute.current;
+    if (pendingId) {
+      restoreRoute.current = undefined;
+      const saved = editorDrafts.find(row => row.localId === pendingId);
+      if (saved) { startEditorDrawing(undefined, undefined, saved); return; }
+    }
+    if (!name || openedEditorLine.current === editorSearch) return;
+    const controller = new AbortController();
+    openedEditorLine.current = editorSearch;
+    const report = editQuery.get('report');
+    let pending = true;
+    void openWorkspaceDirection({ city: editQuery.get('city') || currentCity, id: editQuery.get('id') || '', name },
+      report === 'suspended' || report === 'deleted' ? report : undefined, controller.signal).finally(() => { pending = false; });
+    return () => {
+      controller.abort();
+      if (pending && openedEditorLine.current === editorSearch) openedEditorLine.current = '';
+    };
+  }, [workspaceReady, editorPage, reviewing, gameAccount, mapInstance, editorSearch, editQuery]);
 
   const openWorkspaceDraft = (draft: EditorDraft, info = false) => {
     if (isRoutingRef.current || editorSubmitting) return;
@@ -4626,13 +4704,13 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onBack={() => { saveActiveWorkspace(); exitEditor(); }} onDraw={beginWorkspaceLine} version={editorVersion}
         tab={editorTab} onTab={setEditorTab} onComparison={pair => { setReviewComparison(pair); setReviewView('both'); }}
         tools={editorTools} editing={isDrawingMode} editorName={submitLineName} familyName={editorFamilyName}
-        accountName={gameAccount?.displayName} mapReady={Boolean(mapInstance)} linkedRouteName={editQuery.get('name')}
+        accountName={gameAccount?.displayName} mapReady={Boolean(mapInstance) && workspaceReady} linkedRouteName={editQuery.get('name')}
         accountId={gameAccount?.id} onEditDraft={openWorkspaceDraft}
         drafts={workspaceRows} activeDraftId={activeWorkspace}
         workspaceSteps={workspaceSteps} workspaceBlocked={workspaceBlocked} readyCount={readyWorkspaceRows.length + stationDrafts.length}
         onMoveStep={moveWorkspaceStep} onEditStation={draft => { setStationDraftToEdit(draft); setStationRename(draft.station); }}
         onRemoveStation={id => setStationDrafts(drafts => drafts.filter(draft => draft.localId !== id))}
-        submitting={editorSubmitting} submitNotice={editorSubmitNotice} onSubmitDrafts={sendEditorDrafts}
+        submitting={editorSubmitting} submitNotice={[storageWarning, editorSubmitNotice].filter(Boolean).join(' ')} onSubmitDrafts={sendEditorDrafts}
         onEditInfo={draft => openWorkspaceDraft(draft, true)} onBranchDraft={branchWorkspaceLine} onRemoveDraft={removeWorkspaceLine}
         onPreviewDrafts={setDraftPreviews}
         directions={editorFamilyName && <div className="space-y-2 border-t border-m3-outline-variant pt-2">
