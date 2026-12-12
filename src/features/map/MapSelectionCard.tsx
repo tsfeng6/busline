@@ -179,7 +179,6 @@ export function MapSelectionCard({
 
           {stationEditNotice && selectedStop && <p role="status" className="mb-2 text-xs text-m3-primary">{stationEditNotice}</p>}
           <div key={isOverview ? 'station' : 'selection'} className="custom-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
-            {split && <p className="px-1 text-[10px] leading-4 text-m3-secondary">点击任意站台框可切换；地图上的“站台 N”对应下方分框。</p>}
             {sections.map(({ key, selected, heading, groups, framed }) => (
               <section key={key} aria-label={heading}
                 title={framed ? '切换到该站台' : undefined}
