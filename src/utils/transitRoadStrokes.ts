@@ -7,7 +7,7 @@ type Match = Point & { path: number; distance: number; offset: number };
 type Sample = Point & { distance: number; vertex: boolean; narrow?: Match; wide?: Match };
 
 const narrowDistance = 8;
-const wideDistance = 30;
+const wideDistance = 12;
 const stepMeters = 9;
 const maxSamples = 60000;
 const maxChecks = 1500000;
@@ -73,7 +73,8 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
         for (const segment of grid.get(cell(x, y)) ?? []) {
           if (++checks > maxChecks) return { narrow, wide };
           const { a, b, dx, dy, length, path } = segment;
-          if (Math.abs((dx * ux + dy * uy) / length) < angleCosine) continue;
+          // Parallel segments facing the other way belong to a separate carriageway.
+          if ((dx * ux + dy * uy) / length < angleCosine) continue;
           const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length ** 2));
           let px = a.x + dx * t, py = a.y + dy * t;
           if (boundary) {
@@ -84,8 +85,7 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
           const distance = Math.hypot(px - point.x, py - point.y);
           if (distance > radius) continue;
           const nearer = distance <= narrowDistance * units && (!narrow || distance < narrow.distance);
-          // Keep the oldest shared reference across both carriageways. Picking
-          // the closest route alone leaves one reference per carriageway.
+          // Use a consistent reference when several tracks share the same direction.
           const preferred = !wide || path < wide.path || (path === wide.path && distance < wide.distance);
           if (nearer || preferred) {
             const match = { x: px, y: py, path, distance, offset: ((py - point.y) * ux - (px - point.x) * uy) / units };
@@ -116,7 +116,7 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
       distance += length;
     }
     const selected = new Map<number, Match>();
-    // Wide roads need a longer parallel run and a stable signed offset. This
+    // Larger offsets need a longer same-direction run and a stable signed offset. This
     // keeps ordinary crossings and paths fanning out at a junction separate.
     for (const [mode, minimum, spread] of [['wide', 90, 9], ['narrow', 20, 10]] as const) {
       let start = 0;
