@@ -89,7 +89,7 @@ test('the station card keeps separate boxes for each boarding point', () => {
   assert.deepEqual(result.unlocated[0].directions.map(entry => entry.key), ['unknown']);
 });
 
-test('detail labels follow both sides of the displayed route and stay upright', () => {
+test('detail labels stay on the right side of the displayed route and stay upright', () => {
   const positions: number[] = [], labels: string[] = [];
   const ctx = {
     save() {}, restore() {}, strokeText() {},
@@ -104,23 +104,29 @@ test('detail labels follow both sides of the displayed route and stay upright', 
   }, (x, y) => [x, y], 0, 0, 4096);
   details.draw([], new Map());
   assert.deepEqual(new Set(labels), new Set(['328路']));
-  assert.deepEqual(new Set(positions), new Set([187, 213]));
+  assert.deepEqual(new Set(positions), new Set([187]));
 });
 
-test('shared route numbers appear together without repeats across parallel return tracks', () => {
-  const labels: string[] = [];
+test('all shared route numbers stay outside both carriageways even with reversed geometry', () => {
+  const rows = new Map<number, Set<string>>();
+  let row = 0;
   const ctx = {
-    save() {}, restore() {}, strokeText() {}, translate() {}, rotate() {},
-    fillText(text: string) { labels.push(text); },
-    measureText() { return { width: 132 }; },
+    save() {}, restore() {}, strokeText() {}, rotate() {},
+    translate(_x: number, y: number) { row = y; },
+    fillText(text: string) {
+      if (!rows.has(row)) rows.set(row, new Set());
+      rows.get(row)!.add(text);
+    },
+    measureText() { return { width: 72 }; },
   } as unknown as CanvasRenderingContext2D;
   const details = createTransitDetails(ctx, 960, 300, 17);
-  for (const id of ['993', '646', '912']) {
-    details.addRoute({ city: '北京', id, name: id + '路', paths: [
+  const names = ['993路', '646路', '912路', '节假日专线5路'];
+  for (const name of names) {
+    details.addRoute({ city: '北京', id: name, name, paths: [
       Float32Array.of(0, 100, 960, 100), Float32Array.of(960, 124, 0, 124),
     ] }, (x, y) => [x, y], 0, 0, 4096);
   }
+  assert.deepEqual(rows.size, 0);
   details.draw([], new Map());
-  assert.deepEqual(new Set(labels), new Set(['646路 · 912路 · 993路']));
-  assert.ok(labels.length >= 2 && labels.length <= 3);
+  assert.deepEqual(rows, new Map([[87, new Set(names)], [137, new Set(names)]]));
 });
