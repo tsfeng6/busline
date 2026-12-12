@@ -42,6 +42,30 @@ function closestPlatform(point: Point, platforms: readonly StationPlatform[]) {
   return nearest;
 }
 
+function platformCenter(platform: StationPlatform): Point {
+  const locations = platform.locations;
+  if (!locations.length) return [0, 0];
+  const [lng, lat] = locations.reduce(([x, y], [nextX, nextY]) => [x + nextX, y + nextY], [0, 0]);
+  return [lng / locations.length, lat / locations.length];
+}
+
+/** Stable station numbering: start at the westernmost platform, then move clockwise on screen. */
+export function orderStationPlatforms(platforms: readonly StationPlatform[]) {
+  if (platforms.length < 2) return [...platforms];
+  const centers = platforms.map(platformCenter);
+  const [centerLng, centerLat] = centers.reduce(([x, y], [nextX, nextY]) => [x + nextX, y + nextY], [0, 0])
+    .map(value => value / centers.length);
+  const angle = ([lng, lat]: Point) => Math.atan2(-(lat - centerLat), lng - centerLng);
+  const startIndex = centers.reduce((best, point, index) =>
+    point[0] < centers[best][0] || (point[0] === centers[best][0] && point[1] < centers[best][1]) ? index : best, 0);
+  const start = angle(centers[startIndex]);
+  const delta = (point: Point) => (angle(point) - start + Math.PI * 2) % (Math.PI * 2);
+  return platforms.map((platform, index) => ({ platform, center: centers[index] }))
+    .sort((a, b) => delta(a.center) - delta(b.center)
+      || a.center[0] - b.center[0] || a.center[1] - b.center[1])
+    .map(({ platform }) => platform);
+}
+
 export function stationPlatformsAt(name: string, origin: Point, visible: readonly ViewportPlatform[], selectedKey?: string) {
   const station = stopNameKey(name);
   const platforms: StationPlatform[] = visible
@@ -50,18 +74,19 @@ export function stationPlatformsAt(name: string, origin: Point, visible: readonl
     .map(({ key, members, lines }) => ({
       key, locations: members.map(({ location: { lng, lat } }): Point => [lng, lat]), lines,
     }));
+  const ordinals = new Map(orderStationPlatforms(platforms).map((platform, index) => [platform.key, index + 1]));
   const selected = platforms.find(platform => platform.key === selectedKey)
     ?? closestPlatform(origin, platforms)
     ?? { key: `point:${origin.join(',')}`, locations: [origin], lines: [] };
   return [selected, ...platforms.filter(platform => platform !== selected)]
-    .map((platform, index) => ({ ...platform, ordinal: index + 1 }));
+    .map(platform => ({ ...platform, ordinal: ordinals.get(platform.key) ?? 1 }));
 }
 
 export function selectStationPlatforms(platforms: readonly StationPlatform[], key: string) {
-  const selected = platforms.find(platform => platform.key === key);
-  if (!selected || platforms[0]?.key === key) return platforms;
-  return [selected, ...platforms.filter(platform => platform !== selected)]
-    .map((platform, index) => ({ ...platform, ordinal: index + 1 }));
+  const normalized = platforms.map((platform, index) => ({ ...platform, ordinal: platform.ordinal ?? index + 1 }));
+  const selected = normalized.find(platform => platform.key === key);
+  if (!selected || normalized[0]?.key === key) return normalized;
+  return [selected, ...normalized.filter(platform => platform !== selected)];
 }
 
 export function splitPlatformLines(stop: MapSelectedStop, groups: readonly RouteCardGroup[]) {
@@ -108,7 +133,8 @@ export function splitPlatformLines(stop: MapSelectedStop, groups: readonly Route
   const [selected, ...others] = platforms;
   if (origin) {
     others.sort((a, b) =>
-      distanceMeters(a.locations[0], origin) - distanceMeters(b.locations[0], origin) || a.key.localeCompare(b.key));
+      (a.ordinal ?? 0) - (b.ordinal ?? 0)
+      || distanceMeters(a.locations[0], origin) - distanceMeters(b.locations[0], origin) || a.key.localeCompare(b.key));
   }
   return {
     platforms: (selected ? [selected, ...others] : []).map(({ key, ordinal }, index) => ({

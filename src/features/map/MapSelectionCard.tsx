@@ -62,7 +62,7 @@ export function MapSelectionCard({
     ? [
         ...split.platforms.filter(platform => platform.selected || platform.groups.length)
           .map(({ key, selected, groups, ordinal }, index) => ({
-            key, selected, heading: selected ? '本站台的线路' : `其他站台 ${ordinal ?? index + 1}`, groups, framed: true,
+            key, selected, heading: `站台${ordinal ?? index + 1}`, groups, framed: true,
           })),
         ...(split.unlocated.length
           ? [{ key: 'unlocated', selected: false, heading: '站台未确认', groups: split.unlocated, framed: true }] : []),
@@ -179,15 +179,15 @@ export function MapSelectionCard({
 
           {stationEditNotice && selectedStop && <p role="status" className="mb-2 text-xs text-m3-primary">{stationEditNotice}</p>}
           <div key={isOverview ? 'station' : 'selection'} className="custom-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
-            {split && <p className="px-1 text-[10px] leading-4 text-m3-secondary">点击其他站台框可切换；地图上的“站台 N”对应下方分框。</p>}
+            {split && <p className="px-1 text-[10px] leading-4 text-m3-secondary">点击任意站台框可切换；地图上的“站台 N”对应下方分框。</p>}
             {sections.map(({ key, selected, heading, groups, framed }) => (
               <section key={key} aria-label={heading}
-                title={framed && !selected ? '切换到该站台' : undefined}
-                onClick={framed && !selected ? () => onSelectPlatform(key) : undefined}
+                title={framed ? '切换到该站台' : undefined}
+                onClick={framed ? () => onSelectPlatform(key) : undefined}
                 className={`space-y-2 ${framed
-                  ? `rounded-2xl border p-2.5 transition ${selected
+                  ? `cursor-pointer rounded-2xl border p-2.5 transition ${selected
                     ? 'border-m3-primary/35 bg-m3-primary-container/25'
-                    : 'cursor-pointer border-m3-outline-variant bg-m3-surface-container/50 hover:border-m3-primary/35 hover:bg-m3-primary-container/15'}`
+                    : 'border-m3-outline-variant bg-m3-surface-container/50 hover:border-m3-primary/35 hover:bg-m3-primary-container/15'}`
                   : ''}`}>
                 {heading && <h4 className={`px-1 py-0.5 text-xs font-extrabold ${selected ? 'text-m3-primary' : 'text-m3-secondary'}`}>{heading}</h4>}
                 {framed && !groups.length && <p className="px-1 text-xs text-m3-secondary">暂无线路</p>}
