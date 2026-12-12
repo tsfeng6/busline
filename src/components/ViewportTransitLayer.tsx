@@ -23,7 +23,7 @@ export type ViewportTransitSelection = {
 type Options = {
   map: any;
   enabled: boolean;
-  consolidate: boolean;
+  editorPage: boolean;
   stationMode: StationDisplayMode;
   thick: boolean;
   stationLineStats: boolean;
@@ -37,7 +37,7 @@ type Options = {
   onDetailReady: (ready: boolean) => void;
 };
 
-export function ViewportTransitLayer({ map, enabled, consolidate, selection, ...style }: Options) {
+export function ViewportTransitLayer({ map, enabled, editorPage, selection, ...style }: Options) {
   const options = useRef(style);
   options.current = style;
   const repaint = useRef<(() => void) | undefined>(undefined);
@@ -90,7 +90,7 @@ export function ViewportTransitLayer({ map, enabled, consolidate, selection, ...
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       canvas.style.pointerEvents = 'none';
-      const transport = transitTileTransport(index, import.meta.env.BASE_URL, { mergeRoadStrokes: consolidate });
+      const transport = transitTileTransport(index, import.meta.env.BASE_URL, { mergeRoadStrokes: !editorPage });
       const indexed = transitTileIndexed(index);
       const hasOverviewTiles = Object.keys(index.groups).some(key => key.startsWith(`${TIMELINE_TILE_ZOOM}/`));
       const lowMemory = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4) <= 4;
@@ -212,7 +212,7 @@ export function ViewportTransitLayer({ map, enabled, consolidate, selection, ...
         const stationPaths = new Map<string, Path2D>();
         const stationRadius = TRANSIT_STOP_RADIUS;
         const strokeWidth = transitStrokeWidth(zoom, map.getZooms?.()?.[1] ?? 20, settings.thick);
-        const details = consolidate && settings.stationMode === 'detail' && timelineMinute === undefined && !settings.subdued
+        const details = !editorPage && settings.stationMode === 'detail' && timelineMinute === undefined && !settings.subdued
           ? createTransitDetails(context, width, height, zoom) : undefined;
         const cells = visibleCells();
         const tiles = sources(cells);
@@ -324,7 +324,7 @@ export function ViewportTransitLayer({ map, enabled, consolidate, selection, ...
           }
         }
         visibleStops = [...stops.values()];
-        const groups = consolidate ? groupTransitPlatforms(visibleStops) : visibleStops.map(stop => [stop]);
+        const groups = !editorPage ? groupTransitPlatforms(visibleStops) : visibleStops.map(stop => [stop]);
         visiblePlatforms = groups.map(members => ({
           ...members[0], members, terminal: members.some(stop => stop.terminal),
           lines: [...new Set(members.flatMap(stop => stop.lines))],
@@ -340,10 +340,19 @@ export function ViewportTransitLayer({ map, enabled, consolidate, selection, ...
           path.arc(px, py, stationRadius, 0, 2 * Math.PI);
           stationPaths.set(color, path);
         }
+        // Existing stops are clickable drawing targets even when routes are dimmed.
+        if (editorPage) {
+          context.save();
+          context.globalAlpha = 1;
+          context.lineWidth = 3;
+          context.strokeStyle = '#fff';
+          for (const path of stationPaths.values()) context.stroke(path);
+        }
         for (const [color, path] of stationPaths) {
           context.fillStyle = color;
           context.fill(path);
         }
+        if (editorPage) context.restore();
         // A cached parent already covers the child on screen. Keep the raster
         // fallback hidden while the finer geometry loads.
         settings.onDetailReady(cells.length > 0 && tiles.length === cells.length);
@@ -476,7 +485,7 @@ export function ViewportTransitLayer({ map, enabled, consolidate, selection, ...
       cleanup?.();
       if (updateTileRequests.current === startIfNeeded) updateTileRequests.current = undefined;
     };
-  }, [map, enabled, consolidate, selection]);
+  }, [map, enabled, editorPage, selection]);
 
   return null;
 }
