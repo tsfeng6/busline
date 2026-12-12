@@ -16,7 +16,7 @@ export function platformRoad(tile: TransitTile, stop: TileStop, routes: readonly
   let road: PlatformRoad | undefined;
   for (const route of routes) {
     const rail = isRailRoute(route.name);
-    for (const path of route.displayPaths ?? route.paths) {
+    for (const [index, path] of (route.displayPaths ?? route.paths).entries()) {
       for (let i = 2; i < path.length; i += 2) {
         const x = path[i - 2], y = path[i - 1];
         const dx = path[i] - x, dy = path[i + 1] - y;
@@ -27,7 +27,9 @@ export function platformRoad(tile: TransitTile, stop: TileStop, routes: readonly
         const square = (stop.x - px) ** 2 + (stop.y - py) ** 2;
         if (square >= nearest) continue;
         nearest = square;
-        road = { point: world(px, py), east: dx / length, north: -dy / length, rail };
+        const display: [number, number] | undefined = path !== route.paths[index] && !rail && square <= (13 * tileUnitsPerMeter) ** 2
+          ? [px, py] : undefined;
+        road = { display, point: world(px, py), east: dx / length, north: -dy / length, rail };
       }
     }
   }
@@ -36,7 +38,7 @@ export function platformRoad(tile: TransitTile, stop: TileStop, routes: readonly
 
 function samePlatform(left: PlatformStop, right: PlatformStop): boolean {
   const a = left.road, b = right.road;
-  if (!a || !b || a.rail !== b.rail || Math.abs(a.east * b.east + a.north * b.north) < 0.94) return false;
+  if (!a || !b || a.rail !== b.rail || a.east * b.east + a.north * b.north < 0.94) return false;
   if (distanceMeters([left.location.lng, left.location.lat], [right.location.lng, right.location.lat]) > STATION_PLATFORM_RADIUS_METERS) return false;
   const [x, y] = metric(a.point, b.point);
   return Math.abs(x * a.north - y * a.east) <= 4 && Math.abs(x * b.north - y * b.east) <= 4;

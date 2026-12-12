@@ -2006,7 +2006,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     let nearest = 11;
     let selected;
     for (const stop of layer.platforms()) {
-      const where = map.lngLatToContainer(getLatLng(stop.location));
+      const where = map.lngLatToContainer(!editorPage && stop.road?.display
+        ? stop.road.point : getLatLng(stop.location));
       const distance = Math.hypot(pixel.x - where.x, pixel.y - where.y);
       if (distance < nearest) { nearest = distance; selected = stop; }
     }
