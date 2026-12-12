@@ -106,7 +106,7 @@ export function useDrawingLayer({
           offset: new AMap.Pixel(0, 0),
           content: `
             <div data-drawing-point="${idx}" class="relative flex items-center justify-center cursor-pointer ${drawingSubMode === 'select' ? 'editor-stop-hold-target' : ''}" style="width: ${isCutPicked || isSelected ? 15 : 12}px; height: ${isCutPicked || isSelected ? 15 : 12}px;">
-              <div class="absolute bottom-full mb-1.5 left-1/2 transform -translate-x-1/2 px-2 py-0.5 ${isCutPicked ? 'bg-red-600 border-red-400' : isSelected ? 'bg-blue-600 border-blue-400' : pt.reverseChoices ? pt.reverseChoices.length ? 'bg-amber-600 border-amber-400' : 'bg-red-600 border-red-400' : 'bg-emerald-600 border-emerald-500'} text-white font-bold text-[9px] rounded-lg shadow-xl whitespace-nowrap border z-10">
+              <div class="absolute bottom-full mb-1.5 left-1/2 transform -translate-x-1/2 px-2 py-0.5 ${isCutPicked ? 'bg-red-600 border-red-400' : isSelected ? 'bg-blue-600 border-blue-400' : pt.reverseChoices ? pt.roadSuggested || pt.reverseChoices.length ? 'bg-amber-600 border-amber-400' : 'bg-red-600 border-red-400' : 'bg-emerald-600 border-emerald-500'} text-white font-bold text-[9px] rounded-lg shadow-xl whitespace-nowrap border z-10">
                 ${nameLabel}
               </div>
               <div class="w-full h-full rounded-full ${isCutPicked ? 'bg-red-500 border-white ring-4 ring-red-400/60' : isSelected ? 'bg-blue-500 border-white ring-4 ring-blue-400/55' : connectable ? 'bg-emerald-500 border-white ring-3 ring-amber-400/70' : 'bg-emerald-500 border-white'} border-2 shadow-lg flex items-center justify-center">

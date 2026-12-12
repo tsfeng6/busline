@@ -26,6 +26,7 @@ import { useDrawingHistory } from './features/editor/useDrawingHistory';
 import { useDrawingContextMenu } from './features/editor/useDrawingContextMenu';
 import type { DrawingSubMode } from './features/editor/drawingState';
 import { useStationMove } from './features/editor/useStationMove';
+import { applyReverseRoad, planReverseRoad } from './utils/reverseRoad';
 import { reverseDirection, choosePlatform, type PlatformChoice } from './utils/reverseDirection';
 import { createWorkspaceBranch, nextWorkspaceBranchNumber, workspaceBranchBase } from './utils/workspaceBranch';
 import { orientPublishedRoute } from './utils/routeDirectionOrder';
@@ -4190,7 +4191,18 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       const id = crypto.randomUUID();
       const branch = reverseDirection(source, id, dataset?.lines ?? [],
         [...local.map(item => item.line), ...(source.workspace?.siblings ?? []).map(item => item.line)]);
-      if (!dataset && !window.confirm('未能读取站台数据，继续手动核实？')) return;
+      const stops = branch.workspace?.graph?.nodes.filter(node => node.isStop);
+      if (stops?.length && stops.every(node => node.reverseChoices?.length === 0)) {
+        setEditorLineLoading(true);
+        try {
+          const road = await planReverseRoad((window as any).AMap, branch.line.path);
+          if (!editorPageRef.current) return;
+          if (!applyReverseRoad(branch, road) &&
+            !window.confirm('未能确认对侧道路。保留反转草稿，手动修正走向和站台？')) return;
+        } finally {
+          setEditorLineLoading(false);
+        }
+      }
       branchToOpen.current = id;
       setEditorDrafts(drafts => drafts.flatMap(item => item.localId === source.localId ? [item, branch] : [item]));
       return;
@@ -4854,7 +4866,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                                     {orderPos + 1}
                                   </span>
                                   <span className={`truncate text-xs ${isSelected ? 'font-extrabold text-m3-on-primary-container' : 'font-semibold text-slate-800'}`}>
-                                    {point.reverseChoices && <span className={point.reverseChoices.length ? 'text-amber-700' : 'text-red-600'}>待核实 · </span>}
+                                    {point.reverseChoices && <span className={point.roadSuggested || point.reverseChoices.length ? 'text-amber-700' : 'text-red-600'}>待核实 · </span>}
                                     {point.name || `站点${orderPos + 1}`}
                                   </span>
                                 </button>
@@ -4910,7 +4922,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                               {isSelected && point.reverseChoices && <div className="flex flex-wrap gap-1 pb-2 pl-9 pr-2 text-[11px]">
                                 {point.reverseChoices.map((choice, i) => <button key={i} className="rounded bg-amber-100 p-1 text-amber-900"
                                   onClick={() => resolvePlatform(pointIdx, choice)}>{i + 1} · {choice.name !== point.name ? choice.name : null} {choice.meters}米 {choice.direction}</button>)}
-                                <button className="rounded bg-white p-1 text-blue-800" onClick={() => resolvePlatform(pointIdx)}>保留本站台</button>
+                                <button className="rounded bg-white p-1 text-blue-800" onClick={() => resolvePlatform(pointIdx)}>{point.roadSuggested ? '确认建议站台' : '保留本站台'}</button>
                               </div>}
                               {isSelected && (
                                 <div className="flex items-center gap-1.5 pb-2 pl-9 pr-2">
