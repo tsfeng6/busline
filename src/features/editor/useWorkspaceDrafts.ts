@@ -12,7 +12,7 @@ type WorkspaceDraftOptions = {
   accountId?: string;
   version: number;
   drafts: EditorDraft[];
-  onBranchDraft: (draft: EditorDraft) => Promise<void>;
+  onBranchDraft: (draft: EditorDraft, reverse?: boolean) => Promise<void>;
   onPreviewDrafts?: (previews: DraftPreview[]) => void;
   onEditDraft: (draft: EditorDraft) => void;
   setDrawer: Dispatch<SetStateAction<EditorDrawer | undefined>>;
@@ -29,14 +29,14 @@ export function useWorkspaceDrafts({
   const [creatingBranch, setCreatingBranch] = useState(false);
   const [branchNotice, setBranchNotice] = useState('');
 
-  async function createBranch(draft: EditorDraft) {
+  async function createBranch(draft: EditorDraft, reverse = false) {
     if (creatingBranch) return;
     setCreatingBranch(true);
     setBranchNotice('');
     try {
-      await onBranchDraft(draft);
+      await onBranchDraft(draft, reverse);
       setBranchMenu(undefined);
-      setBranchNotice('已添加新分支。');
+      setBranchNotice(reverse ? '' : '已添加新分支。');
     } catch (error) { setBranchNotice(errorMessage(error)); }
     finally { setCreatingBranch(false); }
   }

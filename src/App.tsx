@@ -26,6 +26,7 @@ import { useDrawingHistory } from './features/editor/useDrawingHistory';
 import { useDrawingContextMenu } from './features/editor/useDrawingContextMenu';
 import type { DrawingSubMode } from './features/editor/drawingState';
 import { useStationMove } from './features/editor/useStationMove';
+import { reverseDirection, choosePlatform, type PlatformChoice } from './utils/reverseDirection';
 import { createWorkspaceBranch, nextWorkspaceBranchNumber, workspaceBranchBase } from './utils/workspaceBranch';
 import { orientPublishedRoute } from './utils/routeDirectionOrder';
 import { TermsDocument } from './components/TermsDocument';
@@ -2817,7 +2818,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       mapInstance?.setZoomAndCenter(15, [first.lng, first.lat]);
     }
     setIsDrawingMode(true);
-    setDrawingSubMode('snap');
+    setDrawingSubMode(entry.workspace?.reversePending ? 'select' : 'snap');
+    if (entry.workspace?.reversePending) setEditorStopsOpen(true);
     setSelectedEdgeId(null);
     setDrawingMenu(undefined);
     setStationInsertion(undefined);
@@ -2945,7 +2947,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     mapInstance.setBounds(new AMap.Bounds([west, south], [east, north]), false, [58, 42, 38, 42]);
   }, [reviewing, reviewComparison, mapInstance]);
 
+  const reversePending = editorTarget?.draft?.workspace?.reversePending;
+  const pendingPlatforms = drawnPoints.filter(point => point.isStop && point.reverseChoices).length;
   const drawingCompleteError = useMemo(() => {
+    if (pendingPlatforms) return '请核实反向站台。';
+    if (reversePending) return '请核实走向和运营时间。';
     if (editorLineStatus === 'deleted') return '';
     const preserveGeometry = Boolean(
       editorPage && editorTarget && !editorTarget.draft?.workspace?.graph && editorTarget.originalPoints === drawnPoints && editorTarget.originalEdges === drawnEdges,
@@ -2960,7 +2966,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     if (res.stops.length < 2) return '请至少设置两个站点后再提交。';
     if (res.polyline.length < 2) return '请绘制连接站点的线路后再提交。';
     return '';
-  }, [editorLineStatus, editorPage, editorTarget, drawnPoints, drawnEdges, selectedPointIdx]);
+  }, [editorLineStatus, editorPage, editorTarget, drawnPoints, drawnEdges, selectedPointIdx, reversePending, pendingPlatforms]);
 
   const workspaceSnapshot = (): EditorDraft | undefined => {
     const entry = isDrawingMode ? editorTarget?.draft : undefined;
@@ -3102,9 +3108,19 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     }
   };
 
+  const resolvePlatform = (index: number, choice?: PlatformChoice) => {
+    const node = drawnPoints[index];
+    if (!node?.reverseChoices || isRoutingRef.current || stationMoveId.current) return;
+    const graph = choosePlatform({ nodes: drawnPoints, edges: drawnEdges, startNodeId: null }, node.id, choice);
+    setUndoStack(stack => [...stack, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
+    setRedoStack([]);
+    setDrawnPoints(graph.nodes);
+    setDrawnEdges(graph.edges);
+    suppressStationMoveClick.current = Date.now() + 300;
+  };
   const drawingGroupRef = useRef<DrawingGroup>(null);
   useDrawingLayer({
-    drawingGroupRef, mapInstance, editorPage, isDrawingMode, reviewing, editorLineStatus, drawingSubMode, drawnPoints, drawnEdges,
+    resolvePlatform, drawingGroupRef, mapInstance, editorPage, isDrawingMode, reviewing, editorLineStatus, drawingSubMode, drawnPoints, drawnEdges,
     selectedPointIdx, selectedEdgeId, cutStartIdx, isRoutingRef, stationMoveId, suppressStationMoveClick,
     setSelectedEdgeId, setSelectedPointIdx, handleDrawingNodeClick,
   });
@@ -4156,13 +4172,28 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     if (draft && editorPageRef.current) openWorkspaceDraft(draft);
   });
 
-  const branchWorkspaceLine = async (draft: EditorDraft) => {
+  const branchWorkspaceLine = async (draft: EditorDraft, reverse = false) => {
     if (editorSubmitting || !gameAccount || isRoutingRef.current) return;
     const fresh = saveActiveWorkspace();
     const source = fresh?.localId === draft.localId ? fresh : draft;
+    if (source.workspace?.reversePending || source.workspace?.graph?.nodes.some(n => n.isStop && n.reverseChoices))
+      throw Error('请先核实反向交路。');
     const base = workspaceBranchBase(source.line.name);
     if (!base || !source.city.trim() || source.city === '全国') {
       throw Error('请先填写原线路的名称和城市。');
+    }
+    if (reverse) {
+      const city = source.city.trim().replace(/市$/, '');
+      const local = editorDrafts.filter(item => item.city.trim().replace(/市$/, '') === city);
+      const dataset = await cityDataCache.get(source.city).catch(() => null);
+      if (!editorPageRef.current) return;
+      const id = crypto.randomUUID();
+      const branch = reverseDirection(source, id, dataset?.lines ?? [],
+        [...local.map(item => item.line), ...(source.workspace?.siblings ?? []).map(item => item.line)]);
+      if (!dataset && !window.confirm('未能读取站台数据，继续手动核实？')) return;
+      branchToOpen.current = id;
+      setEditorDrafts(drafts => drafts.flatMap(item => item.localId === source.localId ? [item, branch] : [item]));
+      return;
     }
     const query = new URLSearchParams({ city: source.city, name: source.line.name });
     const remote = await routeEditRequest<{ number: number }>('/line/branch-number?' + query);
@@ -4758,6 +4789,22 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                         <ChevronUp size={13} />
                       </button>
                     </div>
+                    {reversePending && <button className="shrink-0 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
+                      onClick={() => {
+                        const index = drawnPoints.findIndex(point => point.isStop && point.reverseChoices);
+                        if (index >= 0) {
+                          const point = drawnPoints[index];
+                          setSelectedPointIdx(index);
+                          mapInstance?.setZoomAndCenter(17, [point.lng, point.lat]);
+                          document.querySelectorAll('[data-swap-stop]')[orderedStopIndices.indexOf(index)]?.scrollIntoView({ block: 'nearest' });
+                          return;
+                        }
+                        setEditorTarget(target => {
+                          const draft = target?.draft;
+                          if (!target || !draft?.workspace) return target;
+                          return { ...target, draft: { ...draft, workspace: { ...draft.workspace, reversePending: false } } };
+                        });
+                      }}>{pendingPlatforms ? `待核实 ${pendingPlatforms} 站 · 定位下一站` : '确认走向和运营时间'}</button>}
                     <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-2 py-1.5 custom-scrollbar">
                       <div className="relative flex flex-col">
                         {orderedStopIndices.map((pointIdx, orderPos) => {
@@ -4807,6 +4854,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                                     {orderPos + 1}
                                   </span>
                                   <span className={`truncate text-xs ${isSelected ? 'font-extrabold text-m3-on-primary-container' : 'font-semibold text-slate-800'}`}>
+                                    {point.reverseChoices && <span className={point.reverseChoices.length ? 'text-amber-700' : 'text-red-600'}>待核实 · </span>}
                                     {point.name || `站点${orderPos + 1}`}
                                   </span>
                                 </button>
@@ -4859,6 +4907,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                                   <Edit3 size={13} />
                                 </button>
                               </div>
+                              {isSelected && point.reverseChoices && <div className="flex flex-wrap gap-1 pb-2 pl-9 pr-2 text-[11px]">
+                                {point.reverseChoices.map((choice, i) => <button key={i} className="rounded bg-amber-100 p-1 text-amber-900"
+                                  onClick={() => resolvePlatform(pointIdx, choice)}>{i + 1} · {choice.name !== point.name ? choice.name : null} {choice.meters}米 {choice.direction}</button>)}
+                                <button className="rounded bg-white p-1 text-blue-800" onClick={() => resolvePlatform(pointIdx)}>保留本站台</button>
+                              </div>}
                               {isSelected && (
                                 <div className="flex items-center gap-1.5 pb-2 pl-9 pr-2">
                                   <button
