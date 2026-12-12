@@ -23,7 +23,7 @@ const primary = 'workspace-control editor-primary inline-flex min-h-10 items-cen
 const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
 
 export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
-  tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
+  tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
   drafts: EditorDraft[]; activeDraftId?: string; directions?: ReactNode;
@@ -31,7 +31,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
   onMoveStep: (id: string, offset: -1 | 1) => void;
   onEditStation: (draft: StationDraft) => void;
   onRemoveStation: (id: string) => void;
-  accountId?: string; onEditDraft: (draft: EditorDraft) => void; onEditInfo: (draft: EditorDraft) => void; onBranchDraft: (draft: EditorDraft, reverse?: boolean) => Promise<void>;
+  accountId?: string; onDeselectDraft: () => void; onEditDraft: (draft: EditorDraft) => void; onEditInfo: (draft: EditorDraft) => void; onBranchDraft: (draft: EditorDraft, reverse?: boolean) => Promise<void>;
   submitting: boolean; submitNotice: string; onSubmitDrafts: (contribution: Contribution) => Promise<void>; onRemoveDraft: (id: string) => void;
   onPreviewDrafts?: (previews: DraftPreview[]) => void;
   tools: ReactNode; editing: boolean; editorName?: string; familyName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
@@ -326,8 +326,9 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
             return <li key={draft.localId} data-active={active}
               className="editor-workspace-card group relative rounded-xl border border-m3-outline-variant p-2 transition-colors data-[active=false]:hover:bg-m3-primary/8 data-[active=true]:border-m3-primary data-[active=true]:bg-m3-primary data-[active=true]:text-m3-on-primary">
               <button type="button" className="workspace-control absolute inset-0 z-10 cursor-pointer rounded-xl text-m3-primary"
-                aria-label={`切换编辑 · ${draft.line.name}`} aria-pressed={active} disabled={!mapReady || submitting || openingDraft}
-                onClick={() => reopenDraft(draft)} />
+                title={active ? '取消选中，查看线路图' : '切换编辑'}
+                aria-label={`${active ? '取消选中' : '切换编辑'} · ${draft.line.name}`} aria-pressed={active} disabled={!mapReady || submitting || openingDraft}
+                onClick={() => active ? onDeselectDraft() : reopenDraft(draft)} />
               {moveControls}
               <div className="flex items-start justify-between gap-1">
                 <strong className="min-w-0 flex-1 break-words p-1 text-sm">{draft.line.name}</strong>
@@ -354,7 +355,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
                     <Eye size={13}/>{preview ? '取消预览' : '预览'}
                   </button>}
               </div>
-              {active && <p className="px-1 text-xs font-semibold">当前线路</p>}
+              {active && <p className="px-1 text-xs font-semibold">当前线路 · 点击取消选中</p>}
               {draft.source && <p className="break-words px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">已被驳回，请重新修改{draft.rejectionReason && ` · ${draft.rejectionReason}`}</p>}
               {draft.missingTarget ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">原线路方向已无法匹配。</p>
                 : draft.workspace?.incomplete ? <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">待完善</p>
