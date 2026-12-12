@@ -12,6 +12,7 @@ interface SelectionMarker {
   setMap(map: SelectionMap): void;
   setContent(content: string): void;
   setPosition(point: Point): void;
+  on(event: string, handler: (event?: { stopPropagation?: () => void }) => void): void;
 }
 
 interface SelectionSdk {
@@ -27,12 +28,13 @@ interface SelectionPinOptions {
   selectionPos: Point | null;
   selectedStop: { lines?: string[] } | null;
   platforms?: readonly PlatformPin[];
+  onSelectPlatform?: (key: string) => void;
   stationLineStats: unknown;
   getStopColor: (count: number, fallback: string) => string;
 }
 
 export function useSelectionPin({
-  mapRef, map: activeMap, selectionMarkerRef, selectionPos, selectedStop, platforms, stationLineStats, getStopColor,
+  mapRef, map: activeMap, selectionMarkerRef, selectionPos, selectedStop, platforms, onSelectPlatform, stationLineStats, getStopColor,
 }: SelectionPinOptions) {
   const [containerPos, setContainerPos] = useState<{ x: number, y: number } | null>(null);
   const platformMarkersRef = useRef<SelectionMarker[]>([]);
@@ -114,15 +116,19 @@ export function useSelectionPin({
       const label = String(platform.ordinal ?? '');
       const marker = new AMap.Marker({
         position: location,
-        content: `<div title="站台${label}" style="min-width:34px;height:24px;padding:0 7px;border-radius:999px;background:#fff;border:2px solid #3576bc;color:#1f4e79;font:800 11px/20px system-ui,sans-serif;text-align:center;white-space:nowrap;box-shadow:0 2px 8px rgba(22,39,67,.25)">站台${label}</div>`,
+        content: `<div title="站台${label}" style="min-width:34px;height:24px;padding:0 7px;border-radius:999px;background:#fff;border:2px solid #3576bc;color:#1f4e79;font:800 11px/20px system-ui,sans-serif;text-align:center;white-space:nowrap;box-shadow:0 2px 8px rgba(22,39,67,.25);cursor:pointer">站台${label}</div>`,
         offset: new AMap.Pixel(-17, -12),
         zIndex: 99,
+      });
+      marker.on('click', event => {
+        event?.stopPropagation?.();
+        onSelectPlatform?.(platform.key);
       });
       marker.setMap(map);
       platformMarkersRef.current.push(marker);
     }
     return clear;
-  }, [activeMap, mapRef, platforms]);
+  }, [activeMap, mapRef, onSelectPlatform, platforms]);
 
   return containerPos;
 }

@@ -3341,10 +3341,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     } else setApiErrorNotification('暂时无法读取所选线路。');
   };
 
-  const containerPos = useSelectionPin({
-    mapRef, map: mapInstance, selectionMarkerRef, selectionPos, selectedStop, platforms: selectedStop?.platforms,
-    stationLineStats, getStopColor,
-  });
   const handleSelectPlatform = useCallback((key: string) => {
     const platforms = selectedStop?.platforms;
     if (!platforms?.length) return;
@@ -3360,6 +3356,10 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     }
     setSelectedStop((previous: any) => previous ? { ...previous, platforms: next } : previous);
   }, [selectedStop?.platforms]);
+  const containerPos = useSelectionPin({
+    mapRef, map: mapInstance, selectionMarkerRef, selectionPos, selectedStop, platforms: selectedStop?.platforms,
+    onSelectPlatform: handleSelectPlatform, stationLineStats, getStopColor,
+  });
 
   useMapLifecycle({
     gamePage, containerRef, mapRef, initialZoom: zoomLevel, setMapInstance, setLoading, setCurrentCity, setZoomLevel,
