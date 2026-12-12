@@ -4,10 +4,21 @@ import {
   classifyCityLines,
   classifyCityLinesByDistrict,
   countUniqueStops,
+  exploreDirectionLabel,
   shortCityName,
   type CityBoundaryData,
 } from '../src/utils/cityExplore';
 import type { BusLine } from '../src/types';
+
+test('exploreDirectionLabel falls back to endpoints when the name has no direction suffix', () => {
+  const line = {
+    id: 'b01', name: 'B01路', path: [], stops: [], start_stop: '南宁火车站(BRT)', end_stop: '南宁火车东站(BRT)',
+    via_stops: [{ name: '南宁火车站(BRT)', location: { lng: 108.3, lat: 22.8 } }],
+  } as BusLine;
+  assert.equal(exploreDirectionLabel(line), '(南宁火车站(BRT)--南宁火车东站(BRT))');
+  assert.equal(exploreDirectionLabel({ ...line, name: 'B02路(银海玉洞路口站--园博园站)' }),
+    '(银海玉洞路口站--园博园站)');
+});
 
 test('shortCityName strips administrative suffixes cleanly', () => {
   assert.equal(shortCityName('北京市'), '北京');

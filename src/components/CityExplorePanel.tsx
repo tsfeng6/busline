@@ -22,6 +22,7 @@ import { ContributorAvatar, type PublicContributor } from './ContributorProfileD
 import { routeEditRequest } from '../utils/routeEditClient';
 import { formatTimelineMinute } from '../utils/timeline';
 import {
+  exploreDirectionLabel,
   leafGroupIds,
   shortCityName,
   type ExploreChangeRecord,
@@ -250,9 +251,7 @@ export function CityExplorePanel({
         <li key={route.baseName}>
           {route.directions.map(dir => {
             const active = selectedLine?.id === dir.id && selectedLine?.name === dir.name;
-            const dirLabel = dir.name.includes('(') || dir.name.includes('（')
-              ? dir.name.slice(dir.name.search(/[（(]/))
-              : '';
+            const dirLabel = exploreDirectionLabel(dir);
             return (
               <button
                 key={`${dir.id}-${dir.name}`}
