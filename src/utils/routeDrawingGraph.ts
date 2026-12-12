@@ -12,6 +12,8 @@ export type DrawnNode = {
   stationLocation?: LatLngPoint;
   wasMovedStop?: true;
   roadSuggested?: boolean;
+  matchedPlatform?: true;
+  reviewIncomingRoad?: true;
   reverseChoices?: import("./reverseDirection").PlatformChoice[];
 };
 
