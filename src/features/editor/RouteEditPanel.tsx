@@ -345,6 +345,9 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
                 {(endpoints.start || endpoints.end) && <p className="w-full px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">
                   {endpoints.start || '—'} → {endpoints.end || '—'}
                 </p>}
+                {draft.note && <p className="w-full break-words px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">
+                  备注：{draft.note}
+                </p>}
                 {draft.line.path.length >= 2 && !draft.workspace?.incomplete && !active &&
                   <button type="button" className="workspace-control relative z-20 inline-flex items-center gap-1 rounded p-1 text-m3-primary"
                     aria-pressed={preview} disabled={!mapReady || submitting || openingDraft} onClick={() => toggleLocalPreview(draft)}>

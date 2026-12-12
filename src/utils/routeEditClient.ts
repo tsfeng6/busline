@@ -66,7 +66,7 @@ export function* routeEditChunks<T>(items: T[]) {
 type ReturnedSource = { orderId: string; itemId: string };
 export type RouteSubmissionItem = { line: BusLine; target?: string; action?: 'delete'; base?: string; reason: string; photos?: string[]; source?: ReturnedSource };
 export type EditorDraft = RouteSubmissionItem & {
-  localId: string; city: string; revision?: string; rejectionReason?: string; missingTarget?: boolean;
+  localId: string; city: string; revision?: string; rejectionReason?: string; missingTarget?: boolean; note?: string;
   workspace?: {
     reversePending?: boolean;
     graph?: DrawingGraph; serviceCalendarDraft?: ServiceCalendarDraft; changed: boolean; incomplete: boolean;

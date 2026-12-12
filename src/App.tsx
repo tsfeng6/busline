@@ -756,6 +756,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
 
   const [submitCity, setSubmitCity] = useState('');
   const [submitLineName, setSubmitLineName] = useState('');
+  const [submitLineNote, setSubmitLineNote] = useState('');
   const [submitDataSourceText, setSubmitDataSourceText] = useState('');
   const [submitDataSourceImages, setSubmitDataSourceImages] = useState<string[]>([]);
   const [approvedUserLines, setApprovedUserLines] = useState<any[]>([]);
@@ -2809,6 +2810,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     restoreEditorInfo.current = null;
     setSubmitCity(entry.city);
     setSubmitLineName(entry.line.name);
+    setSubmitLineNote(entry.note ?? '');
     setSubmitDataSourceText(entry.reason);
     setSubmitDataSourceImages(entry.photos ?? []);
     loadEditorSchedule(entry.line, entry.workspace?.serviceCalendarDraft);
@@ -2984,7 +2986,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       line.via_stops = serialized.stops;
     }
     const changed = (entry.workspace?.changed ?? true) || workspaceRouteChanged;
-    return { ...entry, action, line, city: line.city || '', reason: submitDataSourceText, photos: submitDataSourceImages,
+    return { ...entry, action, line, city: line.city || '', note: submitLineNote.trim() || undefined, reason: submitDataSourceText, photos: submitDataSourceImages,
       workspace: { ...entry.workspace, graph: graphChanged || entry.workspace?.graph ? graph : undefined,
         serviceCalendarDraft: editorDatedSchedule && !editorCalendar ? serviceCalendarDraft : undefined,
         incomplete: Boolean((!action && editorScheduleIncomplete) || drawingCompleteError || !line.city || line.city === '全国' || !line.name),
@@ -3094,10 +3096,10 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       startEditorDrawing(undefined, undefined, draft);
       restoreEditorInfo.current = null;
     } else if (info) {
-      const before = { submitCity, submitLineName, editorFirst, editorLast, editorScheduleType, editorDepartures, editorDatedSchedule, editorServicePlans,
+      const before = { submitCity, submitLineName, submitLineNote, editorFirst, editorLast, editorScheduleType, editorDepartures, editorDatedSchedule, editorServicePlans,
         submitDataSourceText, submitDataSourceImages, applyToAllDirections };
       restoreEditorInfo.current = () => {
-        setSubmitCity(before.submitCity); setSubmitLineName(before.submitLineName);
+        setSubmitCity(before.submitCity); setSubmitLineName(before.submitLineName); setSubmitLineNote(before.submitLineNote);
         setEditorFirst(before.editorFirst); setEditorLast(before.editorLast);
         setEditorScheduleType(before.editorScheduleType); setEditorDepartures(before.editorDepartures);
         setEditorDatedSchedule(before.editorDatedSchedule); setEditorServicePlans(before.editorServicePlans);
@@ -3106,7 +3108,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       };
     }
     if (info && !restoreEditorInfo.current) restoreEditorInfo.current = () => {
-      setSubmitCity(draft.city); setSubmitLineName(draft.line.name);
+      setSubmitCity(draft.city); setSubmitLineName(draft.line.name); setSubmitLineNote(draft.note ?? '');
       loadEditorSchedule(draft.line, draft.workspace?.serviceCalendarDraft);
       setSubmitDataSourceText(draft.reason); setSubmitDataSourceImages(draft.photos ?? []);
       setApplyToAllDirections(draft.workspace?.applyToAll ?? false);
@@ -4233,12 +4235,14 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const endEditorDrawing = () => {
     setIsDrawingMode(false); setDrawnPoints([]); setDrawnEdges([]); setUndoStack([]); setRedoStack([]);
     setSelectedPointIdx(null); setEditorTarget(null); setEditorLineStatus('normal'); setDrawingSubMode('snap'); setDrawingHint(''); setShowExitConfirm(false);
+    setSubmitLineNote('');
   };
   const activeWorkspace = editorTarget?.draft?.localId;
   const workspaceRows = editorDrafts.map(draft => draft.localId !== activeWorkspace ? draft : {
     ...draft,
     line: { ...draft.line, ...editedSchedule(draft.line), name: submitLineName, suspended: editorLineStatus === 'suspended' },
     action: editorLineStatus === 'deleted' ? 'delete' as const : undefined,
+    note: submitLineNote.trim() || undefined,
     workspace: { ...draft.workspace, graph: { nodes: drawnPoints, edges: drawnEdges,
         startNodeId: selectedPointIdx === null ? null : drawnPoints[selectedPointIdx]?.id ?? null },
       changed: (draft.workspace?.changed ?? true) || workspaceRouteChanged,
@@ -5495,6 +5499,18 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                     className="px-3 py-2.5 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-emerald-500 text-xs font-bold placeholder:text-slate-500 w-full"
                   />
                 </div>
+
+                {editorPage && <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-bold text-slate-400">备注（可选，最多 30 字）</label>
+                  <input
+                    type="text"
+                    maxLength={30}
+                    placeholder="仅显示在工作区草稿上"
+                    value={submitLineNote}
+                    onChange={event => setSubmitLineNote(event.target.value)}
+                    className="px-3 py-1.5 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-emerald-500 text-[11px] font-bold placeholder:text-slate-500 w-full"
+                  />
+                </div>}
 
                 <div className="flex flex-col gap-1">
                   <label className="text-[10px] font-bold text-slate-400">{editorPage ? '变更理由（可选）' : '数据来源（可选）'}</label>
