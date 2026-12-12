@@ -2132,7 +2132,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       let next: StationDisplayMode;
       if (prev === 'all') next = 'terminal';
       else if (prev === 'terminal') next = 'none';
-      else next = 'all';
+      else next = prev === 'detail' ? 'all' : 'detail';
       return next;
     });
   };
@@ -5924,7 +5924,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                   >
                     {([
                       { id: 'detail' as const, label: '详细数据' },
-                      { id: 'all' as const, label: '全部站点' },
+                      { id: 'all' as const, label: '精简数据' },
                       { id: 'terminal' as const, label: '仅终点站' },
                       { id: 'none' as const, label: '不显示' },
                     ]).map(option => (
@@ -5950,11 +5950,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                 aria-expanded={mapOrbMenu === 'station'}
                 onClick={() => setMapOrbMenu(prev => prev === 'station' ? null : 'station')}
                 className={`backdrop-blur-xl border w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer ${
-                  mapOrbMenu === 'station' || stationMode !== 'all'
+                  mapOrbMenu === 'station' || stationMode !== 'detail'
                     ? 'border-m3-primary/50 bg-m3-primary-container text-m3-primary'
                     : 'border-m3-outline-variant/40 bg-m3-surface/95 text-slate-700 hover:text-m3-primary hover:bg-m3-surface-container-high'
                 }`}
-                title={`站点显示：${stationMode === 'detail' ? '详细数据' : stationMode === 'all' ? '全部站点' : stationMode === 'terminal' ? '仅终点站' : '不显示'}`}
+                title={`站点显示：${stationMode === 'detail' ? '详细数据' : stationMode === 'all' ? '精简数据' : stationMode === 'terminal' ? '仅终点站' : '不显示'}`}
               >
                 <MapPin className="w-5 h-5" />
               </button>
