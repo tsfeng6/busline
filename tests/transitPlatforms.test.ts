@@ -1,3 +1,4 @@
+import { createTransitDetails, stationRelations } from '../src/utils/transitDetails';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { orderStationPlatforms, selectStationPlatforms, splitPlatformLines, stationPlatformsAt, type RouteCardDirection } from '../src/features/map/selectionCards';
@@ -31,6 +32,9 @@ test('a single stroke groups nearby same-name platforms while parallel streets a
     lines: [...new Set(members.flatMap(stop => stop.lines))],
     members: members.map(stop => ({ ...stop, key: stop.id, isBusStop: true as const })),
   }));
+  const distant = { ...visible[0], key: 'far', location: { lng: 122, lat: 31 } };
+  assert.deepEqual(stationRelations([...visible, distant]).map(group => group.map(stop => stop.key)),
+    [['0', '1', '2'], ['3'], ['far'], ['4']]);
   const chosen = stationPlatformsAt(d.name, [d.location.lng, d.location.lat], visible, '4');
   assert.deepEqual(chosen.map(platform => platform.key), ['4']);
   const platforms = stationPlatformsAt(a.name, [a.location.lng, a.location.lat], visible, '3');
@@ -83,4 +87,22 @@ test('the station card keeps separate boxes for each boarding point', () => {
     [false, ['outside-view', 'through']],
   ]);
   assert.deepEqual(result.unlocated[0].directions.map(entry => entry.key), ['unknown']);
+});
+
+test('detail labels follow both sides of the displayed route and stay upright', () => {
+  const positions: number[] = [], labels: string[] = [];
+  const ctx = {
+    save() {}, restore() {}, strokeText() {},
+    translate(_x: number, y: number) { positions.push(y); },
+    rotate(angle: number) { assert.ok(Math.cos(angle) >= 0); },
+    fillText(text: string) { labels.push(text); },
+    measureText() { return { width: 32 }; },
+  } as unknown as CanvasRenderingContext2D;
+  const details = createTransitDetails(ctx, 800, 400, 17);
+  details.addRoute({ city: '北京', id: '328', name: '328路(甲--乙)',
+    paths: [Float32Array.of(800, 280, 0, 280)], displayPaths: [Float32Array.of(800, 200, 0, 200)],
+  }, (x, y) => [x, y], 0, 0, 4096);
+  details.draw([], new Map());
+  assert.deepEqual(new Set(labels), new Set(['328路']));
+  assert.deepEqual(new Set(positions), new Set([187, 213]));
 });

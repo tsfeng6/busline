@@ -1,3 +1,5 @@
+import type { StationDisplayMode } from '../types/map';
+import { createTransitDetails } from '../utils/transitDetails';
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import { groupTransitPlatforms } from '../utils/transitPlatforms';
 import { TransitTileCache } from '../utils/transitTileCache';
@@ -22,7 +24,7 @@ type Options = {
   map: any;
   enabled: boolean;
   consolidate: boolean;
-  stationMode: 'all' | 'terminal' | 'none';
+  stationMode: StationDisplayMode;
   thick: boolean;
   stationLineStats: boolean;
   subdued: boolean;
@@ -210,6 +212,8 @@ export function ViewportTransitLayer({ map, enabled, consolidate, selection, ...
         const stationPaths = new Map<string, Path2D>();
         const stationRadius = TRANSIT_STOP_RADIUS;
         const strokeWidth = transitStrokeWidth(zoom, map.getZooms?.()?.[1] ?? 20, settings.thick);
+        const details = consolidate && settings.stationMode === 'detail' && timelineMinute === undefined && !settings.subdued
+          ? createTransitDetails(context, width, height, zoom) : undefined;
         const cells = visibleCells();
         const tiles = sources(cells);
         for (const { cell, source, data } of tiles) {
@@ -284,6 +288,14 @@ export function ViewportTransitLayer({ map, enabled, consolidate, selection, ...
           if (timelineMinute !== undefined || settings.stationMode === 'none') continue;
           const dx = east.x - origin.x, dy = east.y - origin.y;
           const sx = south.x - origin.x, sy = south.y - origin.y;
+          if (details) {
+            for (const route of data.routes) {
+              if (settings.blocked(route.name)) continue;
+              details.addRoute(route, (u, v) => [
+                origin.x + (dx * u + sx * v) / EXTENT, origin.y + (dy * u + sy * v) / EXTENT,
+              ], x, y, size);
+            }
+          }
           let metadata = stopMetadata.get(data);
           if (!metadata || metadata.blocked !== settings.blocked) {
             metadata = { blocked: settings.blocked, stops: new Map() };
@@ -317,6 +329,7 @@ export function ViewportTransitLayer({ map, enabled, consolidate, selection, ...
           ...members[0], members, terminal: members.some(stop => stop.terminal),
           lines: [...new Set(members.flatMap(stop => stop.lines))],
         }));
+        details?.draw(visiblePlatforms, stopPixels);
         for (const platform of visiblePlatforms) {
           const [px, py] = stopPixels.get(platform.key)!;
           const count = platform.lines.length;
