@@ -106,3 +106,21 @@ test('detail labels follow both sides of the displayed route and stay upright', 
   assert.deepEqual(new Set(labels), new Set(['328路']));
   assert.deepEqual(new Set(positions), new Set([187, 213]));
 });
+
+test('shared route numbers appear together without repeats across parallel return tracks', () => {
+  const labels: string[] = [];
+  const ctx = {
+    save() {}, restore() {}, strokeText() {}, translate() {}, rotate() {},
+    fillText(text: string) { labels.push(text); },
+    measureText() { return { width: 132 }; },
+  } as unknown as CanvasRenderingContext2D;
+  const details = createTransitDetails(ctx, 960, 300, 17);
+  for (const id of ['993', '646', '912']) {
+    details.addRoute({ city: '北京', id, name: id + '路', paths: [
+      Float32Array.of(0, 100, 960, 100), Float32Array.of(960, 124, 0, 124),
+    ] }, (x, y) => [x, y], 0, 0, 4096);
+  }
+  details.draw([], new Map());
+  assert.deepEqual(new Set(labels), new Set(['646路 · 912路 · 993路']));
+  assert.ok(labels.length >= 2 && labels.length <= 3);
+});

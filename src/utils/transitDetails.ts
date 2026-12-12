@@ -4,7 +4,7 @@ import { distanceMeters } from './localTransit';
 import { stationGroupRadius, stopNameKey } from './stopIdentity';
 import type { TileRoute, TransitPoint as Point } from './transitTiles';
 
-type Anchor = { x: number; y: number; angle: number; side: number; label: string; suspended: boolean };
+type Anchor = { x: number; y: number; angle: number; labels: Set<string>; suspended: boolean };
 type Box = { x: number; y: number; halfWidth: number; halfHeight: number };
 
 export function stationRelations(platforms: ViewportPlatform[]) {
@@ -49,18 +49,40 @@ function stationOutline(points: Point[]) {
 export function createTransitDetails(ctx: CanvasRenderingContext2D, width: number, height: number, zoom: number) {
   const candidates: Anchor[] = [];
   const occupied: Box[] = [];
-  const spacing = zoom >= 16 ? 116 : 164;
+  const spacing = 48;
   const limit = Math.min(4000, Math.ceil(width * height / 180));
+  const repeat = zoom >= 16 ? 340 : 440;
+  const buckets = new Map<number, Anchor[]>();
+  const stride = Math.ceil(width / spacing) + 2;
+  // Only bundle text on the same directed stroke, even on a divided road.
+  function sample(x: number, y: number, angle: number, label: string, suspended: boolean) {
+    const key = Math.floor(y / spacing) * stride + Math.floor(x / spacing);
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    for (let row = -1; row <= 1; row++) {
+      for (let col = -1; col <= 1; col++) {
+        const nearby = buckets.get(key + row * stride + col);
+        if (!nearby) continue;
+        for (const other of nearby) {
+          const dx = other.x - x, dy = other.y - y;
+          if (other.suspended !== suspended || Math.cos(other.angle - angle) < 0.993 ||
+              Math.abs(dx * sin - dy * cos) > 3 || Math.abs(dx * cos + dy * sin) > spacing / 2) continue;
+          other.labels.add(label);
+          return;
+        }
+      }
+    }
+    const anchor = { x, y, angle, labels: new Set([label]), suspended };
+    candidates.push(anchor);
+    const bucket = buckets.get(key) ?? [];
+    bucket.push(anchor);
+    buckets.set(key, bucket);
+  }
   function addRoute(route: TileRoute, project: (x: number, y: number) => Point, left: number, top: number, size: number) {
     if (candidates.length >= limit) return;
     const label = fullContestRouteName(route.name);
     if (!label) return;
-    // Stagger shared tracks so different route numbers can fit along one stroke.
-    let phase = 0;
-    for (const char of label) phase = (phase * 31 + char.charCodeAt(0)) % spacing;
     for (const path of route.displayPaths ?? route.paths) {
-      let offset = phase;
-      let side = 1;
+      let offset = spacing / 2;
       let [x, y] = project(path[0], path[1]);
       for (let i = 2; i < path.length; i += 2) {
         const [u, v] = project(path[i], path[i + 1]);
@@ -70,13 +92,12 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
         while (offset < length) {
           const fraction = offset / length;
           offset += spacing;
-          side *= -1;
           const tx = path[i - 2] + fraction * (path[i] - path[i - 2]);
           const ty = path[i - 1] + fraction * (path[i + 1] - path[i - 1]);
           if (tx < left || ty < top || tx >= left + size || ty >= top + size) continue;
           const px = x + fraction * dx, py = y + fraction * dy;
           if (px < 0 || px > width || py < 0 || py > height) continue;
-          candidates.push({ x: px, y: py, angle: Math.atan2(dy, dx), side, label, suspended: !!route.suspended });
+          sample(px, py, Math.atan2(dy, dx), label, !!route.suspended);
           if (candidates.length >= limit) return;
         }
         offset -= length;
@@ -129,10 +150,34 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
       if (!place(platform.name, x, y + 18, 0, '#252c63')) place(platform.name, x, y - 18, 0, '#252c63');
     }
     ctx.font = '600 12px system-ui, sans-serif';
-    for (const { x, y, angle, side: preferred, label, suspended } of candidates) {
+    const placed: Anchor[] = [];
+    const order = new Intl.Collator('zh-CN', { numeric: true });
+    // Prefer shared sections. Suppress repeats across both sides and tile boundaries.
+    candidates.sort((a, b) => b.labels.size - a.labels.size);
+    for (const anchor of candidates) {
+      const { x, y, angle, labels, suspended } = anchor;
+      let duplicate = false;
+      for (const prior of placed) {
+        const d2 = (prior.x - x) ** 2 + (prior.y - y) ** 2;
+        if (d2 < 146 ** 2) { duplicate = true; break; }
+        if (d2 >= repeat ** 2 || Math.abs(Math.cos(angle - prior.angle)) < 0.9) continue;
+        if (prior.suspended === suspended && [...labels].every(name => prior.labels.has(name))) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate) continue;
+      const names = [...labels].sort(order.compare);
+      const visible = names.slice(0, 3);
+      const format = () => visible.join(' · ') + (names.length > visible.length ? ' +' + (names.length - visible.length) : '');
+      while (visible.length > 1 && ctx.measureText(format()).width > Math.min(168, width * 0.55)) visible.pop();
+      const label = format();
+      const preferred = placed.length % 2 ? 1 : -1;
       for (const side of [preferred, -preferred]) {
-        if (place(label, x - side * 13 * Math.sin(angle), y + side * 13 * Math.cos(angle),
-          angle, suspended ? '#516074' : '#154779')) break;
+        if (!place(label, x - side * 13 * Math.sin(angle), y + side * 13 * Math.cos(angle),
+          angle, suspended ? '#516074' : '#154779')) continue;
+        placed.push(anchor);
+        break;
       }
     }
     ctx.restore();
