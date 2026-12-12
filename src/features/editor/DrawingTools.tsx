@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
-import { GitCommit, Info, Magnet, MapPin, MousePointer2, Redo, RotateCcw, Scissors, Trash2, Undo, X } from 'lucide-react';
+import { GitCommit, Info, Magnet, MapPin, MousePointer2, Redo, Scissors, Trash2, Undo, X } from 'lucide-react';
 import type { DrawingSubMode } from './drawingState';
 
 type LineStatus = 'normal' | 'suspended' | 'deleted';
@@ -18,7 +18,6 @@ type DrawingToolsProps = {
   hasExistingDirection: boolean;
   wasSuspended: boolean;
   handleAddStopAtSelected: () => void;
-  handleCloseLoop: () => void;
   handleClearStopAtIndex: (index: number) => void;
   handleDeleteDrawingEdge: (id: string) => void;
   handleDeletePointAtIndex: (index: number) => void;
@@ -48,7 +47,7 @@ const groupIconBtn = 'workspace-control inline-flex h-8 w-8 items-center justify
 export function DrawingTools({
   editorLineStatus, setEditorLineStatus, drawingSubMode, setDrawingSubMode, pointCount, edgeCount,
   selectedPointIdx, selectedEdgeId, isSelectedStop, canUndo, canRedo, hasExistingDirection, wasSuspended,
-  handleAddStopAtSelected, handleCloseLoop, handleClearStopAtIndex, handleDeleteDrawingEdge, handleDeletePointAtIndex,
+  handleAddStopAtSelected, handleClearStopAtIndex, handleDeleteDrawingEdge, handleDeletePointAtIndex,
   handleUndo, handleRedo, openNoticeManually, handleOpenSubmitDialog, editorSubmitting, showExitConfirm,
   setShowExitConfirm, onDiscard, endEditorDrawing,
 }: DrawingToolsProps) {
@@ -76,11 +75,12 @@ export function DrawingTools({
         }`}
       ><Scissors size={14}/><span>切断</span></button>
 
-      {/* Group 2: Node & Loop Tools */}
-      <div className={toolGroup} role="group" aria-label="节点工具">
-        <button type="button" className={groupIconBtn} onClick={handleAddStopAtSelected} disabled={isEditorDeleted || selectedPointIdx === null} aria-label="设置站点" title="设置/命名站点"><MapPin size={16}/></button>
-        <button type="button" className={groupIconBtn} onClick={handleCloseLoop} disabled={isEditorDeleted || pointCount < 3} aria-label="闭合环线" title="闭合环线"><RotateCcw size={16}/></button>
-      </div>
+      <button type="button" className={segBtn(false) + ' min-h-10 whitespace-nowrap rounded-xl border border-m3-outline-variant/50 bg-m3-surface-container/75'}
+        onClick={handleAddStopAtSelected} disabled={isEditorDeleted || editorSubmitting || selectedPointIdx === null}
+        aria-label="添加站点" aria-keyshortcuts="Shift+P" title="添加站点（Shift+P）">
+        <MapPin size={15}/>添加站点
+        <kbd className="ml-1 rounded border border-m3-outline-variant/70 bg-m3-surface px-1 font-sans text-[10px] font-medium text-m3-secondary">Shift+P</kbd>
+      </button>
 
       {/* Group 2b: Explicit Delete Stop vs Delete Point */}
       <div className={toolGroup} role="group" aria-label="删除站点或节点">
