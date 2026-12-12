@@ -33,8 +33,16 @@ test('content moderation catches normalized banned words and accepts configured 
   assert.ok(check('这是傻逼'));
   assert.ok(check('代 开 发 票'));
   assert.equal(check('1路(甲--乙)'), undefined);
-  const extra = createContentModerator({ CONTENT_BANNED_WORDS: '测试违禁' } as NodeJS.ProcessEnv);
+  assert.equal(check('颠覆国家政权'), undefined);
+  assert.ok(check('颠覆国家政权', 'comments'));
+  assert.ok(check('泄露军事秘密', 'comments'));
+  const extra = createContentModerator({
+    CONTENT_BANNED_WORDS: '测试违禁', CONTENT_POLITICAL_WORDS: '测试政治', CONTENT_MILITARY_WORDS: '测试军事',
+  } as NodeJS.ProcessEnv);
   assert.ok(extra('这是一条测试违禁内容'));
+  assert.ok(extra('这是一条测试政治内容', 'comments'));
+  assert.ok(extra('这是一条测试军事内容', 'comments'));
+  assert.equal(extra('这是一条测试政治内容'), undefined);
 });
 
 test('the editor accepts a session verified by the existing Busline gateway', async t => {

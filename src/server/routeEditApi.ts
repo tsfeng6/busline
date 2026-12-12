@@ -487,8 +487,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
 
   const amapKeys = new AmapKeyStore(db);
   const findBannedWord = createContentModerator(env);
-  const assertClean = (value: string, field: string) => {
-    if (findBannedWord(value)) throw fail(400, `${field}包含违禁词，请修改后再提交。`);
+  const assertClean = (value: string, field: string, scope: 'general' | 'comments' = 'general') => {
+    if (findBannedWord(value, scope)) throw fail(400, `${field}包含违禁词，请修改后再提交。`);
   };
 
   // Reviewers may review any submission in their cities, including their own; only owner edits stay manager-only.
@@ -865,7 +865,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const charLen = Array.from(content).length;
     if (charLen < 1) throw fail(400, '评论内容不能为空。');
     if (charLen > 100) throw fail(400, '评论最多 100 字。');
-    assertClean(content, '评论内容');
+    assertClean(content, '评论内容', 'comments');
     const now = Date.now();
     const existing = one(
       'SELECT id, created_at FROM route_comments WHERE city = ? AND route_key = ? AND user_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
@@ -1796,7 +1796,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       const charLen = Array.from(content).length;
       if (charLen < 1) throw fail(400, '反馈内容不能为空。');
       if (charLen > 100) throw fail(400, '反馈内容最多 100 字。');
-      assertClean(content, '反馈内容');
+      assertClean(content, '反馈内容', 'comments');
       const forwarded = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'].split(',')[0].trim() : '';
       const ip = (forwarded || req.ip || 'unknown').replace(/^::ffff:/, '').slice(0, 64);
       const now = Date.now();
