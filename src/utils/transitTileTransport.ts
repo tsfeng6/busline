@@ -1,6 +1,6 @@
 import { transitPackLocation, type TransitTileData, type TransitTileIndex } from './transitTiles';
 
-export function transitTileTransport(index: TransitTileIndex, base: string) {
+export function transitTileTransport(index: TransitTileIndex, base: string, { mergeRoadStrokes = false } = {}) {
   const worker = new Worker(new URL('../workers/transitTile.worker.ts', import.meta.url), { type: 'module' });
   let nextId = 0, failed = false;
   const pending = new Map<number, (tile?: TransitTileData) => void>();
@@ -33,7 +33,7 @@ export function transitTileTransport(index: TransitTileIndex, base: string) {
         const descriptor = index.groups[pack.key];
         if (!descriptor) { settle(); return; }
         const url = new URL(`${base}city-data/v1/${index.base}/${pack.key}-${descriptor[1]}.pack`, document.baseURI);
-        worker.postMessage({ id, url: url.href, slot: pack.slot, slots: pack.slots });
+        worker.postMessage({ id, url: url.href, slot: pack.slot, slots: pack.slots, roadTile: mergeRoadStrokes ? { z, x, y } : undefined });
       });
     },
     stop,

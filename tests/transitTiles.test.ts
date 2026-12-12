@@ -13,11 +13,12 @@ import { normalizeCityDataset } from '../src/utils/cityDataset';
 import { TransitTileCache } from '../src/utils/transitTileCache';
 import { nearbyTileRoutes } from '../src/utils/nearbyTransitTiles';
 import { isLineOperating } from '../src/utils/timeline';
+import { mergeTransitRoadStrokes } from '../src/utils/transitRoadStrokes';
 import { decodeTransitTile } from '../src/utils/transitTileDecode';
 import { PLANNER_TILES_BASE, plannerStopTile } from '../src/utils/plannerTileData';
 import {
   tileKey, tileLngLat, tilesInBounds, tileAncestor, transitLevel, timelineTransitLevel, TIMELINE_TILE_ZOOM, transitTileSource, transitPackTile, transitPackLocation, transitTileIndexed, validTransitTileIndex,
-  type TransitTileData,
+  type TileRoute, type TransitTileData,
 } from '../src/utils/transitTiles';
 
 test('a path crossing tiles retains matching clipped endpoints and full-resolution interior points', () => {
@@ -34,6 +35,48 @@ test('a path crossing tiles retains matching clipped endpoints and full-resoluti
   assert.equal(west.at(-1), east[1]);
   assert.deepEqual(east.slice(2, 4), [1024, 2130]);
   assert.ok(paths.has(tileKey({ z, x: x + 1, y })));
+});
+
+test('viewport strokes share sustained carriageways and ramps while keeping crossings and branches', () => {
+  const route = (id: string, ...path: number[]): TileRoute => ({
+    city: '北京', id, name: id, paths: [Float32Array.from(path)],
+  });
+  const tile = { z: 15, x: 26982, y: 12410 };
+  const main = route('a', 0, 1500, 4096, 1500);
+  const opposite = route('b', 4096, 1570, 0, 1570);
+  const anotherOpposite = route('bb', 4096, 1575, 0, 1575);
+  const diverges = route('c', 400, 1520, 1400, 1520, 2200, 2000);
+  const crossing = route('d', 900, 1000, 900, 2000);
+  const separate = route('e', 300, 1670, 3500, 1670);
+  const ramp = route('f', 2100, 2200, 3200, 2700);
+  const sameRamp = route('g', 2100, 2225, 3200, 2725);
+  const subway = { ...route('0', 0, 1530, 4096, 1530), name: '地铁1号线' };
+  const merged = mergeTransitRoadStrokes([separate, opposite, anotherOpposite, main, diverges, crossing, ramp, sameRamp, subway], tile);
+  const oppositeDisplay = [...merged.get(opposite)![0]];
+  assert.ok(oppositeDisplay.filter((_, i) => i % 2).every(y => y === 1500));
+  assert.deepEqual(oppositeDisplay.slice(0, 2), [4096, 1500]);
+  assert.deepEqual(oppositeDisplay.slice(-2), [0, 1500]);
+  assert.ok([...merged.get(anotherOpposite)![0]].filter((_, i) => i % 2).every(y => y === 1500));
+  assert.deepEqual([...opposite.paths[0]], [4096, 1570, 0, 1570]);
+  assert.deepEqual([...merged.get(diverges)![0].slice(-2)], [2200, 2000]);
+  assert.equal(merged.has(crossing), false);
+  assert.equal(merged.has(subway), false);
+  assert.equal(merged.has(separate), false);
+  assert.equal(merged.has(sameRamp), true);
+});
+
+test('a short shared road section consolidates the close strokes and leaves the turn in place', () => {
+  const road: TileRoute = { id: 'a', city: '北京', name: 'A', paths: [Float32Array.of(0, 1600, 4096, 1600)] };
+  const turn: TileRoute = { id: 'b', city: '北京', name: 'B', paths: [Float32Array.of(1200, 1620, 1310, 1620, 1800, 2100)] };
+  const [display] = mergeTransitRoadStrokes([road, turn], { z: 15, x: 26982, y: 12410 }).get(turn)!;
+  assert.deepEqual([...display.slice(0, 2)], [1200, 1600]);
+  assert.deepEqual([...display.slice(-2)], [1800, 2100]);
+});
+
+test('brief parallel approaches between separate streets keep their own geometry', () => {
+  const a: TileRoute = { id: 'a', city: '北京', name: 'A', paths: [Float32Array.of(0, 1600, 4096, 1600)] };
+  const b: TileRoute = { id: 'b', city: '北京', name: 'B', paths: [Float32Array.of(1200, 1660, 1440, 1660, 1800, 2100)] };
+  assert.equal(mergeTransitRoadStrokes([a, b], { z: 15, x: 26982, y: 12410 }).size, 0);
 });
 
 test('viewport levels and exact child readiness preserve the coarse parent during pan and zoom', () => {

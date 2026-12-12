@@ -82,11 +82,11 @@ function segmentChanged(before?: LatLngPoint[], after?: LatLngPoint[]) {
   return Math.abs(a.length - b.length) > 25 || a.samples.some((sample, i) => distanceMeters(sample, b.samples[i]) > 18);
 }
 
-export function reviewStopDiff(oldLine: BusLine, newLine: BusLine, checkGeometry: boolean): StopComparisonRow[] {
-  const before = oldLine.via_stops ?? [], after = newLine.via_stops ?? [];
+export function reviewStopDiff(oldLine: BusLine | null, newLine: BusLine | null, checkGeometry: boolean): StopComparisonRow[] {
+  const before = oldLine?.via_stops ?? [], after = newLine?.via_stops ?? [];
   const pairs = anchorPairs(before, after);
-  const beforeSegments = checkGeometry ? stationSegments(oldLine) : [];
-  const afterSegments = checkGeometry ? stationSegments(newLine) : [];
+  const beforeSegments = checkGeometry && oldLine ? stationSegments(oldLine) : [];
+  const afterSegments = checkGeometry && newLine ? stationSegments(newLine) : [];
   const rows: StopComparisonRow[] = [];
   let i = 0, j = 0;
   function append(oldIndex?: number, newIndex?: number) {

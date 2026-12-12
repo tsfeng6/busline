@@ -25,3 +25,13 @@ test('a detour between unchanged stations only colors the corresponding connecti
   assert.deepEqual(reviewStopDiff(before, after, true).map(row => [row.change, row.fromPrevious]),
     [['same', 'same'], ['same', 'rerouted'], ['same', 'same']]);
 });
+
+test('new and deleted routes retain the full station order on the applicable side', () => {
+  const route = line([stop('始发站', 113), stop('中途站', 113.01), stop('终点站', 113.02)]);
+  for (const change of ['added', 'removed'] as const) {
+    const added = change === 'added';
+    const rows = reviewStopDiff(added ? null : route, added ? route : null, false);
+    assert.deepEqual(rows.map(row => [row.before?.stop.name, row.after?.stop.name, row.change]),
+      route.via_stops!.map(s => [added ? undefined : s.name, added ? s.name : undefined, change]));
+  }
+});

@@ -1,6 +1,6 @@
-import type { RefObject } from 'react';
+import { useState, type RefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { X, Edit3, Flag, ChevronRight } from 'lucide-react';
+import { X, Edit3, Flag, ChevronLeft, ChevronRight } from 'lucide-react';
 import { OperatingHours } from '../../components/OperatingHours';
 import type { BusLine } from '../../types';
 import type { StationToRename } from '../../utils/stationRename';
@@ -9,7 +9,7 @@ import type { Point } from '../../utils/localTransit';
 import { getLatLng } from '../../utils/mapGeometry';
 import { isLineOperating } from '../../utils/timeline';
 import type { RouteFamily } from './RouteFamilyWindow';
-import type { AddressLookup, CoverageSelection, MapSelectedStop, RouteCardGroup } from './selectionCards';
+import { splitPlatformLines, type AddressLookup, type CoverageSelection, type MapSelectedStop, type RouteCardGroup } from './selectionCards';
 
 type Props = {
   visible: boolean;
@@ -52,6 +52,15 @@ export function MapSelectionCard({
   setConnectivityToast, setStationConnectivityCard, stationEditNotice, setRouteFamily, fetchedLinesCache,
   timelineLines, showTimeline, timelineMinute, approvedUserLines, selectBuslineSearchResult, handleManualSearch,
 }: Props) {
+  const [overview, setOverview] = useState<Point | null>(null);
+  const canShowOverview = Boolean(selectedStop?.platformLocations?.length && selectionPos);
+  const isOverview = canShowOverview && overview === selectionPos;
+  const split = canShowOverview && selectedStop && !isOverview ? splitPlatformLines(selectedStop, cardLineGroups) : undefined;
+  const sections = split
+    ? [{ heading: '本站台的线路', groups: split.platform }, { heading: '其他站台的线路', groups: split.others }]
+    : [{ heading: isOverview ? '所有线路' : undefined, groups: cardLineGroups }];
+  const title = selectedStop?.name || (selectedSegmentName === '正在获取路段信息...' ? '当前位置' : selectedSegmentName || '当前位置');
+
   return <AnimatePresence>
     {visible && (
       <motion.div
@@ -65,7 +74,8 @@ export function MapSelectionCard({
       >
         <div className="backdrop-blur-xl bg-m3-surface/98 border border-m3-outline-variant/40 p-3.5 md:p-5 rounded-[1.75rem] shadow-xl w-full max-h-[54dvh] md:w-[340px] md:max-h-[calc(100vh-200px)] overflow-hidden flex flex-col relative select-none">
           <button
-            onClick={closeStopOrSegment}
+            aria-label="关闭站点或路段"
+            onClick={() => { setOverview(null); closeStopOrSegment(); }}
             type="button"
             className="absolute top-3 right-3 w-7 h-7 flex items-center justify-center rounded-full bg-m3-surface-container text-m3-outline hover:text-m3-primary hover:bg-m3-primary-container transition-all shadow-xs z-10 select-none"
           >
@@ -89,8 +99,17 @@ export function MapSelectionCard({
 
           <div className={`mb-2 md:mb-4 ${routeEditorEnabled && selectedStop?.isBusStop !== false && selectedStop ? 'pr-16' : 'pr-8'}`}>
             <div className="flex items-center gap-2 mb-1">
-              <h3 className="text-base md:text-xl font-black text-slate-800 tracking-tight truncate">
-                {selectedStop ? selectedStop.name : (selectedSegmentName === "正在获取路段信息..." ? "当前位置" : (selectedSegmentName || "当前位置"))}
+              {isOverview && <button type="button" aria-label="返回站台线路" title="返回站台线路"
+                onClick={() => setOverview(null)}
+                className="workspace-control grid size-7 shrink-0 place-items-center rounded-full bg-m3-surface-container text-m3-primary">
+                <ChevronLeft size={16} aria-hidden="true" />
+              </button>}
+              <h3 className="min-w-0 truncate text-base font-black tracking-tight text-slate-800 md:text-xl">
+                {canShowOverview && !isOverview ? <button type="button" onClick={() => setOverview(selectionPos)}
+                  aria-label={`查看${title}的所有线路`} title="查看此站所有线路"
+                  className="workspace-control inline-flex max-w-full items-center gap-1 text-m3-primary hover:underline">
+                  <span className="truncate">{title}</span><ChevronRight size={14} className="shrink-0" aria-hidden="true" />
+                </button> : title}
               </h3>
               {cardLineGroups.length > 0 && (
                 <div className="shrink-0 rounded-full border border-m3-outline-variant/20 bg-m3-primary-container px-2.5 py-0.5 text-[9.5px] font-extrabold text-m3-on-primary-container">
@@ -150,53 +169,59 @@ export function MapSelectionCard({
           </div>
 
           {stationEditNotice && selectedStop && <p role="status" className="mb-2 text-xs text-m3-primary">{stationEditNotice}</p>}
-          <div className="custom-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-            {cardLineGroups.map(group => (
-              <section key={group.key} className="route-family-group overflow-hidden rounded-2xl border bg-m3-surface shadow-xs">
-                <button type="button"
-                  className="workspace-control flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left route-family-group-heading"
-                  onClick={() => {
-                    const city = group.city;
-                    const local = group.directions.map(({ route, saved, info, line }) => ({
-                      city, id: route?.id || saved?.id || '', name: line, startStop: info.start === '-' ? undefined : info.start,
-                      endStop: info.end === '-' ? undefined : info.end, stime: route?.stime || saved?.stime,
-                      etime: route?.etime || saved?.etime, fixedSchedule: route?.fixedSchedule || Boolean(saved?.departures?.length || saved?.serviceCalendar?.mode === 'fixed'),
-                      datedSchedule: route?.datedSchedule || Boolean(saved?.serviceCalendar), suspended: saved?.suspended,
-                    }));
-                    setRouteFamily({ city, name: group.name, local });
-                  }}>
-                  <span className="min-w-0 flex-1 truncate text-sm font-extrabold">{group.name}</span>
-                  <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-m3-secondary" />
-                </button>
-                <ul className="divide-y divide-m3-outline-variant/35 border-t border-m3-outline-variant/35 px-2">
-                  {group.directions.map(({ key, line, info, route, saved }) => {
-                    const schedule = (route && (route.stime || route.etime || route.fixedSchedule || route.datedSchedule) ? route : undefined)
-                      || fetchedLinesCache.current.get(line) || route || timelineLines.find(candidate => candidate.name === line);
-                    const inactive = showTimeline && !!schedule && isLineOperating(schedule, timelineMinute) === false;
-                    const isUserSub = saved?.isUserSubmitted || fetchedLinesCache.current.get(line)?.isUserSubmitted
-                      || approvedUserLines.some(userLine => userLine.name === line);
-                    return <li key={key}>
-                      <button type="button" className={`workspace-control flex min-h-12 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-m3-surface-container-high ${inactive ? 'opacity-45 grayscale' : ''}`}
-                        onClick={() => {
-                          if (saved) {
-                            selectBuslineSearchResult({ type: 'busline', name: line, city: saved.city, line: saved });
-                            return;
-                          }
-                          void handleManualSearch({ name: line, type: 'busline', routeId: route?.id,
-                            sourceCity: route?.city || (selectedStop?.key?.startsWith('tile:') ? selectedStop.city : undefined) });
-                        }}>
-                        <div className="min-w-0 flex-1">
-                          <p className="break-words text-xs font-bold text-slate-700">{info.start === '-' ? t('noDirection') : `${info.start} → ${info.end}`}</p>
-                          {isUserSub && <p className="mt-0.5 text-[10px] font-bold text-[#9C7A97]">用户添加</p>}
-                        </div>
-                        <div className="shrink-0"><OperatingHours compact first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} fixedSchedule={schedule && 'fixedSchedule' in schedule ? schedule.fixedSchedule : undefined} departures={schedule && 'departures' in schedule ? schedule.departures : undefined}
-                          datedSchedule={schedule && 'datedSchedule' in schedule ? schedule.datedSchedule : undefined}
-                          serviceCalendar={schedule && 'serviceCalendar' in schedule ? schedule.serviceCalendar : undefined} /></div>
-                      </button>
-                    </li>;
-                  })}
-                </ul>
-              </section>
+          <div key={isOverview ? 'station' : 'selection'} className="custom-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+            {sections.filter(section => section.groups.length || section.heading === '本站台的线路').map(({ heading, groups }) => (
+              <div key={heading ?? 'routes'} className="space-y-2">
+                {heading && <h4 className="px-1 pt-1 text-xs font-bold text-m3-secondary">{heading}</h4>}
+                {!groups.length && <p className="px-1 text-xs text-m3-secondary">暂无线路</p>}
+                {groups.map(group => (
+                  <section key={group.key} className="route-family-group overflow-hidden rounded-2xl border bg-m3-surface shadow-xs">
+                    <button type="button"
+                      className="workspace-control flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left route-family-group-heading"
+                      onClick={() => {
+                        const city = group.city;
+                        const local = group.directions.map(({ route, saved, info, line }) => ({
+                          city, id: route?.id || saved?.id || '', name: line, startStop: info.start === '-' ? undefined : info.start,
+                          endStop: info.end === '-' ? undefined : info.end, stime: route?.stime || saved?.stime,
+                          etime: route?.etime || saved?.etime, fixedSchedule: route?.fixedSchedule || Boolean(saved?.departures?.length || saved?.serviceCalendar?.mode === 'fixed'),
+                          datedSchedule: route?.datedSchedule || Boolean(saved?.serviceCalendar), suspended: saved?.suspended,
+                        }));
+                        setRouteFamily({ city, name: group.name, local });
+                      }}>
+                      <span className="min-w-0 flex-1 truncate text-sm font-extrabold">{group.name}</span>
+                      <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-m3-secondary" />
+                    </button>
+                    <ul className="divide-y divide-m3-outline-variant/35 border-t border-m3-outline-variant/35 px-2">
+                      {group.directions.map(({ key, line, info, route, saved }) => {
+                        const schedule = (route && (route.stime || route.etime || route.fixedSchedule || route.datedSchedule) ? route : undefined)
+                          || fetchedLinesCache.current.get(line) || route || timelineLines.find(candidate => candidate.name === line);
+                        const inactive = showTimeline && !!schedule && isLineOperating(schedule, timelineMinute) === false;
+                        const isUserSub = saved?.isUserSubmitted || fetchedLinesCache.current.get(line)?.isUserSubmitted
+                          || approvedUserLines.some(userLine => userLine.name === line);
+                        return <li key={key}>
+                          <button type="button" className={`workspace-control flex min-h-12 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-m3-surface-container-high ${inactive ? 'opacity-45 grayscale' : ''}`}
+                            onClick={() => {
+                              if (saved) {
+                                selectBuslineSearchResult({ type: 'busline', name: line, city: saved.city, line: saved });
+                                return;
+                              }
+                              void handleManualSearch({ name: line, type: 'busline', routeId: route?.id,
+                                sourceCity: route?.city || (selectedStop?.key?.startsWith('tile:') ? selectedStop.city : undefined) });
+                            }}>
+                            <div className="min-w-0 flex-1">
+                              <p className="break-words text-xs font-bold text-slate-700">{info.start === '-' ? t('noDirection') : `${info.start} → ${info.end}`}</p>
+                              {isUserSub && <p className="mt-0.5 text-[10px] font-bold text-[#9C7A97]">用户添加</p>}
+                            </div>
+                            <div className="shrink-0"><OperatingHours compact first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} fixedSchedule={schedule && 'fixedSchedule' in schedule ? schedule.fixedSchedule : undefined} departures={schedule && 'departures' in schedule ? schedule.departures : undefined}
+                              datedSchedule={schedule && 'datedSchedule' in schedule ? schedule.datedSchedule : undefined}
+                              serviceCalendar={schedule && 'serviceCalendar' in schedule ? schedule.serviceCalendar : undefined} /></div>
+                          </button>
+                        </li>;
+                      })}
+                    </ul>
+                  </section>
+                ))}
+              </div>
             ))}
           </div>
         </div>

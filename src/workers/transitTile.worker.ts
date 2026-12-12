@@ -1,5 +1,7 @@
 import { decodeTransitTile } from '../utils/transitTileDecode';
-import { MAX_TRANSIT_PACK_BYTES, transitPackTile } from '../utils/transitTiles';
+import { platformRoad } from '../utils/transitPlatforms';
+import { mergeTransitRoadStrokes } from '../utils/transitRoadStrokes';
+import { MAX_TRANSIT_PACK_BYTES, transitPackTile, type TransitTile, type TileRoute } from '../utils/transitTiles';
 
 type PackRequest = { controller: AbortController; promise: Promise<Uint8Array>; users: number };
 
@@ -91,8 +93,8 @@ function acquire(url: string, signal: AbortSignal): Promise<Uint8Array> {
   });
 }
 
-self.onmessage = ({ data }: MessageEvent<{ id: number; url?: string; slot: number; slots: number }>) => {
-  const { id, url, slot, slots } = data;
+self.onmessage = ({ data }: MessageEvent<{ id: number; url?: string; slot: number; slots: number; roadTile?: TransitTile }>) => {
+  const { id, url, slot, slots, roadTile } = data;
   if (!url) {
     active.get(id)?.abort();
     return;
@@ -108,7 +110,36 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; url?: string; slot: numbe
       const stream = new ReadableStream<Uint8Array>({ start(writer) { writer.enqueue(part); writer.close(); } });
       const tile = await decodeTransitTile(stream.pipeThrough(new DecompressionStream('gzip')), controller.signal);
       if (controller.signal.aborted) throw controller.signal.reason;
-      self.postMessage({ id, tile }, { transfer: tile.routes.flatMap(route => route.paths.map(path => path.buffer)) });
+      const transfer = tile.routes.flatMap(route => route.paths.map(path => path.buffer));
+      if (roadTile) {
+        for (const suspended of [false, true]) {
+          const routes = tile.routes.filter(route => !!route.suspended === suspended);
+          for (const [route, paths] of mergeTransitRoadStrokes(routes, roadTile)) {
+            route.displayPaths = paths;
+            tile.bytes += 32 + paths.length * 8;
+            paths.forEach((path, index) => {
+              if (path === route.paths[index]) return;
+              transfer.push(path.buffer);
+              tile.bytes += 64 + path.byteLength * 3;
+            });
+          }
+        }
+        const routesByName = new Map<string, TileRoute[]>();
+        for (const route of tile.routes) {
+          const key = route.city + '\0' + route.name;
+          const matches = routesByName.get(key) ?? [];
+          matches.push(route);
+          routesByName.set(key, matches);
+        }
+        for (const stop of tile.stops) {
+          const served = stop.lines.flatMap(name => routesByName.get(stop.city + '\0' + name) ?? []);
+          const road = platformRoad(roadTile, stop, served);
+          if (!road) continue;
+          stop.road = road;
+          tile.bytes += 96;
+        }
+      }
+      self.postMessage({ id, tile }, { transfer });
     } catch {
       self.postMessage({ id });
     } finally {
