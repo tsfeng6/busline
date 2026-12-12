@@ -894,6 +894,24 @@ test('mixed drafts reject a line changed after the item was written', async () =
   }
 });
 
+test('new lines can share a name when their routes differ', async () => {
+  const { merge } = await import('../scripts/publish-route-edits');
+  const dataset = {
+    schemaVersion: 1, city: '上海市', scope: 'city', coverage: 'observed', retrievalComplete: false, filtered: false,
+    capturedAt: new Date().toISOString(), lines: [baseLine], stops: baseLine.via_stops,
+  } as never;
+  const approval = { id: 'same-name', city: '上海市', mode: 'mixed', revision: '', capturedAt: Date.now() };
+  const reverse: BusLine = {
+    ...baseLine, id: 'reverse-direction', name: baseLine.name,
+    path: [...baseLine.path].reverse(), via_stops: [...baseLine.via_stops!].reverse(),
+  };
+  const merged = merge(dataset, approval, [{ kind: 'new', before: null, line: JSON.stringify(reverse) }] as never);
+  assert.equal(merged.lines.length, 2);
+  assert.throws(() => merge(dataset, approval, [{
+    kind: 'new', before: null, line: JSON.stringify({ ...baseLine, id: 'duplicate-route' }),
+  }] as never), /相同名称和走向/);
+});
+
 test('deleting an already absent direction is treated as satisfied', async () => {
   const { merge } = await import('../scripts/publish-route-edits');
   const { lineHash } = await import('../src/server/routeEditBaseline');
