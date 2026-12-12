@@ -31,6 +31,8 @@ export type EditableLine = {
   siblings?: { line: BusLine; target: string; city?: string; revision?: string; baseHash?: string; pool?: RoutePoolInfo }[];
 };
 
+type RouteRename = { item: string; from: string; to: string };
+
 export async function routeEditRequest<T>(path: string, init?: { method: string; body?: unknown }, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/route-editor' + path, {
     method: init?.method ?? 'GET', credentials: 'same-origin', cache: 'no-store', signal,
@@ -42,7 +44,7 @@ export async function routeEditRequest<T>(path: string, init?: { method: string;
     const message = typeof result?.error === 'string' ? result.error : '线路编辑服务暂时不可用。';
     // Older deployed API versions still return the previous label in errors.
     throw Object.assign(Error(message.replace(/(每张|一张|同一)?工单/g, (_term, prefix) =>
-      prefix === '每张' ? '每次提交' : prefix ? '一次提交' : '提交记录')), { status: response.status });
+      prefix === '每张' ? '每次提交' : prefix ? '一次提交' : '提交记录')), { status: response.status, routeRename: result?.routeRename });
   }
   return result;
 }
@@ -78,9 +80,22 @@ export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'bat
   items: RouteSubmissionItem[], contribution: Contribution, revision?: string, signal?: AbortSignal) {
   const { id } = await routeEditRequest<{ id: string }>('/orders', { method: 'POST', body: { city, mode, revision } }, signal);
   try {
-    const entries = items.map(({ photos, ...item }) => ({ item: { ...item, id: crypto.randomUUID() }, photos }));
+    const entries = items.map(({ photos, ...item }) => ({
+      item: { ...item, id: crypto.randomUUID(), confirmedRenameFrom: undefined as string | undefined }, photos,
+    }));
     for (const batch of routeEditChunks(entries.map(entry => entry.item))) {
-      await routeEditRequest(`/orders/${id}/items`, { method: 'PUT', body: { items: batch } }, signal);
+      for (;;) {
+        try {
+          await routeEditRequest(`/orders/${id}/items`, { method: 'PUT', body: { items: batch } }, signal);
+          break;
+        } catch (error) {
+          const rename = (error as { routeRename?: RouteRename })?.routeRename;
+          const item = rename && batch.find(entry => entry.id === rename.item);
+          if (!rename || !item || item.confirmedRenameFrom !== undefined
+            || !window.confirm(`此操作会修改「${rename.from}」，并将其改名为「${rename.to}」。\n\n如果要保留原线路，请取消后选择「基于此线路新建」。继续修改原线路？`)) throw error;
+          item.confirmedRenameFrom = rename.from;
+        }
+      }
     }
     for (const { item, photos } of entries) {
       for (const image of photos ?? []) {

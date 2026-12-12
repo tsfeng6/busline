@@ -8,7 +8,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { lineBaseIdentity } from '../utils/lineIdentity';
+import { lineBaseIdentity, routeFamilyIdentity } from '../utils/lineIdentity';
 import { accountBackendUrl } from '../utils/accountBackend';
 import { cityDataKey } from '../utils/cityDataset';
 import { renameStationOnLine, type StationToRename } from '../utils/stationRename';
@@ -1188,7 +1188,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.status(201).json({ id });
   }));
 
-  async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown; action?: unknown; base?: unknown; source?: { orderId?: unknown; itemId?: unknown } }[]) {
+  async function writeItems(req: Request, user: User, items: { id: unknown; reason?: unknown; line?: unknown; target?: unknown; action?: unknown; base?: unknown; confirmedRenameFrom?: unknown; source?: { orderId?: unknown; itemId?: unknown } }[]) {
     const order = draftOf(req, user);
     if (!Array.isArray(items) || !items.length || items.length > 32 || (['draw', 'edit'].includes(order.mode) && items.length > 1))
       throw fail(400, '提交条目数量无效。');
@@ -1210,7 +1210,14 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         const reason = cleanReason(input.reason ?? '');
         if (order.mode === 'batch' && !reason) throw fail(400, '批量新增和修改每条都需要理由。');
         const line = proposed(order.city, input.line);
-        const target = typeof input.target === 'string' ? input.target : undefined;
+        const requestedTarget = typeof input.target === 'string' ? input.target : undefined;
+        let target = requestedTarget;
+        if (requestedTarget && ['edit', 'mixed'].includes(order.mode)) {
+          target = baseline.findSubmittedTarget(catalog, requestedTarget, line.id, input.base);
+          if (!target || (target !== requestedTarget && poolFor(order.city, requestedTarget))) {
+            throw fail(409, '该方向的版本已更新，请重新打开线路后再提交。工作区里的修改仍会保留。');
+          }
+        }
         const source = input.source;
         if (source !== undefined) {
           const previous = returnedItem(source?.orderId, source?.itemId, user);
@@ -1230,12 +1237,19 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
           : baseline.compare(catalog, line, target, action, { skipSuspended: order.mode === 'batch' });
         if (delta.target && ['modified', 'deleted', 'unchanged'].includes(delta.kind)) {
           const pool = poolFor(order.city, delta.target);
+          const originalName = pool?.line.name ?? catalog.byTarget.get(delta.target)?.name;
           if (pool) {
             if (typeof input.base === 'string' && input.base !== pool.hash)
               throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
             delta = compareLine(pool.line, line, delta.target, action);
           } else if (typeof input.base === 'string' && delta.before && input.base !== delta.before) {
             throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
+          }
+          if (order.mode !== 'batch' && delta.kind === 'modified' && originalName
+            && routeFamilyIdentity(originalName) !== routeFamilyIdentity(line.name) && input.confirmedRenameFrom !== originalName) {
+            throw Object.assign(fail(409, `这次提交会把「${originalName}」改为「${line.name}」。如需另建，请使用「基于此线路新建」。`), {
+              routeRename: { item, from: originalName, to: line.name },
+            });
           }
         }
         if (delta.kind === 'new') {
@@ -1317,19 +1331,24 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     if (order.mode !== 'mixed' && catalog.revision !== order.revision)
       throw fail(409, '城市数据已更新，请重新比对。');
     if (!one('SELECT 1 FROM edit_items WHERE order_id=? LIMIT 1', order.id)) throw fail(400, '请先添加要提交的线路。');
+    const retargeted: { item: string; target: string; previousTarget: string }[] = [];
     if (order.mode === 'mixed') {
-      const items = db.prepare(`SELECT target,kind,before FROM edit_items
+      const items = db.prepare(`SELECT item_id,target,kind,before,json_extract(line,'$.id') AS line_id FROM edit_items
         WHERE order_id=? AND target IS NOT NULL AND kind IN ('modified','deleted')`).all(order.id) as
-        { target: string; kind: string; before: string | null }[];
+        { item_id: string; target: string; kind: string; before: string | null; line_id?: string }[];
+      const usedTargets = new Set<string>();
       for (const item of items) {
-        const target = String(item.target);
+        const target = baseline.findSubmittedTarget(catalog, item.target, item.line_id ?? '', item.before);
+        if (!target) {
+          if (item.kind === 'deleted' && !catalog.byId.has(item.line_id ?? '')) continue;
+          throw fail(409, '该线路已有新的修改，请重新打开线路后再提交。');
+        }
+        if (usedTargets.has(target)) throw fail(409, '一次提交只能修改同一方向一次。');
+        usedTargets.add(target);
+        if (target !== item.target) retargeted.push({ item: item.item_id, target, previousTarget: item.target });
         // A pending pool is the merge base; its own check below validates it.
         if (poolFor(order.city, target)) continue;
-        const entry = catalog.byTarget.get(target);
-        if (!entry) {
-          if (item.kind === 'deleted') continue;
-          throw fail(409, '该线路已不存在，请重新打开线路后再提交。');
-        }
+        const entry = catalog.byTarget.get(target)!;
         const current = lineHash((await catalog.readPart(entry.part)).lines[entry.index]);
         if (item.before && current !== item.before)
           throw fail(409, '该线路已有新的修改，请重新打开线路后再提交。');
@@ -1339,6 +1358,11 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     try {
       const sources = db.prepare('SELECT source_order,source_item FROM edit_resubmission_items WHERE order_id=?').all(order.id);
       for (const source of sources) returnedItem(source.source_order, source.source_item, user);
+      for (const { item, target, previousTarget } of retargeted) {
+        if (poolFor(order.city, previousTarget))
+          throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
+        db.prepare('UPDATE edit_items SET target=? WHERE order_id=? AND item_id=?').run(target, order.id, item);
+      }
       const now = Date.now();
       const pooled = db.prepare(`SELECT item_id,target,name,kind,line,before FROM edit_items
         WHERE order_id=? AND target IS NOT NULL AND kind IN ('modified','deleted') ORDER BY rowid`).all(order.id) as Row[];
@@ -2433,7 +2457,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   router.use((error: any, _req: Request, res: Response, _next: express.NextFunction) => {
     const status = [400, 401, 403, 404, 409, 413, 429, 503].includes(error.status) ? error.status : 500;
     if (status === 500) console.error('Route edit request failed', error);
-    res.status(status).json({ error: status === 500 ? '线路编辑服务遇到错误。' : error.message });
+    res.status(status).json({ error: status === 500 ? '线路编辑服务遇到错误。' : error.message,
+      ...(status === 409 && error.routeRename ? { routeRename: error.routeRename } : {}) });
   });
   return router;
 }

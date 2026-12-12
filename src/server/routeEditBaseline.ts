@@ -233,6 +233,16 @@ export class RouteEditBaseline {
     return candidates.length === 1 ? candidates[0].target : undefined;
   }
 
+  findSubmittedTarget(catalog: Catalog, target: string, id: string, before: unknown): string | undefined {
+    if (catalog.byTarget.has(target)) return target;
+    // Shard positions are part of the target token. Recover only when the
+    // direction ID and exact version the contributor edited both match.
+    if (!id || typeof before !== 'string') return undefined;
+    const candidates = catalog.byId.get(id) ?? [];
+    return candidates.length === 1 && candidates[0].hashes && hash(candidates[0].hashes) === before
+      ? candidates[0].target : undefined;
+  }
+
   compare(catalog: Catalog, line: BusLine, target?: string, action?: 'delete', options?: { skipSuspended?: boolean }): RouteDelta {
     const named = catalog.byName.get(key(line.name)) ?? [];
     const identified = line.id ? catalog.byId.get(line.id) ?? [] : [];

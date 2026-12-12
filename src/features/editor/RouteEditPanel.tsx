@@ -1,8 +1,8 @@
 import { ContributionFields } from '../review/ContributionFields';
 import { BatchImport } from './BatchImport';
+import { ReviewStopComparison } from '../review/ReviewStopComparison';
 import { ReviewerApplication } from '../review/ReviewerApplication';
 import { useEditorReview } from '../review/useEditorReview';
-import type { BusLine } from '../../types';
 import type { EditorDrawer, EditorTab, RouteComparison } from '../../types/editorReview';
 export type { EditorTab, RouteComparison } from '../../types/editorReview';
 import { contributionForSubmit, contributionSources, emptyContribution, reviewerContributionNotice, type Contribution } from '../../utils/contributionAgreement';
@@ -60,6 +60,8 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
     ordersLoading, acceptReviewerCredit, backToReviewQueue, resetSelection, preview, detail, review, approveSelection,
   } = useEditorReview({ signedIn, tab, drawer, version, onComparison });
 
+  const compareStops = Boolean(comparison?.old && comparison.proposed && item
+    && (item.fields.includes('stops') || item.fields.includes('geometry') || comparison.replacement));
   const orderButtons = orders.map(order => <div key={order.id} className="flex items-center gap-2">
     {tab === 'review' && order.state === 'pending' && <input type="checkbox" aria-label={`选择审核项 ${order.id.slice(0, 8)}`}
       checked={selectedOrders.includes(order.id)} disabled={busy} onChange={event =>
@@ -137,19 +139,23 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
           {comparison.options.map(option => <option key={option.target} value={option.target}>覆盖 {option.name}</option>)}
         </select>
       </label>}
-      {item?.item_id === row.item_id && comparison && <details className="rounded-xl bg-m3-surface-container p-2 text-xs">
+      {item?.item_id === row.item_id && comparison && <details key={row.item_id} open={compareStops || undefined} className="rounded-xl bg-m3-surface-container p-2 text-xs">
         <summary className="cursor-pointer font-bold">线路信息</summary>
         {comparison.baselineChanged && <p className="mt-1">城市基准已更新。</p>}
-        {[['修改前', comparison.old], ['修改后', comparison.proposed]].map(([caption, line]) => {
-          const route = line as BusLine | null;
-          return <div key={String(caption)} className="mt-2"><strong>{String(caption)}</strong>
-            {route ? <><p>{route.name} · {route.via_stops?.length ?? 0} 站{route.suspended ? ' · 停运线路' : ''}</p>
-              <OperatingHours align="left" first={route.stime} last={route.etime}
-                description={route.scheduleDescription} departures={route.departures} serviceCalendar={route.serviceCalendar} />
-              <p>{route.via_stops?.map(stop => stop.name).join(' → ')}</p></>
-              : <p>{caption === '修改后' ? '将删除此线路（不存在线路）' : '无对应基准线路'}</p>}
-          </div>;
-        })}
+        <div className={compareStops ? 'grid grid-cols-2 gap-4' : ''}>
+          {([['修改前', comparison.old], ['修改后', comparison.proposed]] as const).map(([caption, route]) =>
+            <div key={caption} className="mt-2 min-w-0 break-words">
+              <strong>{caption}</strong>
+              {route ? <><p>{route.name} · {route.via_stops?.length ?? 0} 站{route.suspended ? ' · 停运线路' : ''}</p>
+                <OperatingHours align="left" first={route.stime} last={route.etime}
+                  description={route.scheduleDescription} departures={route.departures} serviceCalendar={route.serviceCalendar} />
+                {!compareStops && <p>{route.via_stops?.map(stop => stop.name).join(' → ')}</p>}</>
+                : <p>{caption === '修改后' ? '将删除此线路（不存在线路）' : '无对应基准线路'}</p>}
+            </div>)}
+        </div>
+        {compareStops && comparison.old && comparison.proposed &&
+          <ReviewStopComparison before={comparison.old} after={comparison.proposed}
+            checkGeometry={row.fields.includes('geometry') || Boolean(comparison.replacement)} />}
       </details>}
     </div>)}
     {open.total > 100 && <div className="flex gap-2">

@@ -36,7 +36,7 @@ export function useWorkspaceDrafts({
     try {
       await onBranchDraft(draft);
       setBranchMenu(undefined);
-      setBranchNotice('已在工作区添加分支。');
+      setBranchNotice('已添加新分支。');
     } catch (error) { setBranchNotice(errorMessage(error)); }
     finally { setCreatingBranch(false); }
   }
