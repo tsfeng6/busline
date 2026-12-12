@@ -29,6 +29,10 @@ const ratingRouteKey = (value: unknown) =>
     .toUpperCase()
     .slice(0, 60);
 const stopKey = (stop: CityDataset['stops'][number]) => `${key(stop.name)}:${stop.location.lng.toFixed(6)},${stop.location.lat.toFixed(6)}`;
+const routeKey = (line: BusLine) => {
+  const fingerprint = fingerprints(line);
+  return `${fingerprint.name}\0${fingerprint.geometry}\0${fingerprint.stops}`;
+};
 class MergeConflict extends Error {}
 
 function clearPoolForOrder(db: DatabaseSync, approval: Pick<Approval, 'id' | 'city' | 'mode'>) {
@@ -82,7 +86,7 @@ export function merge(base: CityDataset | null, approval: Approval, items: Chang
     byId.set(line.id, [...(byId.get(line.id) ?? []), index]);
   });
   const ids = new Set(lines.map(line => line.id));
-  const names = new Set(lines.map(line => key(line.name)));
+  const routeKeys = new Set(lines.map(routeKey));
   const changed = new Set<number>();
   const deleted = new Set<number>();
   const affectedStops = new Set<string>();
@@ -93,10 +97,13 @@ export function merge(base: CityDataset | null, approval: Approval, items: Chang
     const updated: BusLine = { ...line, city: base?.city ?? approval.city, start_stop: via[0]?.name, end_stop: via.at(-1)?.name };
     if (item.kind === 'new') {
       for (const stop of via) affectedStops.add(stopKey(stop));
-      if (names.has(key(line.name)) || ids.has(line.id))
-        throw new MergeConflict(`已有相同方向或线路编号（${line.name}），请在审核时指定要覆盖的旧方向。`);
+      const nextRouteKey = routeKey(line);
+      if (ids.has(line.id))
+        throw new MergeConflict(`线路编号已存在（${line.name}），请重新打开线路后再提交。`);
+      if (routeKeys.has(nextRouteKey))
+        throw new MergeConflict(`已有相同名称和走向的线路（${line.name}），请勿重复提交。`);
       ids.add(line.id);
-      names.add(key(line.name));
+      routeKeys.add(nextRouteKey);
       additions.push({ ...updated, communityAdded: approval.mode !== 'batch' });
       if (item.itemId) applied.set(item.itemId, { line: additions.at(-1)!, fields: ['name', 'geometry', 'stops', 'schedule', 'status'] });
     } else if (item.kind === 'deleted') {
