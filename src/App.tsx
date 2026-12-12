@@ -98,6 +98,7 @@ import {
   canConnectNodes,
   clearStopAtNode,
   cutBetweenNodes,
+  drawingRouteEndpoints,
   graphFromBusLine,
   insertStopOnDrawingEdge,
   nodeDegree,
@@ -2969,6 +2970,14 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     return '';
   }, [editorLineStatus, editorPage, editorTarget, drawnPoints, drawnEdges, selectedPointIdx, reversePending, pendingPlatforms]);
 
+  const editorRouteEndpoints = useMemo(() => {
+    if (editorPage && isDrawingMode && drawnPoints.length) {
+      return drawingRouteEndpoints({ nodes: drawnPoints, edges: drawnEdges }, editorTarget?.originalPoints ?? []);
+    }
+    const via = editorTarget?.line.via_stops ?? [];
+    return { start: via[0]?.name?.trim(), end: via.at(-1)?.name?.trim() };
+  }, [editorPage, isDrawingMode, drawnPoints, drawnEdges, editorTarget]);
+
   const workspaceSnapshot = (): EditorDraft | undefined => {
     const entry = isDrawingMode ? editorTarget?.draft : undefined;
     if (!entry || !editorTarget) return;
@@ -4145,7 +4154,9 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     ...draft,
     line: { ...draft.line, ...editedSchedule(draft.line), name: submitLineName, suspended: editorLineStatus === 'suspended' },
     action: editorLineStatus === 'deleted' ? 'delete' as const : undefined,
-    workspace: { ...draft.workspace, changed: (draft.workspace?.changed ?? true) || workspaceRouteChanged,
+    workspace: { ...draft.workspace, graph: { nodes: drawnPoints, edges: drawnEdges,
+        startNodeId: selectedPointIdx === null ? null : drawnPoints[selectedPointIdx]?.id ?? null },
+      changed: (draft.workspace?.changed ?? true) || workspaceRouteChanged,
       incomplete: Boolean((editorLineStatus !== 'deleted' && editorScheduleIncomplete) || drawingCompleteError || !submitCity.trim() || submitCity === '全国' || !submitLineName.trim()) },
   });
   const workspaceSteps = orderedWorkspaceSteps(workspaceRows, stationDrafts, workspaceOrder);
@@ -5337,6 +5348,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                   <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">不存在线路 · 审核后删除</span>
                 )}
               </div>
+              {editorPage && (editorRouteEndpoints.start || editorRouteEndpoints.end) && (
+                <p className="-mt-2 text-xs font-semibold text-slate-400">
+                  {editorRouteEndpoints.start || '—'} → {editorRouteEndpoints.end || '—'}
+                </p>
+              )}
 
               {editorPage && editorTarget?.siblings && editorTarget.siblings.length > 0 && (() => {
                 const isUnsuspending = Boolean(editorTarget.draft?.workspace?.originalSuspended && editorLineStatus === 'normal');
