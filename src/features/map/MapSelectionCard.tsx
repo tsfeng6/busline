@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { X, Edit3, Flag, ChevronLeft, ChevronRight } from 'lucide-react';
 import { OperatingHours } from '../../components/OperatingHours';
@@ -55,9 +55,20 @@ export function MapSelectionCard({
   onSelectPlatform,
 }: Props) {
   const [overview, setOverview] = useState<Point | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const sectionRefs = useRef(new Map<string, HTMLElement>());
+  const selectedPlatformKey = selectedStop?.platforms?.find(platform => platform.selected)?.key;
   const canShowOverview = Boolean(selectedStop?.platforms?.length && selectionPos);
   const isOverview = canShowOverview && overview === selectionPos;
   const split = canShowOverview && selectedStop && !isOverview ? splitPlatformLines(selectedStop, cardLineGroups) : undefined;
+  useEffect(() => {
+    if (!selectedPlatformKey || isOverview) return;
+    const container = scrollRef.current, node = sectionRefs.current.get(selectedPlatformKey);
+    if (!container || !node) return;
+    const containerRect = container.getBoundingClientRect(), nodeRect = node.getBoundingClientRect();
+    const top = nodeRect.top - containerRect.top + container.scrollTop;
+    container.scrollTo({ top: Math.max(0, top - 8), behavior: 'smooth' });
+  }, [selectedPlatformKey, isOverview, split?.platforms.length]);
   const sections = split
     ? [
         ...split.platforms.filter(platform => platform.selected || platform.groups.length)
@@ -178,9 +189,12 @@ export function MapSelectionCard({
           </div>
 
           {stationEditNotice && selectedStop && <p role="status" className="mb-2 text-xs text-m3-primary">{stationEditNotice}</p>}
-          <div key={isOverview ? 'station' : 'selection'} className="custom-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+          <div ref={scrollRef} key={isOverview ? 'station' : 'selection'} className="custom-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
             {sections.map(({ key, selected, heading, groups, framed }) => (
-              <section key={key} aria-label={heading}
+              <section key={key} ref={node => {
+                if (node) sectionRefs.current.set(key, node);
+                else sectionRefs.current.delete(key);
+              }} aria-label={heading}
                 title={framed ? '切换到该站台' : undefined}
                 onClick={framed ? () => onSelectPlatform(key) : undefined}
                 className={`space-y-2 ${framed
