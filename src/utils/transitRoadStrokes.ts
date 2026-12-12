@@ -7,7 +7,7 @@ type Match = Point & { path: number; distance: number; offset: number };
 type Sample = Point & { distance: number; vertex: boolean; narrow?: Match; wide?: Match };
 
 const narrowDistance = 8;
-const wideDistance = 12;
+const wideDistance = 10;
 const stepMeters = 9;
 const maxSamples = 60000;
 const maxChecks = 1500000;

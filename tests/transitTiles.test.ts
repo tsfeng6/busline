@@ -43,10 +43,10 @@ test('viewport strokes merge same-direction carriageways and ramps while preserv
   });
   const tile = { z: 15, x: 26982, y: 12410 };
   const main = route('a', 0, 1500, 4096, 1500);
-  const sameDirection = route('ab', 0, 1545, 4096, 1545);
+  const sameDirection = route('ab', 0, 1541, 4096, 1541);
   const opposite = route('b', 4096, 1520, 0, 1520);
   const anotherOpposite = route('bb', 4096, 1525, 0, 1525);
-  const distantParallel = route('bc', 0, 1566, 4096, 1566);
+  const distantParallel = route('bc', 0, 1549, 4096, 1549);
   const diverges = route('c', 400, 1520, 1400, 1520, 2200, 2000);
   const crossing = route('d', 900, 1000, 900, 2000);
   const separate = route('e', 300, 1670, 3500, 1670);
