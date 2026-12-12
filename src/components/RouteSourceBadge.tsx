@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { UserRound } from 'lucide-react';
+import { Map, UserRound } from 'lucide-react';
 import { routeEditRequest, type RouteDataSource } from '../utils/routeEditClient';
 
 const amap = { type: 'amap' } as const;
@@ -30,8 +30,10 @@ export function RouteSourceBadge({ city, id, name, lookup, legacyCreator }: {
 
   return <p className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-m3-secondary">
     {displayed.type === 'amap' ? <>
-      <img src="/amap-source.png" width={20} height={20} alt="" className="h-5 w-5 shrink-0 rounded" />
-      <span>高德数据</span>
+      <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-m3-primary-container text-m3-primary">
+        <Map size={14} aria-hidden="true" />
+      </span>
+      <span>网络综合数据</span>
     </> : <>
       <ContributorAvatar key={displayed.avatarUrl} avatarUrl={displayed.avatarUrl} />
       <span className="truncate" aria-label={`最近编辑者 ${displayed.name}`} title={`最近编辑者 · ${displayed.name}`}>{displayed.name}</span>
