@@ -98,7 +98,7 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
     return { narrow, wide };
   }
 
-  function snap(points: Float32Array) {
+  function snap(points: Float32Array, separate = false) {
     const trace: Sample[] = [];
     let distance = 0;
     for (let i = 2; i < points.length; i += 2) {
@@ -110,8 +110,22 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
         if (++samples > maxSamples || checks >= maxChecks) return points;
         const f = j / sections;
         const point = { x: x + dx * f, y: y + dy * f };
-        trace.push({ ...point, vertex: j === 0 || j === sections, distance: distance + f * length,
-          ...findMatches(point, dx / length, dy / length) });
+        const ux = dx / length, uy = dy / length;
+        const sample: Sample = { ...point, vertex: j === 0 || j === sections, distance: distance + f * length };
+        if (separate) {
+          const opposite = findMatches(point, -ux, -uy).narrow;
+          if (opposite && opposite.distance <= 2 * units) {
+            // Screen Y increases southward. Shift right of the shared centre,
+            // tapering at tile edges to keep neighbouring tiles connected.
+            const shift = 3 * units;
+            const fade = Math.min(1, point.x / step, point.y / step,
+              (TRANSIT_TILE_EXTENT - point.x) / step, (TRANSIT_TILE_EXTENT - point.y) / step);
+            sample.narrow = { ...opposite, distance: shift,
+              x: point.x + fade * ((opposite.x - point.x) / 2 - uy * shift),
+              y: point.y + fade * ((opposite.y - point.y) / 2 + ux * shift) };
+          }
+        } else Object.assign(sample, findMatches(point, ux, uy));
+        trace.push(sample);
       }
       distance += length;
     }
@@ -119,6 +133,7 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
     // Larger offsets need a longer same-direction run and a stable signed offset. This
     // keeps ordinary crossings and paths fanning out at a junction separate.
     for (const [mode, minimum, spread] of [['wide', 90, 9], ['narrow', 20, 10]] as const) {
+      if (separate && mode === 'wide') continue;
       let start = 0;
       while (start < trace.length) {
         const first = trace[start][mode];
@@ -126,7 +141,7 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
         let end = start + 1, low = first.offset, high = first.offset;
         for (; end < trace.length; end++) {
           const candidate = trace[end][mode];
-          if (!candidate || candidate.path !== first.path || selected.has(end)) break;
+          if (!candidate || (!separate && candidate.path !== first.path) || selected.has(end)) break;
           const nextLow = Math.min(low, candidate.offset), nextHigh = Math.max(high, candidate.offset);
           if (nextHigh - nextLow > spread) break;
           const previous = trace[end - 1][mode]!;
@@ -164,5 +179,15 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
     paths.forEach(points => indexPath(points, nextPath++));
     if (paths.some((points, index) => points !== route.paths[index])) merged.set(route, paths);
   }
-  return merged;
+  // Both directions must see the same unshifted index. Discard the entire
+  // separation pass if the tile budget runs out, never shift just one side.
+  if (tile.z < 15 || samples >= maxSamples || checks >= maxChecks) return merged;
+  const separated = new Map(merged);
+  for (const route of ordered) {
+    const paths = merged.get(route) ?? route.paths;
+    const display = paths.map(path => snap(path, true));
+    if (samples >= maxSamples || checks >= maxChecks) return merged;
+    if (display.some((path, i) => path !== paths[i])) separated.set(route, display);
+  }
+  return separated;
 }

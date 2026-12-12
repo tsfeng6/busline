@@ -306,8 +306,10 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
           for (const stop of data.stops) {
             if (settings.stationMode === 'terminal' && !stop.terminal) continue;
             if (stop.x < x || stop.x > x + size || stop.y < y || stop.y > y + size) continue;
-            const px = origin.x + (dx * stop.x + sx * stop.y) / EXTENT;
-            const py = origin.y + (dy * stop.x + sy * stop.y) / EXTENT;
+            const display = editorPage ? undefined : stop.road?.display;
+            const u = display?.[0] ?? stop.x, v = display?.[1] ?? stop.y;
+            const px = origin.x + (dx * u + sx * v) / EXTENT;
+            const py = origin.y + (dy * u + sy * v) / EXTENT;
             if (px < -stationRadius || py < -stationRadius || px > width + stationRadius || py > height + stationRadius) continue;
             let station = metadata.stops.get(stop);
             if (station === undefined) {

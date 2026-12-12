@@ -280,3 +280,15 @@ test('viewport cache bounds decoded memory, cancels irrelevant work and defers p
   cache.dispose();
   assert.equal(cache.bytes, 0);
 });
+
+test('shared centreline separates to the right in both directions without changing source geometry', () => {
+  const east = { city: '北京', id: 'a', name: 'F85路', paths: [Float32Array.of(100, 500, 1500, 500)] };
+  const west = { ...east, id: 'b', paths: [Float32Array.of(1500, 500, 100, 500)] };
+  const same = { ...east, id: 'c', name: 'F93路' };
+  const result = mergeTransitRoadStrokes([west, same, east], { z: 15, x: 26982, y: 12410 });
+  assert.ok(result.get(east)![0][1] > 510);
+  assert.ok(result.get(west)![0][1] < 490);
+  assert.deepEqual(result.get(same), result.get(east));
+  assert.equal(east.paths[0][1], 500);
+  assert.equal(west.paths[0][1], 500);
+});

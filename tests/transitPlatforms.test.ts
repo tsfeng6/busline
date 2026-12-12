@@ -130,3 +130,10 @@ test('all shared route numbers stay outside both carriageways even with reversed
   details.draw([], new Map());
   assert.deepEqual(rows, new Map([[87, new Set(names)], [137, new Set(names)]]));
 });
+
+test('opposite platforms on the same road stay distinct even within 26 metres', () => {
+  const road = { point: [116, 40] as [number, number], east: 1, north: 0, rail: false };
+  const a = { name: '天骄俊园小区', location: { lng: 116, lat: 40 }, road };
+  const b = { ...a, location: { lng: 116.00024, lat: 40 }, road: { ...road, east: -1 } };
+  assert.deepEqual(groupTransitPlatforms([a, b]), [[a], [b]]);
+});
