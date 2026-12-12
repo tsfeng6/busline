@@ -4747,6 +4747,14 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         tools={editorTools} editing={isDrawingMode} editorName={submitLineName} familyName={editorFamilyName}
         accountName={gameAccount?.displayName} mapReady={Boolean(mapInstance) && workspaceReady} linkedRouteName={editQuery.get('name')}
         accountId={gameAccount?.id} onEditDraft={openWorkspaceDraft}
+        onDeselectDraft={() => {
+          if (isRoutingRef.current || editorSubmitting || editorLineLoading) return;
+          saveActiveWorkspace();
+          cancelStationMove();
+          setDrawingMenu(undefined);
+          setSelectedEdgeId(null);
+          endEditorDrawing();
+        }}
         drafts={workspaceRows} activeDraftId={activeWorkspace}
         workspaceSteps={workspaceSteps} workspaceBlocked={workspaceBlocked} readyCount={readyWorkspaceRows.length + stationDrafts.length}
         onMoveStep={moveWorkspaceStep} onEditStation={draft => { setStationDraftToEdit(draft); setStationRename(draft.station); }}
