@@ -172,39 +172,51 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
       ctx.stroke(outline);
       ctx.fill(outline);
     }
-    for (const group of relations) {
-      const labelled: Point[] = [];
-      for (const platform of group) {
-        const [x, y] = pixels.get(platform.key)!;
-        if (labelled.some(([u, v]) => Math.hypot(x - u, y - v) < 140)) continue;
-        if (place(platform.name, x, y + 18, 0, '#55585c', 2.75) ||
-            place(platform.name, x, y - 18, 0, '#55585c', 2.75)) labelled.push([x, y]);
-      }
-    }
-    ctx.font = '600 12px system-ui, sans-serif';
-    const history = new Map<string, Anchor[]>();
-    for (const anchor of candidates) {
-      const { x, y, angle, labels, suspended } = anchor;
-      const sin = Math.sin(angle), cos = Math.cos(angle);
-      // Keep one label per slot. Give every line a turn before repeating nearby.
-      const choices = [...labels].map(label => {
-        let distance = Infinity;
-        for (const prior of history.get(label) ?? []) {
-          if (Math.cos(prior.angle - angle) < 0.9 || prior.suspended !== suspended) continue;
-          distance = Math.min(distance, Math.hypot(prior.x - x, prior.y - y));
+    const drawStationLabels = (minDistance: number) => {
+      ctx.font = '600 12px system-ui, sans-serif';
+      for (const group of relations) {
+        const labelled: Point[] = [];
+        for (const platform of group) {
+          const [x, y] = pixels.get(platform.key)!;
+          if (labelled.some(([u, v]) => Math.hypot(x - u, y - v) < minDistance)) continue;
+          if (place(platform.name, x, y + 18, 0, '#2f7a5b', 2.75) ||
+              place(platform.name, x, y - 18, 0, '#2f7a5b', 2.75)) labelled.push([x, y]);
         }
-        return { label, distance };
-      }).filter(entry => entry.distance >= repeat).sort((a, b) => b.distance - a.distance);
-      if (!choices.length) continue;
-      const side = outside(anchor);
-      for (const { label } of choices) {
-        if (!place(label, x - side * 13 * sin, y + side * 13 * cos, angle,
-          suspended ? '#516074' : '#154779')) continue;
-        const previous = history.get(label) ?? [];
-        previous.push(anchor);
-        history.set(label, previous);
-        break;
       }
+    };
+    const drawRouteLabels = () => {
+      ctx.font = '600 12px system-ui, sans-serif';
+      const history = new Map<string, Anchor[]>();
+      for (const anchor of candidates) {
+        const { x, y, angle, labels, suspended } = anchor;
+        const sin = Math.sin(angle), cos = Math.cos(angle);
+        // Keep one label per slot. Give every line a turn before repeating nearby.
+        const choices = [...labels].map(label => {
+          let distance = Infinity;
+          for (const prior of history.get(label) ?? []) {
+            if (Math.cos(prior.angle - angle) < 0.9 || prior.suspended !== suspended) continue;
+            distance = Math.min(distance, Math.hypot(prior.x - x, prior.y - y));
+          }
+          return { label, distance };
+        }).filter(entry => entry.distance >= repeat).sort((a, b) => b.distance - a.distance);
+        if (!choices.length) continue;
+        const side = outside(anchor);
+        for (const { label } of choices) {
+          if (!place(label, x - side * 13 * sin, y + side * 13 * cos, angle,
+            suspended ? '#516074' : '#154779')) continue;
+          const previous = history.get(label) ?? [];
+          previous.push(anchor);
+          history.set(label, previous);
+          break;
+        }
+      }
+    };
+    if (zoom < 15) {
+      drawRouteLabels();
+      drawStationLabels(zoom < 14 ? 220 : 180);
+    } else {
+      drawStationLabels(140);
+      drawRouteLabels();
     }
     ctx.restore();
   }
