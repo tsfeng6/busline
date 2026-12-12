@@ -13,7 +13,7 @@ export function StationRenameDialog({ station, draft, onClose, onSave }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const originalName = station.name.replace(/[（(]公交(?:车)?站[）)]$/, '').trim();
-  const [name, setName] = useState(draft?.newName ?? originalName);
+  const [name, setName] = useState(draft?.newName || originalName);
   const [reason, setReason] = useState(draft?.reason ?? '');
   const [photos, setPhotos] = useState<string[]>(draft?.photos ?? []);
   const [readingPhotos, setReadingPhotos] = useState(false);

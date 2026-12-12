@@ -69,7 +69,8 @@ import { isValidBusLineName, lineBaseIdentity, matchesReturnedLine, routeFamilyI
 import { segmentGridKeys, type StationCoverageDepth } from './utils/stationCoverage';
 import { stationGroupRadius, stopNameKey } from './utils/stopIdentity';
 import { buildWorkspaceSubmission, orderedWorkspaceSteps, type StationDraft, type StationWorkspacePlan } from './features/editor/workspaceSubmission';
-import type { StationToRename } from './utils/stationRename';
+import { EditorMapPick, pickEditorFeature, type MapPick } from './features/editor/EditorMapPick';
+import { stationStopMatches, type StationToRename } from './utils/stationRename';
 import { StationRenameDialog } from './features/review/StationRenameDialog';
 import { joinLineSegments, roadNetworkStyle } from './utils/mapPerformance';
 import { getLatLng, projectMapPointToSegment } from './utils/mapGeometry';
@@ -323,6 +324,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const focusCustomApiRef = useRef(false);
   const [publishedCitySummary, setPublishedCitySummary] = useState<PublishedCity | null>(null);
   const [cityDataNotice, setCityDataNotice] = useState<string | null>(null);
+  const [editorPick, setEditorPick] = useState<MapPick>();
+  const pickEditorRef = useRef<(point: [number, number]) => void>(() => {});
   const pickViewportRef = useRef<(point: [number, number]) => boolean>(() => false);
   const selectedViewportRoutesRef = useRef<ViewportRoute[]>([]);
   const viewportSelectionRef = useRef<ViewportTransitSelection | null>(null);
@@ -2488,7 +2491,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       const pixel = map.lngLatToContainer(e.lnglat);
       const edge = findDrawingEdge(map, pixel);
       setSelectedEdgeId(edge?.edgeId ?? null);
-      if (edge) setSelectedPointIdx(null);
+      if (edge) { setSelectedPointIdx(null); setEditorPick(undefined); }
+      else pickEditorRef.current(getLatLng(e.lnglat));
       return;
     }
 
@@ -3473,6 +3477,33 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     onSelectPlatform: handleSelectPlatform, stationLineStats, getStopColor,
   });
 
+  pickEditorRef.current = point => {
+    const layer = viewportSelectionRef.current;
+    if (!editorPage || reviewing || !mapInstance || !layer || editorSubmitting || editorLineLoading || (gameAccount && !workspaceReady)) return;
+    setEditorPick(pickEditorFeature(layer, point, p => mapInstance.lngLatToContainer(p)));
+  };
+  useEffect(() => {
+    const close = () => setEditorPick(undefined);
+    close();
+    mapInstance?.on('movestart', close);
+    mapInstance?.on('zoomstart', close);
+    window.addEventListener('resize', close);
+    return () => {
+      mapInstance?.off('movestart', close);
+      mapInstance?.off('zoomstart', close);
+      window.removeEventListener('resize', close);
+    };
+  }, [mapInstance, editorPage, reviewing, drawingSubMode, editorTarget, editorSubmitting, owner]);
+
+  const addPickedStation = (station: StationToRename) => {
+    const existing = stationDrafts.find(draft => draft.station.city === station.city &&
+      stationStopMatches(draft.station, stopNameKey(station.name), station.location));
+    const draft = existing ?? { localId: crypto.randomUUID(), station, newName: '', reason: '', photos: [], cities: [] };
+    if (!existing) setStationDrafts(current => [...current, draft]);
+    setStationDraftToEdit(draft);
+    setStationRename(draft.station);
+  };
+
   useMapLifecycle({
     gamePage, containerRef, mapRef, initialZoom: zoomLevel, setMapInstance, setLoading, setCurrentCity, setZoomLevel,
     markerGroupRef, lineGroupRef, priorityCoverageRef, satelliteLayerRef, roadNetLayerRef,
@@ -3484,7 +3515,10 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     handleDrawingMapClick(e);
     return;
   }
-  if (editorPageRef.current) return;
+  if (editorPageRef.current) {
+    if (e?.lnglat) pickEditorRef.current(getLatLng(e.lnglat));
+    return;
+  }
   if (coverageActiveRef.current) {
     if (e?.lnglat) pickCoverageStopAt(getLatLng(e.lnglat));
     return;
@@ -3777,6 +3811,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         return;
       }
       if (!e?.lnglat) return;
+      if (editorPageRef.current) { pickEditorRef.current(getLatLng(e.lnglat)); return; }
       const clickLngLat = getLatLng(e.lnglat);
       if (handlePlannerMapClick(clickLngLat, map)) return;
 
@@ -4252,7 +4287,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const workspaceSteps = orderedWorkspaceSteps(workspaceRows, stationDrafts, workspaceOrder);
   const pendingWorkspaceRows = workspaceRows.filter(draft => draft.workspace?.changed ?? true);
   const readyWorkspaceRows = pendingWorkspaceRows.filter(draft => !draft.workspace?.incomplete && !draft.missingTarget);
-  const workspaceBlocked = readyWorkspaceRows.length !== pendingWorkspaceRows.length;
+  const workspaceBlocked = readyWorkspaceRows.length !== pendingWorkspaceRows.length
+    || stationDrafts.some(draft => !draft.newName.trim() || !draft.reason.trim());
   const moveWorkspaceStep = (id: string, offset: -1 | 1) => {
     const order = workspaceSteps.map(step => step.draft.localId);
     const index = order.indexOf(id);
@@ -4332,7 +4368,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setEditorDrafts(drafts => drafts.filter(entry => entry.localId !== id));
   };
   const sendEditorDrafts = async (contribution: Contribution) => {
-    if (editorSubmitting || !gameAccount || isRoutingRef.current) return;
+    if (workspaceBlocked || editorSubmitting || !gameAccount || isRoutingRef.current) return;
     const fresh = saveActiveWorkspace();
     const workspace = editorDrafts.map(draft => draft.localId === fresh?.localId ? fresh : draft);
     const selected = workspace.filter(draft => draft.workspace?.changed ?? true);
@@ -4769,6 +4805,18 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           />
           <div ref={containerRef} data-moving-station={isMovingStation}
             className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
+          {editorPage && !reviewing && editorPick && containerRef.current && <EditorMapPick
+            pick={editorPick} width={containerRef.current.clientWidth} height={containerRef.current.clientHeight}
+            close={() => setEditorPick(undefined)}
+            addStation={station => {
+              setEditorPick(undefined);
+              if (!gameAccount) { setSettingsTab('profile'); setShowSettings(true); return; }
+              if (workspaceReady) addPickedStation(station);
+            }}
+            addRoute={route => {
+              setEditorPick(undefined);
+              if (!gameAccount || workspaceReady) void openWorkspaceDirection(route);
+            }} />}
           {editorPage && !reviewing && (
             <div
               ref={editorSearchContainerRef}

@@ -304,8 +304,8 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
                 {moveControls}
                 <div className="flex items-start gap-1">
                   <div className="min-w-0 flex-1 break-words p-1 text-sm">
-                    <strong>{draft.station.name} → {draft.newName}</strong>
-                    <p className="text-xs text-m3-secondary">站名修改 · 待提交 {remaining.reduce((sum, city) => sum + city.directions, 0)} 个方向</p>
+                    <strong>{draft.station.name}{draft.newName && ' → ' + draft.newName}</strong>
+                    <p className="text-xs text-m3-secondary">站名修改 · {draft.newName ? `待提交 ${remaining.reduce((sum, city) => sum + city.directions, 0)} 个方向` : '待完善'}</p>
                     {!!draft.completedCities?.length && <p className="text-xs">已提交 · {draft.completedCities.join('、')}</p>}
                   </div>
                   <button type="button" aria-label={`编辑站名修改 · ${draft.station.name}`} className="workspace-control p-1 text-m3-primary"
