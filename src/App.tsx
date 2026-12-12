@@ -27,7 +27,7 @@ import { useDrawingHistory } from './features/editor/useDrawingHistory';
 import { useDrawingContextMenu } from './features/editor/useDrawingContextMenu';
 import type { DrawingSubMode } from './features/editor/drawingState';
 import { useStationMove } from './features/editor/useStationMove';
-import { applyReverseRoad, planReverseRoad } from './utils/reverseRoad';
+import { applyPublishedReverse, applyReverseRoad, planReverseRoad, recoverReverseSegments } from './utils/reverseRoad';
 import { reverseDirection, choosePlatform, type PlatformChoice } from './utils/reverseDirection';
 import { createWorkspaceBranch, nextWorkspaceBranchNumber, workspaceBranchBase } from './utils/workspaceBranch';
 import { orientPublishedRoute } from './utils/routeDirectionOrder';
@@ -4348,14 +4348,25 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       const id = crypto.randomUUID();
       const branch = reverseDirection(source, id, dataset?.lines ?? [],
         [...local.map(item => item.line), ...(source.workspace?.siblings ?? []).map(item => item.line)]);
-      const stops = branch.workspace?.graph?.nodes.filter(node => node.isStop);
-      if (stops?.length && stops.every(node => node.reverseChoices?.length === 0)) {
+      if (!applyPublishedReverse(branch, dataset?.lines ?? [])) {
         setEditorLineLoading(true);
         try {
           const road = await planReverseRoad((window as any).AMap, branch.line.path);
           if (!editorPageRef.current) return;
-          if (!applyReverseRoad(branch, road) &&
-            !window.confirm('未能确认对侧道路。保留反转草稿，手动修正走向和站台？')) return;
+          if (!applyReverseRoad(branch, road)) {
+            const matched = recoverReverseSegments(branch, dataset?.lines ?? [], road);
+            const total = (branch.line.via_stops?.length ?? 1) - 1;
+            if (!matched) {
+              const stops = branch.workspace?.graph?.nodes.filter(n => n.isStop) ?? [];
+              for (const stop of stops.slice(1)) {
+                stop.reviewIncomingRoad = true;
+                stop.reverseChoices ??= [];
+              }
+            }
+            if (matched < total && !window.confirm(matched
+              ? `已匹配 ${matched}/${total} 个站间路段，其余沿用原路。继续手动核实？`
+              : '未能确认对侧道路。保留反转草稿，手动修正走向和站台？')) return;
+          }
         } finally {
           setEditorLineLoading(false);
         }
@@ -5047,7 +5058,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                                     {orderPos + 1}
                                   </span>
                                   <span className={`truncate text-xs ${isSelected ? 'font-extrabold text-m3-on-primary-container' : 'font-semibold text-slate-800'}`}>
-                                    {point.reverseChoices && <span className={point.roadSuggested || point.reverseChoices.length ? 'text-amber-700' : 'text-red-600'}>待核实 · </span>}
+                                    {point.reverseChoices && <span className={point.roadSuggested || point.reverseChoices.length ? 'text-amber-700' : 'text-red-600'}>{point.reviewIncomingRoad ? '核实上段 · ' : '待核实 · '}</span>}
                                     {point.name || `站点${orderPos + 1}`}
                                   </span>
                                 </button>

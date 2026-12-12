@@ -93,6 +93,8 @@ export function reverseDirection(source: EditorDraft, id: string, published: Bus
     const node = nodes[index];
     if (options.length === 1 && stopNameKey(options[0].name) === stopNameKey(stop.name) && options[0].direction && options[0].meters <= 60) {
       graph = choosePlatform(graph, node.id, options[0]);
+      const matched = graph.nodes.find(n => n.id === node.id)!;
+      matched.matchedPlatform = true;
       line.via_stops![index].location = { ...options[0].location };
     } else node.reverseChoices = options;
   });
