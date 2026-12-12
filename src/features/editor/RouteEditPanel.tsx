@@ -29,7 +29,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
   onMoveStep: (id: string, offset: -1 | 1) => void;
   onEditStation: (draft: StationDraft) => void;
   onRemoveStation: (id: string) => void;
-  accountId?: string; onEditDraft: (draft: EditorDraft) => void; onEditInfo: (draft: EditorDraft) => void; onBranchDraft: (draft: EditorDraft) => Promise<void>;
+  accountId?: string; onEditDraft: (draft: EditorDraft) => void; onEditInfo: (draft: EditorDraft) => void; onBranchDraft: (draft: EditorDraft, reverse?: boolean) => Promise<void>;
   submitting: boolean; submitNotice: string; onSubmitDrafts: (contribution: Contribution) => Promise<void>; onRemoveDraft: (id: string) => void;
   onPreviewDrafts?: (previews: DraftPreview[]) => void;
   tools: ReactNode; editing: boolean; editorName?: string; familyName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
@@ -340,7 +340,9 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
                   aria-label={`移除 ${draft.line.name}`} disabled={submitting || openingDraft}
                   onClick={() => { removePreview(previewId); onRemoveDraft(draft.localId); }}><X size={16}/></button>
               </div>
-              {menuOpen && <div id={menuId} className="my-1 flex justify-end">
+              {menuOpen && <div id={menuId} className="my-1 flex flex-wrap justify-end gap-1">
+                <button type="button" className={secondary + ' relative z-20'} disabled={submitting || openingDraft || creatingBranch}
+                  onClick={() => void createBranch(draft, true)}>生成反向交路</button>
                 <button type="button" className={secondary + ' relative z-20'} disabled={submitting || openingDraft || creatingBranch}
                   onClick={() => void createBranch(draft)}>{creatingBranch ? '正在创建…' : '基于此线路新建'}</button>
               </div>}

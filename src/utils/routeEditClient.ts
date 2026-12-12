@@ -68,6 +68,7 @@ export type RouteSubmissionItem = { line: BusLine; target?: string; action?: 'de
 export type EditorDraft = RouteSubmissionItem & {
   localId: string; city: string; revision?: string; rejectionReason?: string; missingTarget?: boolean;
   workspace?: {
+    reversePending?: boolean;
     graph?: DrawingGraph; serviceCalendarDraft?: ServiceCalendarDraft; changed: boolean; incomplete: boolean;
     siblings?: EditableLine['siblings']; originalSuspended?: boolean; applyToAll?: boolean;
   };

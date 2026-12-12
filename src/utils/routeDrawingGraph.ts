@@ -11,6 +11,7 @@ export type DrawnNode = {
   isStop: boolean;
   stationLocation?: LatLngPoint;
   wasMovedStop?: true;
+  reverseChoices?: import("./reverseDirection").PlatformChoice[];
 };
 
 export type DrawnEdge = {

@@ -73,6 +73,9 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
 
   for (const step of steps) {
     if (step.type === 'route') {
+      const workspace = step.draft.workspace;
+      if (workspace?.reversePending || workspace?.graph?.nodes.some(node => node.isStop && node.reverseChoices))
+        throw Error('请先核实反向交路。');
       const { city, line, target, action, base, reason, photos, source, localId } = step.draft;
       const group = getCity(city);
       let next = line;
