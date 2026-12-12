@@ -358,18 +358,19 @@ test('editing requires login, and review requires both role and matching city pe
     assert.match((await itemPhoto.json()).name, new RegExp('^' + itemId + '_'));
     await roles('author', true, ['上海']);
     assert.equal((await request('author', `/orders/${rejected}/submit`, 'POST')).status, 200);
-    assert.equal((await request('author', `/orders/${rejected}/review`, 'POST', { decision: 'approved' })).status, 403);
+    assert.ok((await request('author', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
+    assert.equal((await request('author', `/orders/${rejected}`).then(r => r.json())).canReview, true);
     await roles('author', false, []);
-    assert.ok(!(await request('reviewer', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
+    assert.ok((await request('reviewer', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
     assert.ok((await request('owner', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === rejected));
-    assert.equal((await request('reviewer', `/orders/${rejected}/review`, 'POST', { decision: 'approved' })).status, 403);
+    assert.equal((await request('reviewer', `/orders/${rejected}`).then(r => r.json())).canReview, true);
     const overlap = await request('owner', `/orders/${rejected}`).then(r => r.json());
     assert.equal(overlap.items.find((item: { item_id: string }) => item.item_id === overlapId).sameName, 1);
     const overwrite = await request('owner', `/orders/${rejected}/items/${overlapId}`).then(r => r.json());
     assert.equal(overwrite.options.length, 1);
     const replacementPath = `/orders/${rejected}/items/${overlapId}/replacement`;
     const selection = { target: overwrite.options[0].target, revision: overwrite.revision };
-    assert.equal((await request('reviewer', replacementPath, 'PUT', selection)).status, 403);
+    assert.equal((await request('reviewer', replacementPath, 'PUT', selection)).status, 409);
     assert.equal((await request('owner', replacementPath, 'PUT', selection)).status, 409);
     assert.equal((await request('owner', `/orders/${rejected}/review`, 'POST', { decision: 'rejected' })).status, 400);
     assert.equal((await request('owner', `/orders/${rejected}/review`, 'POST', { decision: 'rejected', reason: '请补发车公告' })).status, 200);
@@ -505,6 +506,15 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await apply('author', '北京')).status, 201);
     assert.equal((await apply('owner', '北京')).status, 409);
 
+    const selfOrder = (await request('reviewer', '/orders', 'POST', { city: '上海', mode: 'draw', revision }).then(r => r.json())).id;
+    assert.equal((await request('reviewer', `/orders/${selfOrder}/items/${randomUUID()}`, 'PUT', {
+      line: { ...baseLine, id: 'reviewer-route', name: '9路(甲--乙)' },
+    })).status, 200);
+    assert.equal((await request('reviewer', `/orders/${selfOrder}/submit`, 'POST')).status, 200);
+    assert.ok((await request('reviewer', '/orders').then(r => r.json())).orders.some((row: { id: string }) => row.id === selfOrder));
+    assert.ok((await request('reviewer', '/orders?review=1').then(r => r.json())).orders.some((row: { id: string }) => row.id === selfOrder));
+    assert.equal((await request('reviewer', `/orders/${selfOrder}`).then(r => r.json())).canReview, true);
+    assert.equal((await request('reviewer', `/orders/${selfOrder}/review`, 'POST', { decision: 'approved' })).status, 200);
 
   } finally {
     server.close();
