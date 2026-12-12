@@ -2,6 +2,7 @@ import { nextWorkspaceBranchNumber, workspaceBranchBase } from '../utils/workspa
 import { orientPublishedRoute } from '../utils/routeDirectionOrder';
 import { contestRouteEndpoints } from '../utils/contestRouteName';
 import { AmapKeyStore, amapKeyFormat, isAmapKeyKind } from './amapKeyStore';
+import { createContentModerator } from './contentModeration';
 import { contributionSources, contributionVersion, requiresSourceNote, reviewerContributionVersion, reviewerCreditCutoff, type Contribution } from '../utils/contributionAgreement';
 import express, { type Request, type Response } from 'express';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -485,6 +486,10 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   };
 
   const amapKeys = new AmapKeyStore(db);
+  const findBannedWord = createContentModerator(env);
+  const assertClean = (value: string, field: string) => {
+    if (findBannedWord(value)) throw fail(400, `${field}包含违禁词，请修改后再提交。`);
+  };
 
   // Reviewers may review any submission in their cities, including their own; only owner edits stay manager-only.
   const restricted = (order: Order) => owners.has(order.author);
@@ -860,6 +865,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const charLen = Array.from(content).length;
     if (charLen < 1) throw fail(400, '评论内容不能为空。');
     if (charLen > 100) throw fail(400, '评论最多 100 字。');
+    assertClean(content, '评论内容');
     const now = Date.now();
     const existing = one(
       'SELECT id, created_at FROM route_comments WHERE city = ? AND route_key = ? AND user_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
@@ -1006,8 +1012,11 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
   }));
 
   function proposed(city: string, input: unknown) {
-    try { return normalizeProposedRoute(city, input); }
-    catch (error) { throw fail(400, error instanceof Error ? error.message : '线路数据无效。'); }
+    try {
+      const line = normalizeProposedRoute(city, input);
+      assertClean([line.name, ...(line.via_stops ?? []).map(stop => stop.name), line.scheduleDescription || ''].join('\n'), '线路信息');
+      return line;
+    } catch (error) { throw fail(400, error instanceof Error ? error.message : '线路数据无效。'); }
   }
   async function stationPlan(input: any) {
     const city = cityKey(input?.city);
@@ -1060,6 +1069,8 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     const contribution = readContribution(req.body?.contribution);
     const newName = stationRenameName(req.body?.newName);
     const reason = cleanReason(req.body?.reason ?? '');
+    assertClean(newName, '站名');
+    assertClean(reason, '变更理由');
     if (!reason) throw fail(400, '请填写修改理由。');
     const inputPhotos: unknown = req.body?.photos ?? [];
     if (!Array.isArray(inputPhotos) || inputPhotos.length > 5) throw fail(400, '最多上传五张审核图片。');
@@ -1229,6 +1240,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
         const item = input?.id;
         if (typeof item !== 'string' || !idPattern.test(item)) throw fail(400, '提交条目无效。');
         const reason = cleanReason(input.reason ?? '');
+        assertClean(reason, '变更理由');
         if (order.mode === 'batch' && !reason) throw fail(400, '批量新增和修改每条都需要理由。');
         const line = proposed(order.city, input.line);
         const requestedTarget = typeof input.target === 'string' ? input.target : undefined;
@@ -1784,6 +1796,7 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
       const charLen = Array.from(content).length;
       if (charLen < 1) throw fail(400, '反馈内容不能为空。');
       if (charLen > 100) throw fail(400, '反馈内容最多 100 字。');
+      assertClean(content, '反馈内容');
       const forwarded = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'].split(',')[0].trim() : '';
       const ip = (forwarded || req.ip || 'unknown').replace(/^::ffff:/, '').slice(0, 64);
       const now = Date.now();

@@ -1,6 +1,7 @@
 import { createWorkspaceBranch } from '../src/utils/workspaceBranch';
 import { createWorkspaceBranch, nextWorkspaceBranchNumber, workspaceBranchBase } from '../src/utils/workspaceBranch';
 import { contributionVersion, reviewerContributionVersion, reviewerCreditCutoff } from '../src/utils/contributionAgreement';
+import { createContentModerator } from '../src/server/contentModeration';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
@@ -26,6 +27,15 @@ const baseLine: BusLine = {
 };
 
 const consent = { contribution: { accepted: true, version: contributionVersion, source: 'firsthand', sourceNote: '现场调查' } };
+
+test('content moderation catches normalized banned words and accepts configured extras', () => {
+  const check = createContentModerator({} as NodeJS.ProcessEnv);
+  assert.ok(check('这是傻逼'));
+  assert.ok(check('代 开 发 票'));
+  assert.equal(check('1路(甲--乙)'), undefined);
+  const extra = createContentModerator({ CONTENT_BANNED_WORDS: '测试违禁' } as NodeJS.ProcessEnv);
+  assert.ok(extra('这是一条测试违禁内容'));
+});
 
 test('the editor accepts a session verified by the existing Busline gateway', async t => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-auth-'));
