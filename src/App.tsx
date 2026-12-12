@@ -3349,9 +3349,15 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     const platforms = selectedStop?.platforms;
     if (!platforms?.length) return;
     const next = selectStationPlatforms(platforms, key);
-    if (next === platforms) return;
-    const location = next[0]?.locations[0];
-    if (location) setSelectionPos(location);
+    const selected = next.find(platform => platform.selected);
+    const location = selected?.locations[0];
+    if (!selected || !location) return;
+    setSelectionPos(location);
+    const map = mapRef.current;
+    if (map) {
+      if ((map.getZoom?.() ?? 0) < 16) map.setZoomAndCenter?.(16, location);
+      else map.setCenter?.(location);
+    }
     setSelectedStop((previous: any) => previous ? { ...previous, platforms: next } : previous);
   }, [selectedStop?.platforms]);
 

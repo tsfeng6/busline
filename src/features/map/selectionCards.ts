@@ -26,7 +26,7 @@ export type RouteCardGroup = { key: string; city: string; name: string; directio
 
 
 const PLATFORM_POSITION_TOLERANCE = 4;
-export type StationPlatform = { key: string; locations: readonly Point[]; lines: readonly string[]; ordinal?: number };
+export type StationPlatform = { key: string; locations: readonly Point[]; lines: readonly string[]; ordinal?: number; selected?: boolean };
 
 function closestPlatform(point: Point, platforms: readonly StationPlatform[]) {
   let nearest: StationPlatform | undefined;
@@ -74,24 +74,27 @@ export function stationPlatformsAt(name: string, origin: Point, visible: readonl
     .map(({ key, members, lines }) => ({
       key, locations: members.map(({ location: { lng, lat } }): Point => [lng, lat]), lines,
     }));
-  const ordinals = new Map(orderStationPlatforms(platforms).map((platform, index) => [platform.key, index + 1]));
   const selected = platforms.find(platform => platform.key === selectedKey)
     ?? closestPlatform(origin, platforms)
+    ?? platforms[0]
     ?? { key: `point:${origin.join(',')}`, locations: [origin], lines: [] };
-  return [selected, ...platforms.filter(platform => platform !== selected)]
-    .map(platform => ({ ...platform, ordinal: ordinals.get(platform.key) ?? 1 }));
+  if (!platforms.length) return [{ ...selected, ordinal: 1, selected: true }];
+  const ordered = orderStationPlatforms(platforms);
+  return ordered.map((platform, index) => ({
+    ...platform, ordinal: index + 1, selected: platform.key === selected.key,
+  }));
 }
 
 export function selectStationPlatforms(platforms: readonly StationPlatform[], key: string) {
-  const normalized = platforms.map((platform, index) => ({ ...platform, ordinal: platform.ordinal ?? index + 1 }));
-  const selected = normalized.find(platform => platform.key === key);
-  if (!selected || normalized[0]?.key === key) return normalized;
-  return [selected, ...normalized.filter(platform => platform !== selected)];
+  return platforms.map((platform, index) => ({
+    ...platform, ordinal: platform.ordinal ?? index + 1, selected: platform.key === key,
+  }));
 }
 
 export function splitPlatformLines(stop: MapSelectedStop, groups: readonly RouteCardGroup[]) {
   const platforms = [...(stop.platforms ?? [])];
-  const origin = platforms[0]?.locations[0];
+  const selectedPlatform = platforms.find(platform => platform.selected) ?? platforms[0];
+  const origin = selectedPlatform?.locations[0];
   const name = stopNameKey(stop.name);
   const assigned = new Map<string, Map<string, RouteCardGroup>>();
   const tileLines = new Map<string, string[]>();
@@ -114,7 +117,7 @@ export function splitPlatformLines(stop: MapSelectedStop, groups: readonly Route
         if (!point.every(Number.isFinite) || distanceMeters(point, origin) > stationGroupRadius) continue;
         let platform = closestPlatform(point, platforms);
         if (!platform) {
-          platform = { key: `point:${point.join(',')}`, locations: [point], lines: [] };
+          platform = { key: `point:${point.join(',')}`, locations: [point], lines: [], selected: false };
           platforms.push(platform);
         }
         platformKeys.add(platform.key);
@@ -130,15 +133,13 @@ export function splitPlatformLines(stop: MapSelectedStop, groups: readonly Route
     }
   }
 
-  const [selected, ...others] = platforms;
-  if (origin) {
-    others.sort((a, b) =>
-      (a.ordinal ?? 0) - (b.ordinal ?? 0)
-      || distanceMeters(a.locations[0], origin) - distanceMeters(b.locations[0], origin) || a.key.localeCompare(b.key));
-  }
+  const ordered = platforms.slice().sort((a, b) =>
+    (a.ordinal ?? 999) - (b.ordinal ?? 999)
+    || (origin ? distanceMeters(a.locations[0], origin) - distanceMeters(b.locations[0], origin) : 0)
+    || a.key.localeCompare(b.key));
   return {
-    platforms: (selected ? [selected, ...others] : []).map(({ key, ordinal }, index) => ({
-      key, selected: index === 0, ordinal, groups: [...(assigned.get(key)?.values() ?? [])],
+    platforms: ordered.map(({ key, ordinal }, index) => ({
+      key, selected: key === selectedPlatform?.key, ordinal, groups: [...(assigned.get(key)?.values() ?? [])],
     })),
     unlocated: [...unlocated.values()],
   };

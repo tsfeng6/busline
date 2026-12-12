@@ -19,7 +19,7 @@ interface SelectionSdk {
   Pixel: new (x: number, y: number) => unknown;
 }
 
-type PlatformPin = { key: string; ordinal?: number; locations: readonly Point[] };
+type PlatformPin = { key: string; ordinal?: number; selected?: boolean; locations: readonly Point[] };
 interface SelectionPinOptions {
   mapRef: RefObject<SelectionMap | null>;
   map?: SelectionMap | null;
@@ -108,7 +108,7 @@ export function useSelectionPin({
     };
     clear();
     if (!map || !AMap || !platforms?.length) return clear;
-    for (const platform of platforms.slice(1)) {
+    for (const platform of platforms.filter(platform => !platform.selected)) {
       const location = platform.locations[0];
       if (!location || !location.every(Number.isFinite)) continue;
       const label = String(platform.ordinal ?? '');

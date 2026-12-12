@@ -34,12 +34,12 @@ test('a single stroke groups nearby same-name platforms while parallel streets a
   const chosen = stationPlatformsAt(d.name, [d.location.lng, d.location.lat], visible, '4');
   assert.deepEqual(chosen.map(platform => platform.key), ['4']);
   const platforms = stationPlatformsAt(a.name, [a.location.lng, a.location.lat], visible, '3');
-  assert.deepEqual(platforms.map(platform => platform.key), ['3', '0', '1', '2']);
-  assert.deepEqual(new Set(platforms.map(platform => platform.ordinal)), new Set([1, 2, 3, 4]));
+  assert.deepEqual(platforms.map(platform => platform.key), ['1', '3', '0', '2']);
+  assert.deepEqual(platforms.map(platform => platform.ordinal), [1, 2, 3, 4]);
+  assert.equal(platforms.find(platform => platform.selected)?.key, '3');
   const switched = selectStationPlatforms(platforms, '1');
-  assert.deepEqual(switched.map(platform => platform.key), ['1', '3', '0', '2']);
-  const ordinals = new Map(platforms.map(platform => [platform.key, platform.ordinal]));
-  assert.ok(switched.every(platform => platform.ordinal === ordinals.get(platform.key)));
+  assert.deepEqual(switched.map(platform => platform.key), platforms.map(platform => platform.key));
+  assert.equal(switched.find(platform => platform.selected)?.key, '1');
 });
 
 test('station platforms are numbered from west clockwise', () => {
