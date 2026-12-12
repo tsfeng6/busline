@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { pickEditorFeature } from '../src/features/editor/EditorMapPick';
+import { pickEditorFeature, pickStation } from '../src/features/editor/EditorMapPick';
 import type { ViewportTransitSelection, ViewportStop } from '../src/components/ViewportTransitLayer';
 
 const project = ([x, y]: [number, number]) => ({ x, y });
@@ -21,4 +21,14 @@ test('editor chooses the station over a line and keeps its actual location', () 
 test('editor road cards preserve both direction IDs, empty clicks dismiss', () => {
   assert.deepEqual(pickEditorFeature(layer, [70, 42], project)?.routes.map(r => r.id), ['1', '2', '0']);
   assert.equal(pickEditorFeature({ ...layer, routesAt: () => [] }, [70, 42], project), undefined);
+});
+
+test('right click shows only the nearest platform services and excludes passing routes', () => {
+  const nearby = { ...layer, stops: () => [
+    { ...stop, lines: ['10路', '2路'] }, { ...stop, lines: ['2路'] },
+    { ...stop, location: { lng: 123, lat: 39 }, lines: ['5路'] },
+  ] };
+  assert.deepEqual(pickStation(nearby, { x: 118, y: 39 }, project, true)?.serving, ['2路', '10路']);
+  assert.equal(pickStation(nearby, { x: 60, y: 39 }, project, true), undefined);
+  assert.equal(pickEditorFeature(nearby, [118, 39], project)?.serving, undefined);
 });

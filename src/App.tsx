@@ -69,7 +69,7 @@ import { isValidBusLineName, lineBaseIdentity, matchesReturnedLine, routeFamilyI
 import { segmentGridKeys, type StationCoverageDepth } from './utils/stationCoverage';
 import { stationGroupRadius, stopNameKey } from './utils/stopIdentity';
 import { buildWorkspaceSubmission, orderedWorkspaceSteps, type StationDraft, type StationWorkspacePlan } from './features/editor/workspaceSubmission';
-import { EditorMapPick, pickEditorFeature, type MapPick } from './features/editor/EditorMapPick';
+import { EditorMapPick, pickStation, pickEditorFeature, type MapPick } from './features/editor/EditorMapPick';
 import { stationStopMatches, type StationToRename } from './utils/stationRename';
 import { StationRenameDialog } from './features/review/StationRenameDialog';
 import { joinLineSegments, roadNetworkStyle } from './utils/mapPerformance';
@@ -324,6 +324,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const focusCustomApiRef = useRef(false);
   const [publishedCitySummary, setPublishedCitySummary] = useState<PublishedCity | null>(null);
   const [cityDataNotice, setCityDataNotice] = useState<string | null>(null);
+  const [workspaceCollapsed, setWorkspaceCollapsed] = useState(false);
   const [editorPick, setEditorPick] = useState<MapPick>();
   const pickEditorRef = useRef<(point: [number, number]) => void>(() => {});
   const pickViewportRef = useRef<(point: [number, number]) => boolean>(() => false);
@@ -1459,7 +1460,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       window.setTimeout(() => { try { map.resize(); } catch {} }, delay),
     );
     return () => { timers.forEach(id => window.clearTimeout(id)); };
-  }, [exploreCity, editorPage, editorTab, isDrawingMode, mapInstance]);
+  }, [exploreCity, editorPage, editorTab, isDrawingMode, mapInstance, workspaceCollapsed]);
 
   // Timeline playback loop in explore mode
   useEffect(() => {
@@ -2435,7 +2436,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
 
   const openDrawingContextMenu = (event: MouseEvent, surface: HTMLDivElement) => {
     const map = mapRef.current;
-    if (!editorPage || !isDrawingMode || reviewing || !map || editorLineStatus === 'deleted' || isRoutingRef.current) return false;
+    if (!editorPage || reviewing || !map || isRoutingRef.current) return false;
+    const editable = isDrawingMode && editorLineStatus !== 'deleted';
     if (stationHold.current || stationMoveId.current) {
       event.preventDefault();
       event.stopPropagation();
@@ -2445,16 +2447,25 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     const bounds = surface.getBoundingClientRect();
     const pixel = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
     const target = event.target instanceof Element ? event.target.closest('[data-drawing-point]') : null;
-    const node = drawingNodeAt(drawnPointsRef.current, target?.getAttribute('data-drawing-point') ?? null, pixel,
-      point => map.lngLatToContainer([point.lng, point.lat]));
-    const edge = node ? undefined : findDrawingEdge(map, pixel);
-    if (!node && !edge) return false;
+    const layer = viewportSelectionRef.current;
+    const pick = layer && pickStation(layer, pixel, p => map.lngLatToContainer(p), true);
+    const node = editable ? drawingNodeAt(drawnPointsRef.current, target?.getAttribute('data-drawing-point') ?? null, pixel,
+      point => map.lngLatToContainer([point.lng, point.lat])) : undefined;
+    const edge = editable && !node ? findDrawingEdge(map, pixel) : undefined;
+    if (!pick && !node && !edge) return false;
     event.preventDefault();
     event.stopPropagation();
     const location = { x: Math.max(8, Math.min(event.clientX, window.innerWidth - 170)),
       y: Math.max(8, Math.min(event.clientY, window.innerHeight - (node?.isStop ? 160 : 100))) };
-    if (edge) setDrawingMenu({ ...location, edge });
-    else if (node) setDrawingMenu({ ...location, nodeId: node.id });
+    const edit = () => {
+      setEditorPick(undefined);
+      if (edge) setDrawingMenu({ ...location, edge });
+      else if (node) setDrawingMenu({ ...location, nodeId: node.id });
+    };
+    if (pick) {
+      closeDrawingMenu();
+      setEditorPick({ ...pick, edit: node || edge ? edit : undefined });
+    } else edit();
     return true;
   };
 
@@ -2466,7 +2477,14 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   drawingPointerActionsRef.current = drawingPointerActions;
   useEffect(() => {
     const surface = containerRef.current;
-    if (!surface || !editorPage || !mapInstance || !isDrawingMode || reviewing || editorLineStatus === 'deleted') return;
+    if (!surface || !editorPage || !mapInstance || reviewing) return;
+    if (!isDrawingMode || editorLineStatus === 'deleted') {
+      const inspect = (event: MouseEvent) => {
+        if (event.composedPath().includes(surface)) drawingPointerActionsRef.current.openMenu(event, surface);
+      };
+      window.addEventListener('contextmenu', inspect, true);
+      return () => window.removeEventListener('contextmenu', inspect, true);
+    }
     return bindDrawingPointerEvents(window, surface, {
       openMenu: (...args) => drawingPointerActionsRef.current.openMenu(...args),
       press: (...args) => drawingPointerActionsRef.current.press(...args),
@@ -3512,6 +3530,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     onMapClick: (e, map) => {
   if (gamePage || isMinigameActiveRef.current) return;
   if (isDrawingModeRef.current) {
+    setEditorPick(undefined);
     handleDrawingMapClick(e);
     return;
   }
@@ -3807,6 +3826,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         return;
       }
       if (isDrawingModeRef.current) {
+        setEditorPick(undefined);
         handleDrawingMapClick(e);
         return;
       }
@@ -4453,7 +4473,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   />;
   if (!GameView) return (
     <div className={'busline-map flex h-dvh w-full flex-col overflow-hidden bg-m3-surface-container-low font-sans text-slate-900 relative selection:bg-m3-primary/20' + (editorPage ? ' editor-workspace' : '')}
-      data-editor-family={editorPage && !reviewing ? 'true' : undefined}
+      data-editor-family={editorPage && !reviewing && !workspaceCollapsed ? 'true' : undefined}
       data-editor-state={editorPage ? reviewing ? 'review' : isDrawingMode ? 'editing' : gameAccount ? 'ready' : 'guest' : undefined}>
       {geometryDebug && mapInstance && <GeometryDebugPanel map={mapInstance} />}
       {/* Global API Quota / Error Banner */}
@@ -4741,7 +4761,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       {!editorPage && !exploreCity && nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
-      {editorPage && <RouteEditPanel signedIn={Boolean(gameAccount)} loading={gameAuthLoading}
+      {editorPage && <RouteEditPanel collapsed={workspaceCollapsed} onToggleWorkspace={() => {
+        closeDrawingMenu();
+        setEditorPick(undefined);
+        setWorkspaceCollapsed(value => !value);
+      }} signedIn={Boolean(gameAccount)} loading={gameAuthLoading}
         onSignIn={() => { setSettingsTab('profile'); setShowSettings(true); }} onBack={() => { saveActiveWorkspace(); exitEditor(); }} onDraw={beginWorkspaceLine} version={editorVersion}
         tab={editorTab} onTab={setEditorTab} onComparison={pair => { setReviewComparison(pair); setReviewView('both'); }}
         tools={editorTools} editing={isDrawingMode} editorName={submitLineName} familyName={editorFamilyName}

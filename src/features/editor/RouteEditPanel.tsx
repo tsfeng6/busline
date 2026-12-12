@@ -8,7 +8,7 @@ import type { EditorDrawer, EditorTab, RouteComparison } from '../../types/edito
 export type { EditorTab, RouteComparison } from '../../types/editorReview';
 import { contributionForSubmit, contributionSources, emptyContribution, reviewerContributionNotice, type Contribution } from '../../utils/contributionAgreement';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ArrowLeft, ClipboardList, Edit3, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen, ArrowDown, ArrowUp, ArrowLeft, ClipboardList, Edit3, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
 import { routeEditFields, routeEditRequest, routeEditStates, type EditDelta, type EditItem, type EditorDraft } from '../../utils/routeEditClient';
 import { OperatingHours } from '../../components/OperatingHours';
 import { drawingRouteEndpoints } from '../../utils/routeDrawingGraph';
@@ -22,8 +22,9 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 const primary = 'workspace-control editor-primary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold';
 const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
 
-export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
+export function RouteEditPanel({ collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
   tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
+  collapsed?: boolean; onToggleWorkspace?: () => void;
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
   drafts: EditorDraft[]; activeDraftId?: string; directions?: ReactNode;
@@ -172,6 +173,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
   </div>;
   return <>
     <header className="editor-topbar">
+      <div className="flex items-center">
       <a className="workspace-control editor-navlink" href="/" aria-label="返回地图" onClick={event => {
         if (!onBack || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
         event.preventDefault();
@@ -179,6 +181,12 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
       }}>
         <ArrowLeft size={19}/><span className="hidden sm:inline">返回地图</span>
       </a>
+      {tab === 'draw' && <button type="button" className="workspace-control rounded-lg p-2 text-m3-primary hover:bg-m3-primary-container"
+        aria-expanded={!collapsed} aria-controls="editor-workspace-panel" onClick={onToggleWorkspace}
+        aria-label={collapsed ? '展开工作区' : '收起工作区'} title={collapsed ? '展开工作区' : '收起工作区'}>
+        {collapsed ? <PanelLeftOpen size={18}/> : <PanelLeftClose size={18}/>}
+      </button>}
+      </div>
       <nav aria-label="编辑版块" className="editor-tabs">
         <button className="workspace-control" aria-pressed={tab === 'draw'} disabled={busy}
           onClick={() => { if (tab !== 'draw') resetSelection(); onTab('draw'); }}><PencilLine size={16}/>绘制</button>
@@ -277,7 +285,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
       {tools}
       {message && !drawer && <p role="status" className="editor-feedback">{message}</p>}
     </section>}
-    {tab === 'draw' && <aside aria-label="线路工作区" className="editor-review editor-family-directions editor-review-split workspace-enter flex flex-col">
+    {tab === 'draw' && <aside id="editor-workspace-panel" style={collapsed ? { display: 'none' } : undefined} aria-label="线路工作区" className="editor-review editor-family-directions editor-review-split workspace-enter flex flex-col">
       <div className="editor-review-heading editor-workspace-heading shrink-0">
         <h2 className="text-sm font-extrabold">线路工作区</h2>
         {signedIn && <button type="button" className={primary + ' justify-self-start'}
