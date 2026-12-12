@@ -1030,14 +1030,35 @@ export function createRouteEditApi(root: string, env: NodeJS.ProcessEnv,
     res.json({ version, cities: groups.map(group => ({ city: group.city, directions: group.lines.length })) });
   }));
 
+  function stationRenameName(value: unknown) {
+    const newName = typeof value === 'string' ? value.trim() : '';
+    if (!stopNameKey(newName) || newName.length > 100 || /[\u0000-\u001f\u007f]/u.test(newName)) {
+      throw fail(400, '请输入有效的站名，最多 100 字。');
+    }
+    return newName;
+  }
+
+  router.post('/station-rename/workspace', route(async (req, res) => {
+    stationRenameName(req.body?.newName);
+    const { groups } = await stationPlan(req.body);
+    if (!Array.isArray(req.body?.cities) || !Array.isArray(req.body?.completedCities)) throw fail(400, '请先核对途经城市。');
+    const expected = new Map<string, unknown>(req.body.cities.map((entry: { city?: unknown; directions?: unknown }) =>
+      [cityKey(entry?.city), entry?.directions]));
+    const completed = new Set<string>(req.body.completedCities.map(cityKey));
+    const selected = groups.filter(group => !completed.has(group.city));
+    if (selected.length !== expected.size || selected.some(group => expected.get(group.city) !== group.lines.length))
+      throw fail(409, '站点途经线路已变化，请在工作区重新核对站名修改。');
+    res.json({ groups: selected.map(group => ({
+      city: group.city,
+      lines: group.lines.map(({ line, target }) => ({ line, target, base: lineHash(line) })),
+    })) });
+  }));
+
   const recordContribution = db.prepare(
     'INSERT INTO edit_contributions(order_id,version,accepted_at,source,source_note) VALUES(?,?,?,?,?)');
   router.post('/station-rename', route(async (req, res, user) => {
     const contribution = readContribution(req.body?.contribution);
-    const newName = typeof req.body?.newName === 'string' ? req.body.newName.trim() : '';
-    if (!stopNameKey(newName) || newName.length > 100 || /[\u0000-\u001f\u007f]/u.test(newName)) {
-      throw fail(400, '请输入有效的站名，最多 100 字。');
-    }
+    const newName = stationRenameName(req.body?.newName);
     const reason = cleanReason(req.body?.reason ?? '');
     if (!reason) throw fail(400, '请填写修改理由。');
     const inputPhotos: unknown = req.body?.photos ?? [];

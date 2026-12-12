@@ -7,9 +7,10 @@ import type { EditorDrawer, EditorTab, RouteComparison } from '../../types/edito
 export type { EditorTab, RouteComparison } from '../../types/editorReview';
 import { contributionForSubmit, contributionSources, emptyContribution, reviewerContributionNotice, type Contribution } from '../../utils/contributionAgreement';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ClipboardList, Edit3, Ellipsis, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowLeft, ClipboardList, Edit3, Ellipsis, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
 import { routeEditFields, routeEditRequest, routeEditStates, type EditDelta, type EditItem, type EditorDraft } from '../../utils/routeEditClient';
 import { OperatingHours } from '../../components/OperatingHours';
+import type { StationDraft, WorkspaceStep } from './workspaceSubmission';
 import { useWorkspaceDrafts, type DraftPreview } from './useWorkspaceDrafts';
 export type { DraftPreview } from './useWorkspaceDrafts';
 
@@ -20,22 +21,24 @@ const primary = 'workspace-control editor-primary inline-flex min-h-10 items-cen
 const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
 
 export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
-  tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, readyDraftIds, directions }: {
+  tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
-  drafts: EditorDraft[]; activeDraftId?: string; readyDraftIds: string[]; directions?: ReactNode;
+  drafts: EditorDraft[]; activeDraftId?: string; directions?: ReactNode;
+  workspaceSteps: WorkspaceStep[]; workspaceBlocked: boolean; readyCount: number;
+  onMoveStep: (id: string, offset: -1 | 1) => void;
+  onEditStation: (draft: StationDraft) => void;
+  onRemoveStation: (id: string) => void;
   accountId?: string; onEditDraft: (draft: EditorDraft) => void; onEditInfo: (draft: EditorDraft) => void; onBranchDraft: (draft: EditorDraft) => Promise<void>;
-  submitting: boolean; submitNotice: string; onSubmitDrafts: (all: boolean, contribution: Contribution) => Promise<void>; onRemoveDraft: (id: string) => void;
+  submitting: boolean; submitNotice: string; onSubmitDrafts: (contribution: Contribution) => Promise<void>; onRemoveDraft: (id: string) => void;
   onPreviewDrafts?: (previews: DraftPreview[]) => void;
   tools: ReactNode; editing: boolean; editorName?: string; familyName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [drawer, setDrawer] = useState<EditorDrawer>();
-  const [submitAll, setSubmitAll] = useState(false);
   const [contributionInput, setContributionInput] = useState(emptyContribution);
   const contribution = contributionForSubmit(contributionInput);
-  function confirmSubmission(all: boolean) {
-    setSubmitAll(all);
+  function confirmSubmission() {
     setContributionInput(emptyContribution);
     setDrawer('submit');
   }
@@ -284,8 +287,36 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
       </div>
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
         {signedIn && <>
-          <ul className="space-y-2">
-          {drafts.map(draft => {
+          {!!workspaceSteps.length && <h3 className="text-xs font-bold text-m3-secondary">提交树</h3>}
+          <ol className="space-y-2 border-l border-m3-outline-variant pl-2">
+          {workspaceSteps.map((step, index) => {
+            const id = step.draft.localId;
+            const moveControls = <div className="relative z-20 flex items-center gap-1 px-1 text-m3-secondary group-data-[active=true]:text-m3-on-primary">
+              <span className="mr-auto text-xs">第 {index + 1} 步</span>
+              <button type="button" aria-label={`上移第 ${index + 1} 步`} disabled={submitting || index === 0}
+                className="workspace-control p-1 disabled:opacity-40" onClick={() => onMoveStep(id, -1)}><ArrowUp size={14}/></button>
+              <button type="button" aria-label={`下移第 ${index + 1} 步`} disabled={submitting || index === workspaceSteps.length - 1}
+                className="workspace-control p-1 disabled:opacity-40" onClick={() => onMoveStep(id, 1)}><ArrowDown size={14}/></button>
+            </div>;
+            if (step.type === 'station') {
+              const draft = step.draft;
+              const remaining = draft.cities.filter(city => !draft.completedCities?.includes(city.city));
+              return <li key={id} className="editor-workspace-card rounded-xl border border-m3-outline-variant p-2">
+                {moveControls}
+                <div className="flex items-start gap-1">
+                  <div className="min-w-0 flex-1 break-words p-1 text-sm">
+                    <strong>{draft.station.name} → {draft.newName}</strong>
+                    <p className="text-xs text-m3-secondary">站名修改 · 待提交 {remaining.reduce((sum, city) => sum + city.directions, 0)} 个方向</p>
+                    {!!draft.completedCities?.length && <p className="text-xs">已提交 · {draft.completedCities.join('、')}</p>}
+                  </div>
+                  <button type="button" aria-label={`编辑站名修改 · ${draft.station.name}`} className="workspace-control p-1 text-m3-primary"
+                    disabled={submitting} onClick={() => onEditStation(draft)}><Edit3 size={16}/></button>
+                  <button type="button" aria-label={`移除站名修改 · ${draft.station.name}`} className="workspace-control p-1"
+                    disabled={submitting} onClick={() => onRemoveStation(id)}><X size={16}/></button>
+                </div>
+              </li>;
+            }
+            const draft = step.draft;
             const active = activeDraftId === draft.localId;
             const changed = draft.workspace?.changed ?? true;
             const previewId = 'd:' + draft.localId;
@@ -298,6 +329,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
               <button type="button" className="workspace-control absolute inset-0 z-10 cursor-pointer rounded-xl text-m3-primary"
                 aria-label={`切换编辑 · ${draft.line.name}`} aria-pressed={active} disabled={!mapReady || submitting || openingDraft}
                 onClick={() => { setBranchMenu(undefined); reopenDraft(draft); }} />
+              {moveControls}
               <div className="flex items-start justify-between gap-1">
                 <strong className="min-w-0 flex-1 break-words p-1 text-sm">{draft.line.name}</strong>
                 <button type="button" className="workspace-control relative z-20 shrink-0 rounded p-1 text-m3-primary group-data-[active=true]:text-m3-on-primary"
@@ -332,7 +364,8 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
                 : draft.action === 'delete' ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">申请删除</p>
                 : changed && <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">待提交</p>}
             </li>;
-          })}
+          })}</ol>
+          <ul className="space-y-2">
             {returnedDrafts.map(row => {
               const previewId = `r:${row.orderId}:${row.itemId}`;
               const preview = previews.find(item => item.id === previewId);
@@ -362,7 +395,7 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
               <button type="button" className="font-bold text-m3-primary" onClick={() => setPreviews([])}>清除预览</button>
             </div>}
             {!returnedPage && !returnedError && <p role="status" className="editor-feedback">正在读取退回线路…</p>}
-            {returnedPage && !returnedPage.drafts.length && !drafts.length && <p className="editor-empty">搜索线路或绘制新线路。</p>}
+            {returnedPage && !returnedPage.drafts.length && !workspaceSteps.length && <p className="editor-empty">搜索线路或绘制新线路。</p>}
             {returnedError && <p role="alert" className="editor-feedback">{returnedError}</p>}
             {(returnedOffset > 0 || returnedPage?.next != null) && <div className="flex gap-2">
               <button className={secondary} disabled={!returnedOffset || openingDraft} onClick={() => setReturnedOffset(Math.max(0, returnedOffset - 30))}>上一页退回线路</button>
@@ -376,11 +409,9 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
         {branchNotice && <p role="status" className="editor-feedback">{branchNotice}</p>}
         {submitNotice && <p role="status" className="editor-feedback">{submitNotice}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={primary} disabled={submitting || openingDraft ||
-            !(activeDraftId ? readyDraftIds.includes(activeDraftId) : readyDraftIds.length === 1)}
-            onClick={() => confirmSubmission(false)}>{submitting ? '正在提交…' : '提交审核'}</button>
-          {readyDraftIds.length > 1 && <button type="button" className={secondary}
-            disabled={submitting || openingDraft} onClick={() => confirmSubmission(true)}>批量提交</button>}
+          <button type="button" className={primary} disabled={submitting || openingDraft || workspaceBlocked || !readyCount}
+            onClick={confirmSubmission}>{submitting ? '正在提交…' : '按顺序提交审核'}</button>
+          {workspaceBlocked && <p className="text-xs text-m3-secondary">请先完善待提交的前置改动。</p>}
         </div>
       </div>}
     </aside>}
@@ -398,9 +429,9 @@ export function RouteEditPanel({ signedIn, loading, onSignIn, onBack, onDraw, ve
             if (!contribution || submitting) return;
             setPreviews([]);
             setDrawer(undefined);
-            void onSubmitDrafts(submitAll, contribution);
+            void onSubmitDrafts(contribution);
           }}>
-            <ContributionFields value={contributionInput} onChange={setContributionInput} multiple={submitAll} />
+            <ContributionFields value={contributionInput} onChange={setContributionInput} multiple={readyCount > 1} />
             <div className="flex justify-end gap-2">
               <button type="button" className={secondary} onClick={() => setDrawer(undefined)}>取消</button>
               <button type="submit" className={primary} disabled={!contribution || submitting}>确认提交</button>

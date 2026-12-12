@@ -1088,6 +1088,17 @@ test('station renames select all nearby directions across cities and submit atom
     assert.equal(preview.status, 200);
     const report = await preview.json();
     assert.deepEqual(report.cities, [{ city: '上海', directions: 2 }, { city: '苏州', directions: 1 }]);
+    const workspace = await run('/workspace', { ...station, newName: '第四中学', cities: report.cities, completedCities: [] });
+    assert.equal(workspace.status, 200);
+    const plan = await workspace.json();
+    assert.deepEqual(plan.groups.map((group: { city: string; lines: unknown[] }) => [group.city, group.lines.length]), [['上海', 2], ['苏州', 1]]);
+    assert.equal(plan.groups[0].lines[0].line.name, source.name);
+    assert.match(plan.groups[0].lines[0].base, /^[a-f0-9]{64}$/);
+    assert.equal((db.prepare('SELECT COUNT(*) AS count FROM edit_orders').get() as { count: number }).count, 0);
+    assert.equal((await run('/workspace', { ...station, newName: '第四中学', cities: report.cities.slice(0, 1), completedCities: [] })).status, 409);
+    const remainder = await run('/workspace', { ...station, newName: '第四中学', cities: report.cities.slice(1), completedCities: ['上海'] });
+    assert.equal(remainder.status, 200);
+    assert.deepEqual((await remainder.json()).groups.map((group: { city: string }) => group.city), ['苏州']);
     const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
     const changes = { ...station, newName: '第四中学', version: report.version, reason: '站牌已更新', photos: [photo], ...consent };
     assert.equal((await run('', { ...changes, contribution: undefined })).status, 400);

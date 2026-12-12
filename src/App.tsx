@@ -64,6 +64,7 @@ import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
 import { isValidBusLineName, lineBaseIdentity, matchesReturnedLine, routeFamilyIdentity } from './utils/lineIdentity';
 import { segmentGridKeys, type StationCoverageDepth } from './utils/stationCoverage';
 import { stationGroupRadius, stopNameKey } from './utils/stopIdentity';
+import { buildWorkspaceSubmission, orderedWorkspaceSteps, type StationDraft, type StationWorkspacePlan } from './features/editor/workspaceSubmission';
 import type { StationToRename } from './utils/stationRename';
 import { StationRenameDialog } from './features/review/StationRenameDialog';
 import { joinLineSegments, roadNetworkStyle } from './utils/mapPerformance';
@@ -240,6 +241,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   }, [selectedSegmentLines]);
   const [selectedStop, setSelectedStop] = useState<any | null>(null);
   const [stationRename, setStationRename] = useState<StationToRename>();
+  const [stationDraftToEdit, setStationDraftToEdit] = useState<StationDraft>();
   const [stationEditNotice, setStationEditNotice] = useState('');
   const [stationConnectivityCard, setStationConnectivityCard] = useState<{
     stop: { name: string; city: string; location: Point };
@@ -595,6 +597,14 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const nextNewLineNumber = useRef(1);
   const restoreEditorInfo = useRef<(() => void) | null>(null);
   const [editorDrafts, setEditorDrafts] = useState<EditorDraft[]>([]);
+  const [stationDrafts, setStationDrafts] = useState<StationDraft[]>([]);
+  const [workspaceOrder, setWorkspaceOrder] = useState<string[]>([]);
+  useEffect(() => {
+    setWorkspaceOrder(order => {
+      const next = orderedWorkspaceSteps(editorDrafts, stationDrafts, order).map(step => step.draft.localId);
+      return next.length === order.length && next.every((id, index) => id === order[index]) ? order : next;
+    });
+  }, [editorDrafts, stationDrafts]);
   const [editorLineLoading, setEditorLineLoading] = useState(false);
   const [draftPreviews, setDraftPreviews] = useState<DraftPreview[]>([]);
   useEffect(() => {
@@ -4098,7 +4108,17 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     workspace: { ...draft.workspace, changed: (draft.workspace?.changed ?? true) || workspaceRouteChanged,
       incomplete: Boolean((editorLineStatus !== 'deleted' && editorScheduleIncomplete) || drawingCompleteError || !submitCity.trim() || submitCity === '全国' || !submitLineName.trim()) },
   });
-  const readyWorkspaceRows = workspaceRows.filter(draft => (draft.workspace?.changed ?? true) && !draft.workspace?.incomplete && !draft.missingTarget);
+  const workspaceSteps = orderedWorkspaceSteps(workspaceRows, stationDrafts, workspaceOrder);
+  const pendingWorkspaceRows = workspaceRows.filter(draft => draft.workspace?.changed ?? true);
+  const readyWorkspaceRows = pendingWorkspaceRows.filter(draft => !draft.workspace?.incomplete && !draft.missingTarget);
+  const workspaceBlocked = readyWorkspaceRows.length !== pendingWorkspaceRows.length;
+  const moveWorkspaceStep = (id: string, offset: -1 | 1) => {
+    const order = workspaceSteps.map(step => step.draft.localId);
+    const index = order.indexOf(id);
+    if (index < 0 || index + offset < 0 || index + offset >= order.length) return;
+    [order[index], order[index + offset]] = [order[index + offset], order[index]];
+    setWorkspaceOrder(order);
+  };
   const beginWorkspaceLine = () => {
     if (isRoutingRef.current || editorSubmitting) return;
     saveActiveWorkspace();
@@ -4144,14 +4164,12 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     if (id === activeWorkspace) endEditorDrawing();
     setEditorDrafts(drafts => drafts.filter(entry => entry.localId !== id));
   };
-  const sendEditorDrafts = async (all: boolean, contribution: Contribution) => {
+  const sendEditorDrafts = async (contribution: Contribution) => {
     if (editorSubmitting || !gameAccount || isRoutingRef.current) return;
     const fresh = saveActiveWorkspace();
     const workspace = editorDrafts.map(draft => draft.localId === fresh?.localId ? fresh : draft);
-    const ready = workspace.filter(draft => (draft.workspace?.changed ?? true) && !draft.workspace?.incomplete && !draft.missingTarget);
-    const active = ready.find(draft => draft.localId === activeWorkspace);
-    const selected = all ? ready : active ? [active] : ready.length === 1 && !activeWorkspace ? ready : [];
-    if (!selected.length) return;
+    const selected = workspace.filter(draft => draft.workspace?.changed ?? true);
+    if (selected.some(draft => draft.workspace?.incomplete || draft.missingTarget) || (!selected.length && !stationDrafts.length)) return;
     setEditorSubmitting(true);
     setEditorSubmitNotice('');
     const additions: EditorDraft[] = [];
@@ -4172,29 +4190,44 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       }
     }
     if (additions.length) setEditorDrafts(drafts => [...drafts, ...additions]);
-    const groups = new Map<string, EditorDraft[]>();
-    for (const draft of [...selected, ...additions]) {
-      const city = draft.city.trim().replace(/市$/, '');
-      groups.set(city, [...(groups.get(city) ?? []), draft]);
-    }
-    const failures: string[] = [];
+    const steps = orderedWorkspaceSteps([...selected, ...additions], stationDrafts, workspaceOrder);
     let sentCount = 0;
     try {
-      for (const [city, drafts] of groups) {
-        try {
-          const revisions = new Set(drafts.flatMap(draft => draft.revision ? [draft.revision] : []));
-          await submitRouteEdit(city, 'mixed', drafts.map(({ line, target, action, base, reason, photos, source }) =>
-            ({ line, target, action, base, reason, photos, source })), contribution, revisions.values().next().value);
-          const sent = new Set(drafts.map(draft => draft.localId));
-          setEditorDrafts(current => current.filter(draft => !sent.has(draft.localId)));
-          if (activeWorkspace && sent.has(activeWorkspace)) endEditorDrawing();
-          sentCount += sent.size;
-          setEditorVersion(value => value + 1);
-        } catch (error) {
-          failures.push(`${city} · ${error instanceof Error ? error.message : '提交失败。'}`);
-        }
+      const plans = new Map<string, StationWorkspacePlan>();
+      for (const step of steps) {
+        if (step.type !== 'station') continue;
+        const { draft } = step;
+        const completedCities = draft.completedCities ?? [];
+        const cities = draft.cities.filter(city => !completedCities.includes(city.city));
+        plans.set(draft.localId, await routeEditRequest<StationWorkspacePlan>('/station-rename/workspace', {
+          method: 'POST', body: { ...draft.station, newName: draft.newName, cities, completedCities },
+        }));
       }
-      setEditorSubmitNotice(failures.length ? failures.join('；') : `已提交 ${sentCount} 个线路方向审核。`);
+      const groups = buildWorkspaceSubmission(steps, plans);
+      // Finish each city's ordered changes together. Stop at the first failed city
+      // and retain the unsent steps so a retry does not repeat earlier cities.
+      for (const [city, group] of groups) {
+        if (group.items.length) {
+          try {
+            await submitRouteEdit(city, 'mixed', group.items, contribution, undefined, undefined, group.photos);
+          } catch (error) {
+            throw Error(`${city} · ${error instanceof Error ? error.message : '提交失败。'}`);
+          }
+        }
+        setEditorDrafts(current => current.filter(draft => !group.stepIds.has(draft.localId)));
+        setStationDrafts(current => current.flatMap(draft => {
+          if (!group.stepIds.has(draft.localId)) return [draft];
+          const completedCities = [...new Set([...(draft.completedCities ?? []), city])];
+          return draft.cities.every(entry => completedCities.includes(entry.city)) ? [] : [{ ...draft, completedCities }];
+        }));
+        if (activeWorkspace && group.stepIds.has(activeWorkspace)) endEditorDrawing();
+        sentCount += group.items.length;
+        setEditorVersion(value => value + 1);
+      }
+      setEditorSubmitNotice(sentCount ? `已提交 ${sentCount} 个线路方向审核。` : '这些改动合成后没有差异。');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '提交失败。';
+      setEditorSubmitNotice(sentCount ? `已提交 ${sentCount} 个方向，后续暂未提交。 ${message}` : message);
     } finally { setEditorSubmitting(false); }
   };
   const isEditorDeleted = editorLineStatus === 'deleted';
@@ -4511,7 +4544,10 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         tools={editorTools} editing={isDrawingMode} editorName={submitLineName} familyName={editorFamilyName}
         accountName={gameAccount?.displayName} mapReady={Boolean(mapInstance)} linkedRouteName={editQuery.get('name')}
         accountId={gameAccount?.id} onEditDraft={openWorkspaceDraft}
-        drafts={workspaceRows} activeDraftId={activeWorkspace} readyDraftIds={readyWorkspaceRows.map(draft => draft.localId)}
+        drafts={workspaceRows} activeDraftId={activeWorkspace}
+        workspaceSteps={workspaceSteps} workspaceBlocked={workspaceBlocked} readyCount={readyWorkspaceRows.length + stationDrafts.length}
+        onMoveStep={moveWorkspaceStep} onEditStation={draft => { setStationDraftToEdit(draft); setStationRename(draft.station); }}
+        onRemoveStation={id => setStationDrafts(drafts => drafts.filter(draft => draft.localId !== id))}
         submitting={editorSubmitting} submitNotice={editorSubmitNotice} onSubmitDrafts={sendEditorDrafts}
         onEditInfo={draft => openWorkspaceDraft(draft, true)} onBranchDraft={branchWorkspaceLine} onRemoveDraft={removeWorkspaceLine}
         onPreviewDrafts={setDraftPreviews}
@@ -5486,6 +5522,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           }}
           onLogout={() => {
             setEditorDrafts([]);
+            setStationDrafts([]);
+            setWorkspaceOrder([]);
             setEditorSubmitNotice('');
             setGameAccessToken('');
             setGameAccount(null);
@@ -5768,11 +5806,17 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
             enterEditor(event.currentTarget.href);
           } : undefined} />}
 
-        {stationRename && <StationRenameDialog station={stationRename} onClose={() => setStationRename(undefined)}
-          onSubmitted={directions => {
+        {stationRename && <StationRenameDialog station={stationRename} draft={stationDraftToEdit}
+          onClose={() => { setStationRename(undefined); setStationDraftToEdit(undefined); }}
+          onSave={draft => {
+            saveActiveWorkspace();
+            setStationDrafts(drafts => drafts.some(entry => entry.localId === draft.localId)
+              ? drafts.map(entry => entry.localId === draft.localId ? draft : entry) : [...drafts, draft]);
             setStationRename(undefined);
-            setStationEditNotice(`已提交 ${directions} 个线路方向的站名修改。`);
+            setStationDraftToEdit(undefined);
+            if (!editorPage) enterEditor();
           }} />}
+
 
         <StationCoverageCard
           visible={!plannerMapMode && !isAnswering} stationConnectivityCard={stationConnectivityCard}
