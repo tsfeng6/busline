@@ -211,9 +211,9 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
         }
       }
     };
-    if (zoom < 15) {
+    if (zoom < 16) {
       drawRouteLabels();
-      drawStationLabels(zoom < 14 ? 220 : 180);
+      drawStationLabels(zoom < 14 ? 220 : zoom < 15 ? 180 : 160);
     } else {
       drawStationLabels(140);
       drawRouteLabels();
