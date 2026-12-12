@@ -12,7 +12,7 @@ export function useMapPreferences(gamePage: boolean, onStationMode: (mode: Stati
 
   const [stationMode, setStationMode] = useState<StationDisplayMode>(() => {
     const saved = localStorage.getItem('app_station_mode');
-    if (saved === 'all' || saved === 'terminal' || saved === 'none') return saved;
+    if (saved === 'detail' || saved === 'all' || saved === 'terminal' || saved === 'none') return saved;
     if (localStorage.getItem('app_show_stations') === 'false') return 'none';
     return 'all';
   });

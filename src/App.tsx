@@ -81,7 +81,6 @@ import { isLineOperating, type TimelineOverlayEntry } from './utils/timeline';
 import { compressImageToBase64 } from './utils/compressImageToBase64';
 import { RouteFamilyWindow, type RouteFamily } from './features/map/RouteFamilyWindow';
 import { directionKey, directionLabel, useRouteDirections } from './components/useRouteDirections';
-import { FeedbackModal } from './components/FeedbackModal';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { BusStop, BusLine, LineSegment } from './types';
 import {
@@ -92,7 +91,7 @@ import {
   getLineCacheStats,
   saveLinesToCache,
 } from './utils/lineCache';
-import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Satellite, Zap, Gamepad2, GripVertical, Clock, Route, ChevronDown, ChevronUp, Settings, Layers, UserRound, MessageSquarePlus } from 'lucide-react';
+import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Satellite, Zap, Gamepad2, GripVertical, Clock, Route, ChevronDown, ChevronUp, Settings, Layers, UserRound } from 'lucide-react';
 import {
   canConnectNodes,
   clearStopAtNode,
@@ -363,7 +362,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const stopCountCacheRef = useRef<Map<string, number>>(new Map());
 
   const [showSettings, setShowSettings] = useState(() => Boolean(getWechatRegistrationToken()));
-  const [showFeedback, setShowFeedback] = useState(false);
   const [showBusPlanner, setShowBusPlanner] = useState(false);
   const [plannerPreloading, setPlannerPreloading] = useState(false);
   const [plannerRouteVisible, setPlannerRouteVisible] = useState(false);
@@ -5596,19 +5594,10 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                                <TermsDocument />
                              </div>
                            </details>
-                           <button
-                             type="button"
-                             onClick={() => { setShowSettings(false); setShowFeedback(true); }}
-                             className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-m3-outline-variant/45 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 shadow-xs transition hover:border-m3-primary hover:text-m3-primary cursor-pointer"
-                           >
-                             <MessageSquarePlus size={14} />
-                             意见反馈
-                           </button>
                         </div>
                       </div>
         </WechatAccountLink>
 
-        <FeedbackModal open={showFeedback} onClose={() => setShowFeedback(false)} />
 
         {/* WeChat Group QR Code Modal */}
         <AnimatePresence>
@@ -5874,17 +5863,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
               <QQIcon className="w-5 h-5" />
             </button>
 
-            {/* 意见反馈圆球 */}
-            <button
-              type="button"
-              aria-label="意见反馈"
-              onClick={() => { setMapOrbMenu(null); setShowFeedback(true); }}
-              className="backdrop-blur-xl border border-m3-outline-variant/40 bg-m3-surface/95 text-slate-700 hover:text-m3-primary hover:bg-m3-surface-container-high w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer"
-              title="意见反馈"
-            >
-              <MessageSquarePlus className="w-5 h-5" />
-            </button>
-
             {/* 底图样式切换圆球 */}
             <div className="relative flex items-center">
               <AnimatePresence>
@@ -5942,9 +5920,10 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                     animate={{ opacity: 1, x: 0, scale: 1 }}
                     exit={{ opacity: 0, x: 8, scale: 0.94 }}
                     transition={{ duration: 0.14 }}
-                    className="mr-2.5 flex items-center gap-1 rounded-full border border-m3-outline-variant/45 bg-m3-surface/96 p-1 shadow-[0_10px_28px_rgba(22,39,67,0.16)] backdrop-blur-xl"
+                    className="mr-2.5 flex max-w-[calc(100vw-5rem)] flex-wrap justify-center items-center gap-0.5 rounded-3xl border border-m3-outline-variant/45 bg-m3-surface/96 p-1 shadow-[0_10px_28px_rgba(22,39,67,0.16)] backdrop-blur-xl"
                   >
                     {([
+                      { id: 'detail' as const, label: '详细数据' },
                       { id: 'all' as const, label: '全部站点' },
                       { id: 'terminal' as const, label: '仅终点站' },
                       { id: 'none' as const, label: '不显示' },
@@ -5953,7 +5932,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                         key={option.id}
                         type="button"
                         onClick={() => { setStationMode(option.id); setMapOrbMenu(null); }}
-                        className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                        className={`whitespace-nowrap rounded-full px-1.5 sm:px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
                           stationMode === option.id
                             ? 'bg-m3-primary text-m3-on-primary shadow-xs'
                             : 'text-slate-600 hover:bg-m3-surface-container-high hover:text-slate-900'
@@ -5975,7 +5954,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                     ? 'border-m3-primary/50 bg-m3-primary-container text-m3-primary'
                     : 'border-m3-outline-variant/40 bg-m3-surface/95 text-slate-700 hover:text-m3-primary hover:bg-m3-surface-container-high'
                 }`}
-                title={`站点显示：${stationMode === 'all' ? '全部站点' : stationMode === 'terminal' ? '仅终点站' : '不显示'}`}
+                title={`站点显示：${stationMode === 'detail' ? '详细数据' : stationMode === 'all' ? '全部站点' : stationMode === 'terminal' ? '仅终点站' : '不显示'}`}
               >
                 <MapPin className="w-5 h-5" />
               </button>
