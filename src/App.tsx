@@ -4605,7 +4605,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       }`}>
         <div className="relative w-full h-full">
           <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showTimeline && !showMinigameModal && !exploreCity} detailReady={viewportDetailReady} subdued={foregroundTransit} />
-          <ViewportTransitLayer map={mapInstance} consolidate={!editorPage}
+          <ViewportTransitLayer map={mapInstance} editorPage={editorPage}
             enabled={!reviewing && !exploreCity && sharedCityDataEnabled && (!showTimeline || tiledTimeline) && !showMinigameModal}
             timelineMinute={tiledTimeline ? timelineMinute : undefined} onTimelineStats={setTimelineTileStats}
             suspendNeighborPrefetch={plannerPreloading || tiledTimeline}
