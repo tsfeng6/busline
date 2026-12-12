@@ -75,6 +75,15 @@ export function shortCityName(raw: string): string {
   return name || trimmed;
 }
 
+export function exploreDirectionLabel(line: Pick<BusLine, 'name' | 'start_stop' | 'end_stop' | 'via_stops'>): string {
+  const name = line.name || '';
+  const bracket = name.search(/[（(]/);
+  if (bracket >= 0) return name.slice(bracket);
+  const start = line.start_stop || line.via_stops?.[0]?.name;
+  const end = line.end_stop || line.via_stops?.at(-1)?.name;
+  return start && end ? `(${start}--${end})` : '';
+}
+
 export function routeBaseName(name: string): string {
   return name.trim().replace(/[（(].*$/, '').trim() || name.trim();
 }
