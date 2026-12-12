@@ -2789,6 +2789,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       if (event.ctrlKey || event.metaKey) {
         if (key === 'z' && !event.shiftKey) { event.preventDefault(); handleUndo(); }
         else if (key === 'y' || (key === 'z' && event.shiftKey)) { event.preventDefault(); handleRedo(); }
+      } else if (event.shiftKey && event.code === 'KeyP' && !event.repeat && !stationMoveId.current
+        && !stationHold.current && selectedPointIdx !== null && drawnPoints[selectedPointIdx]) {
+        event.preventDefault();
+        closeDrawingMenu();
+        handleAddStopAtSelected();
       } else if (key === 'delete' && drawingSubMode === 'select' && !stationMoveId.current) {
         if (selectedEdgeId) { event.preventDefault(); handleDeleteDrawingEdge(selectedEdgeId); }
         else if (selectedPointIdx !== null) { event.preventDefault(); handleDeletePointAtIndex(selectedPointIdx); }
@@ -4474,7 +4479,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     canUndo={Boolean(undoStack.length)} canRedo={Boolean(redoStack.length)}
     hasExistingDirection={Boolean(editorTarget?.target || editorTarget?.draft?.missingTarget)}
     wasSuspended={Boolean(editorTarget?.line.suspended)}
-    handleAddStopAtSelected={handleAddStopAtSelected} handleCloseLoop={handleCloseLoop}
+    handleAddStopAtSelected={handleAddStopAtSelected}
     handleClearStopAtIndex={handleClearStopAtIndex} handleDeleteDrawingEdge={handleDeleteDrawingEdge}
     handleDeletePointAtIndex={handleDeletePointAtIndex} handleUndo={handleUndo} handleRedo={handleRedo}
     openNoticeManually={openNoticeManually} handleOpenSubmitDialog={handleOpenSubmitDialog}
