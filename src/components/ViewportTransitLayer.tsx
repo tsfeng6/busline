@@ -37,12 +37,12 @@ type Options = {
   onDetailReady: (ready: boolean) => void;
 };
 
-export function ViewportTransitLayer({ map, enabled, editorPage, selection, ...style }: Options) {
+export function ViewportTransitLayer({ map, enabled, selection, ...style }: Options) {
   const options = useRef(style);
   options.current = style;
   const repaint = useRef<(() => void) | undefined>(undefined);
   const updateTileRequests = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => { repaint.current?.(); }, [style.stationMode, style.thick, style.subdued, style.blocked, style.stationLineStats]);
+  useEffect(() => { repaint.current?.(); }, [style.editorPage, style.stationMode, style.thick, style.subdued, style.blocked, style.stationLineStats]);
   const timelineEnabled = style.timelineMinute !== undefined;
   const timelineFrame = style.timelineMinute === undefined ? undefined : Math.round(style.timelineMinute / 5) * 5;
   useEffect(() => { repaint.current?.(); }, [timelineFrame]);
@@ -90,13 +90,14 @@ export function ViewportTransitLayer({ map, enabled, editorPage, selection, ...s
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       canvas.style.pointerEvents = 'none';
-      const transport = transitTileTransport(index, import.meta.env.BASE_URL, { mergeRoadStrokes: !editorPage });
+      // Keep both original and display geometry when switching between map and editor.
+      const transport = transitTileTransport(index, import.meta.env.BASE_URL, { mergeRoadStrokes: true });
       const indexed = transitTileIndexed(index);
       const hasOverviewTiles = Object.keys(index.groups).some(key => key.startsWith(`${TIMELINE_TILE_ZOOM}/`));
       const lowMemory = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4) <= 4;
       const cache = new TransitTileCache(transport.load, schedulePaint, (lowMemory ? 12 : 28) * 1024 ** 2, lowMemory ? 3 : 5);
       const layer = new AMap.CustomLayer(canvas, { zIndex: 5, zooms: [2, 30] });
-      let routePaths = new WeakMap<TransitTileData, { blocked: Options['blocked']; path: Path2D; suspendedPath: Path2D | null; names: string[] }>();
+      let routePaths = new WeakMap<TransitTileData, { editorPage: boolean; blocked: Options['blocked']; path: Path2D; suspendedPath: Path2D | null; names: string[] }>();
       const stopMetadata = new WeakMap<TransitTileData, { blocked: Options['blocked']; stops: Map<TileStop, ViewportStop | null> }>();
       let timelinePaths = new WeakMap<TransitTileData, { blocked: Options['blocked']; groups: Map<string, { range: OperatingRange; path: Path2D; directions: Set<string> }> }>();
       let timelineCities = index.timelineCities;
@@ -156,6 +157,7 @@ export function ViewportTransitLayer({ map, enabled, editorPage, selection, ...s
         const context = ctx!;
         const { width, height } = map.getSize();
         const settings = options.current;
+        const { editorPage } = settings;
         const timelineMinute = settings.timelineMinute;
         // Coordinates and line widths below are in CSS pixels. During timeline scrubbing
         // cap DPR to avoid 9x CoreGraphics fill-rate stalls on iOS/Safari Retina displays.
@@ -259,13 +261,13 @@ export function ViewportTransitLayer({ map, enabled, editorPage, selection, ...s
             }
           } else {
             let geometry = routePaths.get(data);
-            if (!geometry || geometry.blocked !== settings.blocked) {
+            if (!geometry || geometry.editorPage !== editorPage || geometry.blocked !== settings.blocked) {
               const path = new Path2D(), names: string[] = [];
               let suspendedPath: Path2D | null = null;
               for (const route of data.routes) {
                 if (settings.blocked(route.name)) continue;
                 names.push(`${route.city}\0${route.name.split(/[（(]/)[0]}`);
-                const points = route.displayPaths ?? route.paths;
+                const points = editorPage ? route.paths : route.displayPaths ?? route.paths;
                 if (route.suspended) {
                   if (!suspendedPath) suspendedPath = new Path2D();
                   appendRoutePath(suspendedPath, points);
@@ -273,7 +275,7 @@ export function ViewportTransitLayer({ map, enabled, editorPage, selection, ...s
                   appendRoutePath(path, points);
                 }
               }
-              geometry = { path, suspendedPath, names, blocked: settings.blocked };
+              geometry = { editorPage, path, suspendedPath, names, blocked: settings.blocked };
               routePaths.set(data, geometry);
             }
             geometry.names.forEach(name => routes.add(name));
@@ -431,7 +433,7 @@ export function ViewportTransitLayer({ map, enabled, editorPage, selection, ...s
             if (x < -tolerance || y < -tolerance || x > EXTENT + tolerance || y > EXTENT + tolerance) continue;
             for (const route of data.routes) {
               if (options.current.timelineMinute !== undefined && isLineOperating(route, 0) === null) continue;
-              const paths = options.current.timelineMinute === undefined ? route.displayPaths ?? route.paths : route.paths;
+              const paths = !options.current.editorPage && options.current.timelineMinute === undefined ? route.displayPaths ?? route.paths : route.paths;
               if (!options.current.blocked(route.name) && paths.some(path => pathNear(path, x, y, tolerance))) {
                 matches.set(`${route.city}\0${route.id || route.name}`, {
                   city: route.city, id: route.id, name: route.name, stime: route.stime, etime: route.etime, fixedSchedule: route.fixedSchedule, datedSchedule: route.datedSchedule,
@@ -485,7 +487,7 @@ export function ViewportTransitLayer({ map, enabled, editorPage, selection, ...s
       cleanup?.();
       if (updateTileRequests.current === startIfNeeded) updateTileRequests.current = undefined;
     };
-  }, [map, enabled, editorPage, selection]);
+  }, [map, enabled, selection]);
 
   return null;
 }
