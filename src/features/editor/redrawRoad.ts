@@ -43,9 +43,10 @@ const sleep = (ms: number, signal: AbortSignal) =>
 
 export function roadSearch(sdk: AMapNamespace): Segment {
   if (!sdk.Driving) throw Error('道路规划未加载，请刷新页面后重试。');
-  const driving = new sdk.Driving({ policy: sdk.DrivingPolicy.LEAST_TIME, map: null });
+  const DrivingCtor = sdk.Driving;
   return (from, to, waypoints) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(Error('规划超时')), 15000);
+    const driving = new DrivingCtor({ policy: sdk.DrivingPolicy.LEAST_TIME, map: null });
+    const timer = setTimeout(() => reject(Error('规划超时')), 8000);
     const origin = new sdk.LngLat(from.lng, from.lat);
     const dest = new sdk.LngLat(to.lng, to.lat);
     const onDone = (status: string, result: unknown) => {
@@ -251,9 +252,9 @@ export async function redrawRoad(
   if (stops.length < 2) throw Error('请至少添加两个站点。');
 
   const retries = options.retries ?? 2;
-  const retryDelayMs = options.retryDelayMs ?? 1200;
+  const retryDelayMs = options.retryDelayMs ?? 700;
   const paceMs = options.paceMs ?? 0;
-  const maxWaypointsPerCall = Math.max(0, Math.min(14, options.maxWaypointsPerCall ?? 12));
+  const maxWaypointsPerCall = Math.max(0, Math.min(10, options.maxWaypointsPerCall ?? 5));
 
   // Step 1: Sample guide points at appropriate intervals along the original path.
   const sourcePath: Point[] = line.path.length >= 2
@@ -265,16 +266,20 @@ export async function redrawRoad(
   });
   if (guides.length < 2) throw Error('原线路轨迹点不足，无法重新规划。');
 
-  // Step 2: Plan road geometry using batched waypoints (up to 12 waypoints per call),
-  // recursively bisecting any failed chunk so we never fall back to straight diagonal lines.
+  // Step 2: Plan road geometry using batched waypoints (up to 5 waypoints per call),
+  // immediately bisecting any failed chunk (without wasting retries on large chunks)
+  // and streaming each completed piece live to the preview map.
   const plannedPath: Point[] = [];
   let requestCount = 0;
 
-  const planRange = async (pts: LatLngPoint[]): Promise<LatLngPoint[]> => {
+  const planRange = async (pts: LatLngPoint[], labelPrefix: string): Promise<LatLngPoint[]> => {
     signal.throwIfAborted();
     const key = pts.map(p => `${p.lng},${p.lat}`).join('|');
     const cached = cache.get(key);
-    if (cached) return cached;
+    if (cached) {
+      options.onSegment?.(cached.map(p => [roundCoord(p.lng, 6), roundCoord(p.lat, 6)]));
+      return cached;
+    }
 
     if (paceMs > 0 && requestCount > 0) await sleep(paceMs, signal);
     requestCount++;
@@ -282,17 +287,20 @@ export async function redrawRoad(
     const from = pts[0];
     const to = pts[pts.length - 1];
     const waypoints = pts.length > 2 ? pts.slice(1, -1) : undefined;
-    const found = await searchWithRetry(search, from, to, waypoints, signal, retries, retryDelayMs);
+    // Multi-waypoint chunks fail fast (0 retries) and bisect immediately; atomic pairs retry with backoff.
+    const effectiveRetries = pts.length > 2 ? 0 : retries;
+    const found = await searchWithRetry(search, from, to, waypoints, signal, effectiveRetries, retryDelayMs);
     if (found) {
       cache.set(key, found);
+      options.onSegment?.(found.map(p => [roundCoord(p.lng, 6), roundCoord(p.lat, 6)]));
       return found;
     }
 
-    // If a multi-waypoint chunk failed, bisect it to isolate any single bad waypoint or detour.
     if (pts.length > 2) {
+      progress(`${labelPrefix}（正在细化分段…）`);
       const mid = Math.floor(pts.length / 2);
-      const left = await planRange(pts.slice(0, mid + 1));
-      const right = await planRange(pts.slice(mid));
+      const left = await planRange(pts.slice(0, mid + 1), labelPrefix);
+      const right = await planRange(pts.slice(mid), labelPrefix);
       const merged = [...left, ...right.slice(1)];
       cache.set(key, merged);
       return merged;
@@ -310,10 +318,10 @@ export async function redrawRoad(
   }
 
   for (let i = 0; i < chunks.length; i++) {
-    progress(`沿途采点规划中 ${i + 1}/${chunks.length}`);
-    const seg = await planRange(chunks[i]);
+    const label = `沿途采点规划中 ${i + 1}/${chunks.length}`;
+    progress(label);
+    const seg = await planRange(chunks[i], label);
     appendSegment(plannedPath, seg);
-    options.onSegment?.(seg.map(p => [roundCoord(p.lng, 6), roundCoord(p.lat, 6)]));
   }
 
   if (plannedPath.length < 2) throw Error('规划路径无效，请重试。');
