@@ -214,6 +214,10 @@ function appendSegment(target: Point[], segment: readonly LatLngPoint[]) {
   }
 }
 
+const FATAL_AMAP_ERRORS = /DAILY_QUERY_OVER_LIMIT|INVALID_USER_KEY|USERKEY_PLAT_NOMATCH|INSUFFICIENT_PRIVILEGES|INVALID_USER_SCODE|USER_DAILY_QUERY_OVER_LIMIT/i;
+
+class FatalRoadError extends Error {}
+
 async function searchWithRetry(
   search: Segment,
   from: LatLngPoint,
@@ -222,22 +226,28 @@ async function searchWithRetry(
   signal: AbortSignal,
   retries: number,
   retryDelayMs: number,
-): Promise<LatLngPoint[] | null> {
+): Promise<{ path: LatLngPoint[] | null; lastError?: string }> {
+  let lastError: string | undefined;
   for (let attempt = 0; attempt <= retries; attempt++) {
     signal.throwIfAborted();
     try {
       const path = await search(from, to, waypoints?.length ? waypoints : undefined);
       if (path.length >= 2 && path.every(p => Number.isFinite(p?.lng) && Number.isFinite(p?.lat))) {
-        return path;
+        return { path };
       }
-    } catch {
+      lastError = '返回路径为空';
+    } catch (err) {
       if (signal.aborted) throw signal.reason ?? Error('Aborted');
+      lastError = err instanceof Error ? err.message : String(err);
+      if (FATAL_AMAP_ERRORS.test(lastError)) {
+        throw new FatalRoadError(`高德 Key 配额或权限异常（${lastError}），如开启了自定义 Key 请关闭后刷新页面。`);
+      }
     }
     if (attempt < retries) {
       await sleep(retryDelayMs * (attempt + 1), signal);
     }
   }
-  return null;
+  return { path: null, lastError };
 }
 
 export async function redrawRoad(
@@ -289,7 +299,7 @@ export async function redrawRoad(
     const waypoints = pts.length > 2 ? pts.slice(1, -1) : undefined;
     // Multi-waypoint chunks fail fast (0 retries) and bisect immediately; atomic pairs retry with backoff.
     const effectiveRetries = pts.length > 2 ? 0 : retries;
-    const found = await searchWithRetry(search, from, to, waypoints, signal, effectiveRetries, retryDelayMs);
+    const { path: found, lastError } = await searchWithRetry(search, from, to, waypoints, signal, effectiveRetries, retryDelayMs);
     if (found) {
       cache.set(key, found);
       options.onSegment?.(found.map(p => [roundCoord(p.lng, 6), roundCoord(p.lat, 6)]));
@@ -306,7 +316,7 @@ export async function redrawRoad(
       return merged;
     }
 
-    throw Error('部分路段道路规划失败（可能触发限流或道路不可达），请点击重试。');
+    throw Error(`部分路段道路规划失败${lastError ? `（${lastError}）` : ''}，请点击重试。`);
   };
 
   // Partition guides into overlapping chunks of size <= maxWaypointsPerCall + 2.
