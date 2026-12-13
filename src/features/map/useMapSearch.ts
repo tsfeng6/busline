@@ -5,11 +5,11 @@ import { searchBuslineData, type BuslineSearchResult } from '../../utils/busline
 import type { Point } from '../../utils/localTransit';
 import { findMapCity, loadMapCityBoundaries } from '../../utils/mapCityBoundaries';
 import { getLatLng } from '../../utils/mapGeometry';
-import { loadPublishedCities } from '../../utils/publishedTransit';
+import type { TransitSource } from '../../data/transitSource';
 import type { RouteDirection } from '../../utils/routeEditClient';
-import { cityDataCache } from '../../utils/spatialLoader';
 
 interface MapSearchOptions {
+  transit: TransitSource;
   mapRef: RefObject<{
     getCenter(): Parameters<typeof getLatLng>[0];
     setZoomAndCenter(zoom: number, center: Point): void;
@@ -24,6 +24,7 @@ interface MapSearchOptions {
 }
 
 export function useMapSearch({
+  transit,
   mapRef, editorPageRef, currentCity, showUserSubmittedData, approvedUserLines,
   isLineNameBlocked, openWorkspaceDirection, openMapResult,
 }: MapSearchOptions) {
@@ -135,7 +136,7 @@ export function useMapSearch({
     let city = cityHint;
     const qualified = query.match(/^([^\s:：]+)[\s:：]+(.+)$/);
     if (qualified || !city) {
-      const catalog = await loadPublishedCities().catch(() => []);
+      const catalog = await transit.listCities().catch(() => []);
       const namedCity = qualified && catalog.find(entry =>
         entry.city.replace(/市$/, '') === qualified[1].replace(/市$/, ''));
       if (namedCity && qualified) {
@@ -146,7 +147,7 @@ export function useMapSearch({
         city = findMapCity(boundaries, center)?.name ?? '';
       }
     }
-    const shared = city ? await cityDataCache.get(city) : null;
+    const shared = city ? await transit.loadCity(city) : null;
     const userLines = showUserSubmittedData && localStorage.getItem('app_filter_user_submissions') !== 'true'
       ? approvedUserLines.filter(line => !line.city || !city || line.city.replace(/市$/, '') === city.replace(/市$/, ''))
         .map(line => ({ ...line, isUserSubmitted: true }))

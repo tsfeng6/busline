@@ -36,22 +36,22 @@ test('map browsing reads only city summaries and discards results from the previ
   let arrow: ts.Node | undefined;
   const visit = (node: ts.Node) => {
     if (ts.isCallExpression(node) && node.expression.getText(ast) === 'useEffect'
-      && node.arguments[0]?.getText(ast).includes('setPublishedCitySummary(city')) arrow = node.arguments[0];
+      && node.arguments[0]?.getText(ast).includes('setCityDataNotice(city ?')) arrow = node.arguments[0];
     ts.forEachChild(node, visit);
   };
   visit(ast);
   assert.ok(arrow);
   const code = ts.transpile(`const effect = ${arrow.getText(ast)};`, { target: ts.ScriptTarget.ES2022 });
   for (const scenario of ['published', 'missing', 'zoomed-out', 'cancelled'] as const) {
-    const summaries: unknown[] = [], notices: unknown[] = [], jobs: Array<() => void> = [];
+    const notices: unknown[] = [], jobs: Array<() => void> = [];
     const city = { city: '北京市', lineDirections: 1000 };
     let complete: (value: unknown) => void = () => {};
     const scope = {
-      CITY_DETAIL_ZOOM, sharedCityDataEnabled: true, mapInstance: {}, showMinigameModal: false, onboardingStep: 0,
-      appSettingsVisible: false, zoomLevel: scenario === 'zoomed-out' ? 8 : 15, currentCity: '北京市',
+      CITY_DETAIL_ZOOM, sharedCityDataEnabled: true, mapInstance: {}, showMinigameModal: false,
+      zoomLevel: scenario === 'zoomed-out' ? 8 : 15, currentCity: '北京市',
       loadPublishedCities: () => new Promise(resolve => { complete = resolve; }),
       loadSharedCity: () => { throw Error('Viewport browsing must not load a full snapshot'); },
-      setPublishedCitySummary: (value: unknown) => summaries.push(value), setCityDataNotice: (value: unknown) => notices.push(value),
+      setCityDataNotice: (value: unknown) => notices.push(value),
       setTimeout: (job: () => void) => { jobs.push(job); return 1; }, clearTimeout() {},
     };
     const cleanup = Function('scope', `with(scope){${code};return effect();}`)(scope);
@@ -60,13 +60,10 @@ test('map browsing reads only city summaries and discards results from the previ
     complete(scenario === 'missing' ? [] : [city]);
     await Promise.resolve();
     if (scenario === 'published') {
-      assert.deepEqual(summaries, [city]);
       assert.deepEqual(notices, [null]);
     } else if (scenario === 'missing') {
-      assert.deepEqual(summaries, [null]);
       assert.deepEqual(notices, ['北京市']);
     } else {
-      assert.deepEqual(summaries, []);
       assert.deepEqual(notices, scenario === 'zoomed-out' ? [null] : []);
     }
     cleanup?.();
@@ -96,24 +93,13 @@ test('terms require reaching the real scroll bottom and an explicit checkbox; co
  assert.doesNotThrow(()=>acceptTerms({setItem(){throw Error('storage unavailable');}}));
 });
 
-test('actual onboarding navigation cannot skip consent, allows declining API, and validates opted-in credentials',async()=>{
- const {canAcceptTerms}=await import('../src/utils/onboardingConsent');
- const source=fs.readFileSync('src/components/OnboardingGuide.tsx','utf8'),ast=ts.createSourceFile('OnboardingGuide.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
- let declaration:ts.VariableDeclaration|undefined;
- const visit=(node:ts.Node)=>{if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='handleNext')declaration=node;ts.forEachChild(node,visit);};visit(ast);assert.ok(declaration);
- const code=ts.transpile(`const ${declaration.getText(ast)};`,{target:ts.ScriptTarget.ES2022});
- const events:any[]=[],scope:any={step:1,readToEnd:false,agreed:false,useCustomApiKey:false,customApiKey:'',customApiSecurityCode:'',canAcceptTerms,citySearchApiStatus,
-  onAcceptTerms:()=>events.push('accepted'),onFinishOnboarding:()=>events.push('finished'),setStep:(value:number)=>events.push(value),setApiError:(value:string)=>events.push(value)};
- const run=Function('scope',`with(scope){${code};return handleNext;}`)(scope);
- run();assert.deepEqual(events,[2]);events.length=0;
- scope.step=2;run();assert.deepEqual(events,[]);
- scope.agreed=true;run();assert.deepEqual(events,[]);
- scope.readToEnd=true;scope.agreed=false;run();assert.deepEqual(events,[]);
- scope.agreed=true;run();assert.deepEqual(events,['accepted',3]);events.length=0;
- scope.step=3;run();assert.deepEqual(events,[4]);events.length=0;
- scope.useCustomApiKey=true;run();assert.equal(events.length,1);assert.equal(typeof events[0],'string');events.length=0;
- scope.customApiKey='a'.repeat(32);scope.customApiSecurityCode='b'.repeat(32);run();assert.deepEqual(events,[4]);events.length=0;
- scope.step=4;run();assert.deepEqual(events,['finished']);
+test('contribution submission requires explicit consent and a valid source without onboarding',async()=>{
+ const {contributionForSubmit, contributionVersion}=await import('../src/utils/contributionAgreement');
+ const input = {source: 'operator' as const, sourceNote: '运营公告', accepted: false};
+ assert.equal(contributionForSubmit(input), undefined);
+ assert.equal(contributionForSubmit({...input, accepted:true, source:''}), undefined);
+ assert.equal(contributionForSubmit({...input, accepted:true, sourceNote:'   '}), undefined);
+ assert.deepEqual(contributionForSubmit({...input, accepted:true}), {...input, accepted:true, version:contributionVersion});
 });
 
 test('terms file has all seven sections',()=>{

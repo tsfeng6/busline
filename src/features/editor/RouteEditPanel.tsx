@@ -1,3 +1,4 @@
+import { draftIssue } from './workspaceIssue';
 import { DrawingImport } from './DrawingImport';
 import { WorkspaceRouteMenu } from './WorkspaceRouteMenu';
 import { ContributionFields } from '../review/ContributionFields';
@@ -24,12 +25,13 @@ const primary = 'workspace-control editor-primary inline-flex min-h-10 items-cen
 const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
 
 export function RouteEditPanel({ importCity, onImportLines, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
-  tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
+  tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onLocateIssue, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
   importCity: string; onImportLines: (rows: EditorDraft[]) => void;
   collapsed?: boolean; onToggleWorkspace?: () => void;
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
   drafts: EditorDraft[]; activeDraftId?: string; directions?: ReactNode;
+  onLocateIssue: (draft: EditorDraft) => void;
   workspaceSteps: WorkspaceStep[]; workspaceBlocked: boolean; readyCount: number;
   onMoveStep: (id: string, offset: -1 | 1) => void;
   onEditStation: (draft: StationDraft) => void;
@@ -330,6 +332,7 @@ export function RouteEditPanel({ importCity, onImportLines, collapsed, onToggleW
             }
             const draft = step.draft;
             const active = activeDraftId === draft.localId;
+            const issue = draftIssue(draft);
             const changed = draft.workspace?.changed ?? true;
             const endpoints = draft.workspace?.graph
               ? drawingRouteEndpoints(draft.workspace.graph)
@@ -371,7 +374,9 @@ export function RouteEditPanel({ importCity, onImportLines, collapsed, onToggleW
               {active && <p className="px-1 text-xs font-semibold">当前线路 · 点击取消选中</p>}
               {draft.source && <p className="break-words px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">已被驳回，请重新修改{draft.rejectionReason && ` · ${draft.rejectionReason}`}</p>}
               {draft.missingTarget ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">原线路方向已无法匹配。</p>
-                : draft.workspace?.incomplete ? <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">待完善</p>
+                : issue ? <button type="button" disabled={!mapReady || submitting || openingDraft}
+                    className="workspace-control relative z-20 px-1 py-1 text-left text-xs font-semibold text-amber-800 underline underline-offset-2 group-data-[active=true]:text-m3-on-primary"
+                    onClick={() => { removePreview(previewId); onLocateIssue(draft); }}>{issue.message}</button>
                 : draft.action === 'delete' ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">申请删除</p>
                 : changed && <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">待提交</p>}
             </li>;
@@ -422,7 +427,7 @@ export function RouteEditPanel({ importCity, onImportLines, collapsed, onToggleW
         <div className="flex flex-wrap gap-2">
           <button type="button" className={primary} disabled={submitting || openingDraft || workspaceBlocked || !readyCount}
             onClick={confirmSubmission}>{submitting ? '正在提交…' : '按顺序提交审核'}</button>
-          {workspaceBlocked && <p className="text-xs text-m3-secondary">请先完善待提交的前置改动。</p>}
+          {workspaceBlocked && <p className="text-xs text-m3-secondary">请先处理提交树中标注的问题。</p>}
         </div>
       </div>}
     </aside>}

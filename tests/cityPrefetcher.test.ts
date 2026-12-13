@@ -22,13 +22,20 @@ test('viewport dequeues before earlier-queued neighbor tasks', async () => {
 });
 
 test('concurrency limit is respected and all tasks complete', async () => {
+  const gates: (() => void)[] = [];
   let active = 0, peak = 0, done = 0;
   const prefetcher = new CityPrefetcher((city) => new Promise<void>(resolve => {
     active++; peak = Math.max(peak, active);
-    setTimeout(() => { active--; done++; resolve(); }, 5);
+    gates.push(() => { active--; done++; resolve(); });
   }), 2);
   prefetcher.enqueue(['A', 'B', 'C', 'D'], 'viewport');
-  await new Promise(r => setTimeout(r, 60));
+  assert.equal(gates.length, 2);
+  for (let i = 0; i < 4; i++) {
+    const release = gates.shift();
+    assert.ok(release);
+    release();
+    await flush();
+  }
   assert.equal(peak, 2);
   assert.equal(done, 4);
   assert.equal(prefetcher.activeCount, 0);
