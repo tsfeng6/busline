@@ -39,3 +39,29 @@ test('publishing a collected replacement is atomic even with unchanged geometry 
   dataset.lines[0] = { ...line, etime: '2100' };
   assert.throws(publish, /采集线路已变化/);
 });
+
+import { newDrawing } from '../src/features/editor/redrawRoad';
+import { buildWorkspaceSubmission } from '../src/features/editor/workspaceSubmission';
+
+test('collected edits start with independent stops and preserve manual geometry through final review', () => {
+  const original = { ...line, sourceQueries: ['network'], creatorNickname: 'old', city: '上海' };
+  const drawing = newDrawing(original, 'fresh');
+  assert.equal(drawing.id, 'fresh');
+  assert.equal(drawing.sourceQueries, undefined);
+  assert.equal(drawing.creatorNickname, undefined);
+  assert.deepEqual(drawing.path, []);
+  assert.equal(drawing.via_stops![1].id, undefined);
+  assert.equal(drawing.via_stops![1].location.lng, 121.012346);
+  drawing.via_stops![1].location.lng = 121.011;
+  assert.equal(original.via_stops![1].location.lng, 121.01234567);
+  const adjusted: BusLine = { ...drawing, path: [[121,31],[121.011,31.01],[121.02,31]] };
+  const submit = (suspended: boolean, manuallyEdited: boolean) => buildWorkspaceSubmission([{
+    type: 'route', draft: { city: '上海', line: { ...adjusted, suspended }, localId: 'draft', reason: '', target: 'direction',
+      workspace: { collectedOriginal: original, manuallyEdited, changed: true, incomplete: false } },
+  }], new Map()).get('上海')!.items[0];
+  assert.equal(submit(false, true).preparedRoad, true);
+  assert.deepEqual(submit(false, true).line.path, adjusted.path);
+  assert.deepEqual(submit(true, false).line.path, original.path);
+  assert.equal(submit(true, true).preparedRoad, true);
+  assert.equal(adjusted.id, 'fresh');
+});

@@ -70,11 +70,13 @@ export function* routeEditChunks<T>(items: T[]) {
 }
 
 type ReturnedSource = { orderId: string; itemId: string };
-export type RouteSubmissionItem = { line: BusLine; target?: string; action?: 'delete'; base?: string; reason: string; photos?: string[]; source?: ReturnedSource };
+export type RouteSubmissionItem = { preparedRoad?: boolean; line: BusLine; target?: string; action?: 'delete'; base?: string; reason: string; photos?: string[]; source?: ReturnedSource };
 export type EditorDraft = RouteSubmissionItem & {
   fromCollected?: boolean;
   localId: string; city: string; revision?: string; rejectionReason?: string; missingTarget?: boolean; note?: string;
   workspace?: {
+    collectedOriginal?: BusLine;
+    manuallyEdited?: boolean;
     importedName?: { base: string; temporary: string };
     reversePending?: boolean;
     issue?: WorkspaceIssue;
@@ -103,7 +105,7 @@ export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'bat
             const entry = batch.find(candidate => candidate.id === row.item);
             if (!entry) throw Error('无法匹配待核实线路。');
             const { verifyRedraw } = await import('../features/editor/verifyRedraw');
-            const line = await verifyRedraw(entry.line, signal);
+            const line = await verifyRedraw(entry.line, signal, entry.preparedRoad ? 'review' : 'planAndReview');
             await routeEditRequest(`/orders/${id}/items/${entry.id}`, {
               method: 'PUT', body: { ...entry, line, roadVerified: true },
             }, signal);

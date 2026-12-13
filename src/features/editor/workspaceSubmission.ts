@@ -78,7 +78,14 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
         throw Error('请先核实反向交路。');
       const { city, line, target, action, base, reason, photos, source, localId } = step.draft;
       const group = getCity(city);
-      let next = line;
+      // The API uses the source ID to lock the exact direction until approval.
+      const original = workspace?.collectedOriginal;
+      const statusOnly = original && !workspace.manuallyEdited && (action === 'delete' || (line.suspended &&
+        (['name', 'routeNote', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures'] as const)
+          .every(key => JSON.stringify(line[key] || null) === JSON.stringify(original[key] || null))));
+      const preparedRoad = Boolean(original && !statusOnly);
+      let next = statusOnly ? { ...original, suspended: line.suspended }
+        : original ? { ...line, id: original.id } : line;
       const reasons = [reason];
       if (action !== 'delete') {
         if (line.via_stops?.some(stop => !stop.name?.trim())) throw Error('请补齐未命名站点。');
@@ -90,15 +97,15 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
         }
       }
       const previous = target ? group.items.findIndex(item => item.target === target
-        || Boolean(base && item.base === base && item.line.id && item.line.id === line.id)) : -1;
+        || Boolean(base && item.base === base && item.line.id && item.line.id === next.id)) : -1;
       if (previous >= 0) {
         const item = group.items[previous];
         if (item.base !== base) throw Error(`「${line.name}」的两步修改使用了不同版本，请重新打开该方向。`);
         if (item.target && !group.stationBaselines.delete(item.target))
           throw Error(`「${line.name}」有两份线路草稿，请合成一份后再提交。`);
-        group.items[previous] = { line: next, target, action, base, reason: unique([...reasons, item.reason].filter(Boolean)).join('\n'),
+        group.items[previous] = { line: next, target, action, base, ...(preparedRoad && { preparedRoad }), reason: unique([...reasons, item.reason].filter(Boolean)).join('\n'),
           photos: unique([...(item.photos ?? []), ...(photos ?? [])]), source };
-      } else group.items.push({ line: next, target, action, base, reason: unique(reasons.filter(Boolean)).join('\n'), photos, source });
+      } else group.items.push({ line: next, target, action, base, ...(preparedRoad && { preparedRoad }), reason: unique(reasons.filter(Boolean)).join('\n'), photos, source });
       group.stepIds.add(localId);
       continue;
     }

@@ -5,6 +5,8 @@ import { routeEditRequest } from '../../utils/routeEditClient';
 
 type Receipt = { account: string; version: string; acceptedAt: number | null };
 const path = '/upload-consent';
+// Only cache successful responses within this page. The server checks the database on submission.
+const signedAccounts = new Set<string>();
 
 // Render the bundled document as text, never as uploaded HTML.
 const paragraphs = documentText.split('\n').map((raw, index) => {
@@ -23,16 +25,19 @@ export function UploadGate({ account, onBack, children }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
 
-  const [state, setState] = useState<'checking' | 'read' | 'saving' | 'failed' | 'signed'>('checking');
+  const [state, setState] = useState<'checking' | 'read' | 'saving' | 'failed' | 'signed'>(() => signedAccounts.has(account) ? 'signed' : 'checking');
   const [checked, setChecked] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
-    if (state !== 'checking') return;
+    if (state !== 'checking') {
+      if (state !== 'signed' && !dialog.current?.open) dialog.current?.showModal();
+      return;
+    }
     const controller = new AbortController();
-    if (!dialog.current?.open) dialog.current?.showModal();
     routeEditRequest<Receipt>(path, undefined, controller.signal).then(receipt => {
       if (controller.signal.aborted) return;
       if (receipt.account !== account || receipt.version !== uploadVersion) throw Error('账号或规范版本已变化，请刷新页面。');
+      if (receipt.acceptedAt) signedAccounts.add(account);
       setState(receipt.acceptedAt ? 'signed' : 'read');
     }).catch(reason => {
       if (controller.signal.aborted) return;
@@ -49,6 +54,7 @@ export function UploadGate({ account, onBack, children }: {
     try {
       const receipt = await routeEditRequest<Receipt>(path, { method: 'POST', body: { account, version: uploadVersion, accepted: true } });
       if (receipt.account !== account || receipt.version !== uploadVersion || !receipt.acceptedAt) throw Error('签署未完成，请重试。');
+      signedAccounts.add(account);
       setState('signed');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '签署失败，请重试。');
@@ -60,6 +66,7 @@ export function UploadGate({ account, onBack, children }: {
     if (onBack) onBack();
     else window.location.assign('/');
   }
+  if (state === 'checking') return null;
   if (state === 'signed') return children;
   const reading = state === 'read' || state === 'saving';
   return <dialog ref={dialog} aria-labelledby="upload-title" onCancel={event => { event.preventDefault(); leave(); }}
@@ -71,7 +78,6 @@ export function UploadGate({ account, onBack, children }: {
       </header>
       {reading && <article tabIndex={0} className="min-h-0 select-text space-y-2 overflow-y-auto overscroll-contain border-y border-m3-outline-variant px-5 py-4 text-sm leading-6">{paragraphs}</article>}
       <footer className="space-y-3 p-5 text-sm">
-        {state === 'checking' && <p role="status">正在核对签署记录…</p>}
         {error && <p role="alert" className="text-red-600">{error}</p>}
         {reading && <label className="flex items-start gap-2">
           <input className="mt-1" type="checkbox" checked={checked} disabled={state === 'saving'} onChange={e => setChecked(e.target.checked)} />

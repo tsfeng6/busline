@@ -371,7 +371,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
 
   const editedDraft = (direction: Pick<RouteDirection, 'city' | 'id' | 'name'>) => editorDrafts.find(draft => draft.target
     && draft.city.trim().replace(/市$/, '') === direction.city.trim().replace(/市$/, '')
-    && (direction.id ? draft.line.id === direction.id : draft.line.name === direction.name));
+    && (direction.id ? (draft.workspace?.collectedOriginal?.id ?? draft.line.id) === direction.id : draft.line.name === direction.name));
 
   const workspaceRouteChanged = Boolean(isDrawingMode && editorTarget && (
     editorTarget.originalPoints !== drawnPoints || editorTarget.originalEdges !== drawnEdges
@@ -381,7 +381,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     || editorLineStatus !== (editorTarget.draft?.action === 'delete' ? 'deleted' : editorTarget.line.suspended ? 'suspended' : 'normal')
   ));
 
-  const startEditorDrawing = (target?: EditableLine, report?: 'suspended' | 'deleted', draft?: EditorDraft) => {
+  const startEditorDrawing = (target?: EditableLine, report?: 'suspended' | 'deleted', draft?: EditorDraft, collectedOriginal?: BusLine) => {
     if (!gameAccount) { openSignIn(); return; }
     drawingActions.cancelStationMove();
     if (activeBusLinePolylineRef.current && lineGroupRef.current) {
@@ -409,7 +409,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
         revision: target?.revision,
         reason: '',
         workspace: {
-          changed: !target || Boolean(report),
+          collectedOriginal,
+          changed: !target || Boolean(report) || Boolean(collectedOriginal),
           incomplete: !target,
           originalSuspended: target?.line.suspended,
           siblings: target?.siblings,
@@ -417,7 +418,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
         },
       };
     }
-    if (entry.target) entry = { ...entry, line: orientPublishedRoute(entry.line) };
+    if (entry.target && !entry.workspace?.collectedOriginal) entry = { ...entry, line: orientPublishedRoute(entry.line) };
     const initialGraph = entry.workspace?.graph ?? graphFromBusLine(entry.line);
     setEditorDrafts(drafts => drafts.some(item => item.localId === entry.localId) ? drafts : [...drafts, entry]);
     setEditorTarget({
@@ -547,6 +548,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       photos: submitDataSourceImages,
       workspace: {
         ...entry.workspace,
+        manuallyEdited: entry.workspace?.manuallyEdited || graphChanged,
         graph: graphChanged || entry.workspace?.graph ? graph : undefined,
         serviceCalendarDraft: editorDatedSchedule && !editorCalendar ? serviceCalendarDraft : undefined,
         incomplete: Boolean(currentIssue),
@@ -659,9 +661,15 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       if (signal?.aborted || !isEditPath(window.location.pathname)) return;
       const draft = editorDrafts.find(item => item.target === target.target
         && item.city.trim().replace(/市$/, '') === direction.city.trim().replace(/市$/, ''));
+      const original = target.fromCollected && !report && !draft ? target.line : undefined;
+      if (original) {
+        const { verifyRedraw } = await import('./verifyRedraw');
+        target.line = await verifyRedraw(orientPublishedRoute(original), signal, 'prepare');
+        if (signal?.aborted || !isEditPath(window.location.pathname)) return;
+      }
       saveActiveWorkspace();
       setEditorTab('draw');
-      startEditorDrawing(target, report, draft);
+      startEditorDrawing(target, report, draft, original);
       if (target.pool) {
         showDrawingHint(`该线路已有待审修改${target.pool.authorName ? `（${target.pool.authorName}）` : ''}，已载入最新版本，提交后会与它合并。`);
       }

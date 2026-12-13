@@ -19,6 +19,18 @@ export function roadSearch(sdk: AMapNamespace): Segment {
   });
 }
 
+// Copy only public service information and stop positions into the new drawing.
+export function newDrawing(line: BusLine, id: string): BusLine {
+  const { name, city, routeNote, stime, etime, scheduleDescription, departures, serviceCalendar, suspended } = line;
+  const via_stops = (line.via_stops ?? []).map(({ name, location }) => ({
+    name, location: { lng: Number(location.lng.toFixed(6)), lat: Number(location.lat.toFixed(6)) },
+  }));
+  return structuredClone({
+    id, name, city, routeNote, stime, etime, scheduleDescription, departures, serviceCalendar, suspended,
+    path: [], stops: [], via_stops, start_stop: via_stops[0]?.name, end_stop: via_stops.at(-1)?.name,
+  });
+}
+
 export async function redrawRoad(line: BusLine, search: Segment, signal: AbortSignal,
   progress: (label: string) => void, cache = new Map<number, LatLngPoint[]>()) {
   const stops = line.via_stops ?? [];

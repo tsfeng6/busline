@@ -3,9 +3,11 @@ import { createRoot } from 'react-dom/client';
 import type { BusLine } from '../../types';
 import type { AMapMap } from '../../types/amap';
 import type { LatLngPoint } from '../../utils/routeDrawingGraph';
-import { redrawRoad, roadSearch } from './redrawRoad';
+import { newDrawing, redrawRoad, roadSearch } from './redrawRoad';
 
-function RoadReview({ line, finish }: { line: BusLine; finish: (result?: BusLine) => void }) {
+type Mode = 'prepare' | 'review' | 'planAndReview';
+
+function RoadReview({ line, mode, finish }: { line: BusLine; mode: Mode; finish: (result?: BusLine) => void }) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<AMapMap | null>(null);
   const cache = useRef(new Map<number, LatLngPoint[]>());
@@ -27,10 +29,16 @@ function RoadReview({ line, finish }: { line: BusLine; finish: (result?: BusLine
         fillColor: '#136046', fillOpacity: 1, zIndex: 30,
       }));
       const previous = new sdk.Polyline({ path: line.path, strokeColor: '#697382', strokeWeight: 4, strokeStyle: 'dashed' });
-      preview.add([previous, ...stops]);
-      preview.setFitView([previous], true, [32, 32, 32, 32]);
-      const next = await redrawRoad(line, roadSearch(sdk), signal, setProgress, cache.current);
+      preview.add(mode === 'review' ? stops : [previous, ...stops]);
+      if (mode !== 'review') preview.setFitView([previous], true, [32, 32, 32, 32]);
+      let next = line;
+      if (mode !== 'review') {
+        const drawing = newDrawing(line, mode === 'prepare' ? crypto.randomUUID() : line.id);
+        // The original path only indicates whether this is a loop.
+        next = await redrawRoad({ ...drawing, path: line.path }, roadSearch(sdk), signal, setProgress, cache.current);
+      }
       if (signal.aborted) return;
+      if (mode === 'prepare') return finish(next);
       const road = new sdk.Polyline({ path: next.path, strokeColor: '#2266ce', strokeWeight: 6, showDir: true, zIndex: 20 });
       preview.add(road);
       preview.setFitView([road], true, [32, 32, 32, 32]);
@@ -38,14 +46,14 @@ function RoadReview({ line, finish }: { line: BusLine; finish: (result?: BusLine
     }
     plan().catch(error => { if (!signal.aborted) setFailure(error.message || '地图加载失败，请重试。'); });
     return () => { controller.abort(); map.current?.destroy(); map.current = null; };
-  }, [line, attempt]);
+  }, [line, attempt, mode, finish]);
   return <div className="flex max-h-[92dvh] flex-col gap-3 p-4 text-sm">
     <div className="flex items-center justify-between gap-2">
       <h2 className="font-bold">基于采集数据修改 · {line.name}</h2>
-      <button className="shrink-0 text-m3-primary" onClick={() => finish()}>返回修改</button>
+      <button className="shrink-0 text-m3-primary" onClick={() => finish()}>{mode === 'prepare' ? '取消' : '返回修改'}</button>
     </div>
     <div className="flex flex-wrap items-center gap-3">
-      <span className="font-bold text-blue-700">蓝线 · 重新规划</span><span>灰虚线 · 规划前</span>
+      <span className="font-bold text-blue-700">蓝线 · {mode === 'review' ? '最终走向' : '重新规划'}</span>{mode !== 'review' && <span>灰虚线 · 规划前</span>}
       <select className="min-w-0 max-w-full rounded-lg border p-1" aria-label="定位站点" defaultValue=""
         onChange={event => {
           const stop = line.via_stops?.[Number(event.target.value)];
@@ -68,7 +76,7 @@ function RoadReview({ line, finish }: { line: BusLine; finish: (result?: BusLine
   </div>;
 }
 
-export function verifyRedraw(line: BusLine, signal?: AbortSignal): Promise<BusLine> {
+export function verifyRedraw(line: BusLine, signal?: AbortSignal, mode: Mode = 'planAndReview'): Promise<BusLine> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     const dialog = document.createElement('dialog');
@@ -83,11 +91,11 @@ export function verifyRedraw(line: BusLine, signal?: AbortSignal): Promise<BusLi
       root.unmount();
       dialog.remove();
       if (next) resolve(next);
-      else reject(Error('已取消送审，请修改后重新核实走向。'));
+      else reject(Error(mode === 'prepare' ? '已取消重绘。' : '已取消送审，请修改后重新核实走向。'));
     }
     dialog.oncancel = event => { event.preventDefault(); cancel(); };
     signal?.addEventListener('abort', cancel, { once: true });
     dialog.showModal();
-    root.render(<RoadReview line={line} finish={finish} />);
+    root.render(<RoadReview mode={mode} line={line} finish={finish} />);
   });
 }
