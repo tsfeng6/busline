@@ -245,6 +245,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
       async name => JSON.parse(await readFile(join(live, name), 'utf8')),
       part => readNodeCityBvpkPart(part, name => readFile(join(live, name))));
     const overwritten = await readCity();
+    const beforeFailedPublish = structuredClone(overwritten.lines);
     overwritten.lines.sort((a: { id: string }, b: { id: string }) => Number(a.id === "new-route") - Number(b.id === "new-route"));
     assert.deepEqual(overwritten.lines.map((line: { name: string }) => line.name), ['1路(甲--新站)', '11路']);
     assert.equal(overwritten.lines[0].id, redrawnId);
@@ -280,7 +281,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     await writeFile(overrides, JSON.stringify({ 广州: '无效省份' }));
     await assert.rejects(drainRoutePublications(root), /Unknown province for 广州/);
     assert.equal(await readlink(join(root, 'current')), previous);
-    assert.deepEqual((await readCity()).lines.map((line: { name: string }) => line.name), ['1路(甲--新站)', '11路']);
+    assert.deepEqual((await readCity()).lines, beforeFailedPublish);
     await rm(overrides);
 
     const phases: string[] = [];
