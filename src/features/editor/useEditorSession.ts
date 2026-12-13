@@ -662,21 +662,15 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       const draft = editorDrafts.find(item => item.target === target.target
         && item.city.trim().replace(/市$/, '') === direction.city.trim().replace(/市$/, ''));
       const original = target.fromCollected && !report && !draft ? target.line : undefined;
-      let redrawFallbacks = 0;
       if (original) {
         const { verifyRedraw } = await import('./verifyRedraw');
-        const redrawn = await verifyRedraw(orientPublishedRoute(original), signal, 'prepare');
-        redrawFallbacks = (redrawn as BusLine & { fallbackSegments?: number }).fallbackSegments ?? 0;
-        const { fallbackSegments: _ignored, ...cleanRedrawn } = redrawn as BusLine & { fallbackSegments?: number };
-        target.line = cleanRedrawn;
+        target.line = await verifyRedraw(orientPublishedRoute(original), signal, 'prepare');
         if (signal?.aborted || !isEditPath(window.location.pathname)) return;
       }
       saveActiveWorkspace();
       setEditorTab('draw');
       startEditorDrawing(target, report, draft, original);
-      if (redrawFallbacks > 0) {
-        showDrawingHint(`已沿原线采点重绘，其中 ${redrawFallbacks} 段无法自动沿路规划已用直线连接，请在编辑区核实调整。`);
-      } else if (target.pool) {
+      if (target.pool) {
         showDrawingHint(`该线路已有待审修改${target.pool.authorName ? `（${target.pool.authorName}）` : ''}，已载入最新版本，提交后会与它合并。`);
       }
       if (report) { closeNotice(); setShowSubmitModal(true); }

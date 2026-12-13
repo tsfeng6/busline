@@ -182,6 +182,12 @@ export interface AMapNamespace {
       destination: AMapLngLatLike,
       callback: (status: string, result: unknown) => void,
     ): void;
+    search(
+      origin: AMapLngLatLike,
+      destination: AMapLngLatLike,
+      options: { waypoints?: AMapLngLatLike[] },
+      callback: (status: string, result: unknown) => void,
+    ): void;
   };
   DrivingPolicy: {
     LEAST_TIME: number;

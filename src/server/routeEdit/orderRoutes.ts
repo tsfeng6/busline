@@ -183,9 +183,13 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
         if (delta.target && one('SELECT item_id FROM edit_items WHERE order_id=? AND target=? AND item_id!=?', order.id, delta.target, item)) {
           throw fail(409, '一次提交只能修改同一方向一次。');
         }
+        const isCollectedTarget = Boolean(delta.target && routeAttribution.collected(catalog, delta.target));
+        if (isCollectedTarget && delta.kind === 'modified' && delta.fields.every(field => field === 'routeNote')) {
+          throw fail(400, '基于网络采集数据修改时，仅添加或修改备注不予提交。');
+        }
         const redraw = delta.kind === 'modified' && delta.target
           && !(line.suspended && delta.fields.length === 1 && delta.fields[0] === 'status')
-          && routeAttribution.collected(catalog, delta.target);
+          && isCollectedTarget;
         if (redraw && input.roadVerified === true) Object.assign(line, { roadVerified: true });
         write.run(
           order.id,

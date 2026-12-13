@@ -4,26 +4,24 @@ import { distanceMeters, type Point } from '../../utils/localTransit';
 import { projectMapPointToSegment, squaredMapDistance } from '../../utils/mapGeometry';
 import type { LatLngPoint } from '../../utils/routeDrawingGraph';
 
-type RoadResult = { routes?: { steps?: { path?: LatLngPoint[] }[] }[] };
-export type Segment = (from: LatLngPoint, to: LatLngPoint) => Promise<LatLngPoint[]>;
+type RoadResult = { info?: string; routes?: { steps?: { path?: LatLngPoint[] }[] }[] };
+export type Segment = (from: LatLngPoint, to: LatLngPoint, waypoints?: LatLngPoint[]) => Promise<LatLngPoint[]>;
 
 export interface RedrawRoadOptions {
-  /** Minimum delay between consecutive AMap Driving requests (ms) to avoid QPS throttling. */
+  /** Minimum delay between consecutive AMap Driving requests (ms) to respect QPS limits. */
   paceMs?: number;
-  /** Number of automatic retries per segment on transient Driving failures. */
+  /** Number of automatic retries per request on transient Driving failures. */
   retries?: number;
   /** Retry base backoff delay (ms). */
   retryDelayMs?: number;
-  /** Called as each planned segment completes so the preview UI can render live progress. */
+  /** Called as each planned chunk completes so the preview UI can render live progress. */
   onSegment?: (path: Point[]) => void;
   /** Target maximum number of guide segments along the original route. */
   maxSegments?: number;
   /** Target spacing in meters between guide points along the original route. */
   targetSpacingMeters?: number;
-}
-
-export interface RedrawRoadResult extends BusLine {
-  fallbackSegments?: number;
+  /** Maximum intermediate waypoints per Driving.search call (AMap supports up to 16; default 12). */
+  maxWaypointsPerCall?: number;
 }
 
 const roundCoord = (value: number, digits = 5) => Number(value.toFixed(digits));
@@ -46,14 +44,25 @@ const sleep = (ms: number, signal: AbortSignal) =>
 export function roadSearch(sdk: AMapNamespace): Segment {
   if (!sdk.Driving) throw Error('道路规划未加载，请刷新页面后重试。');
   const driving = new sdk.Driving({ policy: sdk.DrivingPolicy.LEAST_TIME, map: null });
-  return (from, to) => new Promise((resolve, reject) => {
+  return (from, to, waypoints) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(Error('规划超时')), 15000);
-    driving.search(new sdk.LngLat(from.lng, from.lat), new sdk.LngLat(to.lng, to.lat), (status, result) => {
+    const origin = new sdk.LngLat(from.lng, from.lat);
+    const dest = new sdk.LngLat(to.lng, to.lat);
+    const onDone = (status: string, result: unknown) => {
       clearTimeout(timer);
-      const steps = (result as RoadResult)?.routes?.[0]?.steps;
-      if (status !== 'complete' || !Array.isArray(steps)) return reject(Error('规划失败'));
+      const parsed = result as RoadResult | undefined;
+      const steps = parsed?.routes?.[0]?.steps;
+      if (status !== 'complete' || !Array.isArray(steps)) {
+        const info = typeof parsed?.info === 'string' ? parsed.info : status;
+        return reject(Error(`规划失败(${info})`));
+      }
       resolve(steps.flatMap(step => step.path ?? []));
-    });
+    };
+    if (waypoints && waypoints.length > 0) {
+      driving.search(origin, dest, { waypoints: waypoints.map(p => new sdk.LngLat(p.lng, p.lat)) }, onDone);
+    } else {
+      driving.search(origin, dest, onDone);
+    }
   });
 }
 
@@ -71,7 +80,7 @@ export function newDrawing(line: BusLine, id: string): BusLine {
 
 /**
  * Sample guide points at an adaptive distance interval along the original route path.
- * Always preserves the start and end points and keeps total segments bounded even for 60km+ suburban lines.
+ * Always preserves the start and end points and keeps total guide points dense yet bounded.
  */
 export function sampleRouteGuidePoints(
   path: readonly Point[],
@@ -94,7 +103,7 @@ export function sampleRouteGuidePoints(
     ];
   }
 
-  const maxSegments = Math.max(2, options.maxSegments ?? 36);
+  const maxSegments = Math.max(2, options.maxSegments ?? 48);
   const baseSpacing = Math.max(250, options.targetSpacingMeters ?? 800);
   const spacing = Math.max(baseSpacing, totalLength / maxSegments);
   const segmentCount = Math.max(1, Math.min(maxSegments, Math.round(totalLength / spacing)));
@@ -161,7 +170,9 @@ export function projectStopsOntoPath(
         const b = plannedPath[i + 1];
         const projPoint = projectMapPointToSegment(target, a, b);
         const l2 = squaredMapDistance(a, b);
-        const t = l2 > 0 ? Math.max(0, Math.min(1, ((projPoint[0] - a[0]) * (b[0] - a[0]) + (projPoint[1] - a[1]) * (b[1] - a[1])) / l2)) : 0;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((projPoint[0] - a[0]) * (b[0] - a[0]) + (projPoint[1] - a[1]) * (b[1] - a[1])) / l2))
+          : 0;
         const segLen = cumulative[i + 1] - cumulative[i];
         const along = cumulative[i] + segLen * t;
         if (along < minDist) continue;
@@ -176,7 +187,6 @@ export function projectStopsOntoPath(
     };
 
     let match = findBest(stopIdx === 0 ? 0 : lookbackDist);
-    // If monotonic forward match is unreasonably far (> 600m, e.g. loop or route detour), fall back to global nearest
     if (match.meters > 600 && lookbackDist > 0) {
       const globalMatch = findBest(0);
       if (globalMatch.meters + 50 < match.meters) match = globalMatch;
@@ -207,6 +217,7 @@ async function searchWithRetry(
   search: Segment,
   from: LatLngPoint,
   to: LatLngPoint,
+  waypoints: LatLngPoint[] | undefined,
   signal: AbortSignal,
   retries: number,
   retryDelayMs: number,
@@ -214,7 +225,7 @@ async function searchWithRetry(
   for (let attempt = 0; attempt <= retries; attempt++) {
     signal.throwIfAborted();
     try {
-      const path = await search(from, to);
+      const path = await search(from, to, waypoints?.length ? waypoints : undefined);
       if (path.length >= 2 && path.every(p => Number.isFinite(p?.lng) && Number.isFinite(p?.lat))) {
         return path;
       }
@@ -235,16 +246,16 @@ export async function redrawRoad(
   progress: (label: string) => void,
   cache = new Map<string, LatLngPoint[]>(),
   options: RedrawRoadOptions = {},
-): Promise<RedrawRoadResult> {
+): Promise<BusLine> {
   const stops = line.via_stops ?? [];
   if (stops.length < 2) throw Error('请至少添加两个站点。');
 
   const retries = options.retries ?? 2;
-  const retryDelayMs = options.retryDelayMs ?? 450;
+  const retryDelayMs = options.retryDelayMs ?? 1200;
   const paceMs = options.paceMs ?? 0;
+  const maxWaypointsPerCall = Math.max(0, Math.min(14, options.maxWaypointsPerCall ?? 12));
 
-  // Step 1: Sample guide points at appropriate intervals along the original path
-  // (falling back to stop coordinates if original path is absent).
+  // Step 1: Sample guide points at appropriate intervals along the original path.
   const sourcePath: Point[] = line.path.length >= 2
     ? line.path
     : stops.map(s => [s.location.lng, s.location.lat] as Point);
@@ -254,60 +265,57 @@ export async function redrawRoad(
   });
   if (guides.length < 2) throw Error('原线路轨迹点不足，无法重新规划。');
 
-  // Step 2: Plan road geometry segment by segment across the sampled guide points.
+  // Step 2: Plan road geometry using batched waypoints (up to 12 waypoints per call),
+  // recursively bisecting any failed chunk so we never fall back to straight diagonal lines.
   const plannedPath: Point[] = [];
-  let succeededSegments = 0;
-  let fallbackSegments = 0;
-  const totalSteps = guides.length - 1;
+  let requestCount = 0;
 
-  for (let i = 0; i < totalSteps; i++) {
+  const planRange = async (pts: LatLngPoint[]): Promise<LatLngPoint[]> => {
     signal.throwIfAborted();
-    const a = guides[i];
-    const b = guides[i + 1];
-    progress(`沿途采点规划中 ${i + 1}/${totalSteps}`);
+    const key = pts.map(p => `${p.lng},${p.lat}`).join('|');
+    const cached = cache.get(key);
+    if (cached) return cached;
 
-    const cacheKey = `${a.lng},${a.lat}->${b.lng},${b.lat}`;
-    let seg = cache.get(cacheKey) ?? null;
+    if (paceMs > 0 && requestCount > 0) await sleep(paceMs, signal);
+    requestCount++;
 
-    if (!seg) {
-      if (paceMs > 0 && i > 0) await sleep(paceMs, signal);
-      seg = await searchWithRetry(search, a, b, signal, retries, retryDelayMs);
-      if (seg) {
-        cache.set(cacheKey, seg);
-      }
+    const from = pts[0];
+    const to = pts[pts.length - 1];
+    const waypoints = pts.length > 2 ? pts.slice(1, -1) : undefined;
+    const found = await searchWithRetry(search, from, to, waypoints, signal, retries, retryDelayMs);
+    if (found) {
+      cache.set(key, found);
+      return found;
     }
 
-    // If a single guide point lands on an unroutable spot, try bridging to the next guide point.
-    if (!seg && i + 2 < guides.length) {
-      const c = guides[i + 2];
-      const bridgeKey = `${a.lng},${a.lat}->${c.lng},${c.lat}`;
-      let bridged = cache.get(bridgeKey) ?? null;
-      if (!bridged) {
-        if (paceMs > 0) await sleep(paceMs, signal);
-        bridged = await searchWithRetry(search, a, c, signal, 1, retryDelayMs);
-        if (bridged) cache.set(bridgeKey, bridged);
-      }
-      if (bridged) {
-        seg = bridged;
-        i += 1; // Advance past skipped guide point b
-      }
+    // If a multi-waypoint chunk failed, bisect it to isolate any single bad waypoint or detour.
+    if (pts.length > 2) {
+      const mid = Math.floor(pts.length / 2);
+      const left = await planRange(pts.slice(0, mid + 1));
+      const right = await planRange(pts.slice(mid));
+      const merged = [...left, ...right.slice(1)];
+      cache.set(key, merged);
+      return merged;
     }
 
-    if (seg) {
-      succeededSegments++;
-      appendSegment(plannedPath, seg);
-      options.onSegment?.(seg.map(p => [roundCoord(p.lng, 6), roundCoord(p.lat, 6)]));
-    } else {
-      fallbackSegments++;
-      const straight = [a, b];
-      appendSegment(plannedPath, straight);
-      options.onSegment?.([[a.lng, a.lat], [b.lng, b.lat]]);
-    }
+    throw Error('部分路段道路规划失败（可能触发限流或道路不可达），请点击重试。');
+  };
+
+  // Partition guides into overlapping chunks of size <= maxWaypointsPerCall + 2.
+  const chunkSpan = maxWaypointsPerCall + 1;
+  const chunks: LatLngPoint[][] = [];
+  for (let start = 0; start < guides.length - 1; start += chunkSpan) {
+    const end = Math.min(guides.length - 1, start + chunkSpan);
+    chunks.push(guides.slice(start, end + 1));
   }
 
-  if (succeededSegments === 0) {
-    throw Error('道路规划服务暂时不可用，所有路段均规划失败，请稍后重试。');
+  for (let i = 0; i < chunks.length; i++) {
+    progress(`沿途采点规划中 ${i + 1}/${chunks.length}`);
+    const seg = await planRange(chunks[i]);
+    appendSegment(plannedPath, seg);
+    options.onSegment?.(seg.map(p => [roundCoord(p.lng, 6), roundCoord(p.lat, 6)]));
   }
+
   if (plannedPath.length < 2) throw Error('规划路径无效，请重试。');
   if (plannedPath.length > 50000) throw Error('规划路径过长，请返回检查。');
 
@@ -321,6 +329,5 @@ export async function redrawRoad(
     via_stops,
     start_stop: via_stops[0]?.name,
     end_stop: via_stops.at(-1)?.name,
-    fallbackSegments,
   };
 }

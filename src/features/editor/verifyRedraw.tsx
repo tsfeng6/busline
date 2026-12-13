@@ -41,9 +41,10 @@ function RoadReview({ line, mode, finish }: { line: BusLine; mode: Mode; finish:
           setProgress,
           cache.current,
           {
-            paceMs: 120,
+            paceMs: 420,
             retries: 2,
-            retryDelayMs: 450,
+            retryDelayMs: 1200,
+            maxWaypointsPerCall: 12,
             onSegment: segPath => {
               if (signal.aborted || segPath.length < 2) return;
               preview.add(new sdk.Polyline({

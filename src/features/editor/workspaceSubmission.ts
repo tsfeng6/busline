@@ -80,6 +80,29 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
       const group = getCity(city);
       // The API uses the source ID to lock the exact direction until approval.
       const original = workspace?.collectedOriginal;
+      const coreFieldsSame = Boolean(original) && (
+        ['name', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures', 'suspended'] as const
+      ).every(key => JSON.stringify(line[key] || null) === JSON.stringify(original![key] || null));
+      if (original && action !== 'delete' && !workspace.manuallyEdited && coreFieldsSame) {
+        throw Error(`「${line.name}」与原网络采集数据没有实质区别（仅添加备注不予提交），请修改线路走向、站点、运营时间或状态后再提交。`);
+      }
+      if (original && action !== 'delete' && coreFieldsSame) {
+        const sameStops = (line.via_stops ?? []).length === (original.via_stops ?? []).length
+          && (line.via_stops ?? []).every((stop, i) => {
+            const orig = original.via_stops?.[i];
+            return orig
+              && stopNameKey(stop.name) === stopNameKey(orig.name)
+              && Math.round(stop.location.lng * 1e5) === Math.round(orig.location.lng * 1e5)
+              && Math.round(stop.location.lat * 1e5) === Math.round(orig.location.lat * 1e5);
+          });
+        const samePath = line.path.length === original.path.length
+          && line.path.every((pt, i) =>
+            Math.round(pt[0] * 1e5) === Math.round(original.path[i][0] * 1e5)
+            && Math.round(pt[1] * 1e5) === Math.round(original.path[i][1] * 1e5));
+        if (sameStops && samePath) {
+          throw Error(`「${line.name}」与原网络采集数据没有实质区别（仅添加备注不予提交），请修改线路走向、站点、运营时间或状态后再提交。`);
+        }
+      }
       const statusOnly = original && !workspace.manuallyEdited && (action === 'delete' || (line.suspended &&
         (['name', 'routeNote', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures'] as const)
           .every(key => JSON.stringify(line[key] || null) === JSON.stringify(original[key] || null))));

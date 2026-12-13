@@ -13,40 +13,40 @@ const line: BusLine = {
 };
 const signal = new AbortController().signal;
 
-test('redrawing samples guide points along the original path, plans each segment with fallback resilience, and re-projects stops at 5-decimal precision', async () => {
-  const calls: Array<[number, number]> = [];
-  const road = await redrawRoad(line, async (a, b) => {
-    calls.push([a.lng, b.lng]);
-    return [a, { lng: (a.lng + b.lng) / 2, lat: 31.001 }, b];
-  }, signal, () => {}, new Map(), { targetSpacingMeters: 800, paceMs: 0, retries: 0 });
-  // ~1.9 km route with 800m target spacing -> 2 guide segments (3 guide points)
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0][0], 121);
-  assert.equal(calls.at(-1)![1], 121.02);
+test('redrawing batches guide points via waypoints, bisects failed chunks without straight-line shortcuts, and re-projects stops at 5-decimal precision', async () => {
+  const calls: Array<{ from: number; to: number; waypoints: number }> = [];
+  const road = await redrawRoad(line, async (a, b, waypoints) => {
+    calls.push({ from: a.lng, to: b.lng, waypoints: waypoints?.length ?? 0 });
+    return [a, ...(waypoints ?? []), { lng: (a.lng + b.lng) / 2, lat: 31.001 }, b];
+  }, signal, () => {}, new Map(), { targetSpacingMeters: 600, paceMs: 0, retries: 0, maxWaypointsPerCall: 12 });
+  // ~1.9 km route with 600m target spacing -> 4 guide points -> batched into 1 single Driving call with 2 waypoints!
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].from, 121);
+  assert.equal(calls[0].to, 121.02);
+  assert.equal(calls[0].waypoints, 2);
   // Stops are re-projected onto the newly planned road and rounded to 5 decimal places (~1.1m)
   assert.equal(road.via_stops!.length, 3);
   assert.equal(road.via_stops![1].location.lng, Number(road.via_stops![1].location.lng.toFixed(5)));
-  assert.ok(road.via_stops![1].location.lat > 31 && road.via_stops![1].location.lat <= 31.001);
-  assert.equal(road.fallbackSegments, 0);
 
-  // Resilient to a single unroutable segment by bridging or straight-line fallback
-  let idx = 0;
-  const partial = await redrawRoad(line, async (a, b) => {
-    idx++;
-    if (idx === 1) return [];
-    return [a, { lng: (a.lng + b.lng) / 2, lat: 31.0005 }, b];
-  }, signal, () => {}, new Map(), { targetSpacingMeters: 600, paceMs: 0, retries: 0 });
-  assert.ok(partial.path.length >= 3);
+  // When a multi-waypoint call fails, redrawRoad bisects the chunk and succeeds without drawing straight-line shortcuts
+  const bisectCalls: number[] = [];
+  const bisected = await redrawRoad(line, async (a, b, waypoints) => {
+    bisectCalls.push(waypoints?.length ?? 0);
+    if ((waypoints?.length ?? 0) > 1) return []; // force bisection
+    return [a, ...(waypoints ?? []), { lng: (a.lng + b.lng) / 2, lat: 31.0008 }, b];
+  }, signal, () => {}, new Map(), { targetSpacingMeters: 600, paceMs: 0, retries: 0, maxWaypointsPerCall: 12 });
+  assert.ok(bisectCalls[0] > 1 && bisectCalls.length >= 3);
+  assert.ok(bisected.path.length >= 5);
 
-  // Fails cleanly only when ALL segments fail (routing service unavailable)
+  // Never silently falls back to straight lines when an atomic segment fails
   await assert.rejects(
     redrawRoad(line, async () => [], signal, () => {}, new Map(), { paceMs: 0, retries: 0 }),
-    /所有路段均规划失败/,
+    /道路规划失败/,
   );
 
   // Long suburban route (~65km) stays bounded by maxSegments
-  const longGuides = sampleRouteGuidePoints([[116.0, 39.6], [116.5, 40.0]], { targetSpacingMeters: 800, maxSegments: 36 });
-  assert.ok(longGuides.length >= 20 && longGuides.length <= 37);
+  const longGuides = sampleRouteGuidePoints([[116.0, 39.6], [116.5, 40.0]], { targetSpacingMeters: 800, maxSegments: 48 });
+  assert.ok(longGuides.length >= 20 && longGuides.length <= 49);
 
   // Monotonic stop re-projection preserves station order along planned road
   const projected = projectStopsOntoPath(
@@ -96,4 +96,14 @@ test('collected edits start with independent stops and preserve manual geometry 
   assert.deepEqual(submit(true, false).line.path, original.path);
   assert.equal(submit(true, true).preparedRoad, true);
   assert.equal(adjusted.id, 'fresh');
+
+  // Note-only or unchanged edits on a collected route must be rejected
+  assert.throws(() => buildWorkspaceSubmission([{
+    type: 'route', draft: { city: '上海', line: { ...adjusted, routeNote: '仅加一个备注' }, localId: 'draft', reason: '', target: 'direction',
+      workspace: { collectedOriginal: original, manuallyEdited: false, changed: true, incomplete: false } },
+  }], new Map()), /仅添加备注不予提交/);
+  assert.throws(() => buildWorkspaceSubmission([{
+    type: 'route', draft: { city: '上海', line: { ...original, routeNote: '一模一样加备注' }, localId: 'draft', reason: '', target: 'direction',
+      workspace: { collectedOriginal: original, manuallyEdited: true, changed: true, incomplete: false } },
+  }], new Map()), /仅添加备注不予提交/);
 });
