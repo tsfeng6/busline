@@ -1,3 +1,4 @@
+import { draftIssue, issuePoint, workspaceIssue } from '../src/features/editor/workspaceIssue';
 import { buildWorkspaceSubmission, orderedWorkspaceSteps } from '../src/features/editor/workspaceSubmission';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -68,4 +69,29 @@ test('alternate names require review, then submit as an addition alongside the o
   const items = buildWorkspaceSubmission(steps,new Map()).get('上海')!.items;
   assert.deepEqual(items.map(item=>item.target),['old',undefined]);
   assert.deepEqual(items.map(item=>item.line.id),['1路','new']);
+});
+
+test('reverse drafts locate pending platforms and require explicit direction confirmation', () => {
+  const reverse = reverseDirection(draft(), 'reverse', [], []);
+  const state = reverse.workspace!;
+  assert.equal(draftIssue(reverse)?.message, '待核实 3 个反向站台');
+  for (let count = 3; count > 0; count--) {
+    const graph = state.graph!;
+    const index = issuePoint(graph, 'platform');
+    assert.ok(index >= 0);
+    state.graph = choosePlatform(graph, graph.nodes[index].id);
+  }
+  assert.equal(draftIssue(reverse)?.target, 'direction');
+  assert.equal(issuePoint(state.graph!, 'platform'), -1);
+  assert.equal(workspaceIssue(0, false, '', false, reverse.city, reverse.line.name), undefined);
+});
+
+test('confirmation exposes remaining geometry and schedule problems', () => {
+  const check = (error: string, schedule = false, city = '上海', name = '1路') =>
+    workspaceIssue(0, false, error, schedule, city, name);
+  assert.deepEqual(check('线路存在断点', true), { target: 'drawing', message: '线路存在断点' });
+  assert.equal(check('', true)?.target, 'info');
+  assert.equal(check('', false, '全国')?.target, 'info');
+  assert.equal(check('', false, '上海', ' ')?.target, 'info');
+  assert.equal(check(''), undefined);
 });

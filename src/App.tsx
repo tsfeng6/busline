@@ -1,3 +1,4 @@
+import { draftIssue, issuePoint, workspaceIssue } from './features/editor/workspaceIssue';
 import { EditorStopList } from './features/editor/EditorStopList';
 import { StopNameDialog } from './features/editor/StopNameDialog';
 import { routeEditorGateway } from './data/routeEditorGateway';
@@ -2351,6 +2352,9 @@ export default function App({ GameView, transit = publishedTransitSource, worksp
     return '';
   }, [editorLineStatus, editorPage, editorTarget, drawnPoints, drawnEdges, selectedPointIdx, reversePending, pendingPlatforms]);
 
+  const currentIssue = workspaceIssue(pendingPlatforms, !!reversePending, drawingCompleteError,
+    editorLineStatus !== 'deleted' && editorScheduleIncomplete, submitCity, submitLineName);
+
   const editorRouteEndpoints = useMemo(() => {
     if (editorPage && isDrawingMode && drawnPoints.length) {
       return drawingRouteEndpoints({ nodes: drawnPoints, edges: drawnEdges }, editorTarget?.originalPoints ?? []);
@@ -2387,7 +2391,7 @@ export default function App({ GameView, transit = publishedTransitSource, worksp
     return { ...entry, action, line, city: line.city || '', note: submitLineNote.trim() || undefined, reason: submitDataSourceText, photos: submitDataSourceImages,
       workspace: { ...entry.workspace, graph: graphChanged || entry.workspace?.graph ? graph : undefined,
         serviceCalendarDraft: editorDatedSchedule && !editorCalendar ? serviceCalendarDraft : undefined,
-        incomplete: Boolean((!action && editorScheduleIncomplete) || drawingCompleteError || !line.city || line.city === '全国' || !line.name),
+        incomplete: Boolean(currentIssue), issue: currentIssue,
         changed, siblings: editorTarget.siblings, applyToAll: applyToAllDirections } };
   };
 
@@ -2512,6 +2516,29 @@ export default function App({ GameView, transit = publishedTransitSource, worksp
       setApplyToAllDirections(draft.workspace?.applyToAll ?? false);
     };
     if (info) setShowSubmitModal(true);
+  };
+
+  const locateDraftIssue = (draft: EditorDraft) => {
+    if (isRoutingRef.current || editorSubmitting) return;
+    const issue = draftIssue(draft);
+    if (!issue) return;
+    openWorkspaceDraft(draft, issue.target === 'info');
+    if (issue.target === 'info') return;
+    setEditorStopsOpen(true);
+    const graph = draft.workspace?.graph;
+    const index = graph ? issuePoint(graph, issue.target) : -1;
+    if (graph && index >= 0) {
+      const node = graph.nodes[index];
+      setSelectedEdgeId(null);
+      setSelectedPointIdx(index);
+      mapInstance?.setZoomAndCenter(17, [node.lng, node.lat]);
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('[data-swap-stop="' + CSS.escape(node.id) + '"]')
+          ?.scrollIntoView({ block: 'nearest' });
+      });
+    } else if (issue.target === 'direction') {
+      requestAnimationFrame(() => document.getElementById('reverse-confirmation')?.focus());
+    } else showDrawingHint(issue.message);
   };
 
   const saveWorkspaceInfo = () => {
@@ -3393,7 +3420,7 @@ export default function App({ GameView, transit = publishedTransitSource, worksp
     workspace: { ...draft.workspace, graph: { nodes: drawnPoints, edges: drawnEdges,
         startNodeId: selectedPointIdx === null ? null : drawnPoints[selectedPointIdx]?.id ?? null },
       changed: (draft.workspace?.changed ?? true) || workspaceRouteChanged,
-      incomplete: Boolean((editorLineStatus !== 'deleted' && editorScheduleIncomplete) || drawingCompleteError || !submitCity.trim() || submitCity === '全国' || !submitLineName.trim()) },
+      reversePending, incomplete: Boolean(currentIssue), issue: currentIssue },
   });
   const workspaceSteps = orderedWorkspaceSteps(workspaceRows, stationDrafts, workspaceOrder);
   const pendingWorkspaceRows = workspaceRows.filter(draft => draft.workspace?.changed ?? true);
@@ -3667,7 +3694,7 @@ export default function App({ GameView, transit = publishedTransitSource, worksp
         onMoveStep={moveWorkspaceStep} onEditStation={draft => { setStationDraftToEdit(draft); setStationRename(draft.station); }}
         onRemoveStation={id => setStationDrafts(drafts => drafts.filter(draft => draft.localId !== id))}
         submitting={editorSubmitting} submitNotice={[storageWarning, editorSubmitNotice].filter(Boolean).join(' ')} onSubmitDrafts={sendEditorDrafts}
-        onEditInfo={draft => openWorkspaceDraft(draft, true)} onBranchDraft={branchWorkspaceLine} onRemoveDraft={removeWorkspaceLine}
+        onLocateIssue={locateDraftIssue} onEditInfo={draft => openWorkspaceDraft(draft, true)} onBranchDraft={branchWorkspaceLine} onRemoveDraft={removeWorkspaceLine}
         onPreviewDrafts={setDraftPreviews}
         directions={editorFamilyName && <div className="space-y-2 border-t border-m3-outline-variant pt-2">
           <h3 className="truncate text-xs font-bold text-m3-secondary">{editorFamilyName} · 可添加方向</h3>

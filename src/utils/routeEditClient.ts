@@ -1,3 +1,8 @@
+export type WorkspaceIssue = {
+  message: string;
+  target: 'platform' | 'direction' | 'info' | 'drawing';
+};
+
 import type { ServiceCalendarDraft } from './routeServiceCalendar';
 import type { Contribution } from './contributionAgreement';
 import type { BusLine } from '../types';
@@ -70,6 +75,7 @@ export type EditorDraft = RouteSubmissionItem & {
   workspace?: {
     importedName?: { base: string; temporary: string };
     reversePending?: boolean;
+    issue?: WorkspaceIssue;
     graph?: DrawingGraph; serviceCalendarDraft?: ServiceCalendarDraft; changed: boolean; incomplete: boolean;
     siblings?: EditableLine['siblings']; originalSuspended?: boolean; applyToAll?: boolean;
   };

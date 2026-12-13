@@ -77,7 +77,7 @@ export function EditorStopList({
               <ChevronUp size={13} />
             </button>
           </div>
-          {reversePending && <button className="shrink-0 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
+          {(reversePending || pendingPlatforms > 0) && <button id="reverse-confirmation" type="button" className="shrink-0 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
             onClick={() => {
               const index = drawnPoints.findIndex(point => point.isStop && point.reverseChoices);
               if (index >= 0) {
