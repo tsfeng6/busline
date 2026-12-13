@@ -1,10 +1,11 @@
 import { contributionAgreement, contributionSources, contributionVersion, requiresSourceNote, type ContributionInput } from '../../utils/contributionAgreement';
 
-export function ContributionFields({ value, onChange, disabled, multiple = false }: {
+export function ContributionFields({ value, onChange, disabled, multiple = false, signed = false }: {
   value: ContributionInput;
   onChange: (value: ContributionInput) => void;
   disabled?: boolean;
   multiple?: boolean;
+  signed?: boolean;
 }) {
   const fieldClass = 'block w-full rounded-xl border border-m3-outline-variant bg-m3-surface px-3 py-2 text-sm';
   const noteRequired = requiresSourceNote(value.source);
@@ -24,6 +25,7 @@ export function ContributionFields({ value, onChange, disabled, multiple = false
         placeholder={value.source === 'mixed' ? '请注明各线路或方向对应的来源' : '可填写调查日期、公告名称、链接或资料提供方'}
         onChange={event => onChange({ ...value, sourceNote: event.target.value })} />
     </label>}
+    {!signed && <>
     <details open className="rounded-xl border border-m3-outline-variant p-3">
       <summary className="cursor-pointer font-bold text-m3-primary">贡献者协议 · {contributionVersion}</summary>
       <div className="mt-2 space-y-2 text-xs leading-5 text-m3-secondary">
@@ -35,5 +37,6 @@ export function ContributionFields({ value, onChange, disabled, multiple = false
         onChange={event => onChange({ ...value, accepted: event.target.checked })} />
       我已阅读并同意贡献者协议
     </label>
+    </>}
   </fieldset>;
 }

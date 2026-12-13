@@ -1,3 +1,4 @@
+import { uploadConsents, submissionConsent } from '../uploadConsent';
 import type { Request, Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -56,6 +57,10 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
     mayReadOrder,
     returnedItem,
   } = ctx;
+
+  const uploadConsent = uploadConsents(db);
+  router.get('/upload-consent', route((_req, res, user) => res.json(uploadConsent(user.id))));
+  router.post('/upload-consent', route((req, res, user) => res.json(uploadConsent(user.id, req.body ?? null))));
 
   router.post('/orders', route(async (req, res, user) => {
     const city = cityKey(req.body?.city);
@@ -256,7 +261,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
 
   router.post('/orders/:id/submit', route(async (req, res, user) => {
     const order = draftOf(req, user);
-    const contribution = readContribution(req.body?.contribution);
+    const contribution = submissionConsent(db, user.id, req.body?.contribution, readContribution);
     const catalog = await baseline.get(order.city);
     if (order.mode !== 'mixed' && catalog.revision !== order.revision) {
       throw fail(409, '城市数据已更新，请重新比对。');
@@ -335,7 +340,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
       }
       const result = db.prepare("UPDATE edit_orders SET state='pending',updated=? WHERE id=? AND state='draft'").run(now, order.id);
       if (!result.changes) throw fail(409, '已送审。');
-      recordContribution.run(order.id, contribution.version, now, contribution.source, contribution.sourceNote);
+      recordContribution.run(order.id, contribution.version, contribution.acceptedAt ?? now, contribution.source, contribution.sourceNote);
       db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only) VALUES(?,?,?)')
         .run(order.id, user.nickname || '未设置昵称', Number(restricted(order)));
       db.exec('COMMIT');

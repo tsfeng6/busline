@@ -1,3 +1,4 @@
+import { submissionConsent } from '../uploadConsent';
 import type { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -156,7 +157,7 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
   }));
 
   router.post('/station-rename', route(async (req, res, user) => {
-    const contribution = readContribution(req.body?.contribution);
+    const contribution = submissionConsent(db, user.id, req.body?.contribution, readContribution);
     const newName = stationRenameName(req.body?.newName);
     const reason = cleanReason(req.body?.reason ?? '');
     assertClean(newName, '站名');
@@ -203,7 +204,7 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
         }
         const id = randomUUID();
         insertOrder.run(id, user.id, group.city, group.revision, now, now);
-        recordContribution.run(id, contribution.version, now, contribution.source, contribution.sourceNote);
+        recordContribution.run(id, contribution.version, contribution.acceptedAt ?? now, contribution.source, contribution.sourceNote);
         insertDetails.run(id, user.nickname || '未设置昵称', Number(owners.has(user.id)));
         for (const item of group.changes) {
           const itemId = randomUUID();

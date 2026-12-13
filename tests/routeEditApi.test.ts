@@ -1,5 +1,5 @@
 import { createWorkspaceBranch, nextWorkspaceBranchNumber, workspaceBranchBase } from '../src/utils/workspaceBranch';
-import { contributionVersion, reviewerContributionVersion, reviewerCreditCutoff } from '../src/utils/contributionAgreement';
+import { uploadVersion, contributionVersion, reviewerContributionVersion, reviewerCreditCutoff } from '../src/utils/contributionAgreement';
 import { createContentModerator } from '../src/server/contentModeration';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -339,13 +339,29 @@ test('editing requires login, and review requires both role and matching city pe
     const unsigned = await request('author', `/orders/${id}`).then(r => r.json());
     assert.equal(unsigned.order.state, 'draft');
     assert.equal(unsigned.contribution, undefined);
-    const earliestAcceptance = Date.now();
-    assert.equal((await request('author', submitPath, 'POST', consent)).status, 200);
+    const agreement = '/upload-consent';
+    const sign = { accepted: true, version: uploadVersion, account: ids.author };
+    const signed = { contribution: { ...consent.contribution, version: uploadVersion } };
+    assert.equal((await request('', agreement)).status, 401);
+    assert.equal((await request('author', submitPath, 'POST', signed)).status, 403);
+    for (const invalid of [{ accepted: false }, { version: 'old' }, { account: ids.owner }]) {
+      assert.equal((await request('author', agreement, 'POST', { ...sign, ...invalid })).status, 400);
+    }
+    assert.equal((await request('author', agreement).then(r => r.json())).acceptedAt, null);
+    const first = await request('author', agreement, 'POST', sign).then(r => r.json());
+    assert.ok(first.acceptedAt > 0);
+    assert.deepEqual(await request('author', agreement, 'POST', sign).then(r => r.json()), first);
+    assert.deepEqual(await request('author', agreement).then(r => r.json()), first);
+    assert.equal((await request('owner', agreement).then(r => r.json())).acceptedAt, null);
+    assert.equal((await request('author', submitPath, 'POST', { contribution: {
+      ...signed.contribution, source: 'operator', sourceNote: '',
+    } })).status, 400);
+    assert.equal((await request('author', submitPath, 'POST', signed)).status, 200);
     const receipt = (await request('owner', `/orders/${id}`).then(r => r.json())).contribution;
-    assert.equal(receipt.version, contributionVersion);
+    assert.equal(receipt.version, uploadVersion);
     assert.equal(receipt.source, 'firsthand');
     assert.equal(receipt.sourceNote, '现场调查');
-    assert.ok(receipt.acceptedAt >= earliestAcceptance && receipt.acceptedAt <= Date.now());
+    assert.equal(receipt.acceptedAt, first.acceptedAt);
     const review = `/orders/${id}/review`;
     assert.equal((await request('tagged', '/orders?review=1')).status, 403);
     assert.equal((await request('tagged', review, 'POST', { decision: 'approved' })).status, 403);

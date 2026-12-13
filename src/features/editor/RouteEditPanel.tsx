@@ -1,3 +1,4 @@
+import { UploadGate } from './UploadGate';
 import { draftIssue } from './workspaceIssue';
 import { DrawingImport } from './DrawingImport';
 import { WorkspaceRouteMenu } from './WorkspaceRouteMenu';
@@ -8,7 +9,7 @@ import { ReviewerApplication } from '../review/ReviewerApplication';
 import { useEditorReview } from '../review/useEditorReview';
 import type { EditorDrawer, EditorTab, RouteComparison } from '../../types/editorReview';
 export type { EditorTab, RouteComparison } from '../../types/editorReview';
-import { contributionForSubmit, contributionSources, emptyContribution, reviewerContributionNotice, type Contribution } from '../../utils/contributionAgreement';
+import { signedContribution, contributionSources, emptyContribution, reviewerContributionNotice, type Contribution } from '../../utils/contributionAgreement';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PanelLeftClose, PanelLeftOpen, ArrowDown, ArrowUp, ArrowLeft, ClipboardList, Edit3, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
 import { routeEditFields, routeEditRequest, routeEditStates, type EditDelta, type EditItem, type EditorDraft } from '../../utils/routeEditClient';
@@ -24,7 +25,13 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 const primary = 'workspace-control editor-primary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold';
 const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
 
-export function RouteEditPanel({ importCity, onImportLines, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
+export function RouteEditPanel(props: Parameters<typeof WorkspacePanel>[0]) {
+  const panel = <WorkspacePanel {...props} />;
+  if (props.tab !== 'draw' || !props.signedIn || !props.accountId) return panel;
+  return <UploadGate key={props.accountId} account={props.accountId} onBack={props.onBack}>{panel}</UploadGate>;
+}
+
+function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
   tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onLocateIssue, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
   importCity: string; onImportLines: (rows: EditorDraft[]) => void;
   collapsed?: boolean; onToggleWorkspace?: () => void;
@@ -44,7 +51,7 @@ export function RouteEditPanel({ importCity, onImportLines, collapsed, onToggleW
   const dialog = useRef<HTMLDialogElement>(null);
   const [drawer, setDrawer] = useState<EditorDrawer>();
   const [contributionInput, setContributionInput] = useState(emptyContribution);
-  const contribution = contributionForSubmit(contributionInput);
+  const contribution = signedContribution(contributionInput);
   function confirmSubmission() {
     setContributionInput(emptyContribution);
     setDrawer('submit');
@@ -449,7 +456,7 @@ export function RouteEditPanel({ importCity, onImportLines, collapsed, onToggleW
             setDrawer(undefined);
             void onSubmitDrafts(contribution);
           }}>
-            <ContributionFields value={contributionInput} onChange={setContributionInput} multiple={readyCount > 1} />
+            <ContributionFields signed value={contributionInput} onChange={setContributionInput} multiple={readyCount > 1} />
             <div className="flex justify-end gap-2">
               <button type="button" className={secondary} onClick={() => setDrawer(undefined)}>取消</button>
               <button type="submit" className={primary} disabled={!contribution || submitting}>确认提交</button>

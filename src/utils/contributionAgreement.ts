@@ -1,3 +1,4 @@
+export const uploadVersion = 'V2.11-2026-12-13';
 export const contributionVersion = '2026-12-10';
 export const reviewerContributionVersion = '2026-12-10';
 export const reviewerCreditCutoff = Date.parse('2026-12-10T23:00:00+08:00');
@@ -35,3 +36,9 @@ export const contributionAgreement = [
   '证明图片和说明仅供提交者及有权限的审核、管理人员查看和核实。请只上传有权提交的材料，并遮挡无关个人信息。公开展示证明材料须另行取得相应授权。',
   '本站保存本次提交所用协议版本、同意时间及提交记录。本协议适用于本次明确同意后送审的贡献。',
 ] as const;
+
+// Only used inside the signed editor. The server checks the authenticated account's receipt.
+export function signedContribution(input: ContributionInput) {
+  const value = contributionForSubmit({ ...input, accepted: true });
+  return value && { ...value, version: uploadVersion };
+}

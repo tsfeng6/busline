@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { FileUp } from 'lucide-react';
 import { ContributionFields } from '../review/ContributionFields';
-import { contributionForSubmit, emptyContribution } from '../../utils/contributionAgreement';
+import { signedContribution, emptyContribution } from '../../utils/contributionAgreement';
 import { importFormats, makeCityImportDataset, type CityImportFormat, type CityImportGeometry, type ImportCrs } from '../../utils/cityImportFormats';
 import { detectImportCity, makeImportCityLookup } from '../../utils/cityImportDetection';
 import { loadPublishedCities } from '../../utils/publishedTransit';
@@ -68,7 +68,7 @@ export function BatchImport({ onSent }: { onSent: () => void }) {
   const [message, setMessage] = useState('');
   const [page, setPage] = useState(0);
   const [contributionInput, setContributionInput] = useState(emptyContribution);
-  const contribution = contributionForSubmit(contributionInput);
+  const contribution = signedContribution(contributionInput);
   const file = files[selected];
 
   async function choose(list: File[]) {
@@ -186,7 +186,7 @@ export function BatchImport({ onSent }: { onSent: () => void }) {
             ...current, rows: current.rows.map(row => row.line === line ? { ...row, photos: images } : row),
           })}/>
         </div>)}
-        <ContributionFields value={contributionInput} onChange={setContributionInput} disabled={busy} multiple />
+        <ContributionFields signed value={contributionInput} onChange={setContributionInput} disabled={busy} multiple />
         <div className="flex gap-2">
           <button className={button} disabled={!page || busy} onClick={() => setPage(page - 1)}>上一页</button>
           <button className={button} disabled={(page + 1) * 15 >= draft.rows.length || busy} onClick={() => setPage(page + 1)}>下一页</button>

@@ -115,7 +115,7 @@ export function ActiveRouteCard({
                 <span className="mr-1.5 font-semibold">线路备注</span>{activeBusLine.routeNote}
               </p>
             )}
-            <RouteSourceBadge key={editParams.toString()} city={activeBusLine.city || currentCity}
+            <RouteSourceBadge key={'source:' + editParams.toString()} city={activeBusLine.city || currentCity}
               id={activeBusLine.id} name={activeBusLine.name} lookup={routeEditorEnabled}
               legacyCreator={activeBusLine.isUserSubmitted ? activeBusLine.creatorNickname || '线路贡献者' : undefined} />
             {routeEditorEnabled && (
