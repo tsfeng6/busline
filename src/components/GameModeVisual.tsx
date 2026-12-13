@@ -1,8 +1,8 @@
 import type { GameMode } from '../utils/offlineGame';
 
-export function GameModeVisual({ mode, active }: { mode: GameMode; active?: boolean }) {
+export function GameModeVisual({ mode, active }: { mode: GameMode | 'time'; active?: boolean }) {
   return (
-    <span aria-hidden="true" className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-m3-primary ${active ? 'bg-m3-surface' : 'bg-m3-surface-container-low'}`}>
+    <span aria-hidden="true" className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-m3-primary transition-colors ${active ? 'bg-m3-surface' : 'bg-m3-surface-container-low'}`}>
       <svg viewBox="0 0 32 32" className="h-8 w-8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         {mode === 'line' && <>
           <path d="M7 24h5a4 4 0 0 0 4-4v-8a4 4 0 0 1 4-4h7m-4-4 4 4-4 4" />
@@ -26,6 +26,12 @@ export function GameModeVisual({ mode, active }: { mode: GameMode; active?: bool
           <circle cx="16" cy="16" r="11.5" strokeDasharray="2 3" />
           <path d="M8 18h6l5-6h5m-10 6 5 5" />
           <circle cx="14" cy="18" r="1.9" className="fill-m3-surface" />
+        </>}
+        {mode === 'time' && <>
+          <circle cx="16" cy="16" r="11" />
+          <path d="M16 9.5V16l4.5 2.8" strokeWidth="2.1" />
+          <path d="M16 5v1.6M27 16h-1.6M16 27v-1.6M5 16h1.6" opacity="0.55" />
+          <circle cx="16" cy="16" r="1.4" fill="currentColor" stroke="none" />
         </>}
       </svg>
     </span>

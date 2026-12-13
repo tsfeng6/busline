@@ -1,5 +1,5 @@
 import { TimeGameSetup } from '../features/game/TimeGame';
-import { Clock3, ArrowLeft, ArrowUpRight, Gamepad2, History, Trophy } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Gamepad2, History, Trophy } from 'lucide-react';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { contestRegions, contestRules, contestSeason, contestTagGroups, contests, DEFAULT_LINE_MIN_KM, gameNames } from '../utils/contestRules';
@@ -300,7 +300,7 @@ export function GameLobby(props: LobbyProps) {
           </button>)}
           <button type="button" onClick={() => setTimeMode(true)} aria-pressed={timeMode}
             className={choice(timeMode) + ' flex items-center gap-2 text-left'}>
-            <Clock3 size={20} />看线网猜运营时间
+            <GameModeVisual mode="time" active={timeMode} />看线网猜运营时间
           </button>
           {!timeMode && <p className="px-2 text-xs text-slate-600">本机最佳 {props.bestScore} 分</p>}
           {!timeMode && props.reviewCount > 0 && <button type="button" onClick={props.onReview} className={choice(false) + ' flex items-center gap-2'}>
