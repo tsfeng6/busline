@@ -13,6 +13,17 @@ export function parseDrawingFile(raw: string) {
   let file;
   try { file = JSON.parse(raw.replace(/^\uFEFF/, '')); }
   catch { throw Error('无法读取文件，请选择完整的 .bll 文件。'); }
+  if (file?.crs != null && text(file.crs).toLowerCase().replace('-', '') !== 'gcj02')
+    throw Error('请选择 GCJ-02 坐标的绘制文件。');
+  if (file?.fileVersion === 2 && file.format === 'busline-line') {
+    if (!Array.isArray(file.primary?.route) || (file.secondary != null && !Array.isArray(file.secondary.route)))
+      throw Error('文件缺少线路轨迹。');
+    file = {
+      lineName: file.name, cityName: file.cityName,
+      route: { up: file.primary.route, down: file.secondary?.route },
+      serviceTime: { up: file.primary.serviceTime, down: file.secondary?.serviceTime },
+    };
+  }
   if (!file?.route || (file.fileVersion != null && file.fileVersion !== 1)) throw Error('不支持的绘制文件格式。');
   const directions = [];
   for (const key of ['up','down'] as const) {
@@ -33,7 +44,7 @@ export function parseDrawingFile(raw: string) {
       const isStop = p.type === 'station';
       if (!isStop && i && i !== data.length - 1) continue;
       const name = isStop ? text(p.name) : '';
-      if (isStop && (!name || name.length > 100)) throw Error(label + '站名缺失或过长。');
+      if (name.length > 100) throw Error(label + '站名过长。');
       if (isStop) via.push({ name, location: { lng, lat } });
       const id = key + '-' + i;
       const prev = graph.nodes.at(-1);
@@ -49,7 +60,7 @@ export function parseDrawingFile(raw: string) {
     const times = /^([01]?\d|2[0-3]):([0-5]\d)\s*[~～—-]\s*([01]?\d|2[0-3]):([0-5]\d)$/.exec(hours);
     const stime = times ? times[1].padStart(2,'0') + ':' + times[2] : undefined;
     const etime = times ? times[3].padStart(2,'0') + ':' + times[4] : undefined;
-    directions.push({ label, graph, path, via, stime, etime, hours });
+    directions.push({ label, unnamed: via.filter(s => !s.name).length, graph, path, via, stime, etime, hours });
   }
   if (!directions.length) throw Error('文件中没有线路。');
   return { city: text(file.cityName), name: text(file.lineName), directions };
@@ -63,12 +74,14 @@ export function drawingDrafts(file: ReturnType<typeof parseDrawingFile>, existin
   return file.directions.map(({ graph, path, via, stime, etime, label }) => {
     const start_stop = via[0].name, end_stop = via.at(-1)!.name;
     const ring = start_stop === end_stop && file.directions.length > 1;
-    const name = base + (ring ? '（' + label + '）' : '') + '(' + start_stop + '--' + end_stop + ')';
+    const pendingEndpoints = !start_stop || !end_stop;
+    const name = pendingEndpoints ? base + '（' + label + '）' : base + (ring ? '（' + label + '）' : '') + '(' + start_stop + '--' + end_stop + ')';
     if (name.length > 200) throw Error('线路名过长。');
     if (names.has(name)) throw Error(name + ' 已在工作区，请取消勾选或修改线路名。');
     names.add(name);
     const localId = crypto.randomUUID();
     return { localId, city, reason: '', line: { id: localId, city, name, path, stops: [], via_stops: via,
-      start_stop, end_stop, stime, etime }, workspace: { graph, changed: true, incomplete: false } };
+      start_stop, end_stop, stime, etime }, workspace: { graph, changed: true, incomplete: via.some(s => !s.name),
+        importedName: pendingEndpoints ? { base, temporary: name } : undefined } };
   });
 }
