@@ -4781,7 +4781,12 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       {!editorPage && !exploreCity && nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
-      {editorPage && <RouteEditPanel collapsed={workspaceCollapsed} onToggleWorkspace={() => {
+      {editorPage && <RouteEditPanel importCity={currentCity} onImportLines={rows => {
+        if (!workspaceReady || isRoutingRef.current || editorSubmitting || editorLineLoading) throw Error('请等待当前操作完成。');
+        saveActiveWorkspace();
+        branchToOpen.current = rows[0].localId;
+        setEditorDrafts(current => [...current, ...rows]);
+      }} collapsed={workspaceCollapsed} onToggleWorkspace={() => {
         closeDrawingMenu();
         setEditorPick(undefined);
         setWorkspaceCollapsed(value => !value);
