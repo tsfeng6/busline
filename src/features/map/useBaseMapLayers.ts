@@ -43,14 +43,19 @@ export function useBaseMapLayers({
       const satLayer = satelliteLayerRef.current;
       const roadNetLayer = roadNetLayerRef.current;
 
+      const safeSetMap = (layer: { setMap: (target: unknown) => void } | null, target: unknown) => {
+        if (!layer) return;
+        try {
+          layer.setMap(target);
+        } catch {
+          // Ignore AMap tile layer attach/detach errors during map teardown
+        }
+      };
+
       if (!showBaseMap) {
         // Completely hidden: hide satellite, hide vector tiles
-        if (satLayer) {
-          try { satLayer.setMap(null); } catch (e) {}
-        }
-        if (roadNetLayer) {
-          try { roadNetLayer.setMap(null); } catch (e) {}
-        }
+        safeSetMap(satLayer, null);
+        safeSetMap(roadNetLayer, null);
         if (layers[0]) layers[0].setOpacity(0);
         mapInstance.setFeatures([]);
         mapInstance.setMapStyle('amap://styles/whitesmoke');
@@ -58,20 +63,12 @@ export function useBaseMapLayers({
         // Satellite mode: show satellite and roadnet layers
         if (layers[0]) layers[0].setOpacity(0);
         mapInstance.setFeatures([]);
-        if (satLayer) {
-          try { satLayer.setMap(mapInstance); } catch (e) {}
-        }
-        if (roadNetLayer) {
-          try { roadNetLayer.setMap(mapInstance); } catch (e) {}
-        }
+        safeSetMap(satLayer, mapInstance);
+        safeSetMap(roadNetLayer, mapInstance);
       } else {
         // Standard vector base map
-        if (satLayer) {
-          try { satLayer.setMap(null); } catch (e) {}
-        }
-        if (roadNetLayer) {
-          try { roadNetLayer.setMap(null); } catch (e) {}
-        }
+        safeSetMap(satLayer, null);
+        safeSetMap(roadNetLayer, null);
         if (layers[0]) layers[0].setOpacity(1);
         const hideMapLabels = gamePage && gameState === 'playing' && gameMode !== 'accessibility';
         mapInstance.setFeatures(hideMapLabels ? ['bg', 'road', 'building'] : ['bg', 'point', 'road', 'building']);

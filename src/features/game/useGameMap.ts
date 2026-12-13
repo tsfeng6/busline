@@ -265,8 +265,11 @@ export function useGameMap({
         mapInstance.setZoomAndCenter(13, item.fallbackCenter);
       } else if (item.targetCity) {
         try {
-          const city=gameCatalog.find(city=>city.city===item.targetCity);if(city)mapInstance.setZoomAndCenter(11,city.center);
-        } catch (e) {}
+          const city = gameCatalog.find(c => c.city === item.targetCity);
+          if (city) mapInstance.setZoomAndCenter(11, city.center);
+        } catch {
+          // Ignore AMap viewport reset error if map is unmounting
+        }
       }
     }
   }, [showMinigameModal, gameState, reviewIndex, reviewShowBasemap, reviewShowStops, gameHistory, mapInstance, lineThickness]);

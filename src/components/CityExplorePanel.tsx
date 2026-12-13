@@ -239,7 +239,11 @@ export function CityExplorePanel({
   const handleTrackPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
     draggingRef.current = null;
-    try { event.currentTarget.releasePointerCapture(event.pointerId); } catch {}
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture was already released by the browser
+    }
   };
 
   const progressPct = Math.max(0, Math.min(100, (minute / 1439) * 100));

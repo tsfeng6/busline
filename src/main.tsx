@@ -1,4 +1,5 @@
 import { UpdateNotice } from './components/UpdateNotice';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import { MotionConfig } from 'motion/react';
@@ -17,9 +18,11 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
       {import.meta.env.PROD && <UpdateNotice />}
-      <Suspense fallback={null}>
-        <Page />
-      </Suspense>
+      <ErrorBoundary name="巴士线路图">
+        <Suspense fallback={null}>
+          <Page />
+        </Suspense>
+      </ErrorBoundary>
     </MotionConfig>
   </React.StrictMode>
 );

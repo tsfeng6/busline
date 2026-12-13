@@ -185,7 +185,9 @@ export function useCityExplore({ transit, currentCity, editorPage, gamePage, map
       try {
         map.resize();
         map.setBounds(new AMap.Bounds([minLng, minLat], [maxLng, maxLat]), false, [40, 40, 40, 40]);
-      } catch {}
+      } catch {
+        // Ignore AMap viewport resize/bounds error if map was unmounted
+      }
     }, 180);
     return () => window.clearTimeout(timer);
   }, [exploreCity, exploreDataset, mapInstance]);
@@ -196,7 +198,11 @@ export function useCityExplore({ transit, currentCity, editorPage, gamePage, map
     const AMap = (window as any).AMap;
     const clearSelected = () => {
       if (map && exploreSelectedOverlaysRef.current.length) {
-        try { map.remove(exploreSelectedOverlaysRef.current); } catch {}
+        try {
+          map.remove(exploreSelectedOverlaysRef.current);
+        } catch {
+          // Ignore overlay removal error during map teardown
+        }
       }
       exploreSelectedOverlaysRef.current = [];
     };
@@ -238,7 +244,11 @@ export function useCityExplore({ transit, currentCity, editorPage, gamePage, map
     if (overlays.length) {
       map.add(overlays);
       exploreSelectedOverlaysRef.current = overlays;
-      try { map.setFitView([overlays[0]], false, [60, 60, 60, 60]); } catch {}
+      try {
+        map.setFitView([overlays[0]], false, [60, 60, 60, 60]);
+      } catch {
+        // Ignore fit-view error if map container is hidden or destroyed
+      }
     }
     return clearSelected;
   }, [exploreCity, exploreView, exploreSelectedLine, exploreGroups, mapInstance]);

@@ -416,7 +416,11 @@ export function useGameSession({
       else setBestRecords(previous => {
         if (newScore <= (previous[simulationKey] ?? 0)) return previous;
         const updated = { ...previous, [simulationKey]: newScore };
-        try { localStorage.setItem('busline_simulation_tag_records', JSON.stringify(updated)); } catch {}
+        try {
+          localStorage.setItem('busline_simulation_tag_records', JSON.stringify(updated));
+        } catch (err) {
+          console.warn('[game] Failed to persist simulation best records:', err);
+        }
         return updated;
       });
 

@@ -482,7 +482,9 @@ export function ExploreTransitLayer({
         layer.setMap?.(null);
         map.remove(layer);
         canvas.remove();
-      } catch {}
+      } catch {
+        // Ignore AMap CustomLayer / canvas cleanup errors when map is already destroyed
+      }
     };
   }, [map, enabled]);
 

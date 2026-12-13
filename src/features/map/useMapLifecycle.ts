@@ -156,11 +156,19 @@ export function useMapLifecycle({
       window.clearTimeout(configTimeout);
       if (map) {
         if (satelliteLayerRef.current) {
-          try { satelliteLayerRef.current.setMap(null); } catch (e) {}
+          try {
+            satelliteLayerRef.current.setMap(null);
+          } catch {
+            // Ignore satellite layer detach error during map destroy
+          }
           satelliteLayerRef.current = null;
         }
         if (roadNetLayerRef.current) {
-          try { roadNetLayerRef.current.setMap(null); } catch (e) {}
+          try {
+            roadNetLayerRef.current.setMap(null);
+          } catch {
+            // Ignore roadNet layer detach error during map destroy
+          }
           roadNetLayerRef.current = null;
         }
         if (mapClickHandlerRef.current) map.off('click', mapClickHandlerRef.current);

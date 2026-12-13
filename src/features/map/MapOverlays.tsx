@@ -18,6 +18,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { CityExplorePill } from '../../components/CityExplorePill';
 import { CityOverviewLayer } from '../../components/CityOverviewLayer';
+import { ErrorBoundary } from '../../components/ErrorBoundary';
 import { GeometryDebugPanel } from '../../components/GeometryDebugPanel';
 import { lazyPanel } from '../../components/lazyPanel';
 import { NearbyRoutes } from '../../components/NearbyRoutes';
@@ -276,31 +277,33 @@ export function MapOverlays(props: MapOverlaysProps) {
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {routeSel.showBusPlanner && (
-          <BusPlanner
-            mapSelection={routeSel.plannerMapSelection}
-            searchServices={cocomapServices}
-            onDetailSelection={routeSel.setPlannerMapSelection}
-            onDiscard={routeSel.clearBusPlan}
-            onClose={() => { routeSel.setShowBusPlanner(false); routeSel.clearBusPlan(); }}
-            currentCity={cityData.currentCity}
-            onMapPick={routeSel.setPlannerStopPicker}
-            onPreload={routeSel.setPlannerPreloading}
-            showDetails={modals.isAdminVerified}
-            disabled={cityData.isSearching || cityData.loading || showMinigameModal || isDrawingMode}
-            onSearchStart={() => { routeSel.plannerSearchVersionRef.current = searchVersionRef.current; }}
-            onClear={() => {
-              if (isMinigameActiveRef.current || isDrawingModeRef.current || routeSel.plannerSearchVersionRef.current !== searchVersionRef.current) {
-                throw new Error('地图状态已改变，请重新规划。');
-              }
-              routeSel.handleClear();
-              routeSel.plannerSearchVersionRef.current = searchVersionRef.current;
-            }}
-            onDraw={routeSel.drawBusPlan}
-          />
-        )}
-      </AnimatePresence>
+      <ErrorBoundary variant="panel" name="公交规划">
+        <AnimatePresence>
+          {routeSel.showBusPlanner && (
+            <BusPlanner
+              mapSelection={routeSel.plannerMapSelection}
+              searchServices={cocomapServices}
+              onDetailSelection={routeSel.setPlannerMapSelection}
+              onDiscard={routeSel.clearBusPlan}
+              onClose={() => { routeSel.setShowBusPlanner(false); routeSel.clearBusPlan(); }}
+              currentCity={cityData.currentCity}
+              onMapPick={routeSel.setPlannerStopPicker}
+              onPreload={routeSel.setPlannerPreloading}
+              showDetails={modals.isAdminVerified}
+              disabled={cityData.isSearching || cityData.loading || showMinigameModal || isDrawingMode}
+              onSearchStart={() => { routeSel.plannerSearchVersionRef.current = searchVersionRef.current; }}
+              onClear={() => {
+                if (isMinigameActiveRef.current || isDrawingModeRef.current || routeSel.plannerSearchVersionRef.current !== searchVersionRef.current) {
+                  throw new Error('地图状态已改变，请重新规划。');
+                }
+                routeSel.handleClear();
+                routeSel.plannerSearchVersionRef.current = searchVersionRef.current;
+              }}
+              onDraw={routeSel.drawBusPlan}
+            />
+          )}
+        </AnimatePresence>
+      </ErrorBoundary>
 
       <header
         ref={mapDockRef}
@@ -360,11 +363,13 @@ export function MapOverlays(props: MapOverlaysProps) {
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {!editorPage && explore.exploreCity && (
-          <CityExplorePanel {...explore.panel} city={explore.exploreCity} onOpenContributor={modals.setContributorId} />
-        )}
-      </AnimatePresence>
+      <ErrorBoundary variant="panel" name="城市探索">
+        <AnimatePresence>
+          {!editorPage && explore.exploreCity && (
+            <CityExplorePanel {...explore.panel} city={explore.exploreCity} onOpenContributor={modals.setContributorId} />
+          )}
+        </AnimatePresence>
+      </ErrorBoundary>
 
       {!editorPage && !explore.exploreCity && cityData.nearbyPanel && !routeSel.plannerMapMode && !showMinigameModal && !activeBusLine && !routeSel.selectedStop && (
         <NearbyRoutes
@@ -380,7 +385,8 @@ export function MapOverlays(props: MapOverlaysProps) {
       )}
 
       {editorPage && (
-        <RouteEditPanel
+        <ErrorBoundary variant="panel" name="线路工作区">
+          <RouteEditPanel
           importCity={cityData.currentCity}
           onImportLines={rows => {
             if (!editor.workspaceReady || editor.isRoutingRef.current || editor.editorSubmitting || editor.editorLineLoading) {
@@ -464,6 +470,7 @@ export function MapOverlays(props: MapOverlaysProps) {
             </div>
           )}
         />
+        </ErrorBoundary>
       )}
 
       {editorPage && editor.editorLineLoading && (

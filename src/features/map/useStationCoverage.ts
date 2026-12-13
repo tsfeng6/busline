@@ -68,11 +68,15 @@ export function useStationCoverage({
           strokeOpacity: dimmed ? 0.06 : COVERAGE_OPACITIES[depth],
           isOutline: dimmed ? false : depth === 0,
         });
-      } catch {}
+      } catch {
+        // Ignore AMap overlay update error if overlay was already detached
+      }
     }
     try {
       coverageStopsMassRef.current?.setOpacity?.(dimmed ? 0.12 : 1);
-    } catch {}
+    } catch {
+      // Ignore MassMarks opacity update error during teardown
+    }
   };
   const clearCoveragePathOverlay = () => {
     coveragePathGroupRef.current?.clearOverlays();
@@ -87,11 +91,19 @@ export function useStationCoverage({
     coverageStopsRef.current = [];
     coverageOriginRef.current = null;
     if (coverageStopsMassRef.current) {
-      try { coverageStopsMassRef.current.setMap(null); } catch {}
+      try {
+        coverageStopsMassRef.current.setMap(null);
+      } catch {
+        // Ignore MassMarks detach error when map is disposing
+      }
       coverageStopsMassRef.current = null;
     }
     if (coverageBubbleRef.current) {
-      try { coverageBubbleRef.current.close(); } catch {}
+      try {
+        coverageBubbleRef.current.close();
+      } catch {
+        // Ignore InfoWindow close error when already closed or detached
+      }
       coverageBubbleRef.current = null;
     }
     coveragePathGroupRef.current?.clearOverlays();
@@ -195,7 +207,11 @@ export function useStationCoverage({
     const map = mapRef.current;
     if (!AMap || !map) return;
     if (coverageBubbleRef.current) {
-      try { coverageBubbleRef.current.close(); } catch {}
+      try {
+        coverageBubbleRef.current.close();
+      } catch {
+        // Ignore InfoWindow close error before reopening
+      }
     }
     const depthLabel = stop.depth === 0 ? '直达' : `${stop.depth}次换乘`;
     const depthColor = COVERAGE_COLORS[stop.depth];
@@ -216,13 +232,21 @@ export function useStationCoverage({
     const closeBtn = el.querySelector('[data-close]');
     closeBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
-      try { coverageBubbleRef.current?.close(); } catch {}
+      try {
+        coverageBubbleRef.current?.close();
+      } catch {
+        // Ignore InfoWindow close error if already dismissed
+      }
     });
     const routeBtn = el.querySelector('[data-route]');
     routeBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
       drawCoveragePlannedRoute(stop);
-      try { coverageBubbleRef.current?.close(); } catch {}
+      try {
+        coverageBubbleRef.current?.close();
+      } catch {
+        // Ignore InfoWindow close error after route draw
+      }
     });
 
     const infoWindow = new AMap.InfoWindow({
@@ -266,7 +290,11 @@ export function useStationCoverage({
     coverageStopsRef.current = stops;
     if (!map || !AMap || !stops.length) return;
     if (coverageStopsMassRef.current) {
-      try { coverageStopsMassRef.current.setMap(null); } catch {}
+      try {
+        coverageStopsMassRef.current.setMap(null);
+      } catch {
+        // Ignore MassMarks detach error before re-rendering
+      }
       coverageStopsMassRef.current = null;
     }
     if (typeof AMap.MassMarks === 'function') {

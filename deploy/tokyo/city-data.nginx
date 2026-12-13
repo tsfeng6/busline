@@ -5,6 +5,8 @@ location ^~ /admin/ {
 location ^~ /city-data/ {
     alias /srv/busline-data/current/city-data/;
     add_header X-Busline-Origin tokyo always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     gzip on;
     gzip_types application/json;
     gzip_vary on;
