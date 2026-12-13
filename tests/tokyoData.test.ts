@@ -151,7 +151,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     const create = async (line: typeof original.lines[number], target?: string) => {
       const { result } = await api('/orders', { city: '广州', mode: 'mixed' });
       const path = '/orders/' + result.id;
-      await api(path + '/items', { items: [{ id: randomUUID(), line, target, reason: '公告' }] }, 'author', 'PUT');
+      await api(path + '/items', { items: [{ id: randomUUID(), line, target, roadVerified: Boolean(target), reason: '公告' }] }, 'author', 'PUT');
       await api(path + '/submit', {
         contribution: { accepted: true, version: contributionVersion, source: 'operator', sourceNote: 'Private evidence reference' },
       });
@@ -175,7 +175,11 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     const city = await resolveCityStorage(manifest, async name => JSON.parse(await readFile(join(live, name), 'utf8')),
       part => readNodeCityBvpkPart(part, name => readFile(join(live, name))));
     assert.equal(city.lines.length, 2);
-    assert.deepEqual(city.lines.map((line: { id: string }) => line.id), ['line', 'new-route']);
+    city.lines.sort((a: { id: string }, b: { id: string }) => Number(a.id === "new-route") - Number(b.id === "new-route"));
+    const redrawnId = city.lines[0].id;
+    assert.ok(redrawnId && redrawnId !== 'line');
+    assert.equal(city.lines[0].communityAdded, true);
+    assert.equal(city.lines[1].id, 'new-route');
     assert.ok(['06:30','06:45'].includes(city.lines[0].stime ?? ''));
     assert.equal(city.lines[1].communityAdded, true);
     const fixed = { mode: 'fixed', plans: [
@@ -205,8 +209,8 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     };
     const events = await readEvents(manifest);
     assert.deepEqual(events.map(event => [event.directionId, event.operation]).sort(), [
-      ['line', 'modified'], ['line', 'modified'], ['new-route', 'new'],
-    ]);
+      [redrawnId, 'new'], [redrawnId, 'new'], ['new-route', 'new'],
+    ].sort());
     assert.equal(new Set(events.map(event => event.id)).size, 3);
     assert.ok(events.every(event => event.contributor === 'author' && event.source === 'operator'
       && event.agreementVersion === contributionVersion));
@@ -241,15 +245,16 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
       async name => JSON.parse(await readFile(join(live, name), 'utf8')),
       part => readNodeCityBvpkPart(part, name => readFile(join(live, name))));
     const overwritten = await readCity();
+    overwritten.lines.sort((a: { id: string }, b: { id: string }) => Number(a.id === "new-route") - Number(b.id === "new-route"));
     assert.deepEqual(overwritten.lines.map((line: { name: string }) => line.name), ['1路(甲--新站)', '11路']);
-    assert.equal(overwritten.lines[0].id, 'line');
+    assert.equal(overwritten.lines[0].id, redrawnId);
     assert.deepEqual(overwritten.lines[0].serviceCalendar, frequency);
     assert.equal(overwritten.lines[0].stime, undefined);
     const nextManifest = JSON.parse(await readFile(join(live, 'latest.json'), 'utf8'));
     const nextLedger = verifyContributionFile(nextManifest, await readFile(join(live, nextManifest.contributions.path)));
     assert.equal(nextLedger.events.length, 1, 'the next receipt stores only the new contribution');
     assert.equal(nextLedger.events[0].operation, 'modified');
-    assert.equal(nextLedger.events[0].directionId, 'line');
+    assert.equal(nextLedger.events[0].directionId, redrawnId);
     assert.equal(nextLedger.previous?.sha256, manifest.contributions.sha256);
     assert.equal((await readEvents(nextManifest)).length, 4);
     assert.equal(nextManifest.contributions.publicKey, manifest.contributions.publicKey);

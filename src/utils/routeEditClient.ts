@@ -18,7 +18,7 @@ export type RouteDataSource = { type: 'amap' } | { type: 'contributor'; name: st
 export type RouteEditUser = { id: string; nickname: string; reviewerCities: string[]; canManage: boolean; adminUnlocked: boolean };
 export type EditOrder = { id: string; city: string; mode: string; state: string; count?: number; updated: number; decision?: string; reviewerName?: string; authorName?: string; publicationError?: string };
 export type EditDelta = { name: string; kind: 'new' | 'modified' | 'deleted' | 'unchanged' | 'ambiguous'; fields: string[] };
-export type EditItem = EditDelta & { item_id: string; reason: string; sameName?: number };
+export type EditItem = EditDelta & { fromCollected?: boolean; item_id: string; reason: string; sameName?: number };
 export type RoutePoolInfo = {
   orderId: string;
   itemId: string;
@@ -28,6 +28,7 @@ export type RoutePoolInfo = {
 };
 
 export type EditableLine = {
+  fromCollected?: boolean;
   line: BusLine;
   target: string;
   revision: string;
@@ -71,6 +72,7 @@ export function* routeEditChunks<T>(items: T[]) {
 type ReturnedSource = { orderId: string; itemId: string };
 export type RouteSubmissionItem = { line: BusLine; target?: string; action?: 'delete'; base?: string; reason: string; photos?: string[]; source?: ReturnedSource };
 export type EditorDraft = RouteSubmissionItem & {
+  fromCollected?: boolean;
   localId: string; city: string; revision?: string; rejectionReason?: string; missingTarget?: boolean; note?: string;
   workspace?: {
     importedName?: { base: string; temporary: string };
@@ -94,7 +96,18 @@ export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'bat
     for (const batch of routeEditChunks(entries.map(entry => entry.item))) {
       for (;;) {
         try {
-          await routeEditRequest(`/orders/${id}/items`, { method: 'PUT', body: { items: batch } }, signal);
+          const result = await routeEditRequest<{ items: { item: string; redraw?: boolean }[] }>(
+            `/orders/${id}/items`, { method: 'PUT', body: { items: batch } }, signal);
+          for (const row of result.items) {
+            if (!row.redraw) continue;
+            const entry = batch.find(candidate => candidate.id === row.item);
+            if (!entry) throw Error('无法匹配待核实线路。');
+            const { verifyRedraw } = await import('../features/editor/verifyRedraw');
+            const line = await verifyRedraw(entry.line, signal);
+            await routeEditRequest(`/orders/${id}/items/${entry.id}`, {
+              method: 'PUT', body: { ...entry, line, roadVerified: true },
+            }, signal);
+          }
           break;
         } catch (error) {
           const rename = (error as { routeRename?: RouteRename })?.routeRename;

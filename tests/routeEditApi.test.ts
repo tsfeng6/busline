@@ -356,6 +356,8 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('author', submitPath, 'POST', { contribution: {
       ...signed.contribution, source: 'operator', sourceNote: '',
     } })).status, 400);
+    assert.equal((await request('author', submitPath, 'POST', signed)).status, 409);
+    assert.equal((await request('author', updatePath, 'PUT', { line, reason: '发车时间公告', roadVerified: true })).status, 200);
     assert.equal((await request('author', submitPath, 'POST', signed)).status, 200);
     const receipt = (await request('owner', `/orders/${id}`).then(r => r.json())).contribution;
     assert.equal(receipt.version, uploadVersion);
@@ -380,6 +382,10 @@ test('editing requires login, and review requires both role and matching city pe
     const { items } = await request('reviewer', `/orders/${id}?field=schedule`).then(r => r.json());
     assert.equal(items.length, 1);
     const pair = await request('reviewer', `/orders/${id}/items/${items[0].item_id}`).then(r => r.json());
+    assert.equal(items[0].kind, 'new');
+    assert.ok(items[0].fromCollected);
+    assert.notEqual(pair.proposed.id, baseLine.id);
+    assert.deepEqual(pair.options, []);
     assert.equal(pair.old.stime, '06:00');
     assert.equal(pair.proposed.stime, '06:10');
     assert.equal((await request('reviewer', review, 'POST', { decision: 'approved' })).status, 200);
@@ -392,7 +398,7 @@ test('editing requires login, and review requires both role and matching city pe
     for (let i = 0; i < 6; i++) {
       const draft = await request('author', '/orders', 'POST', { city: '上海市', mode: 'edit', revision }).then(response => response.json());
       assert.equal((await request('author', `/orders/${draft.id}/items/${randomUUID()}`, 'PUT', {
-        line: { ...baseLine, stime: `06:2${i}` }, reason: '运营调整', target: changes[1].target,
+        line: { ...baseLine, stime: `06:2${i}` }, roadVerified: true, reason: '运营调整', target: changes[1].target,
       })).status, 200);
       assert.equal((await request('author', `/orders/${draft.id}/submit`, 'POST', consent)).status, 200);
       assert.equal((await request('reviewer', `/orders/${draft.id}/review`, 'POST', { decision: 'approved' })).status, 200);
@@ -414,7 +420,7 @@ test('editing requires login, and review requires both role and matching city pe
     const itemId = randomUUID();
     const uploads = await request('author', `/orders/${rejected}/items`, 'PUT', { items: [
       { id: itemId, line: second, reason: '公告' },
-      { id: randomUUID(), line, target: changes[1].target, reason: '发车时间' },
+      { id: randomUUID(), line, roadVerified: true, target: changes[1].target, reason: '发车时间' },
     ] });
     assert.equal(uploads.status, 200);
     const overlapId = randomUUID();
@@ -460,7 +466,7 @@ test('editing requires login, and review requires both role and matching city pe
     assert.deepEqual(restored.line.via_stops.map((stop: { name: string }) => stop.name), ['甲', '乙']);
     assert.equal(restored.reason, '公告');
     assert.deepEqual(restored.photos, ['data:image/png;base64,iVBORw0KGgo=']);
-    const returnedModification = queued.drafts.find((draft: { kind: string }) => draft.kind === 'modified');
+    const returnedModification = queued.drafts.find((draft: { name: string }) => draft.name === line.name);
     const restoredModification = await request('author', `${returned}/${rejected}/${returnedModification.itemId}`).then(r => r.json());
     assert.equal(restoredModification.target, changes[1].target);
     assert.equal(restoredModification.line.stime, '06:10');
@@ -741,12 +747,20 @@ test('pending route edits share an edit pool and later submissions supersede old
     const lineUrl = '/line?' + new URLSearchParams({ city: '上海', id: baseLine.id, name: baseLine.name });
     const info = (subject: keyof typeof users = 'author') => request(subject, lineUrl).then(r => r.json());
     const published = await info();
+    assert.equal(published.fromCollected, true);
+    const pause = await request('author', '/orders', 'POST', { city: '上海', mode: 'edit', revision: published.revision }).then(r => r.json());
+    const paused = await request('author', `/orders/${pause.id}/items/${randomUUID()}`, 'PUT', {
+      line: { ...published.line, suspended: true }, target: published.target, base: published.baseHash,
+    }).then(r => r.json());
+    assert.equal(paused.redraw, false);
+    assert.equal(paused.kind, 'modified');
+    await request('author', `/orders/${pause.id}`, 'DELETE');
     assert.equal(published.line.stime, '06:00');
     assert.equal(typeof published.baseHash, 'string');
 
     const orderA = (await request('author', '/orders', 'POST', { city: '上海', mode: 'edit', revision: published.revision }).then(r => r.json())).id;
     assert.equal((await request('author', `/orders/${orderA}/items/${randomUUID()}`, 'PUT', {
-      line: { ...published.line, stime: '06:10' }, target: published.target, base: published.baseHash, reason: 'A 调整首班',
+      line: { ...published.line, stime: '06:10' }, target: published.target, base: published.baseHash, roadVerified: true, reason: 'A 调整首班',
     })).status, 200);
     assert.equal((await request('author', `/orders/${orderA}/submit`, 'POST', consent)).status, 200);
 
@@ -790,7 +804,7 @@ test('pending route edits share an edit pool and later submissions supersede old
 
     const orderB = (await request('tagged', '/orders', 'POST', { city: '上海', mode: 'edit', revision: pooled.revision }).then(r => r.json())).id;
     assert.equal((await request('tagged', `/orders/${orderB}/items/${randomUUID()}`, 'PUT', {
-      line: { ...pooled.line, etime: '22:00' }, target: pooled.target, base: pooled.baseHash, reason: 'B 调整末班',
+      line: { ...pooled.line, etime: '22:00' }, target: pooled.target, base: pooled.baseHash, roadVerified: true, reason: 'B 调整末班',
     })).status, 200);
     assert.equal((await request('tagged', `/orders/${orderB}/submit`, 'POST', consent)).status, 200);
 
@@ -814,7 +828,7 @@ test('pending route edits share an edit pool and later submissions supersede old
 
     const orderC = (await request('tagged', '/orders', 'POST', { city: '上海', mode: 'edit', revision: restored.revision }).then(r => r.json())).id;
     assert.equal((await request('tagged', `/orders/${orderC}/items/${randomUUID()}`, 'PUT', {
-      line: { ...restored.line, etime: '22:00' }, target: restored.target, base: restored.baseHash, reason: 'C 再次修改',
+      line: { ...restored.line, etime: '22:00' }, target: restored.target, base: restored.baseHash, roadVerified: true, reason: 'C 再次修改',
     })).status, 200);
     assert.equal((await request('tagged', `/orders/${orderC}/submit`, 'POST', consent)).status, 200);
     assert.equal((await request('reviewer', `/orders/${orderC}/review`, 'POST', { decision: 'approved' })).status, 200);
@@ -872,7 +886,7 @@ test('mixed drafts submit after an unrelated city update using their line base',
     const { id } = await created.json();
     const item = randomUUID();
     assert.equal((await request(`/orders/${id}/items/${item}`, 'PUT', {
-      line: { ...opened.line, stime: '06:10' }, target: opened.target, base: opened.baseHash, reason: '调整首班',
+      line: { ...opened.line, stime: '06:10' }, target: opened.target, base: opened.baseHash, roadVerified: true, reason: '调整首班',
     })).status, 200);
     const shifted = { ...other, id: 'another-route', name: '3路(甲--乙)' };
     await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [shifted, other, baseLine] }));
@@ -1156,7 +1170,10 @@ test('station renames select all nearby directions across cities and submit atom
     assert.equal((await run('', { ...changes, reason: ' ' })).status, 400);
     assert.equal((await run('', { ...changes, photos: ['data:text/plain;base64,dGVzdA=='] })).status, 400);
     assert.equal((await run('', { ...changes, version: 'stale' })).status, 409);
-    const submission = await run('', changes);
+    assert.equal((await run('', changes)).status, 409);
+    const verifiedRoads: Record<string, BusLine['path']> = {};
+    for (const group of plan.groups) for (const item of group.lines) verifiedRoads[group.city + ':' + item.target] = item.line.path;
+    const submission = await run('', { ...changes, verifiedRoads });
     assert.equal(submission.status, 201);
     const result = await submission.json();
     assert.equal(result.directions, 3);

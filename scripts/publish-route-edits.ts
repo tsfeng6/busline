@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { PublicationActivity } from '../src/server/routeEditApi';
 import { compareLine, fingerprints } from '../src/server/routeEditBaseline';
+import type { CollectedReplacement } from '../src/server/collectedLine';
 import type { BusLine } from '../src/types';
 import { cityDataKey, cityDatasetExpiresAt, type CityDataset } from '../src/utils/cityDataset';
 import { CITY_BVPK_FORMAT, cityBvpkManifest, cityBvpkPartPath, resolveCityStorage } from '../src/utils/cityBvpk';
@@ -86,16 +87,34 @@ export function merge(base: CityDataset | null, approval: Approval, items: Chang
     byId.set(line.id, [...(byId.get(line.id) ?? []), index]);
   });
   const ids = new Set(lines.map(line => line.id));
-  const routeKeys = new Set(lines.map(routeKey));
+  const routeKeys = new Map<string, number>();
+  for (const line of lines) {
+    const key = routeKey(line);
+    routeKeys.set(key, (routeKeys.get(key) ?? 0) + 1);
+  }
   const changed = new Set<number>();
   const deleted = new Set<number>();
   const affectedStops = new Set<string>();
   const additions: BusLine[] = [];
   for (const item of items) {
-    const line = JSON.parse(item.line) as BusLine;
+    const { collectedBase, ...line } = JSON.parse(item.line) as CollectedReplacement;
     const via = line.via_stops ?? [];
     const updated: BusLine = { ...line, city: base?.city ?? approval.city, start_stop: via[0]?.name, end_stop: via.at(-1)?.name };
     if (item.kind === 'new') {
+      if (collectedBase) {
+        // Only retire the exact published direction reviewed with this proposal.
+        const matches = (byFingerprint.get(collectedBase.hash) ?? []).filter(i => lines[i].id === collectedBase.id);
+        const index = matches[0];
+        if (matches.length !== 1 || changed.has(index) || deleted.has(index))
+          throw new MergeConflict('采集线路已变化，请重新核实走向。');
+        deleted.add(index);
+        const previous = lines[index];
+        for (const stop of previous.via_stops ?? []) affectedStops.add(stopKey(stop));
+        const previousKey = routeKey(previous);
+        const remaining = (routeKeys.get(previousKey) ?? 1) - 1;
+        if (remaining) routeKeys.set(previousKey, remaining);
+        else routeKeys.delete(previousKey);
+      }
       for (const stop of via) affectedStops.add(stopKey(stop));
       const nextRouteKey = routeKey(line);
       if (ids.has(line.id))
@@ -103,8 +122,8 @@ export function merge(base: CityDataset | null, approval: Approval, items: Chang
       if (routeKeys.has(nextRouteKey))
         throw new MergeConflict(`已有相同名称和走向的线路（${line.name}），请勿重复提交。`);
       ids.add(line.id);
-      routeKeys.add(nextRouteKey);
-      additions.push({ ...updated, communityAdded: approval.mode !== 'batch' });
+      routeKeys.set(nextRouteKey, 1);
+      additions.push({ ...updated, communityAdded: Boolean(collectedBase) || approval.mode !== 'batch' });
       if (item.itemId) applied.set(item.itemId, { line: additions.at(-1)!, fields: ['name', 'geometry', 'stops', 'schedule', 'status', ...(updated.routeNote ? ['routeNote'] : [])] });
     } else if (item.kind === 'deleted') {
       const matches = item.before ? byFingerprint.get(item.before) : undefined;

@@ -1,3 +1,4 @@
+import { rebuildCollectedLine } from '../collectedLine';
 import { uploadConsents, submissionConsent } from '../uploadConsent';
 import type { Request, Router } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -28,12 +29,13 @@ type WriteItemInput = {
   target?: unknown;
   action?: unknown;
   base?: unknown;
-  confirmedRenameFrom?: unknown;
+  roadVerified?: unknown; confirmedRenameFrom?: unknown;
   source?: { orderId?: unknown; itemId?: unknown };
 };
 
 export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
   const {
+    routeAttribution,
     baseline,
     evidenceRoot,
     owners,
@@ -181,6 +183,10 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
         if (delta.target && one('SELECT item_id FROM edit_items WHERE order_id=? AND target=? AND item_id!=?', order.id, delta.target, item)) {
           throw fail(409, '一次提交只能修改同一方向一次。');
         }
+        const redraw = delta.kind === 'modified' && delta.target
+          && !(line.suspended && delta.fields.length === 1 && delta.fields[0] === 'status')
+          && routeAttribution.collected(catalog, delta.target);
+        if (redraw && input.roadVerified === true) Object.assign(line, { roadVerified: true });
         write.run(
           order.id,
           item,
@@ -197,7 +203,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
           db.prepare('INSERT INTO edit_resubmission_items VALUES(?,?,?,?)')
             .run(order.id, item, source.orderId as string, source.itemId as string);
         }
-        return { item, kind: delta.kind, fields: delta.fields };
+        return { item, kind: delta.kind, fields: delta.fields, redraw: Boolean(redraw) };
       });
       if (one('SELECT count(*) AS count FROM edit_items WHERE order_id=?', order.id)!.count > 10000) {
         throw fail(400, '一次提交最多包含 10000 个方向。');
@@ -309,12 +315,34 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
         db.prepare('UPDATE edit_items SET target=? WHERE order_id=? AND item_id=?').run(target, order.id, item);
       }
       const now = Date.now();
-      const pooled = db.prepare(`SELECT item_id,target,name,kind,line,before FROM edit_items
+      const pooled = db.prepare(`SELECT item_id,target,name,kind,line,before,fields FROM edit_items
         WHERE order_id=? AND target IS NOT NULL AND kind IN ('modified','deleted') ORDER BY rowid`).all(order.id) as Row[];
       for (const [index, item] of pooled.entries()) {
         const pool = poolFor(order.city, String(item.target));
         if (pool && item.before !== pool.hash) {
           throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
+        }
+        if (item.kind === 'modified') {
+          const proposedLine = JSON.parse(String(item.line));
+          const verified = proposedLine.roadVerified === true;
+          delete proposedLine.roadVerified;
+          const suspensionOnly = proposedLine.suspended && item.fields === '["status"]';
+          if (!suspensionOnly && routeAttribution.collected(catalog, String(item.target))) {
+            if (!verified) throw fail(409, '请刷新绘制页并核实重新规划的走向。');
+            const original = catalog.byTarget.get(String(item.target))!;
+            const replacement = rebuildCollectedLine(proposedLine, original.id, original.hashes!);
+            // Preserve the contribution chain across revisions of the same pending replacement.
+            if (pool) {
+              const prior = one("SELECT line FROM edit_items WHERE order_id=? AND item_id=? AND kind='new'",
+                String(pool.row.order_id), String(pool.row.item_id));
+              const previous = prior && JSON.parse(String(prior.line));
+              if (previous?.collectedBase?.id === original.id && previous.collectedBase.hash === replacement.collectedBase?.hash)
+                replacement.id = previous.id;
+            }
+            db.prepare("UPDATE edit_items SET kind='new',line=? WHERE order_id=? AND item_id=?")
+              .run(JSON.stringify(replacement), order.id, item.item_id);
+          } else if (verified) throw fail(409, '线路来源已变化，请重新核实。');
+          item.line = JSON.stringify(proposedLine);
         }
         if (pool && pool.row.order_id !== order.id) {
           const owner = one('SELECT state FROM edit_orders WHERE id=?', String(pool.row.order_id));
@@ -404,12 +432,12 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
     const filters = [order.id, kind, kind, field, field];
     const catalog = order.state === 'pending' ? await baseline.get(order.city) : undefined;
     mayReadOrder(orderFor(order.id), user, readRole(user.id));
-    const items = db.prepare(`SELECT item_id,name,kind,fields,reason FROM edit_items WHERE ${where} ORDER BY rowid LIMIT 100 OFFSET ?`)
+    const items = db.prepare(`SELECT item_id,name,kind,fields,reason,(kind='new' AND target IS NOT NULL) AS fromCollected FROM edit_items WHERE ${where} ORDER BY rowid LIMIT 100 OFFSET ?`)
       .all(...filters, offset)
       .map(row => ({
         ...row,
         fields: JSON.parse(String(row.fields)),
-        sameName: catalog && row.kind === 'new' ? sameName(catalog, String(row.name)).length : 0,
+        sameName: catalog && row.kind === 'new' && !row.fromCollected ? sameName(catalog, String(row.name)).length : 0,
       }));
     let evidence: string[] = [];
     if (order.state === 'pending') {
@@ -463,7 +491,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
     const fresh = orderFor(order.id);
     const currentRole = readRole(user.id);
     mayReadOrder(fresh, user, currentRole);
-    const options = fresh.state === 'pending' && item.kind === 'new' && mayReview(fresh, user, currentRole)
+    const options = fresh.state === 'pending' && item.kind === 'new' && !item.target && mayReview(fresh, user, currentRole)
       ? sameName(catalog, item.name).map(({ target, name }) => ({ target, name }))
       : [];
     res.json({
@@ -485,8 +513,8 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
     if (fresh.state !== 'pending' || req.body?.revision !== catalog.revision) {
       throw fail(409, '提交或城市线路已更新，请重新打开。');
     }
-    const item = one('SELECT item_id,name,kind,line FROM edit_items WHERE order_id=? AND item_id=?', order.id, String(req.params.item));
-    if (!item || item.kind !== 'new') throw fail(404, '新增线路不存在。');
+    const item = one('SELECT item_id,name,kind,line,target FROM edit_items WHERE order_id=? AND item_id=?', order.id, String(req.params.item));
+    if (!item || item.target || item.kind !== 'new') throw fail(404, '新增线路不存在。');
     const target = req.body?.target;
     if (target === null) {
       db.prepare('DELETE FROM edit_replacements WHERE order_id=? AND item_id=?').run(order.id, item.item_id);

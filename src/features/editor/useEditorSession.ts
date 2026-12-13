@@ -403,6 +403,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
         localId,
         city,
         line,
+        fromCollected: target?.fromCollected,
         target: target?.target,
         base: target?.baseHash,
         revision: target?.revision,

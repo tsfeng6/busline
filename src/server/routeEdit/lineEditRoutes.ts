@@ -1,3 +1,4 @@
+import { rebuildCollectedLine } from '../collectedLine';
 import { submissionConsent } from '../uploadConsent';
 import type { Router } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -84,13 +85,14 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
       };
     };
     const main = overlay(result.line, result.target, city);
+    const fromCollected = (await routeAttribution(city, result.line.id, result.line.name)).type === 'amap';
     const siblings = result.siblings.map(sibling => ({
       ...sibling,
       ...overlay(sibling.line, sibling.target, sibling.city ? cityKey(sibling.city) : city),
     }));
     return res.json({
       ...result,
-      line: main.line,
+      fromCollected, line: main.line,
       baseHash: main.baseHash,
       pool: main.pool,
       siblings,
@@ -168,11 +170,26 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
     const photos = inputPhotos.map(decodeReviewPhoto);
     const { groups, version } = await stationPlan(req.body);
     if (req.body?.version !== version) throw fail(409, '站点线路已更新，请重新确认后提交。');
+    const collected = new Set<string>();
+    for (const group of groups) {
+      const catalog = await baseline.get(group.city);
+      if (catalog.revision !== group.revision) throw fail(409, '站点线路已更新，请重新核实。');
+      for (const { target } of group.lines) {
+        if (routeAttribution.collected(catalog, target)) collected.add(group.city + ':' + target);
+      }
+    }
     const ready = groups.map(group => ({
       ...group,
       changes: group.lines.flatMap(({ line, target, indices }) => {
         const proposedLine = renameStationOnLine(line, indices, newName);
         if (proposedLine.name.length > 200) throw fail(400, '新站名会使部分线路名称超过 200 字，请缩短站名。');
+        const key = group.city + ':' + target;
+        const redraw = collected.has(key);
+        if (redraw) {
+          const verified = req.body?.verifiedRoads?.[key];
+          if (!Array.isArray(verified)) throw fail(409, '请在工作区逐条核实走向后提交站名修改。');
+          proposedLine.path = proposed(group.city, { ...proposedLine, path: verified }).path;
+        }
         const changed = compareLine(line, proposedLine, target);
         return changed.kind === 'modified'
           ? [{
@@ -180,7 +197,9 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
             lineName: changed.name,
             fields: JSON.stringify(changed.fields),
             before: changed.before!,
-            data: JSON.stringify(proposedLine),
+            kind: redraw ? 'new' : 'modified',
+            poolData: JSON.stringify(proposedLine),
+            data: JSON.stringify(redraw ? rebuildCollectedLine(proposedLine, line.id, changed.before!) : proposedLine),
           }]
           : [];
       }),
@@ -190,7 +209,7 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
     const orders: string[] = [];
     const insertOrder = db.prepare("INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,?,'mixed',?,'pending',?,?)");
     const insertDetails = db.prepare('INSERT INTO edit_submission_details(order_id,author_name,manager_only) VALUES(?,?,?)');
-    const insertItem = db.prepare("INSERT INTO edit_items(order_id,item_id,target,name,kind,fields,before,reason,line) VALUES(?,?,?,?,'modified',?,?,?,?)");
+    const insertItem = db.prepare("INSERT INTO edit_items(order_id,item_id,target,name,kind,fields,before,reason,line) VALUES(?,?,?,?,?,?,?,?,?)");
     const insertPool = db.prepare("INSERT INTO edit_pool(id,city,target,name,action,line,order_id,item_id,author,created) VALUES(?,?,?,?,'modify',?,?,?,?,?)");
     const pending = db.prepare('SELECT 1 FROM edit_pool WHERE city=? AND target=? LIMIT 1');
     db.exec('BEGIN IMMEDIATE');
@@ -208,8 +227,8 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
         insertDetails.run(id, user.nickname || '未设置昵称', Number(owners.has(user.id)));
         for (const item of group.changes) {
           const itemId = randomUUID();
-          insertItem.run(id, itemId, item.target, item.lineName, item.fields, item.before, reason, item.data);
-          insertPool.run(id + ':' + itemId, group.city, item.target, item.lineName, item.data, id, itemId, user.id, now);
+          insertItem.run(id, itemId, item.target, item.lineName, item.kind, item.fields, item.before, reason, item.data);
+          insertPool.run(id + ':' + itemId, group.city, item.target, item.lineName, item.poolData, id, itemId, user.id, now);
         }
         orders.push(id);
         if (photos.length) {
@@ -270,6 +289,11 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
     const catalog = await baseline.get(initial.city);
     const row = returnedItem(id, item, user);
     const line = JSON.parse(row.line);
+    const fromCollected = Boolean(line.collectedBase);
+    if (fromCollected) {
+      line.id = line.collectedBase.id;
+      delete line.collectedBase;
+    }
     // Target identifiers depend on the published part order. Match the original
     // direction by its saved fingerprint when its identifier has moved.
     const target = row.target ? baseline.findReturnedTarget(catalog, row.target, row.before) : undefined;
@@ -295,7 +319,7 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
       line,
       target,
       base,
-      missingTarget: Boolean(row.target && !target),
+      fromCollected, missingTarget: Boolean(row.target && !target),
       action: row.kind === 'deleted' ? 'delete' : undefined,
       revision: target ? catalog.revision : undefined,
       reason: row.reason,

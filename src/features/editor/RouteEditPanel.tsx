@@ -124,7 +124,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
         onClick={async () => {
           setBusy(true); setMessage('');
           try { await preview(open.order, row); } catch (error) { setMessage(errorMessage(error)); } finally { setBusy(false); }
-        }}>{row.kind === 'new' ? '新增' : row.kind === 'deleted' ? '删除' : '修改'} · {row.name}
+        }}>{row.fromCollected ? '基于采集数据修改' : row.kind === 'new' ? '新增' : row.kind === 'deleted' ? '删除' : '修改'} · {row.name}
         {row.kind === 'deleted' && <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">不存在线路</span>}
         {!!row.sameName && <span className="block text-xs font-normal">已有同名线路，请核对方向</span>}
         {!!row.fields.length && <span className="block text-xs font-normal">{row.fields.map(f => routeEditFields[f]).join('、')}</span>}
@@ -387,7 +387,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
                     className="workspace-control relative z-20 px-1 py-1 text-left text-xs font-semibold text-amber-800 underline underline-offset-2 group-data-[active=true]:text-m3-on-primary"
                     onClick={() => { removePreview(previewId); onLocateIssue(draft); }}>{issue.message}</button>
                 : draft.action === 'delete' ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">申请删除</p>
-                : changed && <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">待提交</p>}
+                : changed && <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">{draft.fromCollected && !draft.line.suspended ? '基于采集数据修改 · 待核实走向' : '待提交'}</p>}
             </li>;
           })}</ol>
           <ul className="space-y-2">
