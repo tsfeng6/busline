@@ -63,7 +63,6 @@ import { viewportStopMarkers, syncLazyMarkers, clearStopMarkerGroup } from './ut
 import { RouteRenderIndex, offsetRoutePath, type RenderRoute } from './utils/routeRenderIndex';
 import { RouteEditPanel, type DraftPreview, type EditorTab, type RouteComparison } from './features/editor/RouteEditPanel';
 import { routeEditRequest, submitRouteEdit, type EditableLine, type EditorDraft, type RouteDirection } from './utils/routeEditClient';
-import { CityDataPanel } from './components/CityDataPanel';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
 import { isValidBusLineName, lineBaseIdentity, matchesReturnedLine, routeFamilyIdentity } from './utils/lineIdentity';
 import { segmentGridKeys, type StationCoverageDepth } from './utils/stationCoverage';
@@ -116,7 +115,6 @@ import {
   type DrawnNode,
 } from './utils/routeDrawingGraph';
 import { motion, AnimatePresence } from 'motion/react';
-import html2canvas from 'html2canvas';
 import { gameAccountEnabled } from './utils/gameAccount';
 import { getWechatRegistrationToken, WechatAccountLink } from './components/WechatAccountLink';
 import { QQIcon } from './components/QQIcon';
@@ -4052,23 +4050,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setPlannerRouteVisible(Boolean(overlays.length));
     map.add(overlays);
     if (overlays.length) map.setFitView(overlays, false, window.innerWidth >= 640 ? [100, 50, 120, 440] : [76, 28, 180, 28]);
-  };
-
-  const handleScreenshot = async () => {
-    if (!containerRef.current) return;
-    try {
-      const canvas = await html2canvas(containerRef.current, {
-        useCORS: true,
-        allowTaint: true,
-        backgroundColor: null,
-      });
-      const link = document.createElement('a');
-      link.download = `bus-line-screenshot-${new Date().getTime()}.png`;
-      link.href = canvas.toDataURL();
-      link.click();
-    } catch (error) {
-      console.error('Screenshot error:', error);
-    }
   };
 
   const parseLineInfo = (lineStr: string) => {
