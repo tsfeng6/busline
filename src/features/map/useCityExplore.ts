@@ -2,9 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps 
 import type { CityExplorePanel, ExploreViewMode } from '../../components/CityExplorePanel';
 import type { BusLine } from '../../types';
 import type { PublishedCity } from '../../utils/localTransit';
-import { loadPublishedCities } from '../../utils/publishedTransit';
+import type { TransitSource } from '../../data/transitSource';
 import { sharedCityDataEnabled } from '../../utils/sharedCityClient';
-import { cityDataCache } from '../../utils/spatialLoader';
 import { TRANSIT_STOP_RADIUS } from '../../utils/cityOverview';
 import { isLineOperating } from '../../utils/timeline';
 import {
@@ -13,13 +12,14 @@ import {
 } from '../../utils/cityExplore';
 
 type ExploreOptions = {
+  transit: TransitSource;
   currentCity: string;
   editorPage: boolean;
   gamePage: boolean;
   mapInstance: any;
 };
 
-export function useCityExplore({ currentCity, editorPage, gamePage, mapInstance }: ExploreOptions) {
+export function useCityExplore({ transit, currentCity, editorPage, gamePage, mapInstance }: ExploreOptions) {
   const [publishedCities, setPublishedCities] = useState<PublishedCity[]>([]);
   const [exploreCity, setExploreCity] = useState<string | null>(null);
   const [exploreView, setExploreView] = useState<ExploreViewMode>('overview');
@@ -38,9 +38,9 @@ export function useCityExplore({ currentCity, editorPage, gamePage, mapInstance 
   useEffect(() => {
     if (editorPage || gamePage || !sharedCityDataEnabled) return;
     let active = true;
-    void loadPublishedCities().then(list => { if (active) setPublishedCities(list); }).catch(() => {});
+    void transit.listCities().then(list => { if (active) setPublishedCities(list); }).catch(() => {});
     return () => { active = false; };
-  }, [editorPage, gamePage]);
+  }, [editorPage, gamePage, transit]);
 
   const matchedExploreCity = useMemo(() => {
     if (!currentCity || currentCity === '全国' || !publishedCities.length) return null;
@@ -117,7 +117,7 @@ export function useCityExplore({ currentCity, editorPage, gamePage, mapInstance 
     setExploreError('');
     setExploreHistoryLoading(true);
     setExploreHistory([]);
-    void cityDataCache.get(exploreCity).then(dataset => {
+    void transit.loadCity(exploreCity).then(dataset => {
       if (cancelled) return;
       if (!dataset || !dataset.lines.length) {
         setExploreDataset({ city: exploreCity, lines: [] });
@@ -131,18 +131,15 @@ export function useCityExplore({ currentCity, editorPage, gamePage, mapInstance 
       if (!cancelled) setExploreLoading(false);
     });
 
-    void fetch(`/route-editor/public-history?city=${encodeURIComponent(exploreCity)}`, { signal: AbortSignal.timeout(8000) })
-      .then(res => (res.ok ? res.json() : { records: [] }))
-      .then(body => {
-        if (!cancelled && Array.isArray(body?.records)) setExploreHistory(body.records.slice(0, 5));
-      })
+    void transit.recentChanges(exploreCity)
+      .then(records => { if (!cancelled) setExploreHistory(records); })
       .catch(() => {})
       .finally(() => {
         if (!cancelled) setExploreHistoryLoading(false);
       });
 
     return () => { cancelled = true; };
-  }, [exploreCity]);
+  }, [exploreCity, transit]);
 
   // Timeline playback loop in explore mode
   useEffect(() => {

@@ -1,7 +1,8 @@
+import { submitWorkspace } from '../src/features/editor/submitWorkspace';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { BusLine } from '../src/types';
-import { buildWorkspaceSubmission, orderedWorkspaceSteps, type StationDraft, type StationWorkspacePlan } from '../src/features/editor/workspaceSubmission';
+import { additionalDirections, buildWorkspaceSubmission, orderedWorkspaceSteps, type StationDraft, type StationWorkspacePlan } from '../src/features/editor/workspaceSubmission';
 import type { EditorDraft } from '../src/utils/routeEditClient';
 import { renameStationOnLine } from '../src/utils/stationRename';
 
@@ -56,4 +57,38 @@ test('retained cross-city station drafts only prepare directions from unfinished
   const groups = buildWorkspaceSubmission(orderedWorkspaceSteps([], [draft], []), new Map([['stop', redirected]]));
   assert.deepEqual([...groups.keys()], ['佛山']);
   assert.equal(groups.get('佛山')?.items[0].target, 'neighbor');
+});
+
+test('apply-to-all keeps existing directions and only adds missing siblings in the same city', () => {
+  const sibling = { target: 'back', city: '广州', line: original, baseHash: 'back-base' };
+  const draft: EditorDraft = {
+    ...root, line: { ...original, suspended: true },
+    workspace: { changed: true, incomplete: false, applyToAll: true, siblings: [sibling, sibling] },
+  };
+  const existing = { ...root, target: 'back', localId: 'other' };
+  assert.deepEqual(additionalDirections([draft, existing], [draft]), []);
+  const added = additionalDirections([draft, { ...existing, city: '深圳' }], [draft]);
+  assert.equal(added.length, 1);
+  assert.equal(added[0].base, 'back-base');
+  assert.equal(added[0].line.suspended, true);
+  assert.equal(original.suspended, undefined);
+  assert.deepEqual(additionalDirections([draft], [{ ...draft, line: original }]), []);
+});
+
+test('workspace stops at first city failure and only acknowledges completed cities', async () => {
+  const attempts: string[] = [];
+  const completed: string[] = [];
+  const steps = orderedWorkspaceSteps(['广州', '深圳', '佛山'].map(city => ({
+    ...root, localId: city, city, line: { ...root.line, city },
+  })), [], []);
+  await assert.rejects(submitWorkspace({
+    async planRename() { throw Error('unexpected station request'); },
+    async submitCity(city) {
+      attempts.push(city);
+      if (city === '深圳') throw Error('提交失败');
+    },
+  }, steps, { source: 'firsthand', accepted: true, sourceNote: '', version: 'test' },
+  city => completed.push(city)), /深圳 · 提交失败/);
+  assert.deepEqual(attempts, ['广州', '深圳']);
+  assert.deepEqual(completed, ['广州']);
 });

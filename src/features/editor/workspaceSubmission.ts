@@ -19,7 +19,7 @@ export type StationWorkspacePlan = {
   groups: { city: string; lines: { line: BusLine; target: string; base: string }[] }[];
 };
 
-type CitySubmission = {
+export type CitySubmission = {
   items: RouteSubmissionItem[];
   photos: string[];
   stepIds: Set<string>;
@@ -143,4 +143,25 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
       throw Error(`${city}有方向合并后的理由或图片超过上限。`);
   }
   return cities;
+}
+
+export function additionalDirections(workspace: EditorDraft[], selected: EditorDraft[]) {
+  const additions: EditorDraft[] = [];
+  for (const draft of selected) {
+    if (!draft.workspace?.applyToAll) continue;
+    const suspended = Boolean(draft.line.suspended);
+    if (!draft.action && suspended === Boolean(draft.workspace.originalSuspended)) continue;
+    for (const sibling of draft.workspace.siblings ?? []) {
+      const city = sibling.city || sibling.line.city || draft.city;
+      if (workspace.concat(additions).some(entry => entry.target === sibling.target
+        && cityKey(entry.city) === cityKey(city))) continue;
+      if (!draft.action && Boolean(sibling.line.suspended) === suspended) continue;
+      additions.push({
+        localId: crypto.randomUUID(), city, target: sibling.target, revision: sibling.revision ?? draft.revision,
+        base: sibling.baseHash, line: { ...sibling.line, city, suspended: suspended || undefined },
+        action: draft.action, reason: draft.reason, photos: draft.photos,
+      });
+    }
+  }
+  return additions;
 }
