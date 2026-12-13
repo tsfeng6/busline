@@ -10,7 +10,7 @@ type Mode = 'prepare' | 'review' | 'planAndReview';
 function RoadReview({ line, mode, finish }: { line: BusLine; mode: Mode; finish: (result?: BusLine) => void }) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<AMapMap | null>(null);
-  const cache = useRef(new Map<number, LatLngPoint[]>());
+  const cache = useRef(new Map<string, LatLngPoint[]>());
   const [result, setResult] = useState<BusLine>();
   const [progress, setProgress] = useState('');
   const [failure, setFailure] = useState('');
@@ -34,8 +34,28 @@ function RoadReview({ line, mode, finish }: { line: BusLine; mode: Mode; finish:
       let next = line;
       if (mode !== 'review') {
         const drawing = newDrawing(line, mode === 'prepare' ? crypto.randomUUID() : line.id);
-        // The original path only indicates whether this is a loop.
-        next = await redrawRoad({ ...drawing, path: line.path }, roadSearch(sdk), signal, setProgress, cache.current);
+        next = await redrawRoad(
+          { ...drawing, path: line.path },
+          roadSearch(sdk),
+          signal,
+          setProgress,
+          cache.current,
+          {
+            paceMs: 120,
+            retries: 2,
+            retryDelayMs: 450,
+            onSegment: segPath => {
+              if (signal.aborted || segPath.length < 2) return;
+              preview.add(new sdk.Polyline({
+                path: segPath,
+                strokeColor: '#2266ce',
+                strokeWeight: 5,
+                strokeOpacity: 0.9,
+                zIndex: 20,
+              }));
+            },
+          },
+        );
       }
       if (signal.aborted) return;
       if (mode === 'prepare') return finish(next);
