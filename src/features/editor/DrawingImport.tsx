@@ -47,10 +47,11 @@ export function DrawingImport({ city, drafts, disabled, onImport }: {
         {data && <>
           <label className="block">城市<input required className={field} value={data.city} onChange={e => setData({...data,city:e.target.value})}/></label>
           <label className="block">线路名<input required className={field} value={data.name} onChange={e => setData({...data,name:e.target.value})}/></label>
-          {data.directions.map(({label,via,stime,etime,hours},i) => <label key={label} className="flex items-start gap-2 rounded-xl bg-m3-surface-container p-3">
+          {data.directions.map(({label,via,stime,etime,hours,unnamed},i) => <label key={label} className="flex items-start gap-2 rounded-xl bg-m3-surface-container p-3">
             <input type="checkbox" className="mt-1" checked={selected[i]} onChange={() => setSelected(selected.map((v,j) => i === j ? !v : v))}/>
-            <span>{label} · {via[0].name} → {via.at(-1)!.name}
-              <small className="block text-m3-secondary">{via.length} 站 · {stime ? stime + '–' + etime : hours ? '请手动填写运营时间' : '暂无时间'}</small></span>
+            <span>{label} · {via[0].name || '未命名'} → {via.at(-1)!.name || '未命名'}
+              <small className="block text-m3-secondary">{via.length} 站 · {stime ? stime + '–' + etime : hours ? '请手动填写运营时间' : '暂无时间'}</small>
+              {unnamed > 0 && <small className="block text-amber-800">{unnamed} 个站名待补，导入后可编辑</small>}</span>
           </label>)}
         </>}
         {error && <p role="alert" className="text-red-700">{error}</p>}

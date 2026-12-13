@@ -81,6 +81,7 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
       let next = line;
       const reasons = [reason];
       if (action !== 'delete') {
+        if (line.via_stops?.some(stop => !stop.name?.trim())) throw Error('请补齐未命名站点。');
         for (const rename of history) {
           if (rename.city !== cityKey(city)) continue;
           const renamed = renameLine(next, rename);

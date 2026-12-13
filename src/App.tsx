@@ -2987,6 +2987,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       startNodeId: selectedPointIdx !== null ? drawnPoints[selectedPointIdx]?.id ?? null : null,
     }, editorTarget?.originalPoints, editorPage);
     if ('error' in res) return res.error;
+    if (res.stops.some(stop => !stop.name.trim())) return '请补齐未命名站点。';
     if (res.stops.length < 2) return '请至少设置两个站点后再提交。';
     if (res.polyline.length < 2) return '请绘制连接站点的线路后再提交。';
     return '';
@@ -3016,6 +3017,13 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     if (serialized && 'polyline' in serialized) {
       line.path = serialized.polyline.map(point => [point.lng, point.lat]);
       line.via_stops = serialized.stops;
+      const imported = entry.workspace?.importedName;
+      if (imported) {
+        line.start_stop = serialized.stops[0]?.name;
+        line.end_stop = serialized.stops.at(-1)?.name;
+        if (line.name === imported.temporary && line.start_stop && line.end_stop)
+          line.name = imported.base + '(' + line.start_stop + '--' + line.end_stop + ')';
+      }
     }
     const changed = (entry.workspace?.changed ?? true) || workspaceRouteChanged;
     return { ...entry, action, line, city: line.city || '', note: submitLineNote.trim() || undefined, reason: submitDataSourceText, photos: submitDataSourceImages,
@@ -5073,7 +5081,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                                   </span>
                                   <span className={`truncate text-xs ${isSelected ? 'font-extrabold text-m3-on-primary-container' : 'font-semibold text-slate-800'}`}>
                                     {point.reverseChoices && <span className={point.roadSuggested || point.reverseChoices.length ? 'text-amber-700' : 'text-red-600'}>{point.reviewIncomingRoad ? '核实上段 · ' : '待核实 · '}</span>}
-                                    {point.name || `站点${orderPos + 1}`}
+                                    {point.name || '未命名站点'}
                                   </span>
                                 </button>
                                 <button type="button" title="拖到另一站互换站名，也可依次点选两站"

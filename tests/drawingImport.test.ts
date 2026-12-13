@@ -35,3 +35,20 @@ test('invalid directions fail before adding any drafts', () => {
   for(const raw of ['{','{}',file([]),file([a,turn]),file([a,b],[b,{...a,lat:92}]),file([a,{...b,type:'other'}])])
     assert.throws(()=>parseDrawingFile(raw));
 });
+
+test('v2 preserves blank stations and repeated names in both directions as incomplete drafts', () => {
+  const route = [a,turn,{...a,lng:114.145},{...b,name:''}];
+  const raw = { format:'busline-line', fileVersion:2, name:'3路', cityName:'北京', crs:'gcj02',
+    primary:{route,serviceTime:'06:00~21:00'}, secondary:{route:[...route].reverse()} };
+  const parsed = parseDrawingFile(JSON.stringify(raw));
+  const [up,down] = drawingDrafts(parsed,[]);
+  assert.equal(parsed.directions[0].unnamed,1);
+  assert.equal(up.line.stime,'06:00');
+  assert.equal(up.workspace?.incomplete,true);
+  assert.equal(down.workspace?.incomplete,true);
+  assert.notEqual(up.line.name,down.line.name);
+  assert.deepEqual(up.line.via_stops?.map(s=>s.name),['甲','甲','']);
+  assert.deepEqual(down.line.path,[...up.line.path].reverse());
+  assert.throws(()=>parseDrawingFile(JSON.stringify({...raw,crs:'wgs84'})),/GCJ/);
+  assert.equal(parseDrawingFile(JSON.stringify({...raw,secondary:null})).directions.length,1);
+});
