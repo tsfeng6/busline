@@ -1,3 +1,9 @@
+import { EditorSearchBar } from './features/editor/EditorSearchBar';
+import { HomeSearchBar } from './features/map/HomeSearchBar';
+import { MapControls } from './features/map/MapControls';
+import { GroupDialog } from './features/map/GroupDialog';
+import { useCityExplore } from './features/map/useCityExplore';
+import { DrawingNotice, useDrawingNotice } from './features/editor/DrawingNotice';
 import { captureWorkspace, openWorkspace } from './features/editor/workspaceStorage';
 import { selectStationPlatforms, stationPlatformsAt } from './features/map/selectionCards';
 import { createRouteCardActions } from './features/map/routeCardActions';
@@ -37,7 +43,7 @@ import { NearbyRoutes, type NearbyState } from './components/NearbyRoutes';
 import { loadNearbyTransitTiles } from './utils/nearbyTransitTiles';
 import { loadPublishedCities, loadGameCity } from './utils/publishedTransit';
 import { COUNTY_GAME_RADIUS_METERS } from './utils/offlineGame';
-import { claimDailyLocation, gpsToMap, nearbyLines, cityTouchesRadius, distanceMeters, radiusRing, type PublishedCity, type Point } from './utils/localTransit';
+import { claimDailyLocation, gpsToMap, nearbyLines, cityTouchesRadius, distanceMeters, radiusRing, type Point } from './utils/localTransit';
 import { resolveAmapCredentials } from './utils/amapCredentials';
 import { createCocomapSearchServices, readCocomapKey } from './utils/cocomap';
 import { CityOverviewLayer } from './components/CityOverviewLayer';
@@ -45,15 +51,6 @@ import { ViewportTransitLayer, type ViewportTransitSelection, type ViewportRoute
 import { ContributorProfileDialog } from './components/ContributorProfileDialog';
 import { lazyPanel } from './components/lazyPanel';
 import { CityExplorePill } from './components/CityExplorePill';
-import type { ExploreViewMode } from './components/CityExplorePanel';
-import {
-classifyCityLines,
-countUniqueStops,
-flattenLeafGroups,
-leafGroupIds,
-shortCityName,
-type ExploreChangeRecord,
-} from './utils/cityExplore';
 import { GeometryDebugPanel } from './components/GeometryDebugPanel';
 import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS } from './utils/cityOverview';
 import { cityDataCache } from './utils/spatialLoader';
@@ -74,7 +71,6 @@ import { getLatLng } from './utils/mapGeometry';
 import type { BuslineSearchResult } from './utils/buslineSearch';
 import { pickPlannerMapSelection } from './utils/plannerMapSelection';
 import { isLocalBusLine, plannerTransferMarkers, type BusPlan, type PlannerMapSelection, type PlannerPoint } from './utils/busPlanner';
-import { isLineOperating } from './utils/timeline';
 import { compressImageToBase64 } from './utils/compressImageToBase64';
 import { RouteFamilyWindow, type RouteFamily } from './features/map/RouteFamilyWindow';
 import { directionKey, directionLabel, useRouteDirections } from './components/useRouteDirections';
@@ -83,7 +79,7 @@ import { BusLine } from './types';
 import {
 APP_LINE_CACHE_ENABLED_KEY,checkAndPurgeIfMonthChanged,saveLinesToCache
 } from './utils/lineCache';
-import { Bus, Info, Loader2, List, X, Plus, Minus, Search, Eye, Navigation, Trash2, Edit3, MapPin, BoxSelect, AlertTriangle, Gamepad2, GripVertical, Route, ChevronDown, ChevronUp, Layers, UserRound } from 'lucide-react';
+import { Bus, Loader2, List, X, Plus, Minus, Eye, Navigation, Trash2, Edit3, MapPin, BoxSelect, AlertTriangle, Gamepad2, GripVertical, ChevronDown, ChevronUp, UserRound } from 'lucide-react';
 import {
 canConnectNodes,
 clearStopAtNode,
@@ -416,23 +412,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   }, [plannerMapMode]);
   const [hasLocalRoutes, setHasLocalRoutes] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'profile' | 'about'>('profile');
-  const [mapOrbMenu, setMapOrbMenu] = useState<'station' | 'basemap' | null>(null);
-  const mapOrbRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!mapOrbMenu) return;
-    const closeOnOutside = (event: PointerEvent) => {
-      if (mapOrbRef.current && !mapOrbRef.current.contains(event.target as Node)) setMapOrbMenu(null);
-    };
-    window.addEventListener('pointerdown', closeOnOutside, true);
-    return () => window.removeEventListener('pointerdown', closeOnOutside, true);
-  }, [mapOrbMenu]);
-
-  // WeChat Group QR Code management
-  const [showWeChatQR, setShowWeChatQR] = useState(false);
   const [showQQGroup, setShowQQGroup] = useState(false);
-  const [wechatQRImg] = useState(() => {
-    return localStorage.getItem('app_wechat_qr_img') || '';
-  });
   const [filterAirportBus] = useState(() => {
     const saved = localStorage.getItem('app_filter_airport_bus');
     return saved === null ? false : saved === 'true';
@@ -630,36 +610,9 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     if (drawingSubMode !== 'select') setSelectedEdgeId(null);
   }, [drawingSubMode]);
 
-  const [showDrawNotice, setShowDrawNotice] = useState(false);
-  const [noticeCountdown, setNoticeCountdown] = useState(0);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
-
-  useEffect(() => {
-    if (isDrawingMode && !showSubmitModal) {
-      const hasSeen = localStorage.getItem('has_seen_draw_notice');
-      if (!hasSeen) {
-        setShowDrawNotice(true);
-        setNoticeCountdown(5);
-      }
-    }
-  }, [isDrawingMode, showSubmitModal]);
-
-  useEffect(() => {
-    let timer: any;
-    if (showDrawNotice && noticeCountdown > 0) {
-      timer = setInterval(() => {
-        setNoticeCountdown(prev => prev - 1);
-      }, 1000);
-    }
-    return () => {
-      if (timer) clearInterval(timer);
-    };
-  }, [showDrawNotice, noticeCountdown]);
-
-  const openNoticeManually = () => {
-    setShowDrawNotice(true);
-    setNoticeCountdown(0);
-  };
+  const { showDrawNotice, noticeCountdown, openNoticeManually, closeNotice } =
+    useDrawingNotice(isDrawingMode, showSubmitModal);
 
   const [submitCity, setSubmitCity] = useState('');
   const [submitLineName, setSubmitLineName] = useState('');
@@ -1049,7 +1002,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const [currentCity, setCurrentCity] = useState<string>('全国');
   const currentCityRef = useRef(currentCity);
   currentCityRef.current = currentCity;
-  const [publishedCities, setPublishedCities] = useState<PublishedCity[]>([]);
   const [contributorId, setContributorId] = useState<string | null>(() =>
     window.location.pathname === '/' ? new URLSearchParams(window.location.search).get('contributor') : null);
   const closeContributorProfile = () => {
@@ -1060,68 +1012,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       window.history.replaceState(window.history.state, '', url);
     }
   };
-  const [exploreCity, setExploreCity] = useState<string | null>(null);
-  const [exploreView, setExploreView] = useState<ExploreViewMode>('overview');
-  const [exploreDataset, setExploreDataset] = useState<{ city: string; lines: BusLine[]; capturedAt?: string } | null>(null);
-  const [exploreLoading, setExploreLoading] = useState(false);
-  const [exploreError, setExploreError] = useState('');
-  const [exploreHistory, setExploreHistory] = useState<ExploreChangeRecord[]>([]);
-  const [exploreHistoryLoading, setExploreHistoryLoading] = useState(false);
-  const [exploreVisibleGroups, setExploreVisibleGroups] = useState<Set<string>>(() => new Set());
-  const [exploreSelectedLine, setExploreSelectedLine] = useState<BusLine | null>(null);
-  const [exploreMinute, setExploreMinute] = useState<number>(480);
-  const [explorePlaying, setExplorePlaying] = useState(false);
-  const exploreSelectedOverlaysRef = useRef<any[]>([]);
-  const exploreFitDoneRef = useRef<string>('');
 
-  useEffect(() => {
-    if (editorPage || gamePage || !sharedCityDataEnabled) return;
-    let active = true;
-    void loadPublishedCities().then(list => { if (active) setPublishedCities(list); }).catch(() => {});
-    return () => { active = false; };
-  }, [editorPage, gamePage]);
-
-  const matchedExploreCity = useMemo(() => {
-    if (!currentCity || currentCity === '全国' || !publishedCities.length) return null;
-    const strip = (value: string) =>
-      value.trim().replace(/(?:特别行政区|自治州|林区|地区|盟|自治县|市|县)$/, '');
-    const normalized = strip(currentCity);
-    const shortTarget = shortCityName(currentCity);
-    const hit = publishedCities.find(item =>
-      item.city === currentCity ||
-      strip(item.city) === normalized ||
-      shortCityName(item.city) === shortTarget,
-    );
-    return hit?.city ?? null;
-  }, [currentCity, publishedCities]);
-
-  const exploreGroups = useMemo(() => (
-    exploreDataset ? classifyCityLines(exploreDataset.lines) : []
-  ), [exploreDataset]);
-
-  const exploreTotalRoutes = useMemo(
-    () => exploreGroups.reduce((sum, group) => sum + group.routes.length, 0),
-    [exploreGroups],
-  );
-
-  const exploreTotalStops = useMemo(
-    () => (exploreDataset ? countUniqueStops(exploreDataset.lines) : 0),
-    [exploreDataset],
-  );
-
-  const exploreScheduledLines = useMemo(() => {
-    if (!exploreDataset) return [] as BusLine[];
-    return exploreDataset.lines.filter(line => isLineOperating(line, 0) !== null);
-  }, [exploreDataset]);
-
-  const exploreActiveTimelineCount = useMemo(() => {
-    if (!exploreScheduledLines.length) return 0;
-    let count = 0;
-    for (const line of exploreScheduledLines) {
-      if (isLineOperating(line, exploreMinute) === true) count++;
-    }
-    return count;
-  }, [exploreScheduledLines, exploreMinute]);
+  const {
+    matchedExploreCity, enterExplore: startExplore, exitExplore, exploreCity, setExploreCity, exploreDataset,
+    exploreGroups, exploreView, exploreVisibleGroups, exploreSelectedLine, exploreMinute, panel: explorePanel,
+  } = useCityExplore({ currentCity, editorPage, gamePage, mapInstance });
 
   const enterExplore = useCallback((cityName: string) => {
     setNearbyPanel(null);
@@ -1130,64 +1025,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setActiveBusLine(null);
     setRouteFamily(undefined);
     setShowBusPlanner(false);
-    setExploreSelectedLine(null);
-    setExploreView('overview');
-    setExplorePlaying(false);
-    setExploreMinute(480);
-    setExploreCity(cityName);
-    exploreFitDoneRef.current = '';
-  }, []);
-
-  const exitExplore = useCallback(() => {
-    setExploreCity(null);
-    setExploreView('overview');
-    setExploreSelectedLine(null);
-    setExplorePlaying(false);
-    setExploreDataset(null);
-    setExploreHistory([]);
-    setExploreError('');
-    exploreFitDoneRef.current = '';
-  }, []);
-
-  // Sync visible group IDs whenever active classification groups change
-  useEffect(() => {
-    setExploreVisibleGroups(new Set(leafGroupIds(exploreGroups)));
-  }, [exploreGroups]);
-
-  // Load city lines and public recent history when entering explore mode
-  useEffect(() => {
-    if (!exploreCity) return;
-    let cancelled = false;
-    setExploreLoading(true);
-    setExploreError('');
-    setExploreHistoryLoading(true);
-    setExploreHistory([]);
-    void cityDataCache.get(exploreCity).then(dataset => {
-      if (cancelled) return;
-      if (!dataset || !dataset.lines.length) {
-        setExploreDataset({ city: exploreCity, lines: [] });
-        setExploreError('暂未读取到该城市的线路数据。');
-        return;
-      }
-      setExploreDataset({ city: dataset.city || exploreCity, lines: dataset.lines, capturedAt: dataset.capturedAt });
-    }).catch(() => {
-      if (!cancelled) setExploreError('读取城市线路数据失败，请稍后重试。');
-    }).finally(() => {
-      if (!cancelled) setExploreLoading(false);
-    });
-
-    void fetch(`/route-editor/public-history?city=${encodeURIComponent(exploreCity)}`, { signal: AbortSignal.timeout(8000) })
-      .then(res => (res.ok ? res.json() : { records: [] }))
-      .then(body => {
-        if (!cancelled && Array.isArray(body?.records)) setExploreHistory(body.records.slice(0, 5));
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setExploreHistoryLoading(false);
-      });
-
-    return () => { cancelled = true; };
-  }, [exploreCity]);
+    startExplore(cityName);
+  }, [startExplore]);
 
   const enterEditor = useCallback((href = '/edit/') => {
     const url = new URL(href, window.location.origin);
@@ -1263,119 +1102,16 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     return () => { timers.forEach(id => window.clearTimeout(id)); };
   }, [exploreCity, editorPage, editorTab, isDrawingMode, mapInstance, workspaceCollapsed]);
 
-  // Timeline playback loop in explore mode
-  useEffect(() => {
-    if (!exploreCity || exploreView !== 'timeline' || !explorePlaying) return;
-    let frame = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-      setExploreMinute(prev => (prev + dt * 45) % 1440);
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [exploreCity, exploreView, explorePlaying]);
-
-  // Smoothly fit map bounds once when entering a city's explore mode (without building heavy polylines)
-  useEffect(() => {
-    const map = mapInstance;
-    const AMap = (window as any).AMap;
-    if (!exploreCity || !exploreDataset || !exploreDataset.lines.length || !map || !AMap?.Bounds) return;
-    if (exploreFitDoneRef.current === exploreCity) return;
-    exploreFitDoneRef.current = exploreCity;
-    let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
-    for (const line of exploreDataset.lines) {
-      const path = line.path;
-      if (!path || path.length < 2) continue;
-      // Sample endpoints + midpoint for instant O(lines) bbox calculation
-      const indices = [0, Math.floor(path.length / 2), path.length - 1];
-      for (const idx of indices) {
-        const pt: any = path[idx];
-        const lng = Array.isArray(pt) ? Number(pt[0]) : Number(pt?.lng);
-        const lat = Array.isArray(pt) ? Number(pt[1]) : Number(pt?.lat);
-        if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
-        if (lng < minLng) minLng = lng;
-        if (lat < minLat) minLat = lat;
-        if (lng > maxLng) maxLng = lng;
-        if (lat > maxLat) maxLat = lat;
-      }
-    }
-    if (!Number.isFinite(minLng) || !Number.isFinite(maxLng)) return;
-    const timer = window.setTimeout(() => {
-      try {
-        map.resize();
-        map.setBounds(new AMap.Bounds([minLng, minLat], [maxLng, maxLat]), false, [40, 40, 40, 40]);
-      } catch {}
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [exploreCity, exploreDataset, mapInstance]);
-
-  // Highlight selected line in explore routes view
-  useEffect(() => {
-    const map = mapInstance;
-    const AMap = (window as any).AMap;
-    const clearSelected = () => {
-      if (map && exploreSelectedOverlaysRef.current.length) {
-        try { map.remove(exploreSelectedOverlaysRef.current); } catch {}
-      }
-      exploreSelectedOverlaysRef.current = [];
-    };
-    clearSelected();
-    if (!exploreCity || exploreView !== 'routes' || !exploreSelectedLine || !map || !AMap) return;
-
-    const group = flattenLeafGroups(exploreGroups).find(g =>
-      g.routes.some(r => r.directions.some(d => d.id === exploreSelectedLine.id && d.name === exploreSelectedLine.name)),
-    );
-    const color = group?.color || '#346DB3';
-    const overlays: any[] = [];
-    if (exploreSelectedLine.path && exploreSelectedLine.path.length >= 2) {
-      overlays.push(new AMap.Polyline({
-        path: exploreSelectedLine.path,
-        strokeColor: color,
-        strokeWeight: 6,
-        strokeOpacity: 0.98,
-        isOutline: true,
-        outlineColor: '#ffffff',
-        borderWeight: 2,
-        showDir: true,
-        lineJoin: 'round',
-        lineCap: 'round',
-        zIndex: 85,
-      }));
-    }
-    for (const stop of exploreSelectedLine.via_stops ?? []) {
-      if (!stop.location) continue;
-      overlays.push(new AMap.CircleMarker({
-        center: [stop.location.lng, stop.location.lat],
-        radius: TRANSIT_STOP_RADIUS,
-        fillColor: color,
-        fillOpacity: 0.95,
-        strokeColor: '#ffffff',
-        strokeWeight: 1.5,
-        zIndex: 90,
-      }));
-    }
-    if (overlays.length) {
-      map.add(overlays);
-      exploreSelectedOverlaysRef.current = overlays;
-      try { map.setFitView([overlays[0]], false, [60, 60, 60, 60]); } catch {}
-    }
-    return clearSelected;
-  }, [exploreCity, exploreView, exploreSelectedLine, exploreGroups, mapInstance]);
-  const {
-    searchQuery, setSearchQuery, searchScope, setSearchScope,
-    suggestions, setSuggestions, showSuggestions, setShowSuggestions,
-    searchContainerRef, editorSearchContainerRef, editorSearchedStop, setEditorSearchedStop,
-    searchActiveRef, searchComposingRef, suggestionsLoading, suggestionsError,
-    dismissSearchSuggestions, selectBuslineSearchResult, onSearchInputChange, startSearchComposition,
-  } = useMapSearch({
+  const search = useMapSearch({
     mapRef, editorPageRef, currentCity, showUserSubmittedData, approvedUserLines,
     isLineNameBlocked: isLineNameBlockedRef,
     openWorkspaceDirection: direction => openWorkspaceDirection(direction),
     openMapResult: result => { void handleManualSearch({ name: result.name, buslineSearchResult: result }); },
   });
+  const {
+    setSearchQuery, setSuggestions, showSuggestions, setShowSuggestions, searchContainerRef,
+    editorSearchedStop, setEditorSearchedStop, dismissSearchSuggestions, selectBuslineSearchResult,
+  } = search;
   const editorSearchedStopMarkerRef = useRef<any>(null);
   const mapDockRef = useRef<HTMLElement>(null);
 
@@ -2538,7 +2274,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       if (target.pool) {
         showDrawingHint(`该线路已有待审修改${target.pool.authorName ? `（${target.pool.authorName}）` : ''}，已载入最新版本，提交后会与它合并。`);
       }
-      if (report) { setShowDrawNotice(false); setShowSubmitModal(true); }
+      if (report) { closeNotice(); setShowSubmitModal(true); }
     } catch (error) {
       if (!signal?.aborted && isEditPath(window.location.pathname)) {
         setEditorSubmitNotice(error instanceof Error ? error.message : '无法读取线路。');
@@ -3894,142 +3630,12 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       <header ref={mapDockRef} className={`busline-map-dock map-home-controls fixed inset-x-0 px-3 pointer-events-none md:top-0 md:px-4 md:pt-5 ${editorPage || exploreCity ? 'hidden' : showSuggestions ? 'z-[80]' : 'z-[60] md:z-20'}`}>
         {!isAnswering && !isDrawingMode && (
           <div className="flex w-full flex-col gap-1.5 md:h-[46px] md:flex-row md:items-center md:justify-between md:gap-2">
-            {/* Pure Material 3 Search Bar (without logo, slightly narrower) */}
-            <div ref={searchContainerRef} className="map-search-surface relative flex h-12 w-full min-w-0 items-center rounded-[1.45rem] border border-m3-outline-variant/80 bg-m3-surface/94 shadow-[0_6px_20px_-6px_rgba(22,39,67,0.16),0_1px_3px_rgba(22,39,67,0.06)] backdrop-blur-xl pointer-events-auto md:h-[46px] md:max-w-[340px] md:flex-1 md:rounded-full">
-
-              {/* Search Lead Icon */}
-              <div className="flex items-center justify-center pl-4 pr-1.5 shrink-0 text-m3-primary">
-                <Search className="w-4.5 h-4.5 text-[#346DB3]" />
-              </div>
-
-              {/* Input Field Area */}
-              <div className="flex-1 flex items-center overflow-hidden h-full pl-1 pr-1.5 gap-1">
-                <input 
-                  type="text" 
-                  placeholder="搜索全国城市、线路、站点…"
-                  className="h-full min-w-0 flex-1 border-none bg-transparent text-base font-medium text-slate-800 outline-none placeholder:text-[#66768D] md:text-sm"
-                  value={searchQuery}
-                  onChange={(e) => onSearchInputChange(e.target.value)}
-                  role="combobox"
-                  aria-label="搜索全国已收录的城市、公交线路或站点"
-                  enterKeyHint="search"
-                  aria-autocomplete="list"
-                  aria-expanded={showSuggestions}
-                  aria-controls="search-suggestions"
-                  onFocus={() => { searchActiveRef.current = true; if (searchQuery.trim()) onSearchInputChange(searchQuery); }}
-                  onCompositionStart={startSearchComposition}
-                  onCompositionEnd={e => { searchComposingRef.current = false; onSearchInputChange(e.currentTarget.value); }}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || searchComposingRef.current || e.keyCode === 229) return;
-                    if (e.key === 'Escape') { dismissSearchSuggestions(); return; }
-                    if (e.key === 'Enter') {
-                      if (!suggestionsLoading && suggestions.length && showSuggestions) {
-                        selectBuslineSearchResult(suggestions[0]);
-                      } else {
-                        onSearchInputChange(searchQuery, true);
-                      }
-                    }
-                  }}
-                />
-                {searchQuery && (
-                  <button 
-                    type="button"
-                    onMouseDown={e => e.preventDefault()}
-                    onClick={() => handleClear()}
-                    className="px-1 shrink-0 h-full flex items-center text-[#66768D] hover:text-slate-800"
-                    title="清空搜索"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onMouseDown={e => e.preventDefault()}
-                  onClick={() => {
-                    const nextScope = searchScope === 'city' ? 'all' : 'city';
-                    setSearchScope(nextScope);
-                    if (searchQuery.trim()) onSearchInputChange(searchQuery, false, nextScope);
-                  }}
-                  title={searchScope === 'all' ? '当前：全国搜索（点击切换为本城优先）' : '当前：本城优先（点击切换为全国搜索）'}
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold transition-colors ${
-                    searchScope === 'all'
-                      ? 'bg-m3-primary text-white'
-                      : 'bg-m3-surface-container-high text-slate-600 hover:bg-m3-primary-container hover:text-m3-on-primary-container'
-                  }`}
-                >
-                  {searchScope === 'all' ? '全国' : (currentCity && currentCity !== '全国' ? currentCity.replace(/(?:特别行政区|自治州|地区|盟|市)$/, '') : '全国')}
-                </button>
-              </div>
-
-              {!showMinigameModal && <button type="button" aria-label="公交线路规划 Beta" title="公交线路规划 Beta" aria-pressed={showBusPlanner}
-                onClick={() => {
-                  dismissSearchSuggestions();
-                  const openingPlanner = !showBusPlanner;
-                  setShowBusPlanner(openingPlanner);
-                  if (!openingPlanner) clearBusPlan();
-                }}
-                className={`mr-1.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${showBusPlanner ? 'bg-m3-primary text-white' : 'bg-m3-primary-container/70 text-m3-primary hover:bg-m3-primary-container'}`}>
-                <Route className="h-4.5 w-4.5" />
-              </button>}
-
-              {/* Suggestions Dropdown - Material 3 Floating Card */}
-              <AnimatePresence>
-                {showSuggestions && searchQuery.trim().length > 0 && (
-                  <motion.div
-                    id="search-suggestions" role="listbox" aria-busy={suggestionsLoading}
-                    initial={{ opacity: 0, scale: 0.98 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.98 }}
-                    transition={{ type: 'spring', damping: 20, stiffness: 280 }}
-                    className="busline-search-suggestions absolute inset-x-0 bottom-[calc(100%+8px)] z-50 overflow-y-auto overscroll-contain rounded-[1.45rem] border border-m3-outline-variant/40 bg-m3-surface/98 py-1.5 shadow-xl backdrop-blur-2xl pointer-events-auto md:top-[calc(100%+8px)] md:bottom-auto md:max-h-[22rem]"
-                  >
-                    {suggestionsLoading && <p role="status" className="px-5 py-3 text-xs text-slate-500">正在查找…</p>}
-                    {!suggestionsLoading && suggestions.length === 0 && <p role="status" className="px-5 py-3 text-xs text-slate-500">{suggestionsError || '已收录数据中暂无匹配线路或站点。'}</p>}
-                    {suggestions.map((tip, idx) => (
-                      <button
-                        key={tip.type + ':' + (tip.city || '') + ':' + tip.name + ':' + (tip.type === 'busline' ? (tip.id || tip.line?.id || idx) : tip.type === 'busstop' ? tip.location.join(',') : tip.city)}
-                        type="button"
-                        role="option"
-                        aria-selected={false}
-                        onMouseDown={e => e.preventDefault()}
-                        onClick={() => selectBuslineSearchResult(tip)}
-                        className="w-full px-4 py-2.5 text-left hover:bg-m3-primary/8 transition-colors flex flex-col gap-0.5 relative border-b border-m3-outline-variant/15 last:border-0"
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className={`truncate text-xs font-bold ${tip.type === 'busline' && (tip.suspended || tip.line?.suspended) ? 'text-slate-400' : 'text-slate-800'}`}>{tip.name}</span>
-                          {tip.type === 'city' ? (
-                            <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-bold text-emerald-800">城市</span>
-                          ) : tip.type === 'busstop' ? (
-                            <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-bold text-amber-800">站点</span>
-                          ) : (tip.suspended || tip.line?.suspended) ? (
-                            <span className="shrink-0 rounded-full bg-slate-200 px-2 py-0.5 text-[9px] font-bold text-slate-600">停运</span>
-                          ) : (
-                            <span className="shrink-0 rounded-full bg-m3-primary-container px-2 py-0.5 text-[9px] font-bold text-m3-on-primary-container">线路</span>
-                          )}
-                          {tip.type !== 'city' && tip.city && (
-                            <span className="ml-auto shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                              {tip.city.replace(/(?:特别行政区|自治州|地区|盟|市)$/, '')}
-                            </span>
-                          )}
-                          {tip.type === 'busline' && tip.line?.isUserSubmitted && (
-                            <span className="px-1.5 py-0.5 rounded-full bg-m3-tertiary-container text-[8px] font-bold text-m3-on-tertiary-container border border-m3-outline/10 whitespace-nowrap">
-                              用户
-                            </span>
-                          )}
-                        </div>
-                        <span className="truncate text-[10px] font-medium text-slate-500">
-                          {tip.type === 'city'
-                            ? `${tip.lineCount.toLocaleString()} 条线路 · ${tip.stopCount.toLocaleString()} 个站点 · 点击跳转`
-                            : tip.type === 'busstop'
-                              ? (tip.sampleLines ? `途经 ${tip.sampleLines}${tip.lineCount && tip.lineCount > 5 ? ` 等 ${tip.lineCount} 条线路` : ''}` : tip.city)
-                              : [tip.startStop && tip.endStop ? `${tip.startStop} → ${tip.endStop}` : '', tip.stime && tip.etime ? `${tip.stime}–${tip.etime}` : ''].filter(Boolean).join(' · ') || tip.city}
-                        </span>
-                      </button>
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+            <HomeSearchBar search={search} currentCity={currentCity} handleClear={handleClear}
+              showMinigameModal={showMinigameModal} showBusPlanner={showBusPlanner}
+              onTogglePlanner={() => {
+                setShowBusPlanner(!showBusPlanner);
+                if (showBusPlanner) clearBusPlan();
+              }} />
 
             {/* Quick Actions Container - Material Design 3 (Stations and Basemap moved to bottom hub) */}
             <div className="map-quick-actions flex min-h-11 w-full flex-wrap items-center justify-evenly gap-1 rounded-[1.25rem] border border-m3-outline-variant/40 bg-m3-surface/96 px-2 py-0.5 shadow-md backdrop-blur-xl pointer-events-auto md:mr-[58px] md:min-h-0 md:w-auto md:shrink-0 md:justify-start md:gap-1.5 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none md:pointer-events-none">
@@ -4067,51 +3673,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
 
       <AnimatePresence>
         {!editorPage && exploreCity && (
-          <CityExplorePanel
-            city={exploreCity}
-            loading={exploreLoading}
-            error={exploreError}
-            capturedAt={exploreDataset?.capturedAt}
-            groups={exploreGroups}
-            totalRoutes={exploreTotalRoutes}
-            totalDirections={exploreDataset?.lines.length ?? 0}
-            totalStops={exploreTotalStops}
-            history={exploreHistory}
-            historyLoading={exploreHistoryLoading}
-            view={exploreView}
-            onViewChange={next => {
-              setExploreView(next);
-              if (next !== 'routes') setExploreSelectedLine(null);
-              if (next !== 'timeline') setExplorePlaying(false);
-            }}
-            onClose={exitExplore}
-            onOpenContributor={setContributorId}
-            visibleGroupIds={exploreVisibleGroups}
-            onToggleGroupIds={ids => {
-              setExploreVisibleGroups(prev => {
-                const next = new Set(prev);
-                const anyVisible = ids.some(id => next.has(id));
-                if (anyVisible) ids.forEach(id => next.delete(id));
-                else ids.forEach(id => next.add(id));
-                return next;
-              });
-            }}
-            onSoloGroupIds={ids => {
-              setExploreVisibleGroups(prev => {
-                const isAlreadySolo = prev.size === ids.length && ids.every(id => prev.has(id));
-                return isAlreadySolo ? new Set(leafGroupIds(exploreGroups)) : new Set(ids);
-              });
-            }}
-            onShowAllGroups={() => setExploreVisibleGroups(new Set(leafGroupIds(exploreGroups)))}
-            selectedLine={exploreSelectedLine}
-            onSelectLine={setExploreSelectedLine}
-            minute={exploreMinute}
-            onMinuteChange={value => { setExplorePlaying(false); setExploreMinute(value); }}
-            playing={explorePlaying}
-            onTogglePlaying={() => setExplorePlaying(p => !p)}
-            activeTimelineDirections={exploreActiveTimelineCount}
-            scheduledTimelineDirections={exploreScheduledLines.length}
-          />
+          <CityExplorePanel {...explorePanel} city={exploreCity} onOpenContributor={setContributorId} />
         )}
       </AnimatePresence>
 
@@ -4212,103 +3774,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
               setEditorPick(undefined);
               if (!gameAccount || workspaceReady) void openWorkspaceDirection(route);
             }} />}
-          {editorPage && !reviewing && (
-            <div
-              ref={editorSearchContainerRef}
-              className="absolute top-3 left-3 z-25 w-[min(calc(100%-1.5rem),22rem)]"
-              onClick={e => e.stopPropagation()}
-              onMouseDown={e => e.stopPropagation()}
-            >
-              <div className="flex h-10 items-center gap-1.5 rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/96 px-3 shadow-md backdrop-blur-md">
-                <Search className="h-4 w-4 shrink-0 text-[#66768D]" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={e => onSearchInputChange(e.target.value)}
-                  onFocus={() => { searchActiveRef.current = true; if (searchQuery.trim()) onSearchInputChange(searchQuery); }}
-                  onCompositionStart={startSearchComposition}
-                  onCompositionEnd={e => { searchComposingRef.current = false; onSearchInputChange(e.currentTarget.value); }}
-                  onKeyDown={e => {
-                    if (e.nativeEvent.isComposing || searchComposingRef.current || e.keyCode === 229) return;
-                    if (e.key === 'Escape') { dismissSearchSuggestions(); return; }
-                    if (e.key === 'Enter') {
-                      if (!suggestionsLoading && suggestions.length && showSuggestions) {
-                        void selectBuslineSearchResult(suggestions[0]);
-                      } else {
-                        onSearchInputChange(searchQuery, true);
-                      }
-                    }
-                  }}
-                  placeholder="搜索公交线路或站点…"
-                  aria-label="在编辑地图中搜索公交站点"
-                  className="h-full min-w-0 flex-1 border-none bg-transparent text-sm font-medium text-slate-800 outline-none placeholder:text-[#66768D]"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onMouseDown={e => e.preventDefault()}
-                    onClick={() => { setSearchQuery(''); setEditorSearchedStop(null); dismissSearchSuggestions(); }}
-                    className="shrink-0 p-1 text-[#66768D] hover:text-slate-800"
-                    title="清空搜索"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onMouseDown={e => e.preventDefault()}
-                  onClick={() => {
-                    const nextScope = searchScope === 'city' ? 'all' : 'city';
-                    setSearchScope(nextScope);
-                    if (searchQuery.trim()) onSearchInputChange(searchQuery, false, nextScope);
-                  }}
-                  title={searchScope === 'all' ? '当前：全国搜索（点击切换为本城优先）' : '当前：本城优先（点击切换为全国搜索）'}
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold transition-colors ${
-                    searchScope === 'all'
-                      ? 'bg-m3-primary text-white'
-                      : 'bg-m3-surface-container-high text-slate-600 hover:bg-m3-primary-container hover:text-m3-on-primary-container'
-                  }`}
-                >
-                  {searchScope === 'all' ? '全国' : (currentCity && currentCity !== '全国' ? currentCity.replace(/(?:特别行政区|自治州|地区|盟|市)$/, '') : '全国')}
-                </button>
-              </div>
-              {showSuggestions && searchQuery.trim().length > 0 && (
-                <div
-                  role="listbox"
-                  aria-busy={suggestionsLoading}
-                  className="mt-1.5 max-h-[18rem] overflow-y-auto overscroll-contain rounded-2xl border border-m3-outline-variant/60 bg-m3-surface/98 py-1 shadow-xl backdrop-blur-xl"
-                >
-                  {suggestionsLoading && <p role="status" className="px-4 py-2.5 text-xs text-slate-500">正在查找…</p>}
-                  {!suggestionsLoading && suggestions.length === 0 && <p role="status" className="px-4 py-2.5 text-xs text-slate-500">{suggestionsError || '暂无匹配线路或站点。'}</p>}
-                  {suggestions.filter((tip): tip is Extract<BuslineSearchResult, { type: 'busstop' | 'busline' }> => tip.type !== 'city').map(tip => (
-                    <button
-                      key={'ed:' + tip.type + ':' + tip.city + ':' + tip.name + ':' + (tip.type === 'busstop' ? tip.location.join(',') : tip.id || '')}
-                      type="button"
-                      role="option"
-                      aria-selected={false}
-                      onMouseDown={e => e.preventDefault()}
-                      onClick={() => void selectBuslineSearchResult(tip)}
-                      className="flex w-full flex-col gap-0.5 border-b border-m3-outline-variant/15 px-3.5 py-2 text-left transition-colors hover:bg-m3-primary/8 last:border-0"
-                    >
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-xs font-bold text-slate-800">{tip.name}</span>
-                        <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">站点</span>
-                        {tip.city && (
-                          <span className="ml-auto shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                            {tip.city.replace(/(?:特别行政区|自治州|地区|盟|市)$/, '')}
-                          </span>
-                        )}
-                      </div>
-                      <span className="truncate text-[10px] font-medium text-slate-500">
-                        {tip.type === 'busline' ? [tip.city, '加入工作区'].filter(Boolean).join(' · ')
-                          : tip.sampleLines ? `途经 ${tip.sampleLines}` : tip.city}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+          {editorPage && !reviewing && <EditorSearchBar search={search} currentCity={currentCity} />}
           {editorPage && !reviewing && isDrawingMode && !isEditorDeleted && (() => {
             const orderedStopIndices = orderDrawingStopIndices(drawnPoints, drawnEdges, editorTarget?.originalPoints);
             if (!orderedStopIndices.length) return null;
@@ -5064,50 +4530,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           document.body
         )}
 
-        {/* Use Drawing Guidelines Tips Notice Modal */}
-        {showDrawNotice && createPortal(
-          <div className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-md pointer-events-auto">
-            <div className={`bg-slate-900 border border-slate-700 p-6 md:p-8 rounded-[2.5rem] shadow-2xl w-full max-w-sm md:max-w-md flex flex-col gap-5 text-white animate-in fade-in duration-200 max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
-              <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
-                <Info className="w-5 h-5 text-emerald-400 shrink-0" />
-                <h3 className="text-base font-black tracking-tight text-slate-100">使用绘制功能提示</h3>
-              </div>
-
-              <div className="flex flex-col gap-4 text-xs font-medium text-slate-300 leading-relaxed">
-                <div className="flex gap-2.5">
-                  <span className="flex items-center justify-center w-5 h-5 rounded-full bg-slate-800 text-slate-400 shrink-0 font-bold text-[10px]">1</span>
-                  <p>请规范绘制，不得绘制违法、违规的不良信息，否则审核将不予通过并追究责任。</p>
-                </div>
-                <div className="flex gap-2.5">
-                  <span className="flex items-center justify-center w-5 h-5 rounded-full bg-slate-800 text-slate-400 shrink-0 font-bold text-[10px]">2</span>
-                  <p>请勿短期内恶意大量绘制无效线路，否则用户将被禁止使用该功能。</p>
-                </div>
-                <div className="flex gap-2.5">
-                  <span className="flex items-center justify-center w-5 h-5 rounded-full bg-slate-800 text-slate-400 shrink-0 font-bold text-[10px]">3</span>
-                  <p>该功能当前为测试功能，若您遇到使用上的问题，可通过微信公众号<strong className="text-emerald-400 font-black">“巴士线路图”</strong>进行反馈。</p>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-3 border-t border-slate-800 pt-4 mt-1">
-                <button
-                  type="button"
-                  disabled={noticeCountdown > 0}
-                  onClick={() => {
-                    setShowDrawNotice(false);
-                    localStorage.setItem('has_seen_draw_notice', 'true');
-                  }}
-                  className={`px-6 py-2.5 rounded-xl text-xs font-black transition-all w-full text-center flex items-center justify-center gap-2 select-none
-                    ${noticeCountdown > 0 
-                      ? 'bg-slate-800 border border-slate-700 text-slate-500 cursor-not-allowed' 
-                      : 'bg-emerald-600 border border-emerald-500 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-500/15 active:scale-95'}`}
-                >
-                  {noticeCountdown > 0 ? `了解并同意 (${noticeCountdown}s)` : '了解并进入'}
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+        {showDrawNotice && <DrawingNotice editorPage={editorPage} noticeCountdown={noticeCountdown}
+          closeNotice={closeNotice} />}
 
         {/* Admin Login Modal Overlay Trigger */}
         {showAdminLogin && (
@@ -5218,155 +4642,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         </WechatAccountLink>
 
 
-        {/* WeChat Group QR Code Modal */}
-        <AnimatePresence>
-          {showWeChatQR && (
-            <>
-              {/* Backdrop */}
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setShowWeChatQR(false)}
-                className="fixed inset-0 z-[120] bg-slate-900/40 backdrop-blur-sm pointer-events-auto"
-              />
-              {/* Modal Container */}
-              <motion.div
-                initial={{ opacity: 0, scale: 0.9, y: 20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.9, y: 20 }}
-                className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[121] w-[340px] bg-m3-surface-container rounded-[2rem] shadow-2xl overflow-hidden flex flex-col pointer-events-auto border border-m3-outline-variant/30 select-none"
-              >
-                {/* Header info */}
-                <div className="pt-6 pb-4 px-6 flex flex-col items-center justify-center relative">
-                  <button
-                    type="button"
-                    onClick={() => setShowWeChatQR(false)}
-                    className="absolute top-4 right-4 w-7.5 h-7.5 flex items-center justify-center rounded-full bg-m3-surface-container-high text-m3-outline hover:text-m3-primary hover:bg-m3-primary-container transition-all shadow-sm z-10 border border-m3-outline-variant/10"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-
-                  {/* 3x3 Grid User Avatars (collage like WeChat Group Avatar) */}
-                  <div className="w-14 h-14 bg-slate-200/80 rounded-xl p-1 grid grid-cols-3 gap-1 shadow-inner border border-slate-300 mb-3 select-none">
-                    {Array.from({ length: 9 }).map((_, i) => {
-                      const gradients = [
-                        'from-rose-400 to-red-500',
-                        'from-blue-400 to-indigo-500',
-                        'from-emerald-400 to-teal-500',
-                        'from-amber-400 to-orange-500',
-                        'from-purple-400 to-fuchsia-500',
-                        'from-sky-400 to-cyan-500',
-                        'from-pink-400 to-rose-500',
-                        'from-lime-400 to-green-500',
-                        'from-violet-400 to-indigo-600',
-                      ];
-                      return (
-                        <div 
-                          key={i} 
-                          className={`w-full h-full rounded bg-gradient-to-br ${gradients[i % gradients.length]} opacity-85 shadow-[0_0.5px_1px_rgba(0,0,0,0.1)]`}
-                        />
-                      );
-                    })}
-                  </div>
-
-                  {/* Group Name */}
-                  <h3 className="text-base font-bold text-slate-800 tracking-tight flex items-center gap-1.5 leading-tight select-none">
-                    群聊: Busline Home
-                  </h3>
-                </div>
-
-                {/* QR Code Canvas Card Area */}
-                <div className="px-6 pb-6 flex flex-col items-center">
-                  <div className="w-full bg-m3-surface rounded-3xl p-6 border border-m3-outline-variant/30 flex flex-col items-center shadow-md relative group">
-                    {wechatQRImg ? (
-                      <div className="relative w-52 h-52 flex items-center justify-center bg-white">
-                        <img 
-                          src={wechatQRImg} 
-                          alt="WeChat Group QR Code" 
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-contain rounded-lg"
-                        />
-                      </div>
-                    ) : (
-                      /* Fallback: Beautiful simulated vector QR Code SVG with the green WeChat icon in center */
-                      <div className="relative w-52 h-52 flex flex-col items-center justify-center p-3 border border-dashed border-m3-outline-variant/60 bg-m3-surface-container-low rounded-2xl select-none">
-                        <svg width="120" height="120" viewBox="0 0 24 24" className="text-slate-700 opacity-80" fill="currentColor">
-                          <rect x="1" y="1" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                          <rect x="3" y="3" width="3" height="3" />
-                          <rect x="16" y="1" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                          <rect x="18" y="3" width="3" height="3" />
-                          <rect x="1" y="16" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                          <rect x="3" y="18" width="3" height="3" />
-                          <rect x="16" y="16" width="3" height="3" />
-                          <rect x="10" y="2" width="1.5" height="1.5" />
-                          <rect x="13" y="4" width="1.5" height="1.5" />
-                          <rect x="10" y="7" width="1.5" height="1.5" />
-                          <rect x="2" y="10" width="1.5" height="1.5" />
-                          <rect x="5" y="12" width="1.5" height="1.5" />
-                          <rect x="7" y="10" width="1.5" height="1.5" />
-                          <rect x="10" y="11" width="1.5" height="1.5" />
-                          <rect x="12" y="13" width="1.5" height="1.5" />
-                          <rect x="14" y="9" width="1.5" height="1.5" />
-                          <rect x="20" y="11" width="1.5" height="1.5" />
-                          <rect x="22" y="13" width="1.5" height="1.5" />
-                          <rect x="11" y="17" width="1.5" height="1.5" />
-                          <rect x="13" y="19" width="1.5" height="1.5" />
-                          <rect x="13" y="22" width="1.5" height="1.5" />
-                          <rect x="9" y="20" width="1.5" height="1.5" />
-                        </svg>
-
-                        <div className="absolute inset-0 flex items-center justify-center">
-                          <div className="w-10 h-10 bg-[#07c160] rounded-full border-4 border-white shadow flex items-center justify-center">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="white" className="animate-pulse">
-                              <path d="M8.22 2c-3.69 0-6.68 2.45-6.68 5.48 0 1.76.98 3.33 2.5 4.39l-.65 1.94 2.22-.1.1.1a12.83 12.83 0 0 0 2.51.27c.4 0 .78-.03 1.15-.08a4.98 4.98 0 0 1-.16-1.22c0-2.61 2.37-4.73 5.3-4.73.47 0 .93.06 1.36.17l.06-.35c.19-1.92-1.57-4.14-4.88-5.32L11 2H8.22M5.7 5.16a.71.71 0 1 1 0 1.42.71.71 0 0 1 0-1.42zm4.44.03a.72.72 0 1 1 0 1.43.72.72 0 0 1 0-1.43zm6.33 4.25c-3.08 0-5.58 2.05-5.58 4.56 0 1.46.82 2.77 2.09 3.65l-.54 1.62 1.85-.92c.67.18 1.4.29 2.18.29 3.08 0 5.58-2.05 5.58-4.56S19.55 9.44 16.47 9.44m-2.12 2.33a.6.6 0 1 1 0 1.19.6.6 0 0 1 0-1.19zm3.83 0a.6.6 0 1 1 0 1.19.6.6 0 0 1 0-1.19z"/>
-                            </svg>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                </div>
-              </motion.div>
-            </>
-          )}
-        </AnimatePresence>
-
-        {/* QQ Group QR Code Modal */}
-        <AnimatePresence>
-          {showQQGroup && (
-            <>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setShowQQGroup(false)}
-                className="fixed inset-0 z-[120] bg-slate-900/40 backdrop-blur-sm pointer-events-auto"
-              />
-              <motion.div
-                initial={{ opacity: 0, scale: 0.9, y: 20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.9, y: 20 }}
-                className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[121] w-[340px] max-w-[calc(100vw-2rem)] bg-m3-surface-container rounded-[2rem] shadow-2xl overflow-hidden flex flex-col pointer-events-auto border border-m3-outline-variant/30 select-none"
-              >
-                <div className="relative p-4">
-                  <button
-                    type="button"
-                    onClick={() => setShowQQGroup(false)}
-                    aria-label="关闭"
-                    className="absolute top-3 right-3 z-10 w-8 h-8 flex items-center justify-center rounded-full bg-slate-900/70 text-white hover:bg-slate-900 transition-all shadow-sm"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                  <img src="/qq-group.jpg" alt="巴士线路图官方 QQ 群二维码" className="w-full rounded-2xl" />
-                  <p className="mt-3 text-center text-xs font-bold text-slate-600">扫一扫二维码，加入巴士线路图官方交流群</p>
-                  <p className="mt-1 text-center text-[11px] text-slate-500">群号：994247300</p>
-                </div>
-              </motion.div>
-            </>
-          )}
-        </AnimatePresence>
+        <GroupDialog open={showQQGroup} onClose={() => setShowQQGroup(false)} />
 
         <MapSelectionCard
           visible={Boolean((selectedStop || selectedSegmentLines) && !routeFamily && !plannerMapMode && !isAnswering && !stationConnectivityCard && !activeBusLine)}
@@ -5423,127 +4699,10 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           renderDirectionStops={renderDirectionStops}
         />
 
-        {!editorPage && !exploreCity && !isAnswering && !isDrawingMode && (
-          <div ref={mapOrbRef} className={`fixed bottom-[calc(var(--busline-dock-clearance)+1.75rem)] md:bottom-6 right-4 md:right-6 z-30 flex flex-col items-end gap-2.5 pointer-events-auto ${(nearbyPanel || plannerMapMode) ? 'hidden md:flex' : ''}`}>
-            {/* QQ 群圆球 */}
-            <button
-              type="button"
-              aria-label="加入 QQ 群"
-              onClick={() => { setMapOrbMenu(null); setShowQQGroup(true); }}
-              className="backdrop-blur-xl border border-m3-outline-variant/40 bg-m3-surface/95 text-[#1EBAFC] hover:text-[#0FA8E8] hover:bg-m3-surface-container-high w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer"
-              title="加入 QQ 群"
-            >
-              <QQIcon className="w-5 h-5" />
-            </button>
-
-            {/* 底图样式切换圆球 */}
-            <div className="relative flex items-center">
-              <AnimatePresence>
-                {mapOrbMenu === 'basemap' && (
-                  <motion.div
-                    initial={{ opacity: 0, x: 8, scale: 0.94 }}
-                    animate={{ opacity: 1, x: 0, scale: 1 }}
-                    exit={{ opacity: 0, x: 8, scale: 0.94 }}
-                    transition={{ duration: 0.14 }}
-                    className="mr-2.5 flex items-center gap-1 rounded-full border border-m3-outline-variant/45 bg-m3-surface/96 p-1 shadow-[0_10px_28px_rgba(22,39,67,0.16)] backdrop-blur-xl"
-                  >
-                    {([
-                      { id: 'normal' as const, label: '正常底图' },
-                      { id: 'satellite' as const, label: '卫星底图' },
-                      { id: 'blank' as const, label: '空白底图' },
-                    ]).map(option => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => { setMapMode(option.id); setMapOrbMenu(null); }}
-                        className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                          mapMode === option.id
-                            ? 'bg-m3-primary text-m3-on-primary shadow-xs'
-                            : 'text-slate-600 hover:bg-m3-surface-container-high hover:text-slate-900'
-                        }`}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-              <button
-                type="button"
-                aria-label="切换底图样式"
-                aria-expanded={mapOrbMenu === 'basemap'}
-                onClick={() => setMapOrbMenu(prev => prev === 'basemap' ? null : 'basemap')}
-                className={`backdrop-blur-xl border w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer ${
-                  mapOrbMenu === 'basemap' || mapMode !== 'normal'
-                    ? 'border-m3-primary/50 bg-m3-primary-container text-m3-primary'
-                    : 'border-m3-outline-variant/40 bg-m3-surface/95 text-slate-700 hover:text-m3-primary hover:bg-m3-surface-container-high'
-                }`}
-                title={`底图样式：${mapMode === 'normal' ? '正常底图' : mapMode === 'satellite' ? '卫星底图' : '空白底图'}`}
-              >
-                <Layers className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* 站点显示切换圆球 */}
-            <div className="relative flex items-center">
-              <AnimatePresence>
-                {mapOrbMenu === 'station' && (
-                  <motion.div
-                    initial={{ opacity: 0, x: 8, scale: 0.94 }}
-                    animate={{ opacity: 1, x: 0, scale: 1 }}
-                    exit={{ opacity: 0, x: 8, scale: 0.94 }}
-                    transition={{ duration: 0.14 }}
-                    className="mr-2.5 flex max-w-[calc(100vw-5rem)] flex-wrap justify-center items-center gap-0.5 rounded-3xl border border-m3-outline-variant/45 bg-m3-surface/96 p-1 shadow-[0_10px_28px_rgba(22,39,67,0.16)] backdrop-blur-xl"
-                  >
-                    {([
-                      { id: 'detail' as const, label: '详细数据' },
-                      { id: 'all' as const, label: '精简数据' },
-                      { id: 'terminal' as const, label: '仅终点站' },
-                      { id: 'none' as const, label: '不显示' },
-                    ]).map(option => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => { setStationMode(option.id); setMapOrbMenu(null); }}
-                        className={`whitespace-nowrap rounded-full px-1.5 sm:px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                          stationMode === option.id
-                            ? 'bg-m3-primary text-m3-on-primary shadow-xs'
-                            : 'text-slate-600 hover:bg-m3-surface-container-high hover:text-slate-900'
-                        }`}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-              <button
-                type="button"
-                aria-label="切换站点显示"
-                aria-expanded={mapOrbMenu === 'station'}
-                onClick={() => setMapOrbMenu(prev => prev === 'station' ? null : 'station')}
-                className={`backdrop-blur-xl border w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer ${
-                  mapOrbMenu === 'station' || stationMode !== 'detail'
-                    ? 'border-m3-primary/50 bg-m3-primary-container text-m3-primary'
-                    : 'border-m3-outline-variant/40 bg-m3-surface/95 text-slate-700 hover:text-m3-primary hover:bg-m3-surface-container-high'
-                }`}
-                title={`站点显示：${stationMode === 'detail' ? '详细数据' : stationMode === 'all' ? '精简数据' : stationMode === 'terminal' ? '仅终点站' : '不显示'}`}
-              >
-                <MapPin className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* 定位当前位置圆球 */}
-            <button
-              type="button"
-              onClick={handleLocate}
-              className="backdrop-blur-xl border border-m3-outline-variant/40 bg-m3-surface/95 text-slate-700 hover:text-m3-primary hover:bg-m3-surface-container-high w-11 h-11 sm:w-12 sm:h-12 rounded-full shadow-[0_6px_20px_rgba(28,47,39,0.15)] flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 group cursor-pointer"
-              title="定位当前位置"
-            >
-              <Navigation className="w-5 h-5 transition-transform group-hover:scale-110 text-m3-primary fill-current" />
-            </button>
-          </div>
-        )}
+        <MapControls visible={!editorPage && !exploreCity && !isAnswering && !isDrawingMode}
+          hideOnMobile={Boolean(nearbyPanel || plannerMapMode)}
+          mapMode={mapMode} setMapMode={setMapMode} stationMode={stationMode} setStationMode={setStationMode}
+          onOpenGroup={() => setShowQQGroup(true)} handleLocate={handleLocate} />
 
       </main>
 
