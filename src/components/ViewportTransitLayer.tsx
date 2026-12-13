@@ -33,7 +33,6 @@ type Options = {
   onTimelineStats?: (stats: { active: number; total: number; overview: boolean }) => void;
   blocked: (name: string) => boolean;
   selection: MutableRefObject<ViewportTransitSelection | null>;
-  onStats: (stats: { lines: number; stops: number }) => void;
   onDetailReady: (ready: boolean) => void;
 };
 
@@ -118,7 +117,6 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
       let frame = 0;
       let paintDirty = true;
       let lastView = '';
-      let lastStats = '';
       let visibleStops: ViewportStop[] = [];
       let visiblePlatforms: ViewportPlatform[] = [];
 
@@ -181,7 +179,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
         // Butt/bevel avoids CoreGraphics per-vertex round-cap tessellation on Safari/iOS.
         context.lineCap = timelineMinute !== undefined ? 'butt' : 'round';
         context.lineJoin = timelineMinute !== undefined ? 'bevel' : 'round';
-        const routes = new Set<string>(), stops = new Map<string, ViewportStop>();
+        const stops = new Map<string, ViewportStop>();
         const stopPixels = new Map<string, TransitPoint>();
         const activeDirections = new Set<string>(), scheduledDirections = new Set<string>();
         if (paintingTimeline !== (timelineMinute !== undefined)) {
@@ -278,7 +276,6 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
               geometry = { editorPage, path, suspendedPath, names, blocked: settings.blocked };
               routePaths.set(data, geometry);
             }
-            geometry.names.forEach(name => routes.add(name));
             if (geometry.suspendedPath) {
               context.strokeStyle = '#94a3b8';
               context.stroke(geometry.suspendedPath);
@@ -370,11 +367,6 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
           return;
         }
         lastTimelineStats = '';
-        const stats = `${routes.size}/${stops.size}`;
-        if (lastStats !== stats) {
-          lastStats = stats;
-          settings.onStats({ lines: routes.size, stops: stops.size });
-        }
       }
 
       function reportTimeline(active: number, total: number, overview: boolean) {
@@ -485,7 +477,6 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
         updateTileRequests.current = undefined;
         selection.current = null;
         options.current.onDetailReady(false);
-        options.current.onStats({ lines: 0, stops: 0 });
       };
     }
     return () => {

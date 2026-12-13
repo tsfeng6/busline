@@ -7,7 +7,6 @@ import type { StationToRename } from '../../utils/stationRename';
 import type { BuslineSearchResult } from '../../utils/buslineSearch';
 import type { Point } from '../../utils/localTransit';
 import { getLatLng } from '../../utils/mapGeometry';
-import { isLineOperating } from '../../utils/timeline';
 import type { RouteFamily } from './RouteFamilyWindow';
 import { splitPlatformLines, type AddressLookup, type CoverageSelection, type MapSelectedStop, type RouteCardGroup } from './selectionCards';
 
@@ -37,9 +36,6 @@ type Props = {
   stationEditNotice: string;
   setRouteFamily: (family: RouteFamily) => void;
   fetchedLinesCache: RefObject<Map<string, BusLine>>;
-  timelineLines: BusLine[];
-  showTimeline: boolean;
-  timelineMinute: number;
   approvedUserLines: BusLine[];
   selectBuslineSearchResult: (result: BuslineSearchResult) => Promise<void>;
   handleManualSearch: (query: { name: string; type: 'busline'; routeId?: string; sourceCity?: string }) => Promise<void>;
@@ -51,7 +47,7 @@ export function MapSelectionCard({
   signedIn, openSignIn, setStationEditNotice, setStationRename, selectedSegmentName, cardLineGroups, t,
   isTerminalStation, selectedSegmentAddress, addressLookup, lookupSelectionLocation, clearPriorityCoverage,
   setConnectivityToast, setStationConnectivityCard, stationEditNotice, setRouteFamily, fetchedLinesCache,
-  timelineLines, showTimeline, timelineMinute, approvedUserLines, selectBuslineSearchResult, handleManualSearch,
+  approvedUserLines, selectBuslineSearchResult, handleManualSearch,
   onSelectPlatform,
 }: Props) {
   const [overview, setOverview] = useState<Point | null>(null);
@@ -225,12 +221,11 @@ export function MapSelectionCard({
                     <ul className="divide-y divide-m3-outline-variant/35 border-t border-m3-outline-variant/35 px-2">
                       {group.directions.map(({ key, line, info, route, saved }) => {
                         const schedule = (route && (route.stime || route.etime || route.fixedSchedule || route.datedSchedule) ? route : undefined)
-                          || fetchedLinesCache.current.get(line) || route || timelineLines.find(candidate => candidate.name === line);
-                        const inactive = showTimeline && !!schedule && isLineOperating(schedule, timelineMinute) === false;
+                          || fetchedLinesCache.current.get(line) || route;
                         const isUserSub = saved?.isUserSubmitted || fetchedLinesCache.current.get(line)?.isUserSubmitted
                           || approvedUserLines.some(userLine => userLine.name === line);
                         return <li key={key}>
-                          <button type="button" className={`workspace-control flex min-h-12 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-m3-surface-container-high ${inactive ? 'opacity-45 grayscale' : ''}`}
+                          <button type="button" className={`workspace-control flex min-h-12 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-m3-surface-container-high`}
                             onClick={() => {
                               if (saved) {
                                 selectBuslineSearchResult({ type: 'busline', name: line, city: saved.city, line: saved });

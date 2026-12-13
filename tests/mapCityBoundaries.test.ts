@@ -100,8 +100,8 @@ test('map movement and zoom use only locally loaded boundaries, including outsid
     gamePage: false, containerRef: ref(null), mapRef: ref(null), initialZoom: 12,
     markerGroupRef: ref(null), lineGroupRef: ref(null), priorityCoverageRef: ref(null),
     satelliteLayerRef: ref(null), roadNetLayerRef: ref(null), syncVisibleStopsRef: ref(() => {}),
-    defaultMapClickHandlerRef: ref(null), mapClickHandlerRef: ref(null), roadViewportCleanupRef: ref(null),
-    timelineOverlaysRef: ref([]), setMapInstance() {}, setLoading() {},
+    defaultMapClickHandlerRef: ref(null), mapClickHandlerRef: ref(null),
+    setMapInstance() {}, setLoading() {},
     setCurrentCity: city => cities.push(city), setZoomLevel: zoom => zoomLevels.push(zoom),
     mapKeyForPage: async () => 'fixture', setApiErrorNotification: assert.fail, onMapClick() {},
   });

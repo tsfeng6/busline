@@ -2,14 +2,10 @@ import AMapLoader from '@amap/amap-jsapi-loader';
 import { useEffect, type RefObject } from 'react';
 import { findMapCity, loadMapCityBoundaries } from '../../utils/mapCityBoundaries';
 import { getLatLng } from '../../utils/mapGeometry';
-import type { TimelineOverlayEntry } from '../../utils/timeline';
 
 type MapClickEvent = { lnglat?: unknown };
 type MapClickHandler = (event: MapClickEvent) => void;
 type Layer = { setMap(map: null): void };
-type TimelineLayer = Omit<TimelineOverlayEntry, 'overlay'> & {
-  overlay: TimelineOverlayEntry['overlay'] & { destroy?: () => void };
-};
 
 type LifecycleMap = {
   getCenter(): { lng: number; lat: number };
@@ -45,8 +41,6 @@ type MapLifecycleOptions = {
   syncVisibleStopsRef: RefObject<() => void>;
   defaultMapClickHandlerRef: RefObject<MapClickHandler | null>;
   mapClickHandlerRef: RefObject<MapClickHandler | null>;
-  roadViewportCleanupRef: RefObject<(() => void) | null>;
-  timelineOverlaysRef: RefObject<TimelineLayer[]>;
   mapKeyForPage: (signal: AbortSignal) => Promise<string>;
   setApiErrorNotification: (message: string) => void;
   onMapClick: (event: MapClickEvent, map: LifecycleMap) => void;
@@ -55,7 +49,7 @@ type MapLifecycleOptions = {
 export function useMapLifecycle({
   gamePage, containerRef, mapRef, initialZoom, setMapInstance, setLoading, setCurrentCity, setZoomLevel,
   markerGroupRef, lineGroupRef, priorityCoverageRef, satelliteLayerRef, roadNetLayerRef,
-  syncVisibleStopsRef, defaultMapClickHandlerRef, mapClickHandlerRef, roadViewportCleanupRef, timelineOverlaysRef,
+  syncVisibleStopsRef, defaultMapClickHandlerRef, mapClickHandlerRef,
   mapKeyForPage, setApiErrorNotification, onMapClick,
 }: MapLifecycleOptions) {
   // The page owns a single map instance. Interactive values are read through refs.
@@ -170,9 +164,6 @@ export function useMapLifecycle({
           roadNetLayerRef.current = null;
         }
         if (mapClickHandlerRef.current) map.off('click', mapClickHandlerRef.current);
-        roadViewportCleanupRef.current?.();
-        timelineOverlaysRef.current.forEach(entry => entry.overlay.destroy?.());
-        timelineOverlaysRef.current = [];
         map.destroy();
         if (mapRef.current === map) mapRef.current = null;
       }

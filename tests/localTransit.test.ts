@@ -169,14 +169,14 @@ test('actual game generation never invokes provider search services and accepts 
  await assert.rejects(run('line','未收录城市',1), /已有线路图/);
 });
 
-test('daily location effect waits for onboarding and runs only once across openings on the same day',()=>{
+test('daily location effect waits for map loading and runs only once across openings on the same day',()=>{
  const source=fs.readFileSync('src/App.tsx','utf8'),ast=ts.createSourceFile('App.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let effect:ts.Node|undefined;
  const visit=(node:ts.Node)=>{if(ts.isCallExpression(node)&&node.expression.getText(ast)==='useEffect'&&node.arguments[0]?.getText(ast).includes('dailyLocationCheckedRef.current=true'))effect=node.arguments[0];ts.forEachChild(node,visit);};visit(ast);assert.ok(effect);
  const code=ts.transpile(`const effect=${effect.getText(ast)};`,{target:ts.ScriptTarget.ES2022});
  const values=new Map<string,string>(),storage={getItem:(key:string)=>values.get(key)||null,setItem:(key:string,value:string)=>values.set(key,value)};
- let attempts=0;const scope:any={editorPage:false,gamePage:false,dailyLocationCheckedRef:{current:false},mapInstance:{},loading:false,onboardingStep:2,showMinigameModal:false,navigator:{},localStorage:storage,claimDailyLocation,locateAndReadNearby:async()=>{attempts++;}};
+ let attempts=0;const scope:any={editorPage:false,gamePage:false,dailyLocationCheckedRef:{current:false},mapInstance:{},loading:true,showMinigameModal:false,navigator:{},localStorage:storage,claimDailyLocation,locateAndReadNearby:async()=>{attempts++;}};
  const run=Function('scope',`with(scope){${code};return effect;}`)(scope);
- run();assert.equal(attempts,0);scope.onboardingStep=0;scope.showMinigameModal=true;run();assert.equal(attempts,0);
+ run();assert.equal(attempts,0);scope.loading=false;scope.showMinigameModal=true;run();assert.equal(attempts,0);
  scope.showMinigameModal=false;scope.editorPage=true;run();assert.equal(attempts,0);
  scope.editorPage=false;scope.gamePage=true;run();assert.equal(attempts,0);
  scope.gamePage=false;run();assert.equal(attempts,1);run();assert.equal(attempts,1);

@@ -2,7 +2,6 @@ import { captureWorkspace, openWorkspace } from './features/editor/workspaceStor
 import { selectStationPlatforms, stationPlatformsAt } from './features/map/selectionCards';
 import { createRouteCardActions } from './features/map/routeCardActions';
 import { useSelectionPin } from './features/map/useSelectionPin';
-import { useTimelineMap } from './features/map/useTimelineMap';
 import { useMapSearch } from './features/map/useMapSearch';
 import { MapSelectionCard } from './features/map/MapSelectionCard';
 import { ActiveRouteCard } from './features/map/ActiveRouteCard';
@@ -13,7 +12,6 @@ import { useGameMap } from './features/game/useGameMap';
 import { useGameAccount } from './features/game/useGameAccount';
 import { useGameSession } from './features/game/useGameSession';
 import { useBaseMapLayers, type BaseTileLayer } from './features/map/useBaseMapLayers';
-import type { MapMode, StationDisplayMode } from './types/map';
 import { useMapPreferences } from './features/map/useMapPreferences';
 import { DrawingTools } from './features/editor/DrawingTools';
 import { useDrawingLayer, type DrawingGroup } from './features/editor/useDrawingLayer';
@@ -35,84 +33,73 @@ import { TermsDocument } from './components/TermsDocument';
 import type { Contribution } from './utils/contributionAgreement';
 import { findMapCity, loadMapCityBoundaries } from './utils/mapCityBoundaries';
 import { createPortal } from 'react-dom';
-import {NearbyRoutes,type NearbyState} from './components/NearbyRoutes';
+import { NearbyRoutes, type NearbyState } from './components/NearbyRoutes';
 import { loadNearbyTransitTiles } from './utils/nearbyTransitTiles';
 import { loadPublishedCities, loadGameCity } from './utils/publishedTransit';
 import { COUNTY_GAME_RADIUS_METERS } from './utils/offlineGame';
-import {DAILY_LOCATION_KEY,claimDailyLocation,gpsToMap,nearbyLines,cityTouchesRadius,distanceMeters,radiusRing,type PublishedCity,type Point} from './utils/localTransit';
-import { AMAP_API_PRIVACY_NOTICE, citySearchApiStatus } from './utils/citySearchApi';
+import { claimDailyLocation, gpsToMap, nearbyLines, cityTouchesRadius, distanceMeters, radiusRing, type PublishedCity, type Point } from './utils/localTransit';
 import { resolveAmapCredentials } from './utils/amapCredentials';
-import { AMAP_PROVIDER_STORAGE, COCOMAP_KEY_STORAGE, createCocomapSearchServices, isCocomapKey, readCocomapKey } from './utils/cocomap';
+import { createCocomapSearchServices, readCocomapKey } from './utils/cocomap';
 import { CityOverviewLayer } from './components/CityOverviewLayer';
 import { ViewportTransitLayer, type ViewportTransitSelection, type ViewportRoute, type ViewportStop } from './components/ViewportTransitLayer';
 import { ContributorProfileDialog } from './components/ContributorProfileDialog';
 import { CityExplorePanel, CityExplorePill, type ExploreViewMode } from './components/CityExplorePanel';
 import { ExploreTransitLayer } from './components/ExploreTransitLayer';
 import {
-  classifyCityLines,
-  countUniqueStops,
-  flattenLeafGroups,
-  leafGroupIds,
-  shortCityName,
-  type ExploreChangeRecord,
+classifyCityLines,
+countUniqueStops,
+flattenLeafGroups,
+leafGroupIds,
+shortCityName,
+type ExploreChangeRecord,
 } from './utils/cityExplore';
 import { GeometryDebugPanel } from './components/GeometryDebugPanel';
 import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS } from './utils/cityOverview';
 import { cityDataCache } from './utils/spatialLoader';
 import { viewportStopMarkers, syncLazyMarkers, clearStopMarkerGroup } from './utils/lazyStopMarker';
-import { RouteRenderIndex, offsetRoutePath, type RenderRoute } from './utils/routeRenderIndex';
+import { RouteRenderIndex, offsetRoutePath } from './utils/routeRenderIndex';
 import { RouteEditPanel, type DraftPreview, type EditorTab, type RouteComparison } from './features/editor/RouteEditPanel';
 import { routeEditRequest, submitRouteEdit, type EditableLine, type EditorDraft, type RouteDirection } from './utils/routeEditClient';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
-import { isValidBusLineName, lineBaseIdentity, matchesReturnedLine, routeFamilyIdentity } from './utils/lineIdentity';
-import { segmentGridKeys, type StationCoverageDepth } from './utils/stationCoverage';
+import { isValidBusLineName, matchesReturnedLine, routeFamilyIdentity } from './utils/lineIdentity';
+import { type StationCoverageDepth } from './utils/stationCoverage';
 import { stationGroupRadius, stopNameKey } from './utils/stopIdentity';
 import { buildWorkspaceSubmission, orderedWorkspaceSteps, type StationDraft, type StationWorkspacePlan } from './features/editor/workspaceSubmission';
 import { EditorMapPick, pickStation, pickEditorFeature, type MapPick } from './features/editor/EditorMapPick';
 import { stationStopMatches, type StationToRename } from './utils/stationRename';
 import { StationRenameDialog } from './features/review/StationRenameDialog';
-import { joinLineSegments, roadNetworkStyle } from './utils/mapPerformance';
-import { getLatLng, projectMapPointToSegment } from './utils/mapGeometry';
-import { APP_LAST_VERSION_KEY, APP_VERSION, compareVersions } from './utils/appVersion';
-import { parseDataSourceImages } from './utils/routeEvidence';
+import { roadNetworkStyle } from './utils/mapPerformance';
+import { getLatLng } from './utils/mapGeometry';
 import type { BuslineSearchResult } from './utils/buslineSearch';
 import { BusPlanner } from './components/BusPlanner';
 import { pickPlannerMapSelection } from './utils/plannerMapSelection';
 import { isLocalBusLine, plannerTransferMarkers, type BusPlan, type PlannerMapSelection, type PlannerPoint } from './utils/busPlanner';
-import { TimelineBar } from './components/TimelineBar';
-import { isLineOperating, type TimelineOverlayEntry } from './utils/timeline';
+import { isLineOperating } from './utils/timeline';
 import { compressImageToBase64 } from './utils/compressImageToBase64';
 import { RouteFamilyWindow, type RouteFamily } from './features/map/RouteFamilyWindow';
 import { directionKey, directionLabel, useRouteDirections } from './components/useRouteDirections';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import { BusStop, BusLine, LineSegment } from './types';
+import { BusLine } from './types';
 import {
-  APP_LINE_CACHE_ENABLED_KEY,
-  LineCacheStats,
-  checkAndPurgeIfMonthChanged,
-  clearAllLineCache,
-  getLineCacheStats,
-  saveLinesToCache,
+APP_LINE_CACHE_ENABLED_KEY,checkAndPurgeIfMonthChanged,saveLinesToCache
 } from './utils/lineCache';
-import { Bus, Map as MapIcon, ZoomIn, Info, Loader2, List, X, Plus, Minus, Search, Camera, Eye, EyeOff, Navigation, Paintbrush, ClipboardCheck, Database, Trash2, Edit3, Undo, Redo, MapPin, Check, LogOut, Magnet, GitCommit, BoxSelect, ImagePlus, RefreshCw, AlertTriangle, Satellite, Zap, Gamepad2, GripVertical, Clock, Route, ChevronDown, ChevronUp, Settings, Layers, UserRound } from 'lucide-react';
+import { Bus, Info, Loader2, List, X, Plus, Minus, Search, Eye, Navigation, Trash2, Edit3, MapPin, BoxSelect, AlertTriangle, Gamepad2, GripVertical, Route, ChevronDown, ChevronUp, Layers, UserRound } from 'lucide-react';
 import {
-  canConnectNodes,
-  clearStopAtNode,
-  cutBetweenNodes,
-  drawingRouteEndpoints,
-  graphFromBusLine,
-  insertStopOnDrawingEdge,
-  nodeDegree,
-  orderDrawingStopIndices,
-  pickDrawingEdge,
-  removeNodeAndIncidentEdges,
-  serializeDrawingGraph,
-  swapDrawingStopNames,
-  type DrawingEdgePosition,
-  type DrawingPixel,
-  type LatLngPoint,
-  type DrawnEdge,
-  type DrawnNode,
+canConnectNodes,
+clearStopAtNode,
+cutBetweenNodes,
+drawingRouteEndpoints,
+graphFromBusLine,
+insertStopOnDrawingEdge,
+nodeDegree,
+orderDrawingStopIndices,
+pickDrawingEdge,
+removeNodeAndIncidentEdges,
+serializeDrawingGraph,
+swapDrawingStopNames,
+type DrawingEdgePosition,type LatLngPoint,
+type DrawnEdge,
+type DrawnNode
 } from './utils/routeDrawingGraph';
 import { motion, AnimatePresence } from 'motion/react';
 import { gameAccountEnabled } from './utils/gameAccount';
@@ -205,7 +192,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   // Search results preservation refs
   const roadOverlaysRef = useRef<any[]>([]);
   const communityRoutesRef = useRef<any>(null);
-  const roadViewportCleanupRef = useRef<(() => void) | null>(null);
   const roadStopMarkersRef = useRef<any[]>([]);
   const activeRawMarkersRef = useRef<any[]>([]);
   const roadStopsDataRef = useRef<Map<string, any>>(new Map());
@@ -214,7 +200,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const draftPreviewFitRef = useRef('');
 
   const searchVersionRef = useRef<number>(0);
-  const aggregateVersionRef = useRef(0);
   const selectionAddressVersionRef = useRef(0);
   const isClearedRef = useRef<boolean>(false);
 
@@ -282,7 +267,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     },
     resetQuestionMap: () => {
       setActiveBusLine(null);setSelectedStop(null);setSelectedSegmentLines(null);setStationConnectivityCard(null);setSelectionPos(null);
-      roadViewportCleanupRef.current?.();roadViewportCleanupRef.current=null;
       activeRawMarkersRef.current=[];roadStopMarkersRef.current=[];allMapStopsRef.current.clear();roadStopsDataRef.current.clear();
       lineGroupRef.current?.clearOverlays();if(markerGroupRef.current)clearStopMarkerGroup(markerGroupRef.current);
       setCountyGameMask();
@@ -318,9 +302,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   };
 
   const [isSearching, setIsSearching] = useState(false);
-  const customApiSectionRef = useRef<HTMLDivElement>(null);
-  const focusCustomApiRef = useRef(false);
-  const [publishedCitySummary, setPublishedCitySummary] = useState<PublishedCity | null>(null);
   const [cityDataNotice, setCityDataNotice] = useState<string | null>(null);
   const [workspaceCollapsed, setWorkspaceCollapsed] = useState(false);
   const [editorPick, setEditorPick] = useState<MapPick>();
@@ -329,7 +310,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const selectedViewportRoutesRef = useRef<ViewportRoute[]>([]);
   const viewportSelectionRef = useRef<ViewportTransitSelection | null>(null);
   const [viewportDetailReady, setViewportDetailReady] = useState(false);
-  const [viewportStats, setViewportStats] = useState({ lines: 0, stops: 0 });
   const [lineThickness] = useState<'thick' | 'thin'>('thick');
   const {
     priorityCoverageRef, coverageActive, coverageBusy, coverageStopCount, coverageRoutePlan, clearPriorityCoverage,
@@ -340,12 +320,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setConnectivityToast: message => setConnectivityToast(message),
     setApiErrorNotification: message => setApiErrorNotification(message),
   });
-  const [stats, setStats] = useState({ stops: 0, lines: 0 });
   const [cacheUpdateTick, setCacheUpdateTick] = useState(0);
 
   const {
-    mapMode, setMapMode, stationMode, setStationMode, showBaseMap, setShowBaseMap,
-    useSatelliteMap, setUseSatelliteMap, showStations, setShowStations,
+    mapMode, setMapMode, stationMode, setStationMode, showBaseMap,
+    useSatelliteMap, showStations,
   } = useMapPreferences(gamePage, mode => {
     const isTerm = mode === 'terminal';
     setFilterTerminalOnly(isTerm);
@@ -357,8 +336,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   });
   const satelliteLayerRef = useRef<BaseTileLayer>(null);
   const roadNetLayerRef = useRef<BaseTileLayer>(null);
-  const showMoreInfo = false;
-  const [stationLineStats, setStationLineStats] = useState(() => {
+  const [stationLineStats] = useState(() => {
     const saved = localStorage.getItem('app_station_line_stats');
     return saved === null ? true : saved === 'true';
   });
@@ -419,8 +397,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     if (selection) setPlannerMapSelection(selection);
     return true;
   };
-  const [showTimeline, setShowTimeline] = useState(false);
-  const plannerMapMode = showBusPlanner && !showTimeline;
+  const plannerMapMode = showBusPlanner;
   plannerMapModeRef.current = plannerMapMode;
   useEffect(() => {
     if (!plannerMapMode) return;
@@ -432,30 +409,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setStationConnectivityCard(null);
     setSelectionPos(null);
   }, [plannerMapMode]);
-  const [timelineAvailable, setTimelineAvailable] = useState(false);
-  const [timelineMinute, setTimelineMinute] = useState(() => new Date().getHours() * 60 + new Date().getMinutes());
-  const [timelinePlaying, setTimelinePlaying] = useState(false);
-  const [timelineUsesTiles, setTimelineUsesTiles] = useState(false);
-  const [timelineTileStats, setTimelineTileStats] = useState({ active: 0, total: 0, overview: false });
-  const tiledTimeline = showTimeline && timelineUsesTiles;
-  const [timelineLines, setTimelineLines] = useState<BusLine[]>([]);
-  const timelineOverlaysRef = useRef<TimelineOverlayEntry[]>([]);
-  const timelineMinuteRef = useRef(timelineMinute);
-  timelineMinuteRef.current = timelineMinute;
-  const displayedLineNamesRef = useRef<string[]>([]);
-  const timelineSchedules = useMemo(() => {
-    const schedules = new Map<string, { line: BusLine; count: number }>();
-    for (const line of timelineLines) {
-      const key = JSON.stringify([line.stime, line.etime]);
-      const entry = schedules.get(key);
-      if (entry) entry.count++;
-      else schedules.set(key, { line, count: 1 });
-    }
-    return [...schedules.values()];
-  }, [timelineLines]);
-  const timelineActiveCount = timelineSchedules.reduce((count, schedule) =>
-    count + (isLineOperating(schedule.line, timelineMinute) === true ? schedule.count : 0), 0);
-
+  const [hasLocalRoutes, setHasLocalRoutes] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'profile' | 'about'>('profile');
   const [mapOrbMenu, setMapOrbMenu] = useState<'station' | 'basemap' | null>(null);
   const mapOrbRef = useRef<HTMLDivElement>(null);
@@ -467,7 +421,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     window.addEventListener('pointerdown', closeOnOutside, true);
     return () => window.removeEventListener('pointerdown', closeOnOutside, true);
   }, [mapOrbMenu]);
-  const appSettingsVisible = false;
 
   // WeChat Group QR Code management
   const [showWeChatQR, setShowWeChatQR] = useState(false);
@@ -475,38 +428,15 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const [wechatQRImg] = useState(() => {
     return localStorage.getItem('app_wechat_qr_img') || '';
   });
-  const [wechatUploadTime] = useState(() => {
-    const saved = localStorage.getItem('app_wechat_qr_upload_time');
-    return saved ? parseInt(saved, 10) : Date.now();
-  });
-  const getWeChatExpiryDate = () => {
-    let baseTime = wechatUploadTime;
-    if (!localStorage.getItem('app_wechat_qr_upload_time')) {
-      baseTime = Date.now();
-    }
-    const expiry = new Date(baseTime + 7 * 24 * 60 * 60 * 1000);
-    const m = expiry.getMonth() + 1;
-    const d = expiry.getDate();
-    return `${m}月${d}日`;
-  };
-
-  const [filterAirportBus, setFilterAirportBus] = useState(() => {
+  const [filterAirportBus] = useState(() => {
     const saved = localStorage.getItem('app_filter_airport_bus');
     return saved === null ? false : saved === 'true';
   });
-  const filterAirportBusRef = useRef(filterAirportBus);
-  useEffect(() => {
-    filterAirportBusRef.current = filterAirportBus;
-  }, [filterAirportBus]);
 
-  const [filterIntervalBus, setFilterIntervalBus] = useState(() => {
+  const [filterIntervalBus] = useState(() => {
     const saved = localStorage.getItem('app_filter_interval_bus');
     return saved === 'true';
   });
-  const filterIntervalBusRef = useRef(filterIntervalBus);
-  useEffect(() => {
-    filterIntervalBusRef.current = filterIntervalBus;
-  }, [filterIntervalBus]);
 
   // Terminal station only filter
   const [filterTerminalOnly, setFilterTerminalOnly] = useState(false);
@@ -515,43 +445,15 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     filterTerminalOnlyRef.current = filterTerminalOnly;
   }, [filterTerminalOnly]);
 
-  const [enableLineCache, setEnableLineCache] = useState(() => {
+  const [enableLineCache] = useState(() => {
     return localStorage.getItem(APP_LINE_CACHE_ENABLED_KEY) === 'true';
   });
   const enableLineCacheRef = useRef(enableLineCache);
   useEffect(() => {
     enableLineCacheRef.current = enableLineCache;
   }, [enableLineCache]);
-  const [lineCacheStats, setLineCacheStats] = useState<LineCacheStats>({ linesCount: 0, stopsCount: 0, regionsCount: 0 });
-  const [cacheClearedFeedback, setCacheClearedFeedback] = useState(false);
+  useEffect(() => { void checkAndPurgeIfMonthChanged(); }, []);
 
-  const refreshLineCacheStats = useCallback(async () => {
-    const statsData = await getLineCacheStats();
-    setLineCacheStats(statsData);
-  }, []);
-
-  useEffect(() => {
-    const initLineCache = async () => {
-      await checkAndPurgeIfMonthChanged();
-      await refreshLineCacheStats();
-    };
-    initLineCache();
-  }, [refreshLineCacheStats]);
-
-  useEffect(() => {
-    if (appSettingsVisible) {
-      checkAndPurgeIfMonthChanged().then(() => refreshLineCacheStats());
-    }
-  }, [appSettingsVisible, refreshLineCacheStats]);
-
-
-
-
-
-
-
-
-  const [showToolbox, setShowToolbox] = useState(false);
   const [mapInstance, setMapInstance] = useState<any>(null);
   const [activeBusLine, setActiveBusLine] = useState<any | null>(null);
   const [routeFamily, setRouteFamily] = useState<RouteFamily>();
@@ -570,8 +472,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       setStationConnectivityCard(null);
       setReviewHoveredStop(null);
       activeBusLinePolylineRef.current = null;
-      roadViewportCleanupRef.current?.();
-      roadViewportCleanupRef.current = null;
       roadOverlaysRef.current = [];
       if (lineGroupRef.current) lineGroupRef.current.clearOverlays();
       if (markerGroupRef.current) clearStopMarkerGroup(markerGroupRef.current);
@@ -763,18 +663,14 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const [submitDataSourceImages, setSubmitDataSourceImages] = useState<string[]>([]);
   const [approvedUserLines, setApprovedUserLines] = useState<any[]>([]);
 
-  const [filterUserSubmissions, setFilterUserSubmissions] = useState(() => {
+  const [filterUserSubmissions] = useState(() => {
     const saved = localStorage.getItem('app_filter_user_submissions');
     return saved === 'true';
   });
 
-  const filterUserSubmissionsRef = useRef(filterUserSubmissions);
-  useEffect(() => {
-    filterUserSubmissionsRef.current = filterUserSubmissions;
-  }, [filterUserSubmissions]);
 
   // Blocked keywords/routes custom tags state
-  const [blockedKeywords, setBlockedKeywords] = useState<string[]>(() => {
+  const [blockedKeywords] = useState<string[]>(() => {
     const saved = localStorage.getItem('app_blocked_keywords');
     if (saved) {
       try {
@@ -800,7 +696,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     localStorage.setItem('app_blocked_keywords', JSON.stringify(blockedKeywords));
   }, [blockedKeywords]);
 
-  const [newKeyword, setNewKeyword] = useState('');
 
   const isLineNameBlockedRef = useCallback((name: string) => {
     if (!name) return false;
@@ -810,99 +705,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const viewportLineBlocked = useCallback((name: string) => blockedKeywords.some(keyword => keyword && name.includes(keyword))
     || (filterIntervalBus && name.includes('区间')) || (filterAirportBus && /机场(巴士|大巴)|空港/.test(name)),
   [blockedKeywords, filterIntervalBus, filterAirportBus]);
-
-  const addBlockedKeyword = (keyword: string) => {
-    const trimmed = keyword.trim();
-    if (!trimmed) return;
-    if (blockedKeywords.includes(trimmed)) return;
-    const next = [...blockedKeywords, trimmed];
-    setBlockedKeywords(next);
-    setCacheUpdateTick(v => v + 1);
-
-    // Auto-refresh lines on map
-    if (mapInstance) {
-      if (activeBusLine) {
-        renderBusLine(activeBusLine, (window as any).AMap, mapInstance, true, true, false);
-      } else if (selectedSegmentLines?.length && roadOverlaysRef.current.length) {
-        const AMap = (window as any).AMap;
-        aggregateAndVisualize(selectedSegmentLines, mapInstance, AMap);
-      }
-    }
-  };
-
-  const removeBlockedKeyword = (keyword: string) => {
-    const next = blockedKeywords.filter(k => k !== keyword);
-    setBlockedKeywords(next);
-    setCacheUpdateTick(v => v + 1);
-
-    // Auto-refresh lines on map
-    if (mapInstance) {
-      if (activeBusLine) {
-        renderBusLine(activeBusLine, (window as any).AMap, mapInstance, true, true, false);
-      } else if (selectedSegmentLines?.length && roadOverlaysRef.current.length) {
-        const AMap = (window as any).AMap;
-        aggregateAndVisualize(selectedSegmentLines, mapInstance, AMap);
-      }
-    }
-  };
-
-  // Custom AMap API configuration state
-  const [useCustomApiKey, setUseCustomApiKey] = useState(() => {
-    return localStorage.getItem('app_use_custom_api_key') === 'true';
-  });
-  useEffect(() => {
-    if (!showSettings || !focusCustomApiRef.current) return;
-    const frame = requestAnimationFrame(() => {
-      customApiSectionRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      customApiSectionRef.current?.querySelector('input')?.focus({ preventScroll: true });
-      focusCustomApiRef.current = false;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [showSettings, settingsTab, useCustomApiKey]);
-
-  const [amapApiProvider, setAmapApiProvider] = useState<'official' | 'cocomap'>(() =>
-    localStorage.getItem(AMAP_PROVIDER_STORAGE) === 'cocomap' ? 'cocomap' : 'official');
-  const [cocomapKey, setCocomapKey] = useState(() => localStorage.getItem(COCOMAP_KEY_STORAGE) || '');
-  const [customApiKey, setCustomApiKey] = useState(() => {
-    return localStorage.getItem('app_custom_api_key') || '';
-  });
-  const [customApiSecurityCode, setCustomApiSecurityCode] = useState(() => {
-    return localStorage.getItem('app_custom_api_security_code') || '';
-  });
-  useEffect(() => {
-    localStorage.setItem('app_use_custom_api_key', String(useCustomApiKey));
-  }, [useCustomApiKey]);
-  useEffect(() => {
-    localStorage.setItem('app_custom_api_key', customApiKey);
-  }, [customApiKey]);
-  useEffect(() => {
-    localStorage.setItem('app_custom_api_security_code', customApiSecurityCode);
-  }, [customApiSecurityCode, useCustomApiKey]);
-
-  // Onboarding cards are no longer shown; keep this stable flag for the map
-  // loading guards that previously waited for the guide to finish.
-  const onboardingStep = 0;
-  const [showVersionUpdate, setShowVersionUpdate] = useState(() => {
-    const savedVersion = localStorage.getItem(APP_LAST_VERSION_KEY);
-    return !!savedVersion && compareVersions(APP_VERSION, savedVersion) > 0;
-  });
-
-  const handleResetApp = async () => {
-    try {
-      // Limit reset to this origin's disposable browsing/cache data. In
-      // particular, do not clear user-created route records or API settings.
-      localStorage.removeItem(APP_LINE_CACHE_ENABLED_KEY);
-      localStorage.removeItem('app_line_cache_month');
-      localStorage.removeItem(DAILY_LOCATION_KEY);
-      sessionStorage.clear();
-      await clearAllLineCache();
-      if ('caches' in window) {
-        const names = await window.caches.keys();
-        await Promise.all(names.map(name => window.caches.delete(name)));
-      }
-    } catch {}
-    window.location.reload();
-  };
 
   // Admin and stats
   const [showAdminLogin, setShowAdminLogin] = useState(false);
@@ -936,7 +738,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         msg.includes('KEY_NOT_EXIST')
       ) {
 
-        setApiErrorNotification('高德 API Key 无效或平台类型不匹配，请前往设置检查。');
+        setApiErrorNotification('地图服务配置异常，请稍后重试。');
       } else if (msg.includes('DAILY_QUERY_OVER_LIMIT') || msg.includes('OVER_LIMIT')) {
         setApiErrorNotification('公共高德 API 配额不足，请稍后再试；已有共享线路仍可查看。');
       }
@@ -1159,14 +961,14 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
 
   useEffect(() => {
     const AMap = (window as any).AMap;
-    if (!mapInstance || !AMap || showMinigameModal || showTimeline) return;
+    if (!mapInstance || !AMap || showMinigameModal) return;
     const markers = boxSelectedStops.filter(stop => stop.key.startsWith('tile:')).map(stop => new AMap.CircleMarker({
       center: getLatLng(stop.location), radius: TRANSIT_STOP_RADIUS, fillColor: '#f5dddd', strokeColor: '#b56666',
       strokeWeight: 2, zIndex: 101, bubble: true,
     }));
     if (markers.length) mapInstance.add(markers);
     return () => { if (markers.length) mapInstance.remove(markers); };
-  }, [boxSelectedStops, mapInstance, showMinigameModal, showTimeline]);
+  }, [boxSelectedStops, mapInstance, showMinigameModal]);
 
   // Older clients could save approved lines locally. Keep these readable without
   // requesting the retired submissions API or rewriting the saved data.
@@ -1235,7 +1037,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
 
   const t = (key: string) => translations[key] || key;
 
-  const [baseMapVisible, setBaseMapVisible] = useState(true);
   const [selectionPos, setSelectionPos] = useState<[number, number] | null>(null);
   useEffect(() => { setStationEditNotice(''); }, [selectedStop?.name, selectedStop?.city, selectionPos]);
   const [selectedSegmentName, setSelectedSegmentName] = useState<string | null>(null);
@@ -1323,7 +1124,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setSelectedSegmentLines(null);
     setActiveBusLine(null);
     setRouteFamily(undefined);
-    setShowTimeline(false);
     setShowBusPlanner(false);
     setExploreSelectedLine(null);
     setExploreView('overview');
@@ -1391,7 +1191,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setSelectedSegmentLines(null);
     setActiveBusLine(null);
     setRouteFamily(undefined);
-    setShowTimeline(false);
     setShowBusPlanner(false);
     setExploreCity(null);
     setReviewComparison(null);
@@ -1439,7 +1238,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         setSelectedStop(null);
         setSelectedSegmentLines(null);
         setActiveBusLine(null);
-        setShowTimeline(false);
         setShowBusPlanner(false);
         setExploreCity(null);
         openedEditorLine.current = '';
@@ -1663,15 +1461,13 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   };
   const handleLocate = () => {void locateAndReadNearby(true);};
   useEffect(()=>{
-    if(editorPage||gamePage||dailyLocationCheckedRef.current||!mapInstance||loading||onboardingStep!==0||showMinigameModal)return;
+    if(editorPage||gamePage||dailyLocationCheckedRef.current||!mapInstance||loading||showMinigameModal)return;
     dailyLocationCheckedRef.current=true;
     const locate=async()=>{if(claimDailyLocation(localStorage))await locateAndReadNearby();};
     if(navigator.locks)void navigator.locks.request('busline-daily-location',{ifAvailable:true},async lock=>{if(lock)await locate();}).catch(()=>locate());
     else void locate();
-  },[editorPage,gamePage,mapInstance,loading,onboardingStep,showMinigameModal]);
+  },[editorPage,gamePage,mapInstance,loading,showMinigameModal]);
   useEffect(()=>()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();},[]);
-
-
 
   const stopNameNormalizeCache = useMemo(() => new Map<string, string>(), []);
   const normalizeStopName = useCallback((name: string): string => {
@@ -1747,12 +1543,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   const syncVisibleStopsRef = useRef<() => void>(() => {});
   syncVisibleStopsRef.current = () => { if (mapRef.current && (window as any).AMap) syncStopMarkersToMap(mapRef.current, (window as any).AMap); };
 
-  function syncStopMarkersToMap(map: any, AMap: any) {
+  function syncStopMarkersToMap(map: any, _AMap: any) {
     if (!markerGroupRef.current || isMinigameActiveRef.current) return;
 
     if (!showStations || (map.getZoom() < CITY_DETAIL_ZOOM && !activeBusLine)) {
       syncLazyMarkers(markerGroupRef.current, []);
-      setStats((prev: any) => ({ ...prev, stops: 0 }));
       return;
     }
 
@@ -1786,10 +1581,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
 
     }
 
-
-
-
-    const eligibleCount = visibleMarkers.length;
     if (!activeBusLine) visibleMarkers = viewportStopMarkers(visibleMarkers, map);
     if (isTerminalMode) {
       // Use a distinct terminal color at the standard station size.
@@ -1823,36 +1614,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     }
 
     syncLazyMarkers(markerGroupRef.current, visibleMarkers);
-    setStats((prev: any) => ({ ...prev, stops: eligibleCount }));
 
   }
-
-  const toggleTerminalFilter = useCallback(() => {
-    setFilterTerminalOnly(prev => {
-      const next = !prev;
-      filterTerminalOnlyRef.current = next;
-      if (next && !showStations) {
-        setShowStations(true);
-        localStorage.setItem('app_show_stations', 'true');
-      }
-      if (mapInstance && (window as any).AMap) {
-        syncStopMarkersToMap(mapInstance, (window as any).AMap);
-      }
-      return next;
-    });
-  }, [mapInstance, showStations]);
-
-  const terminalStopsCount = useMemo(() => {
-    const stopsMap = roadStopsDataRef.current.size > 0 ? roadStopsDataRef.current : allMapStopsRef.current;
-    if (!stopsMap || stopsMap.size === 0) return 0;
-    let count = 0;
-    stopsMap.forEach((s) => {
-      if (isTerminalStation(s)) count++;
-    });
-    return count;
-  }, [cacheUpdateTick, stats.lines, stats.stops, isTerminalStation]);
-
-
 
   const renderBusLine = createRouteHighlight({
     currentCity, lineThickness, lineGroupRef, markerGroupRef, activeBusLinePolylineRef,
@@ -1864,13 +1627,12 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       const cachedLine = { ...line, path, stops: [], scheduleFetched: true,
         sourceQueries: [...new Set([...(fetchedLinesCache.current.get(line.name)?.sourceQueries || []), ...(line.sourceQueries || [])])] };
       fetchedLinesCache.current.set(line.name, cachedLine);
-      if (enableLineCacheRef.current && line.city) void saveLinesToCache(line.city, [cachedLine], []).then(() => refreshLineCacheStats());
+      if (enableLineCacheRef.current && line.city) void saveLinesToCache(line.city, [cachedLine], []);
       cachedLinesVersionRef.current++;
       setCacheUpdateTick(value => value + 1);
     },
-    onDisplayed: (name, clear) => {
-      displayedLineNamesRef.current = clear ? [name] : Array.from(new Set([...displayedLineNamesRef.current, name]));
-      setTimelineAvailable(true);
+    onDisplayed: () => {
+      setHasLocalRoutes(true);
     },
     onActivate: line => { setActiveBusLine(line); setTopCard('line'); },
     onSegment: (projected, city, segmentName) => {
@@ -2003,7 +1765,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   pickViewportRef.current = point => {
     const layer = viewportSelectionRef.current;
     const map = mapRef.current;
-    if (!layer || !map || timelineAvailable) return false;
+    if (!layer || !map || hasLocalRoutes) return false;
     const pixel = map.lngLatToContainer(point);
     let nearest = 11;
     let selected;
@@ -2058,39 +1820,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     return true;
   };
 
-  const openTimeline = async () => {
-    if (showTimeline) { setShowTimeline(false); return; }
-    clearPriorityCoverage();
-    const version = searchVersionRef.current;
-    const map = mapRef.current;
-    if ((!timelineAvailable || !displayedLineNamesRef.current.length) && sharedCityDataEnabled && viewportSelectionRef.current) {
-      setTimelineUsesTiles(true);
-      setTimelineTileStats({ active: 0, total: 0, overview: false });
-      setTimelineLines([]);
-      setSelectedStop(null); setSelectedSegmentLines(null); setActiveBusLine(null); setStationConnectivityCard(null);
-      setShowTimeline(true);
-      return;
-    }
-    let lines = displayedLineNamesRef.current.map(name => fetchedLinesCache.current.get(name)).filter((line): line is BusLine => !!line);
-    if (!timelineAvailable || !lines.length) {
-      setIsSearching(true);
-      try {
-        const published = await cityDataCache.get(currentCity).catch(() => null);
-        lines = published?.lines.filter(line => !viewportLineBlocked(line.name)) || [];
-      } finally {
-        if (version === searchVersionRef.current) setIsSearching(false);
-      }
-    }
-    // The timeline is an estimate based on a concrete first/last departure.
-    // Date-specific schedules cannot be placed on one daily axis.
-    lines = lines.filter(line => isLineOperating(line, 0) !== null);
-    if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current || !lines.length) return;
-    setTimelineUsesTiles(false);
-    setTimelineLines(lines);
-    setSelectedStop(null); setSelectedSegmentLines(null); setActiveBusLine(null); setStationConnectivityCard(null);
-    setShowTimeline(true);
-  };
-
   const onStopClick = async (item: any) => {
     const map = mapRef.current;
     if (!map) return;
@@ -2124,110 +1853,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
         ).filter(isValidBusLineName),
         city: currentCity
       });
-    }
-  };
-
-  const cycleMapMode = () => {
-    setMapMode(prev => {
-      let next: MapMode;
-      if (prev === 'normal') next = 'satellite';
-      else if (prev === 'satellite') next = 'blank';
-      else next = 'normal';
-      return next;
-    });
-  };
-
-  const cycleStationMode = () => {
-    setStationMode(prev => {
-      let next: StationDisplayMode;
-      if (prev === 'all') next = 'terminal';
-      else if (prev === 'terminal') next = 'none';
-      else next = prev === 'detail' ? 'all' : 'detail';
-      return next;
-    });
-  };
-
-  const toggleStations = () => {
-    cycleStationMode();
-  };
-
-  const toggleBaseMap = () => {
-    cycleMapMode();
-  };
-
-  const toggleSatelliteMap = () => {
-    cycleMapMode();
-  };
-
-  const toggleFilterAirportBus = () => {
-    const next = !filterAirportBus;
-    setFilterAirportBus(next);
-    localStorage.setItem('app_filter_airport_bus', next.toString());
-    setCacheUpdateTick(v => v + 1);
-
-    if (mapInstance) {
-      if (activeBusLine) {
-        renderBusLine(activeBusLine, (window as any).AMap, mapInstance, true, true, false);
-      } else if (selectedSegmentLines?.length && roadOverlaysRef.current.length) {
-        const AMap = (window as any).AMap;
-        aggregateAndVisualize(selectedSegmentLines, mapInstance, AMap);
-      }
-    }
-  };
-
-  const toggleFilterIntervalBus = () => {
-    const next = !filterIntervalBus;
-    setFilterIntervalBus(next);
-    localStorage.setItem('app_filter_interval_bus', next.toString());
-    setCacheUpdateTick(v => v + 1);
-
-    if (mapInstance) {
-      if (activeBusLine) {
-        renderBusLine(activeBusLine, (window as any).AMap, mapInstance, true, true, false);
-      } else if (selectedSegmentLines?.length && roadOverlaysRef.current.length) {
-        const AMap = (window as any).AMap;
-        aggregateAndVisualize(selectedSegmentLines, mapInstance, AMap);
-      }
-    }
-  };
-
-  const toggleFilterUserSubmissions = () => {
-    const next = !filterUserSubmissions;
-    setFilterUserSubmissions(next);
-    localStorage.setItem('app_filter_user_submissions', next.toString());
-    setCacheUpdateTick(v => v + 1);
-
-    // Auto re-aggregate lines if needed
-    if (mapInstance) {
-      if (activeBusLine) {
-        renderBusLine(activeBusLine, (window as any).AMap, mapInstance, true, true, false);
-      } else if (selectedSegmentLines?.length && roadOverlaysRef.current.length) {
-        const AMap = (window as any).AMap;
-        aggregateAndVisualize(selectedSegmentLines, mapInstance, AMap);
-      }
-    }
-  };
-
-  const toggleStationLineStats = () => {
-    const next = !stationLineStats;
-    setStationLineStats(next);
-    stationLineStatsRef.current = next; // Synchronously update ref
-    localStorage.setItem('app_station_line_stats', next.toString());
-
-    // Refresh colors across active maps
-    setCacheUpdateTick(v => v + 1);
-    if (markerGroupRef.current) {
-        const overlays = markerGroupRef.current.getOverlays();
-        overlays.forEach((o: any) => {
-           const ext = o.getExtData ? o.getExtData() : null;
-           if (ext && ext.key) {
-             const count = stopCountCacheRef.current.get(ext.key) || 0;
-             const expectedColor = next ? getStopColor(count, '#3b82f6') : '#3b82f6';
-             if (o._opts && o._opts.fillColor !== expectedColor) {
-                o.setOptions({ fillColor: expectedColor });
-             }
-           }
-        });
     }
   };
 
@@ -3293,34 +2918,10 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     };
   }, [editorSearchedStop, editorPage, reviewing, mapInstance]);
 
-  const handleClearLineCache = async () => {
-    await clearAllLineCache();
-    await refreshLineCacheStats();
-    setCacheClearedFeedback(true);
-    setTimeout(() => setCacheClearedFeedback(false), 2000);
-  };
-
-  const toggleLineCache = async () => {
-    if (!enableLineCache) {
-      setEnableLineCache(true);
-      enableLineCacheRef.current = true;
-      localStorage.setItem(APP_LINE_CACHE_ENABLED_KEY, 'true');
-      await checkAndPurgeIfMonthChanged();
-      await refreshLineCacheStats();
-    } else {
-      setEnableLineCache(false);
-      enableLineCacheRef.current = false;
-      localStorage.setItem(APP_LINE_CACHE_ENABLED_KEY, 'false');
-      await clearAllLineCache();
-      await refreshLineCacheStats();
-    }
-  };
-
   const handleManualSearch = async (item: any) => {
     setRouteFamily(undefined);
     dismissSearchSuggestions();
-    setShowTimeline(false);
-    setTimelineAvailable(false);
+    setHasLocalRoutes(false);
     const map = mapRef.current;
     if (!map) return;
     isClearedRef.current = false;
@@ -3505,7 +3106,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     }
     setSelectedStop((previous: any) => previous ? { ...previous, platforms: next } : previous);
   }, [selectedStop?.platforms]);
-  const containerPos = useSelectionPin({
+  useSelectionPin({
     mapRef, map: mapInstance, selectionMarkerRef, selectionPos, selectedStop, platforms: selectedStop?.platforms,
     onSelectPlatform: handleSelectPlatform, stationLineStats, getStopColor,
   });
@@ -3540,7 +3141,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   useMapLifecycle({
     gamePage, containerRef, mapRef, initialZoom: zoomLevel, setMapInstance, setLoading, setCurrentCity, setZoomLevel,
     markerGroupRef, lineGroupRef, priorityCoverageRef, satelliteLayerRef, roadNetLayerRef,
-    syncVisibleStopsRef, defaultMapClickHandlerRef, mapClickHandlerRef, roadViewportCleanupRef, timelineOverlaysRef,
+    syncVisibleStopsRef, defaultMapClickHandlerRef, mapClickHandlerRef,
     mapKeyForPage, setApiErrorNotification,
     onMapClick: (e, map) => {
   if (gamePage || isMinigameActiveRef.current) return;
@@ -3617,9 +3218,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setCityDataNotice(null);
     dismissSearchSuggestions();
     clearBusPlan();
-    setShowTimeline(false);
-    setTimelineAvailable(false);
-    displayedLineNamesRef.current = [];
+    setHasLocalRoutes(false);
 
     isClearedRef.current = true;
     searchVersionRef.current++;
@@ -3634,10 +3233,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
 
     if (markerGroupRef.current) clearStopMarkerGroup(markerGroupRef.current);
     if (lineGroupRef.current) lineGroupRef.current.clearOverlays();
-
-
-
-
 
     if (selectionMarkerRef.current) {
       try {
@@ -3669,7 +3264,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setSuggestions([]);
     setShowSuggestions(false);
     setActiveBusLine(null);
-    setStats({ stops: 0, lines: 0 });
     setFilterTerminalOnly(false);
     filterTerminalOnlyRef.current = false;
     setSelectedSegmentLines(null);
@@ -3678,8 +3272,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     setSelectedSegmentName(null);
     setSelectedSegmentAddress(null);
     setIsSearching(false);
-    roadViewportCleanupRef.current?.();
-    roadViewportCleanupRef.current = null;
     roadOverlaysRef.current = [];
     roadStopMarkersRef.current = [];
     activeRawMarkersRef.current = [];
@@ -3687,221 +3279,9 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     activeBusLinePolylineRef.current = null;
   };
 
-  const aggregateAndVisualize = async (activeLineSet: string[], map: any, AMap: any) => {
-    roadViewportCleanupRef.current?.();
-    roadViewportCleanupRef.current = null;
-    const renderVersion = ++aggregateVersionRef.current;
-    const searchVersion = searchVersionRef.current;
-    const cancelled = () => renderVersion !== aggregateVersionRef.current || searchVersion !== searchVersionRef.current || isClearedRef.current || isMinigameActiveRef.current;
-    let sliceStarted = performance.now();
-    const yieldToUI = async () => {
-      await new Promise(resolve => setTimeout(resolve, 0));
-      sliceStarted = performance.now();
-      return cancelled();
-    };
-    if (await yieldToUI()) return;
-    const cityWideRendering = true;
-    const expandedLineNames: string[] = [];
-    const cacheKeys = Array.from(fetchedLinesCache.current.keys()) as string[];
-
-    activeLineSet.forEach(name => {
-      const matches = fetchedLinesCache.current.has(name) ? [name] : cacheKeys.filter(key => matchesReturnedLine(name, fetchedLinesCache.current.get(key)!));
-      if (matches.length > 0) {
-        expandedLineNames.push(...matches);
-      }
-    });
-
-    // If selectedSegmentLines is active, filter allMapStopsRef to only include stops belonging to the selected lines
-    if (selectedSegmentLines && selectedSegmentLines.length > 0) {
-      const activeLineNamesSet = new Set(expandedLineNames.map(name => name.split('(')[0]));
-      const filteredStops = new Map<string, any>();
-      roadStopsDataRef.current.forEach((stop, key) => {
-        const hasMatchingLine = stop.lines.some((l: string) => activeLineNamesSet.has(l.split('(')[0]));
-        if (hasMatchingLine) {
-          filteredStops.set(key, stop);
-        }
-      });
-      if (filteredStops.size > 0) {
-        allMapStopsRef.current = filteredStops;
-      }
-    }
-
-    // Add approved user-submitted lines if not filtered out
-    const isFilteredOut = localStorage.getItem('app_filter_user_submissions') === 'true';
-    if (showUserSubmittedData && !isFilteredOut) {
-      const currentBounds = map.getBounds();
-      if (currentBounds) {
-        const sw = currentBounds.getSouthWest();
-        const ne = currentBounds.getNorthEast();
-        approvedUserLines.forEach(ul => {
-          const inBounds = ul.path && ul.path.some((pt: any) => {
-            const lng = pt.lng !== undefined ? pt.lng : pt[0];
-            const lat = pt.lat !== undefined ? pt.lat : pt[1];
-            return lng >= sw.lng - 0.05 && lng <= ne.lng + 0.05 && lat >= sw.lat - 0.05 && lat <= ne.lat + 0.05;
-          });
-          if (inBounds) {
-            const matches = cacheKeys.filter(key => key === ul.name);
-            matches.forEach(m => {
-              if (!expandedLineNames.includes(m)) {
-                expandedLineNames.push(m);
-              }
-            });
-          }
-        });
-      }
-    }
-
-    expandedLineNames.splice(0, expandedLineNames.length, ...new Set(expandedLineNames));
-    displayedLineNamesRef.current = [...expandedLineNames];
-    setTimelineAvailable(expandedLineNames.length > 0);
-
-    // Retain whole paths and small bounding blocks. No per-edge objects/Sets or mutated source geometry.
-    const renderRoutes: RenderRoute[] = [];
-    const colorGroups = new Map<string, Array<[number, number][]>>();
-    for (const name of expandedLineNames) {
-      if (performance.now() - sliceStarted > 8 && await yieldToUI()) return;
-      const line = fetchedLinesCache.current.get(name);
-      if (!line || line.path.length < 2) continue;
-      const displayPath = offsetRoutePath(line.path);
-      renderRoutes.push({ name, path: line.path, displayPath });
-      const color = line.suspended ? '#94a3b8' : line.isUserSubmitted ? '#9C7A97' : '#346DB3';
-      if (!colorGroups.has(color)) colorGroups.set(color, []);
-      colorGroups.get(color)!.push(displayPath);
-    }
-    const hitIndex = new RouteRenderIndex(renderRoutes);
-    setStats(prev => ({ ...prev, lines: new Set(expandedLineNames.map(lineBaseIdentity)).size }));
-
-    const allOverlays: any[] = [];
-
-
-
-    const networkLayers: { color: string; overlay: any }[] = [];
-    const visibleGroups = () => {
-      if(map.getZoom()<CITY_DETAIL_ZOOM)return new Map<string,[number,number][][]>();
-      const bounds = map.getBounds(), sw = bounds.getSouthWest(), ne = bounds.getNorthEast();
-      const padX = (ne.lng - sw.lng) * .15, padY = (ne.lat - sw.lat) * .15;
-      const visible = hitIndex.visiblePaths({minLng:sw.lng-padX,maxLng:ne.lng+padX,minLat:sw.lat-padY,maxLat:ne.lat+padY});
-      const groups = new Map<string, [number,number][][]>();
-      for (const [name, paths] of visible) {
-        const cachedLine = fetchedLinesCache.current.get(name);
-        const color = cachedLine?.suspended ? '#94a3b8' : cachedLine?.isUserSubmitted ? '#9C7A97' : '#346DB3';
-        if (!groups.has(color)) groups.set(color, []);
-        for (const path of paths) {
-          const clipped = [path];
-          for (const segment of clipped) groups.get(color)!.push(segment);
-        }
-      }
-      return groups;
-    };
-    const initialGroups = visibleGroups();
-    colorGroups.forEach((_paths, color) => {
-      const paths = initialGroups.get(color) || [];
-      const joinedPaths = paths;
-
-      {
-        const polyline = new AMap.Polyline({
-          path: joinedPaths,
-          strokeColor: color,
-          strokeWeight: lineThickness === 'thin' ? 3 : 6,
-          ...roadNetworkStyle(foregroundTransitRef.current, lineThickness === 'thin'),
-          lineJoin: 'round',
-          lineCap: 'round',
-          isOutline: true,
-          bubble: true,
-          zIndex: color === '#B56666' ? 15 : (color === '#C29B63' ? 12 : 10)
-        });
-        allOverlays.push(polyline);
-        networkLayers.push({color,overlay:polyline});
-      }
-    });
-
-    if (cancelled()) return;
-    const selectedPolyline = activeBusLinePolylineRef.current;
-    lineGroupRef.current.clearOverlays();
-    lineGroupRef.current.addOverlays(allOverlays);
-    if (selectedPolyline) lineGroupRef.current.addOverlay(selectedPolyline);
-    roadOverlaysRef.current = allOverlays;
-    const updateViewport = () => {
-      if (cancelled()) return;
-      const attached = lineGroupRef.current?.getOverlays() || [];
-      if (!networkLayers.every(layer => attached.includes(layer.overlay))) return;
-      const groups = visibleGroups();
-      for (const {color,overlay} of networkLayers) overlay.setPath(groups.get(color) || []);
-    };
-    map.on('moveend', updateViewport);
-    map.on('zoomend', updateViewport);
-    roadViewportCleanupRef.current = () => { map.off('moveend', updateViewport); map.off('zoomend', updateViewport); };
-    if (mapClickHandlerRef.current) {
-      map.off('click', mapClickHandlerRef.current);
-    }
-
-    const onMapClick = (e: any) => {
-      if (isMinigameActiveRef.current) return;
-      if (coverageActiveRef.current) {
-        if (e?.lnglat) pickCoverageStopAt(getLatLng(e.lnglat));
-        return;
-      }
-      if (isDrawingModeRef.current) {
-        setEditorPick(undefined);
-        handleDrawingMapClick(e);
-        return;
-      }
-      if (!e?.lnglat) return;
-      if (editorPageRef.current) { pickEditorRef.current(getLatLng(e.lnglat)); return; }
-      const clickLngLat = getLatLng(e.lnglat);
-      if (handlePlannerMapClick(clickLngLat, map)) return;
-
-      const currentZoom = map.getZoom();
-      const zoomFactor = Math.max(1, Math.pow(2, 16 - currentZoom));
-      const SEARCH_DIST = 0.00018 * zoomFactor;
-      const foundSegments = hitIndex.query(clickLngLat, SEARCH_DIST);
-
-      if (foundSegments.length > 0) {
-        foundSegments.sort((a, b) => a.dist - b.dist);
-        const closest = foundSegments[0];
-        const minDist = closest.dist;
-
-        if (minDist > SEARCH_DIST) return;
-
-        const selectionThreshold = Math.max(minDist + 0.000045 * zoomFactor, minDist * 1.6);
-        const linesSet = new Set<string>();
-
-        // Calculate direction of the closest segment to filter out opposite directions
-        const v1x = closest.data.end[0] - closest.data.start[0];
-        const v1y = closest.data.end[1] - closest.data.start[1];
-
-        foundSegments.forEach(s => {
-          if (s.dist <= selectionThreshold) {
-            const v2x = s.data.end[0] - s.data.start[0];
-            const v2y = s.data.end[1] - s.data.start[1];
-            // Use dot product to ensure same general direction
-            if (v1x * v2x + v1y * v2y >= 0) {
-              s.lines.forEach(l => linesSet.add(l));
-            }
-          }
-        });
-
-        if (linesSet.size > 0) {
-          const closestSegmentProjectedVisual = projectMapPointToSegment(clickLngLat, closest.data.offsetStart, closest.data.offsetEnd);
-
-          setSelectionPos(closestSegmentProjectedVisual as [number, number]);
-          setTopCard('stop');
-          setSelectedStop(null);
-          setSelectedSegmentName('当前路段');
-          setSelectedSegmentAddress(null);
-          setSelectedSegmentLines(Array.from(linesSet));
-        }
-      }
-    };
-
-    map.on('click', onMapClick);
-    mapClickHandlerRef.current = onMapClick;
-
-  };
-
   useEffect(() => {
     if (!mapInstance || !sharedCityDataEnabled || !currentCity || currentCity === '全国' || showMinigameModal
-      || (!appSettingsVisible && (onboardingStep !== 0 || zoomLevel < CITY_DETAIL_ZOOM))) {
+      || zoomLevel < CITY_DETAIL_ZOOM) {
       setCityDataNotice(null);
       return;
     }
@@ -3910,17 +3290,16 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       void loadPublishedCities().then(cities => {
         if (cancelled) return;
         const city = cities.find(entry => entry.city.replace(/市$/, '') === currentCity.replace(/市$/, ''));
-        setPublishedCitySummary(city ?? null);
         setCityDataNotice(city ? null : currentCity);
       }).catch(() => {});
     }, 700);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [mapInstance, currentCity, zoomLevel >= CITY_DETAIL_ZOOM, showMinigameModal, onboardingStep, appSettingsVisible]);
+  }, [mapInstance, currentCity, zoomLevel >= CITY_DETAIL_ZOOM, showMinigameModal]);
 
   useEffect(() => {
     const AMap = (window as any).AMap;
     if (!mapInstance || !AMap || !showUserSubmittedData || filterUserSubmissions || !approvedUserLines.length
-      || showMinigameModal || showTimeline || timelineAvailable) return;
+      || showMinigameModal || hasLocalRoutes) return;
     const routes = approvedUserLines.filter(line => !viewportLineBlocked(line.name) && line.path?.length > 1)
       .map(line => {
         const path = line.path.map(getLatLng);
@@ -3952,30 +3331,12 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       if (communityRoutesRef.current === overlay) communityRoutesRef.current = null;
     };
   }, [mapInstance, showUserSubmittedData, filterUserSubmissions, approvedUserLines, showMinigameModal,
-    showTimeline, timelineAvailable, viewportLineBlocked, lineThickness]);
+    hasLocalRoutes, viewportLineBlocked, lineThickness]);
 
   useEffect(() => {
-    if (showTimeline || showMinigameModal) priorityCoverageRef.current?.hide();
+    if (showMinigameModal) priorityCoverageRef.current?.hide();
     else priorityCoverageRef.current?.show();
-  }, [mapInstance, showTimeline, showMinigameModal]);
-
-  useTimelineMap({
-    mapRef, mapInstance, lineGroupRef, markerGroupRef, mapClickHandlerRef, timelineOverlaysRef,
-    timelineMinuteRef, showTimeline, tiledTimeline, timelineLines, timelinePlaying, timelineMinute,
-    lineThickness, setTimelineMinute, setTimelinePlaying, setTimelineLines,
-    routesAt: point => viewportSelectionRef.current?.routesAt(point) ?? [],
-    pickPlannerStop: pickPlannerMapStop,
-    selectRoad: (point, names, routes) => {
-      selectedViewportRoutesRef.current = routes ?? [];
-      setSelectedStop(null);
-      if (!routes) setActiveBusLine(null);
-      setSelectionPos(point);
-      setTopCard('stop');
-      setSelectedSegmentName('当前路段');
-      setSelectedSegmentAddress(null);
-      setSelectedSegmentLines([...new Set(names)]);
-    },
-  });
+  }, [mapInstance, showMinigameModal]);
 
   const drawBusPlan = (plan: BusPlan) => {
     const map = mapRef.current, AMap = (window as any).AMap;
@@ -4118,8 +3479,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       activeBusLinePolylineRef.current = null;
     }
     if (!roadOverlaysRef.current.length) {
-      displayedLineNamesRef.current = [];
-      setTimelineAvailable(false);
+      setHasLocalRoutes(false);
     }
     activeRawMarkersRef.current = roadStopMarkersRef.current;
     allMapStopsRef.current = new Map(roadStopsDataRef.current);
@@ -4144,7 +3504,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     const map = mapRef.current;
     const AMap = (window as any).AMap;
     if (!map || !AMap) return;
-    setShowTimeline(false);
     renderBusLine(line, AMap, map);
   };
 
@@ -4285,8 +3644,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
 
   const geometryDebug = import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugGeometry');
   const isAnswering = showMinigameModal && gameState === 'playing';
-  const editorControl = 'workspace-control rounded-xl bg-m3-surface-container px-3 py-2 text-sm font-bold text-m3-on-surface hover:bg-m3-primary-container disabled:opacity-40';
-  const editorIcon = editorControl + ' workspace-icon';
   const endEditorDrawing = () => {
     setIsDrawingMode(false); setDrawnPoints([]); setDrawnEdges([]); setUndoStack([]); setRedoStack([]);
     setSelectedPointIdx(null); setEditorTarget(null); setEditorLineStatus('normal'); setDrawingSubMode('snap'); setDrawingHint(''); setShowExitConfirm(false);
@@ -4504,19 +3861,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  focusCustomApiRef.current = true;
-                  setUseCustomApiKey(true);
-                  setShowSettings(true);
-                  setSettingsTab('profile');
-                  setApiErrorNotification(null);
-                }}
-                className="px-2.5 py-1 bg-white/20 hover:bg-white/30 rounded-lg text-xs font-black transition-all cursor-pointer"
-              >
-                填写自己的 API
-              </button>
-              <button
-                type="button"
                 aria-label="关闭提示"
                 onClick={() => { setApiErrorNotification(null); }}
                 className="p-1 hover:bg-white/20 rounded-lg transition-all cursor-pointer"
@@ -4529,7 +3873,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       </AnimatePresence>
 
       <AnimatePresence>
-        {showBusPlanner && <BusPlanner hidden={showTimeline} mapSelection={plannerMapSelection} searchServices={cocomapServices}
+        {showBusPlanner && <BusPlanner hidden={false} mapSelection={plannerMapSelection} searchServices={cocomapServices}
           onDetailSelection={setPlannerMapSelection} onDiscard={clearBusPlan} onClose={() => { setShowBusPlanner(false); clearBusPlan(); }}
           currentCity={currentCity} onMapPick={setPlannerStopPicker} onPreload={setPlannerPreloading}
           showDetails={isAdminVerified}
@@ -4612,12 +3956,11 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
                 </button>
               </div>
 
-              {!showMinigameModal && <button type="button" aria-label="公交线路规划 Beta" title="公交线路规划 Beta" aria-pressed={showBusPlanner && !showTimeline}
+              {!showMinigameModal && <button type="button" aria-label="公交线路规划 Beta" title="公交线路规划 Beta" aria-pressed={showBusPlanner}
                 onClick={() => {
                   dismissSearchSuggestions();
-                  const openingPlanner = !showBusPlanner || showTimeline;
+                  const openingPlanner = !showBusPlanner;
                   setShowBusPlanner(openingPlanner);
-                  setShowTimeline(false);
                   if (!openingPlanner) clearBusPlan();
                 }}
                 className={`mr-1.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${showBusPlanner ? 'bg-m3-primary text-white' : 'bg-m3-primary-container/70 text-m3-primary hover:bg-m3-primary-container'}`}>
@@ -4768,7 +4111,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       </AnimatePresence>
 
       {contributorId && <ContributorProfileDialog key={contributorId} id={contributorId} onClose={closeContributorProfile} />}
-      {!editorPage && !exploreCity && nearbyPanel && !plannerMapMode && !showMinigameModal && onboardingStep===0 && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
+      {!editorPage && !exploreCity && nearbyPanel && !plannerMapMode && !showMinigameModal && !activeBusLine && !selectedStop && <NearbyRoutes state={nearbyPanel}
         onClose={()=>{locationRequestRef.current++;nearbyRequestRef.current?.abort();setNearbyPanel(null);}} onRetry={handleLocate}
         onSelect={({ city, line }) => void handleManualSearch({ name: line.name, routeId: line.id, sourceCity: city, type: 'busline' })} />}
       {editorPage && <RouteEditPanel importCity={currentCity} onImportLines={rows => {
@@ -4831,14 +4174,13 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
             : 'top-0 right-0 bottom-0 left-0 rounded-none border-0 shadow-none'
       }`}>
         <div className="relative w-full h-full">
-          <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showTimeline && !showMinigameModal && !exploreCity} detailReady={viewportDetailReady} subdued={foregroundTransit} />
+          <CityOverviewLayer map={mapInstance} enabled={!reviewing && !showMinigameModal && !exploreCity} detailReady={viewportDetailReady} subdued={foregroundTransit} />
           <ViewportTransitLayer map={mapInstance} editorPage={editorPage}
-            enabled={!reviewing && !exploreCity && sharedCityDataEnabled && (!showTimeline || tiledTimeline) && !showMinigameModal}
-            timelineMinute={tiledTimeline ? timelineMinute : undefined} onTimelineStats={setTimelineTileStats}
-            suspendNeighborPrefetch={plannerPreloading || tiledTimeline}
+            enabled={!reviewing && !exploreCity && sharedCityDataEnabled && !showMinigameModal}
+            suspendNeighborPrefetch={plannerPreloading}
             stationMode={editorPage ? 'detail' : stationMode} thick={lineThickness === 'thick'} stationLineStats={stationLineStats}
-            subdued={!tiledTimeline && (foregroundTransit || timelineAvailable)}
-            blocked={viewportLineBlocked} selection={viewportSelectionRef} onStats={setViewportStats} onDetailReady={setViewportDetailReady} />
+            subdued={foregroundTransit || hasLocalRoutes}
+            blocked={viewportLineBlocked} selection={viewportSelectionRef} onDetailReady={setViewportDetailReady} />
           <ExploreTransitLayer
             map={mapInstance}
             enabled={Boolean(exploreCity && exploreDataset && !editorPage)}
@@ -5457,13 +4799,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           </div>
         )}
 
-
-
-
-
-        {showTimeline && <TimelineBar minute={timelineMinute} onChange={minute => { setTimelinePlaying(false); setTimelineMinute(minute); setSelectedSegmentLines(null); setSelectedStop(null); }} onClose={() => setShowTimeline(false)} onTogglePlayback={() => setTimelinePlaying(value => !value)} playing={timelinePlaying}
-          viewport={tiledTimeline} overview={tiledTimeline && timelineTileStats.overview} active={tiledTimeline ? timelineTileStats.active : timelineActiveCount} total={tiledTimeline ? timelineTileStats.total : timelineLines.length} />}
-
         {stationMoveOverlay}
 
         {drawingMenu && editorPage && !reviewing && isDrawingMode && !isEditorDeleted && (
@@ -6027,52 +5362,6 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           )}
         </AnimatePresence>
 
-        {/* Removed duplicate UI elements */}
-
-        {showMoreInfo && (
-          <div className="hidden md:block absolute bottom-5 left-5 z-20 pointer-events-none">
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              className="backdrop-blur-md bg-m3-surface/95 border border-m3-outline-variant/40 p-3 rounded-2xl shadow-md flex flex-col gap-2.5 pointer-events-auto min-w-[130px]"
-            >
-              {/* Legend Row */}
-              <div className="hidden md:flex items-center justify-between px-1 select-none">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-[#557EB3] shadow-sm" />
-                  <span className="text-[10px] font-bold text-slate-500">1-3</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-[#C29B63] shadow-sm" />
-                  <span className="text-[10px] font-bold text-slate-500">4-9</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-[#B56666] shadow-sm" />
-                  <span className="text-[10px] font-bold text-slate-500">10+</span>
-                </div>
-              </div>
-
-              {/* Separator */}
-              <div className="hidden md:block h-px bg-m3-outline-variant/20 w-full" />
-
-              {/* Stats row with pulsing indicator */}
-              <div className="flex items-center justify-between px-1 select-none">
-                <div className="flex gap-4">
-                  <div className="flex flex-col">
-                    <span className="text-sm font-black text-slate-800 leading-none">{timelineAvailable ? stats.stops : viewportStats.stops}</span>
-                    <span className="text-[8px] font-bold text-slate-500 uppercase tracking-tighter mt-1">{filterTerminalOnly ? '终点站' : t('stops')}</span>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-sm font-black text-slate-800 leading-none">{timelineAvailable ? stats.lines : viewportStats.lines}</span>
-                    <span className="text-[8px] font-bold text-slate-500 uppercase tracking-tighter mt-1">{t('lines')}</span>
-                  </div>
-                </div>
-                <div className="w-1.5 h-1.5 rounded-full bg-m3-primary animate-pulse shadow-[0_0_6px_var(--m3-primary)]" />
-              </div>
-            </motion.div>
-          </div>
-        )}
-
         <MapSelectionCard
           visible={Boolean((selectedStop || selectedSegmentLines) && !routeFamily && !plannerMapMode && !isAnswering && !stationConnectivityCard && !activeBusLine)}
           selectedStop={selectedStop} topCard={topCard} setTopCard={setTopCard} closeStopOrSegment={closeStopOrSegment}
@@ -6083,7 +5372,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           addressLookup={addressLookup} lookupSelectionLocation={lookupSelectionLocation}
           clearPriorityCoverage={clearPriorityCoverage} setConnectivityToast={setConnectivityToast}
           setStationConnectivityCard={setStationConnectivityCard} stationEditNotice={stationEditNotice} setRouteFamily={setRouteFamily}
-          fetchedLinesCache={fetchedLinesCache} timelineLines={timelineLines} showTimeline={showTimeline} timelineMinute={timelineMinute}
+          fetchedLinesCache={fetchedLinesCache}
           approvedUserLines={approvedUserLines} selectBuslineSearchResult={selectBuslineSearchResult} handleManualSearch={handleManualSearch}
           onSelectPlatform={handleSelectPlatform}
         />
@@ -6250,44 +5539,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
           </div>
         )}
 
-        <AnimatePresence>
-          {showVersionUpdate && (
-            <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/20 backdrop-blur-sm pointer-events-auto">
-              <motion.div role="dialog" aria-modal="true" aria-labelledby="version-update-title"
-                initial={{ opacity: 0, y: 16, scale: 0.94 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, scale: 0.94 }}
-                transition={{ type: 'spring', damping: 24, stiffness: 240 }}
-                className="w-[360px] max-w-full bg-m3-surface border border-m3-outline-variant/40 rounded-[28px] shadow-2xl p-7 text-center">
-                <div className="mx-auto mb-4 w-14 h-14 rounded-2xl bg-m3-primary-container text-m3-primary flex items-center justify-center"><Check className="w-7 h-7" /></div>
-                <h2 id="version-update-title" className="text-lg font-black text-m3-on-primary-container">版本已更新至 {APP_VERSION}</h2>
-                <button type="button" autoFocus onClick={() => {
-                  localStorage.setItem(APP_LAST_VERSION_KEY, APP_VERSION);
-                  setShowVersionUpdate(false);
-                }} className="w-full mt-6 py-3 rounded-full bg-m3-primary text-white text-sm font-bold hover:opacity-95 active:scale-95 transition-all">进入主页</button>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
-
       </main>
-
-      {!editorPage && !exploreCity && !isAnswering && showMoreInfo && <footer className="fixed bottom-[var(--busline-dock-clearance)] right-4 md:bottom-6 md:right-[82px] z-20 pointer-events-none flex flex-col items-end gap-1.5">
-        {showMoreInfo && (
-          <div className="hidden md:flex backdrop-blur-xl bg-white/70 border border-white/50 p-1 px-4 rounded-xl shadow-xl items-center gap-2 pointer-events-auto h-[44px]">
-            <div className="py-2 flex items-center gap-3 text-slate-500">
-              <span className="text-[10px] font-black uppercase tracking-widest opacity-60">{t('level')}</span>
-              <span className="text-sm font-black text-slate-700 leading-none">{zoomLevel.toFixed(1)}</span>
-              <div className="flex gap-1">
-                {[1, 2, 3, 4, 5].map((i) => (
-                  <div key={i} className={`w-1 h-1 rounded-full transition-all ${
-                    (zoomLevel - 13) * 2 >= i ? 'bg-blue-500' : 'bg-slate-200'
-                  }`} />
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-      </footer>}
-
 
     </div>
   );
