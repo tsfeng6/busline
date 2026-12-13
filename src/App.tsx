@@ -18,6 +18,7 @@ import { useCityDataState } from './features/map/useCityDataState';
 import { useCityExplore } from './features/map/useCityExplore';
 import { useMapLifecycle } from './features/map/useMapLifecycle';
 import { useMapPreferences } from './features/map/useMapPreferences';
+import { useMapRefs } from './features/map/useMapRefs';
 import { useMapSearch } from './features/map/useMapSearch';
 import { useRouteSelection } from './features/map/useRouteSelection';
 import { useStationCoverage } from './features/map/useStationCoverage';
@@ -57,35 +58,36 @@ export default function App({
   );
   const reviewing = editorPage && editorTab === 'review';
 
-  const mapRef = useRef<AMapMap | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const mapDockRef = useRef<HTMLElement>(null);
+  const {
+    mapRef,
+    containerRef,
+    mapDockRef,
+    markerGroupRef,
+    lineGroupRef,
+    selectionMarkerRef,
+    geocoderRef,
+    roadOverlaysRef,
+    communityRoutesRef,
+    roadStopMarkersRef,
+    activeRawMarkersRef,
+    roadStopsDataRef,
+    activeBusLinePolylineRef,
+    allMapStopsRef,
+    fetchedLinesCache,
+    stopCountCacheRef,
+    searchVersionRef,
+    isClearedRef,
+    selectedViewportRoutesRef,
+    viewportSelectionRef,
+    mapClickHandlerRef,
+    defaultMapClickHandlerRef,
+    satelliteLayerRef,
+    roadNetLayerRef,
+    drawingGroupRef,
+    countyMaskRef,
+  } = useMapRefs();
   const [mapInstance, setMapInstance] = useState<AMapMap | null>(null);
   const dailyLocationCheckedRef = useRef(false);
-
-  const markerGroupRef = useRef<AMapOverlayGroup | null>(null);
-  const lineGroupRef = useRef<AMapOverlayGroup | null>(null);
-  const selectionMarkerRef = useRef<AMapMarker | null>(null);
-  const geocoderRef = useRef<NonNullable<AMapNamespace['Geocoder']> extends new (...args: never[]) => infer R ? R | null : null>(null);
-  const roadOverlaysRef = useRef<AMapOverlay[]>([]);
-  const communityRoutesRef = useRef<AMapOverlay | null>(null);
-  const roadStopMarkersRef = useRef<ReturnType<typeof lazyStopMarker>[]>([]);
-  const activeRawMarkersRef = useRef<ReturnType<typeof lazyStopMarker>[]>([]);
-  const roadStopsDataRef = useRef<Map<string, any>>(new Map());
-  const activeBusLinePolylineRef = useRef<AMapOverlay | null>(null);
-  const allMapStopsRef = useRef<Map<string, any>>(new Map());
-  const fetchedLinesCache = useRef<Map<string, BusLine>>(new Map());
-  const stopCountCacheRef = useRef<Map<string, number>>(new Map());
-  const searchVersionRef = useRef<number>(0);
-  const isClearedRef = useRef<boolean>(false);
-  const selectedViewportRoutesRef = useRef<ViewportRoute[]>([]);
-  const viewportSelectionRef = useRef<ViewportTransitSelection | null>(null);
-  const mapClickHandlerRef = useRef<((e: AMapEvent) => void) | null>(null);
-  const defaultMapClickHandlerRef = useRef<((e: AMapEvent) => void) | null>(null);
-  const satelliteLayerRef = useRef<BaseTileLayer | null>(null);
-  const roadNetLayerRef = useRef<BaseTileLayer | null>(null);
-  const drawingGroupRef = useRef<DrawingGroup | null>(null);
-  const countyMaskRef = useRef<AMapOverlay | null>(null);
 
   const [lineThickness] = useState<'thick' | 'thin'>('thick');
   const [activeBusLine, setActiveBusLine] = useState<any | null>(null);
@@ -441,36 +443,36 @@ export default function App({
   if (!GameView) {
     return (
       <MapOverlays
-        mapInstance={mapInstance} mapRef={mapRef} containerRef={containerRef} mapDockRef={mapDockRef}
-        editorPage={editorPage} gamePage={gamePage} reviewing={reviewing} editorTab={editorTab} setEditorTab={setEditorTab}
-        isDrawingMode={isDrawingMode} isDrawingModeRef={isDrawingModeRef} isAnswering={isAnswering}
-        showMinigameModal={showMinigameModal} isMinigameActiveRef={game.isMinigameActiveRef}
-        routeEditorEnabled={routeEditorEnabled} searchVersionRef={searchVersionRef}
-        viewportSelectionRef={viewportSelectionRef} fetchedLinesCache={fetchedLinesCache}
-        stopCountCacheRef={stopCountCacheRef} foregroundTransit={foregroundTransit} lineThickness={lineThickness}
-        drawnPoints={drawnPoints} activeBusLine={activeBusLine} boxSelectedStops={boxSelectedStops}
-        setBoxSelectedStops={setBoxSelectedStops} stationConnectivityCard={stationConnectivityCard}
-        setStationConnectivityCard={setStationConnectivityCard} prefs={prefs} modals={modals} cityData={cityData}
-        routeSel={routeSel} coverage={coverage} explore={explore} enterExplore={enterExplore} search={search}
-        editor={editor} gameAccount={gameAccount} setGameAccount={setGameAccount} gameAccessToken={gameAccessToken}
-        setGameAccessToken={setGameAccessToken} gameAuthLoading={gameAuthLoading} setGameAuthLoading={setGameAuthLoading}
-        drawingOverlays={
-          <>
-            {stationMoveOverlay}
-            {editor.drawingMenu && editorPage && !reviewing && isDrawingMode && editor.editorLineStatus !== 'deleted' && (
-              <DrawingContextMenu
-                menu={editor.drawingMenu} menuRef={editor.drawingMenuRef} points={drawnPoints}
-                onClose={editor.closeDrawingMenu}
-                onInsert={edge => { editor.setStationInsertion(edge); editor.setNamingValue(''); }}
-                onMove={id => editor.beginStationMove(id)}
-                onRename={(index, name) => { editor.setNamingStopIdx(index); editor.setNamingValue(name); }}
-                onClearStop={editor.handleClearStopAtIndex}
-                onDeleteEdge={editor.handleDeleteDrawingEdge}
-                onDeletePoint={editor.handleDeletePointAtIndex}
-              />
-            )}
-          </>
-        }
+        layout={{
+          mapInstance, mapRef, containerRef, mapDockRef,
+          editorPage, gamePage, reviewing, foregroundTransit, lineThickness, routeEditorEnabled,
+          drawingOverlays: (
+            <>
+              {stationMoveOverlay}
+              {editor.drawingMenu && editorPage && !reviewing && isDrawingMode && editor.editorLineStatus !== 'deleted' && (
+                <DrawingContextMenu
+                  menu={editor.drawingMenu} menuRef={editor.drawingMenuRef} points={drawnPoints}
+                  onClose={editor.closeDrawingMenu}
+                  onInsert={edge => { editor.setStationInsertion(edge); editor.setNamingValue(''); }}
+                  onMove={id => editor.beginStationMove(id)}
+                  onRename={(index, name) => { editor.setNamingStopIdx(index); editor.setNamingValue(name); }}
+                  onClearStop={editor.handleClearStopAtIndex}
+                  onDeleteEdge={editor.handleDeleteDrawingEdge}
+                  onDeletePoint={editor.handleDeletePointAtIndex}
+                />
+              )}
+            </>
+          ),
+        }}
+        session={{
+          editorTab, setEditorTab, isDrawingMode, isDrawingModeRef, isAnswering,
+          showMinigameModal, isMinigameActiveRef: game.isMinigameActiveRef,
+          drawnPoints, activeBusLine, boxSelectedStops, setBoxSelectedStops,
+          stationConnectivityCard, setStationConnectivityCard,
+        }}
+        refs={{ searchVersionRef, viewportSelectionRef, fetchedLinesCache, stopCountCacheRef }}
+        features={{ prefs, modals, cityData, routeSel, coverage, explore, enterExplore, search, editor }}
+        account={{ gameAccount, setGameAccount, gameAccessToken, setGameAccessToken, gameAuthLoading, setGameAuthLoading }}
       />
     );
   }

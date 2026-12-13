@@ -1,18 +1,19 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { ContributorProfileDialog } from '../../components/ContributorProfileDialog';
 import { QQIcon } from '../../components/QQIcon';
-import { TermsDocument } from '../../components/TermsDocument';
-import { WechatAccountLink } from '../../components/WechatAccountLink';
 import { compressImageToBase64 } from '../../utils/compressImageToBase64';
-import { DrawingNotice } from '../editor/DrawingNotice';
-import { EditorScheduleFields } from '../editor/EditorScheduleFields';
-import { StopNameDialog } from '../editor/StopNameDialog';
 import type { useEditorSession } from '../editor/useEditorSession';
-import { StationRenameDialog } from '../review/StationRenameDialog';
-import { GroupDialog } from './GroupDialog';
 import type { useAccountAndModals } from './useAccountAndModals';
+
+const ContributorProfileDialog = lazy(async () => ({ default: (await import('../../components/ContributorProfileDialog')).ContributorProfileDialog }));
+const TermsDocument = lazy(async () => ({ default: (await import('../../components/TermsDocument')).TermsDocument }));
+const WechatAccountLink = lazy(async () => ({ default: (await import('../../components/WechatAccountLink')).WechatAccountLink }));
+const DrawingNotice = lazy(async () => ({ default: (await import('../editor/DrawingNotice')).DrawingNotice }));
+const EditorScheduleFields = lazy(async () => ({ default: (await import('../editor/EditorScheduleFields')).EditorScheduleFields }));
+const StopNameDialog = lazy(async () => ({ default: (await import('../editor/StopNameDialog')).StopNameDialog }));
+const StationRenameDialog = lazy(async () => ({ default: (await import('../review/StationRenameDialog')).StationRenameDialog }));
+const GroupDialog = lazy(async () => ({ default: (await import('./GroupDialog')).GroupDialog }));
 
 export interface AppModalsProps {
   t: (key: string) => string;
@@ -48,7 +49,7 @@ export function AppModals({
   setGameAuthLoading,
 }: AppModalsProps) {
   return (
-    <>
+    <Suspense fallback={null}>
       {modals.contributorId && (
         <ContributorProfileDialog key={modals.contributorId} id={modals.contributorId} onClose={modals.closeContributorProfile} />
       )}
@@ -410,6 +411,6 @@ export function AppModals({
           }}
         />
       )}
-    </>
+    </Suspense>
   );
 }

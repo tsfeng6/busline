@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import {
   AlertTriangle,
   BoxSelect,
@@ -19,19 +19,15 @@ import { AnimatePresence, motion } from 'motion/react';
 import { CityExplorePill } from '../../components/CityExplorePill';
 import { CityOverviewLayer } from '../../components/CityOverviewLayer';
 import { ErrorBoundary } from '../../components/ErrorBoundary';
-import { GeometryDebugPanel } from '../../components/GeometryDebugPanel';
 import { lazyPanel } from '../../components/lazyPanel';
 import { NearbyRoutes } from '../../components/NearbyRoutes';
 import { directionKey, directionLabel } from '../../components/useRouteDirections';
 import { ViewportTransitLayer, type ViewportTransitSelection } from '../../components/ViewportTransitLayer';
 import type { BusLine } from '../../types';
+import type { AMapMap } from '../../types/amap';
 import { getLatLng } from '../../utils/mapGeometry';
 import type { DrawnEdge, DrawnNode } from '../../utils/routeDrawingGraph';
 import { sharedCityDataEnabled } from '../../utils/sharedCityClient';
-import { DrawingTools } from '../editor/DrawingTools';
-import { EditorMapPick } from '../editor/EditorMapPick';
-import { EditorSearchBar } from '../editor/EditorSearchBar';
-import { EditorStopList } from '../editor/EditorStopList';
 import type { EditorTab } from '../editor/RouteEditPanel';
 import type { useEditorSession } from '../editor/useEditorSession';
 import { ActiveRouteCard } from './ActiveRouteCard';
@@ -40,7 +36,6 @@ import { HomeSearchBar } from './HomeSearchBar';
 import { cocomapServices, t } from './mapConfig';
 import { MapControls } from './MapControls';
 import { MapSelectionCard } from './MapSelectionCard';
-import { RouteFamilyWindow } from './RouteFamilyWindow';
 import { StationCoverageCard } from './StationCoverageCard';
 import type { useAccountAndModals } from './useAccountAndModals';
 import type { useCityDataState } from './useCityDataState';
@@ -54,15 +49,28 @@ const BusPlanner = lazyPanel('公交规划', async () => (await import('../../co
 const RouteEditPanel = lazyPanel('线路工作区', async () => (await import('../editor/RouteEditPanel')).RouteEditPanel);
 const CityExplorePanel = lazyPanel('城市探索', async () => (await import('../../components/CityExplorePanel')).CityExplorePanel);
 const ExploreTransitLayer = lazyPanel('城市线网', async () => (await import('../../components/ExploreTransitLayer')).ExploreTransitLayer);
+const GeometryDebugPanel = lazy(async () => ({ default: (await import('../../components/GeometryDebugPanel')).GeometryDebugPanel }));
+const DrawingTools = lazy(async () => ({ default: (await import('../editor/DrawingTools')).DrawingTools }));
+const EditorMapPick = lazy(async () => ({ default: (await import('../editor/EditorMapPick')).EditorMapPick }));
+const EditorSearchBar = lazy(async () => ({ default: (await import('../editor/EditorSearchBar')).EditorSearchBar }));
+const EditorStopList = lazy(async () => ({ default: (await import('../editor/EditorStopList')).EditorStopList }));
+const RouteFamilyWindow = lazy(async () => ({ default: (await import('./RouteFamilyWindow')).RouteFamilyWindow }));
 
-export interface MapOverlaysProps {
-  mapInstance: any;
-  mapRef: React.MutableRefObject<any>;
+export interface MapOverlaysLayoutVM {
+  mapInstance: AMapMap | null;
+  mapRef: React.MutableRefObject<AMapMap | null>;
   containerRef: React.RefObject<HTMLDivElement | null>;
   mapDockRef: React.RefObject<HTMLElement | null>;
   editorPage: boolean;
   gamePage: boolean;
   reviewing: boolean;
+  foregroundTransit: boolean;
+  lineThickness: 'thick' | 'thin';
+  routeEditorEnabled: boolean;
+  drawingOverlays: React.ReactNode;
+}
+
+export interface MapOverlaysSessionVM {
   editorTab: EditorTab;
   setEditorTab: React.Dispatch<React.SetStateAction<EditorTab>>;
   isDrawingMode: boolean;
@@ -70,19 +78,22 @@ export interface MapOverlaysProps {
   isAnswering: boolean;
   showMinigameModal: boolean;
   isMinigameActiveRef: React.MutableRefObject<boolean>;
-  routeEditorEnabled: boolean;
-  searchVersionRef: React.MutableRefObject<number>;
-  viewportSelectionRef: React.MutableRefObject<ViewportTransitSelection | null>;
-  fetchedLinesCache: React.MutableRefObject<Map<string, BusLine>>;
-  stopCountCacheRef: React.MutableRefObject<Map<string, number>>;
-  foregroundTransit: boolean;
-  lineThickness: 'thick' | 'thin';
   drawnPoints: DrawnNode[];
   activeBusLine: any | null;
   boxSelectedStops: any[];
   setBoxSelectedStops: React.Dispatch<React.SetStateAction<any[]>>;
   stationConnectivityCard: any;
   setStationConnectivityCard: any;
+}
+
+export interface MapOverlaysRefsVM {
+  searchVersionRef: React.MutableRefObject<number>;
+  viewportSelectionRef: React.MutableRefObject<ViewportTransitSelection | null>;
+  fetchedLinesCache: React.MutableRefObject<Map<string, BusLine>>;
+  stopCountCacheRef: React.MutableRefObject<Map<string, number>>;
+}
+
+export interface MapOverlaysFeaturesVM {
   prefs: ReturnType<typeof useMapPreferences>;
   modals: ReturnType<typeof useAccountAndModals>;
   cityData: ReturnType<typeof useCityDataState>;
@@ -92,16 +103,26 @@ export interface MapOverlaysProps {
   enterExplore: (cityName: string) => void;
   search: ReturnType<typeof useMapSearch>;
   editor: ReturnType<typeof useEditorSession>;
+}
+
+export interface MapOverlaysAccountVM {
   gameAccount: any;
   setGameAccount: (account: any) => void;
   gameAccessToken: string;
   setGameAccessToken: (token: string) => void;
   gameAuthLoading: boolean;
   setGameAuthLoading: (loading: boolean) => void;
-  drawingOverlays: React.ReactNode;
 }
 
-export function MapOverlays(props: MapOverlaysProps) {
+export interface MapOverlaysProps {
+  layout: MapOverlaysLayoutVM;
+  session: MapOverlaysSessionVM;
+  refs: MapOverlaysRefsVM;
+  features: MapOverlaysFeaturesVM;
+  account: MapOverlaysAccountVM;
+}
+
+export function MapOverlays({ layout, session, refs, features, account }: MapOverlaysProps) {
   const {
     mapInstance,
     mapRef,
@@ -110,6 +131,12 @@ export function MapOverlays(props: MapOverlaysProps) {
     editorPage,
     gamePage,
     reviewing,
+    foregroundTransit,
+    lineThickness,
+    routeEditorEnabled,
+    drawingOverlays,
+  } = layout;
+  const {
     editorTab,
     setEditorTab,
     isDrawingMode,
@@ -117,19 +144,20 @@ export function MapOverlays(props: MapOverlaysProps) {
     isAnswering,
     showMinigameModal,
     isMinigameActiveRef,
-    routeEditorEnabled,
-    searchVersionRef,
-    viewportSelectionRef,
-    fetchedLinesCache,
-    stopCountCacheRef,
-    foregroundTransit,
-    lineThickness,
     drawnPoints,
     activeBusLine,
     boxSelectedStops,
     setBoxSelectedStops,
     stationConnectivityCard,
     setStationConnectivityCard,
+  } = session;
+  const {
+    searchVersionRef,
+    viewportSelectionRef,
+    fetchedLinesCache,
+    stopCountCacheRef,
+  } = refs;
+  const {
     prefs,
     modals,
     cityData,
@@ -139,14 +167,15 @@ export function MapOverlays(props: MapOverlaysProps) {
     enterExplore,
     search,
     editor,
+  } = features;
+  const {
     gameAccount,
     setGameAccount,
     gameAccessToken,
     setGameAccessToken,
     gameAuthLoading,
     setGameAuthLoading,
-    drawingOverlays,
-  } = props;
+  } = account;
 
   const geometryDebug = import.meta.env.DEV && typeof window !== 'undefined'
     && new URLSearchParams(window.location.search).has('debugGeometry');
@@ -211,34 +240,36 @@ export function MapOverlays(props: MapOverlaysProps) {
   );
 
   const editorTools = isDrawingMode && (
-    <DrawingTools
-      editorLineStatus={editor.editorLineStatus}
-      setEditorLineStatus={editor.setEditorLineStatus}
-      drawingSubMode={editor.drawingSubMode}
-      setDrawingSubMode={editor.setDrawingSubMode}
-      pointCount={drawnPoints.length}
-      edgeCount={editor.drawnEdges.length}
-      selectedPointIdx={editor.selectedPointIdx}
-      selectedEdgeId={editor.selectedEdgeId}
-      isSelectedStop={editor.selectedPointIdx !== null && Boolean(drawnPoints[editor.selectedPointIdx]?.isStop)}
-      canUndo={Boolean(editor.undoStack.length)}
-      canRedo={Boolean(editor.redoStack.length)}
-      hasExistingDirection={Boolean(editor.editorTarget?.target || editor.editorTarget?.draft?.missingTarget)}
-      wasSuspended={Boolean(editor.editorTarget?.line.suspended)}
-      handleAddStopAtSelected={editor.handleAddStopAtSelected}
-      handleClearStopAtIndex={editor.handleClearStopAtIndex}
-      handleDeleteDrawingEdge={editor.handleDeleteDrawingEdge}
-      handleDeletePointAtIndex={editor.handleDeletePointAtIndex}
-      handleUndo={editor.handleUndo}
-      handleRedo={editor.handleRedo}
-      openNoticeManually={editor.openNoticeManually}
-      handleOpenSubmitDialog={editor.handleOpenSubmitDialog}
-      editorSubmitting={editor.editorSubmitting}
-      showExitConfirm={editor.showExitConfirm}
-      setShowExitConfirm={editor.setShowExitConfirm}
-      onDiscard={() => { if (editor.activeWorkspace) editor.removeWorkspaceLine(editor.activeWorkspace); else editor.endEditorDrawing(); }}
-      endEditorDrawing={editor.endEditorDrawing}
-    />
+    <Suspense fallback={null}>
+      <DrawingTools
+        editorLineStatus={editor.editorLineStatus}
+        setEditorLineStatus={editor.setEditorLineStatus}
+        drawingSubMode={editor.drawingSubMode}
+        setDrawingSubMode={editor.setDrawingSubMode}
+        pointCount={drawnPoints.length}
+        edgeCount={editor.drawnEdges.length}
+        selectedPointIdx={editor.selectedPointIdx}
+        selectedEdgeId={editor.selectedEdgeId}
+        isSelectedStop={editor.selectedPointIdx !== null && Boolean(drawnPoints[editor.selectedPointIdx]?.isStop)}
+        canUndo={Boolean(editor.undoStack.length)}
+        canRedo={Boolean(editor.redoStack.length)}
+        hasExistingDirection={Boolean(editor.editorTarget?.target || editor.editorTarget?.draft?.missingTarget)}
+        wasSuspended={Boolean(editor.editorTarget?.line.suspended)}
+        handleAddStopAtSelected={editor.handleAddStopAtSelected}
+        handleClearStopAtIndex={editor.handleClearStopAtIndex}
+        handleDeleteDrawingEdge={editor.handleDeleteDrawingEdge}
+        handleDeletePointAtIndex={editor.handleDeletePointAtIndex}
+        handleUndo={editor.handleUndo}
+        handleRedo={editor.handleRedo}
+        openNoticeManually={editor.openNoticeManually}
+        handleOpenSubmitDialog={editor.handleOpenSubmitDialog}
+        editorSubmitting={editor.editorSubmitting}
+        showExitConfirm={editor.showExitConfirm}
+        setShowExitConfirm={editor.setShowExitConfirm}
+        onDiscard={() => { if (editor.activeWorkspace) editor.removeWorkspaceLine(editor.activeWorkspace); else editor.endEditorDrawing(); }}
+        endEditorDrawing={editor.endEditorDrawing}
+      />
+    </Suspense>
   );
 
   return (
@@ -247,7 +278,11 @@ export function MapOverlays(props: MapOverlaysProps) {
       data-editor-family={editorPage && !reviewing && !editor.workspaceCollapsed ? 'true' : undefined}
       data-editor-state={editorPage ? reviewing ? 'review' : isDrawingMode ? 'editing' : gameAccount ? 'ready' : 'guest' : undefined}
     >
-      {geometryDebug && mapInstance && <GeometryDebugPanel map={mapInstance} />}
+      {geometryDebug && mapInstance && (
+        <Suspense fallback={null}>
+          <GeometryDebugPanel map={mapInstance} />
+        </Suspense>
+      )}
 
       <AnimatePresence>
         {modals.apiErrorNotification && (
@@ -539,59 +574,67 @@ export function MapOverlays(props: MapOverlaysProps) {
             id="amap-container"
           />
           {editorPage && !reviewing && editor.editorPick && containerRef.current && (
-            <EditorMapPick
-              pick={editor.editorPick}
-              width={containerRef.current.clientWidth}
-              height={containerRef.current.clientHeight}
-              close={() => editor.setEditorPick(undefined)}
-              addStation={station => {
-                editor.setEditorPick(undefined);
-                if (!gameAccount) { modals.openSignIn(); return; }
-                if (editor.workspaceReady) editor.addPickedStation(station);
-              }}
-              addRoute={route => {
-                editor.setEditorPick(undefined);
-                if (!gameAccount || editor.workspaceReady) void editor.openWorkspaceDirection(route);
-              }}
-            />
+            <Suspense fallback={null}>
+              <EditorMapPick
+                pick={editor.editorPick}
+                width={containerRef.current.clientWidth}
+                height={containerRef.current.clientHeight}
+                close={() => editor.setEditorPick(undefined)}
+                addStation={station => {
+                  editor.setEditorPick(undefined);
+                  if (!gameAccount) { modals.openSignIn(); return; }
+                  if (editor.workspaceReady) editor.addPickedStation(station);
+                }}
+                addRoute={route => {
+                  editor.setEditorPick(undefined);
+                  if (!gameAccount || editor.workspaceReady) void editor.openWorkspaceDirection(route);
+                }}
+              />
+            </Suspense>
           )}
-          {editorPage && !reviewing && <EditorSearchBar search={search} currentCity={cityData.currentCity} />}
+          {editorPage && !reviewing && (
+            <Suspense fallback={null}>
+              <EditorSearchBar search={search} currentCity={cityData.currentCity} />
+            </Suspense>
+          )}
           {editorPage && !reviewing && isDrawingMode && !isEditorDeleted && (
-            <EditorStopList
-              key={editor.editorTarget?.draft?.localId}
-              drawnPoints={drawnPoints}
-              drawnEdges={editor.drawnEdges as DrawnEdge[]}
-              reference={editor.editorTarget?.originalPoints}
-              selectedPointIdx={editor.selectedPointIdx}
-              reversePending={editor.reversePending}
-              pendingPlatforms={editor.pendingPlatforms}
-              editorStopsOpen={editor.editorStopsOpen}
-              setEditorStopsOpen={editor.setEditorStopsOpen}
-              onSwap={editor.swapEditorStops}
-              resolvePlatform={editor.resolvePlatform}
-              handleClearStopAtIndex={editor.handleClearStopAtIndex}
-              handleDeletePointAtIndex={editor.handleDeletePointAtIndex}
-              onFocus={(index, zoom) => {
-                const point = drawnPoints[index];
-                if (!zoom) editor.setSelectedEdgeId(null);
-                editor.setSelectedPointIdx(index);
-                if (zoom) mapInstance?.setZoomAndCenter(zoom, [point.lng, point.lat]);
-                else mapInstance?.setCenter([point.lng, point.lat]);
-              }}
-              onRename={(index, name) => {
-                editor.setSelectedEdgeId(null);
-                editor.setSelectedPointIdx(index);
-                editor.setNamingStopIdx(index);
-                editor.setNamingValue(name);
-              }}
-              onConfirmDirection={() => {
-                editor.setEditorTarget(target => {
-                  const draft = target?.draft;
-                  if (!target || !draft?.workspace) return target;
-                  return { ...target, draft: { ...draft, workspace: { ...draft.workspace, reversePending: false } } };
-                });
-              }}
-            />
+            <Suspense fallback={null}>
+              <EditorStopList
+                key={editor.editorTarget?.draft?.localId}
+                drawnPoints={drawnPoints}
+                drawnEdges={editor.drawnEdges as DrawnEdge[]}
+                reference={editor.editorTarget?.originalPoints}
+                selectedPointIdx={editor.selectedPointIdx}
+                reversePending={editor.reversePending}
+                pendingPlatforms={editor.pendingPlatforms}
+                editorStopsOpen={editor.editorStopsOpen}
+                setEditorStopsOpen={editor.setEditorStopsOpen}
+                onSwap={editor.swapEditorStops}
+                resolvePlatform={editor.resolvePlatform}
+                handleClearStopAtIndex={editor.handleClearStopAtIndex}
+                handleDeletePointAtIndex={editor.handleDeletePointAtIndex}
+                onFocus={(index, zoom) => {
+                  const point = drawnPoints[index];
+                  if (!zoom) editor.setSelectedEdgeId(null);
+                  editor.setSelectedPointIdx(index);
+                  if (zoom) mapInstance?.setZoomAndCenter(zoom, [point.lng, point.lat]);
+                  else mapInstance?.setCenter([point.lng, point.lat]);
+                }}
+                onRename={(index, name) => {
+                  editor.setSelectedEdgeId(null);
+                  editor.setSelectedPointIdx(index);
+                  editor.setNamingStopIdx(index);
+                  editor.setNamingValue(name);
+                }}
+                onConfirmDirection={() => {
+                  editor.setEditorTarget(target => {
+                    const draft = target?.draft;
+                    if (!target || !draft?.workspace) return target;
+                    return { ...target, draft: { ...draft, workspace: { ...draft.workspace, reversePending: false } } };
+                  });
+                }}
+              />
+            </Suspense>
           )}
           {isDrawingMode && editor.drawingHint && (
             <div role="status" className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 max-w-[90%] rounded-full bg-slate-900/88 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
@@ -921,23 +964,25 @@ export function MapOverlays(props: MapOverlaysProps) {
         />
 
         {!editorPage && !routeSel.plannerMapMode && !isAnswering && !stationConnectivityCard && routeSel.routeFamily && (
-          <RouteFamilyWindow
-            key={routeSel.routeFamily.city + ':' + routeSel.routeFamily.name}
-            family={routeSel.routeFamily}
-            signedIn={Boolean(gameAccount)}
-            onPreview={routeSel.previewRouteDirection}
-            renderStops={renderDirectionStops}
-            onClose={routeSel.closeRouteCards}
-            onBack={routeSel.routeFamily.initial || routeSel.selectedStop || routeSel.selectedSegmentLines ? routeSel.backFromRouteFamily : undefined}
-            onSignIn={() => { routeSel.setRouteFamily(undefined); modals.openSignIn(); }}
-            onEdit={routeEditorEnabled && routeSel.routeFamily.city !== '全国'
-              ? event => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-                event.preventDefault();
-                editor.enterEditor(event.currentTarget.href);
-              }
-              : undefined}
-          />
+          <Suspense fallback={null}>
+            <RouteFamilyWindow
+              key={routeSel.routeFamily.city + ':' + routeSel.routeFamily.name}
+              family={routeSel.routeFamily}
+              signedIn={Boolean(gameAccount)}
+              onPreview={routeSel.previewRouteDirection}
+              renderStops={renderDirectionStops}
+              onClose={routeSel.closeRouteCards}
+              onBack={routeSel.routeFamily.initial || routeSel.selectedStop || routeSel.selectedSegmentLines ? routeSel.backFromRouteFamily : undefined}
+              onSignIn={() => { routeSel.setRouteFamily(undefined); modals.openSignIn(); }}
+              onEdit={routeEditorEnabled && routeSel.routeFamily.city !== '全国'
+                ? event => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                  event.preventDefault();
+                  editor.enterEditor(event.currentTarget.href);
+                }
+                : undefined}
+            />
+          </Suspense>
         )}
 
         <StationCoverageCard

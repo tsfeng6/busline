@@ -1,6 +1,14 @@
 import { useGameCatalog } from './useGameCatalog';
 import { useGameClock, useGameClockState } from './useGameClock';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  gameLobbyReducer,
+  gameReviewReducer,
+  initialGameLobbyState,
+  initialGameReviewState,
+  makeLobbySetter,
+  makeReviewSetter,
+} from './gameSessionReducer';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ContestRegionId } from '../../components/GameLobby';
 import type { GameFeedback, GameHint, GameHistoryItem, GameQuestionData, GameState, UnansweredQuestion } from '../../types/game';
 import type { MapMode } from '../../types/map';
@@ -34,20 +42,30 @@ export function useGameSession({
   gamePage, gameAccount, gameAccessToken, readMapMode, setMapMode, clearMapStateForMinigame,
   resetQuestionMap, resetCountyMask, clearGameOverlays, openSignIn,
 }: GameSessionOptions) {
-  const [gameDivision, setGameDivision] = useState<'contest' | 'simulation'>('contest');
-  const [contestRegion, setContestRegion] = useState<ContestRegionId | null>(null);
-  const [contest, setContest] = useState<(typeof contests)[number]>(contests[0]);
-  const [contestTags, setContestTags] = useState<string[]>([]);
-  const [simulationMode, setSimulationMode] = useState<GameMode>('line');
-  const [simulationTags, setSimulationTags] = useState<string[]>([]);
+  const [lobby, dispatchLobby] = useReducer(gameLobbyReducer, initialGameLobbyState);
+  const {
+    gameDivision, contestRegion, contest, contestTags, simulationMode, simulationTags,
+    gameMode, gameCity, gameProvince, gameCountyProvince,
+  } = lobby;
+  const {
+    setGameDivision, setContestRegion, setContest, setContestTags, setSimulationMode, setSimulationTags,
+    setGameMode, setGameCity, setGameProvince, setGameCountyProvince,
+  } = useMemo(() => ({
+    setGameDivision: makeLobbySetter(dispatchLobby, 'gameDivision'),
+    setContestRegion: makeLobbySetter(dispatchLobby, 'contestRegion'),
+    setContest: makeLobbySetter(dispatchLobby, 'contest'),
+    setContestTags: makeLobbySetter(dispatchLobby, 'contestTags'),
+    setSimulationMode: makeLobbySetter(dispatchLobby, 'simulationMode'),
+    setSimulationTags: makeLobbySetter(dispatchLobby, 'simulationTags'),
+    setGameMode: makeLobbySetter(dispatchLobby, 'gameMode'),
+    setGameCity: makeLobbySetter(dispatchLobby, 'gameCity'),
+    setGameProvince: makeLobbySetter(dispatchLobby, 'gameProvince'),
+    setGameCountyProvince: makeLobbySetter(dispatchLobby, 'gameCountyProvince'),
+  }), []);
   useEffect(() => {
     if (gamePage) document.title = '巴士猜线';
   }, [gamePage]);
   const showMinigameModal = gamePage;
-  const [gameMode, setGameMode] = useState<GameMode | null>(null);
-  const [gameCity, setGameCity] = useState('北京市');
-  const [gameProvince, setGameProvince] = useState('北京市');
-  const [gameCountyProvince, setGameCountyProvince] = useState('浙江省');
   const [gameState, setGameState] = useState<GameState>('menu');
   const [gameLoading, setGameLoading] = useState(false);
   const [gameScore, setGameScore] = useState(0);
@@ -104,12 +122,20 @@ export function useGameSession({
   const [gameFeedback, setGameFeedback] = useState<GameFeedback | null>(null);
   const [gameHistory, setGameHistory] = useState<GameHistoryItem[]>([]);
   const currentGameQuestionRef = useRef<UnansweredQuestion | null>(null);
-  const [reviewIndex, setReviewIndex] = useState(0);
-  const [reviewShowBasemap, setReviewShowBasemap] = useState(true);
-  const [reviewShowStops, setReviewShowStops] = useState(true);
-  const [reviewAutoPlay, setReviewAutoPlay] = useState(false);
-  const [reviewNetworkStatus, setReviewNetworkStatus] = useState('');
-  const [reviewHoveredStop, setReviewHoveredStop] = useState<string | null>(null);
+  const [review, dispatchReview] = useReducer(gameReviewReducer, initialGameReviewState);
+  const {
+    reviewIndex, reviewShowBasemap, reviewShowStops, reviewAutoPlay, reviewNetworkStatus, reviewHoveredStop,
+  } = review;
+  const {
+    setReviewIndex, setReviewShowBasemap, setReviewShowStops, setReviewAutoPlay, setReviewNetworkStatus, setReviewHoveredStop,
+  } = useMemo(() => ({
+    setReviewIndex: makeReviewSetter(dispatchReview, 'reviewIndex'),
+    setReviewShowBasemap: makeReviewSetter(dispatchReview, 'reviewShowBasemap'),
+    setReviewShowStops: makeReviewSetter(dispatchReview, 'reviewShowStops'),
+    setReviewAutoPlay: makeReviewSetter(dispatchReview, 'reviewAutoPlay'),
+    setReviewNetworkStatus: makeReviewSetter(dispatchReview, 'reviewNetworkStatus'),
+    setReviewHoveredStop: makeReviewSetter(dispatchReview, 'reviewHoveredStop'),
+  }), []);
   const prevMapModeBeforeGameRef = useRef<'normal' | 'satellite' | 'blank' | null>(null);
   const gameSessionIdRef = useRef(0);
   const activeContestRef = useRef<{

@@ -21,6 +21,8 @@ import { createRouteHighlight } from './createRouteHighlight';
 import { createRouteCardActions } from './routeCardActions';
 import type { RouteFamily } from './RouteFamilyWindow';
 import { selectStationPlatforms, stationPlatformsAt } from './selectionCards';
+import { useBoxSelection } from './useBoxSelection';
+import { usePlannerOverlay } from './usePlannerOverlay';
 import { useSelectionPin } from './useSelectionPin';
 
 export interface UseRouteSelectionOptions {
@@ -163,12 +165,6 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     parseLineInfo,
   } = options;
 
-  const [isBoxSelectMode, setIsBoxSelectMode] = useState(false);
-  const [isBoxSelecting, setIsBoxSelecting] = useState(false);
-  const [boxSelectStartPos, setBoxSelectStartPos] = useState<{ x: number; y: number } | null>(null);
-  const [boxSelectEndPos, setBoxSelectEndPos] = useState<{ x: number; y: number } | null>(null);
-  const [isBoxPanelCollapsed, setIsBoxPanelCollapsed] = useState(false);
-
   const selectionAddressVersionRef = useRef(0);
   const [selectedSegmentLines, setSelectedSegmentLines] = useState<string[] | null>(null);
   useEffect(() => {
@@ -185,259 +181,70 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
   const [routeFamily, setRouteFamily] = useState<RouteFamily>();
   const [topCard, setTopCard] = useState<'stop' | 'line'>('stop');
 
-  const [showBusPlanner, setShowBusPlanner] = useState(false);
-  const [plannerPreloading, setPlannerPreloading] = useState(false);
-  const [plannerRouteVisible, setPlannerRouteVisible] = useState(false);
-  const [plannerMapSelection, setPlannerMapSelection] = useState<PlannerMapSelection | null>(null);
-  const plannerOverlaysRef = useRef<any[]>([]);
-  const plannerMapModeRef = useRef(false);
-  const plannerMapHitRef = useRef<((point: Point) => PlannerMapSelection | null) | null>(null);
-  const plannerMapFocusRef = useRef<((selection: PlannerMapSelection | null) => void) | null>(null);
-  useEffect(() => { plannerMapFocusRef.current?.(plannerMapSelection); }, [plannerMapSelection]);
-  const plannerSearchVersionRef = useRef(0);
+  const {
+    showBusPlanner,
+    setShowBusPlanner,
+    plannerPreloading,
+    setPlannerPreloading,
+    plannerRouteVisible,
+    plannerMapSelection,
+    setPlannerMapSelection,
+    plannerMapMode,
+    plannerMapModeRef,
+    plannerSearchVersionRef,
+    setPlannerStopPicker,
+    selectPlannerStop,
+    handlePlannerMapClick,
+    clearBusPlan,
+    drawBusPlan,
+  } = usePlannerOverlay({
+    mapRef,
+    viewportSelectionRef,
+    isMinigameActiveRef,
+    searchVersionRef,
+    onEnterPlannerMode: () => {
+      selectedViewportRoutesRef.current = [];
+      setSelectedStop(null);
+      setSelectedSegmentLines(null);
+      setSelectedSegmentName(null);
+      setSelectedSegmentAddress(null);
+      setStationConnectivityCard(null);
+      setSelectionPos(null);
+    },
+  });
 
-  const clearBusPlan = () => {
-    if (plannerOverlaysRef.current.length) mapRef.current?.remove(plannerOverlaysRef.current);
-    plannerOverlaysRef.current = [];
-    plannerMapHitRef.current = null;
-    plannerMapFocusRef.current = null;
-    setPlannerRouteVisible(false);
-    setPlannerMapSelection(null);
-  };
-
-  const plannerStopPickerRef = useRef<((station: PlannerPoint) => void) | null>(null);
-  const setPlannerStopPicker = useCallback((handler: ((station: PlannerPoint) => void) | null) => {
-    plannerStopPickerRef.current = handler;
-  }, []);
-
-  const selectPlannerStop = (station: PlannerPoint, lines: readonly string[]): boolean => {
-    const pick = plannerStopPickerRef.current;
-    if (!pick) return false;
-    if (station.city && station.name && lines.some(isLocalBusLine)) pick(station);
-    return true;
-  };
-
-  const pickPlannerMapStop = (point: Point, map: AMapMap): boolean => {
-    if (!plannerStopPickerRef.current) return false;
-    const pixel = map.lngLatToContainer(point);
-    let nearest = 11;
-    let selected: ViewportStop | undefined;
-    for (const stop of viewportSelectionRef.current?.stops() ?? []) {
-      if (!stop.city || !stop.lines.some(isLocalBusLine)) continue;
-      const target = map.lngLatToContainer(getLatLng(stop.location));
-      const distance = Math.hypot(pixel.x - target.x, pixel.y - target.y);
-      if (distance < nearest) { nearest = distance; selected = stop; }
-    }
-    if (selected) {
-      selectPlannerStop({ city: selected.city, name: selected.name, location: getLatLng(selected.location) }, selected.lines);
-    }
-    return true;
-  };
-
-  const handlePlannerMapClick = (point: Point, map: AMapMap, fallback?: PlannerMapSelection): boolean => {
-    if (!plannerMapModeRef.current) return false;
-    const validPoint = point.every(Number.isFinite);
-    if (validPoint && pickPlannerMapStop(point, map)) return true;
-    if (plannerStopPickerRef.current) return true;
-    const selection = (validPoint ? plannerMapHitRef.current?.(point) : null) ?? fallback;
-    if (selection) setPlannerMapSelection(selection);
-    return true;
-  };
-
-  const plannerMapMode = showBusPlanner;
-  plannerMapModeRef.current = plannerMapMode;
-  useEffect(() => {
-    if (!plannerMapMode) return;
-    selectedViewportRoutesRef.current = [];
-    setSelectedStop(null);
-    setSelectedSegmentLines(null);
-    setSelectedSegmentName(null);
-    setSelectedSegmentAddress(null);
-    setStationConnectivityCard(null);
-    setSelectionPos(null);
-  }, [plannerMapMode]);
-
-  const boxSelectedLines = useMemo(() => {
-    const linesSet = new Set<string>();
-    boxSelectedStops.forEach(stop => {
-      if (stop.lines) {
-        stop.lines.forEach((l: string) => {
-          if (isValidBusLineName(l)) {
-            if (!showUserSubmittedData) {
-              const isUserLine = approvedUserLines.some(ul => ul.name === l)
-                || fetchedLinesCache.current?.get(l)?.isUserSubmitted;
-              if (isUserLine) return;
-            }
-            linesSet.add(l);
-          }
-        });
-      }
-    });
-    return Array.from(linesSet).sort();
-  }, [boxSelectedStops, showUserSubmittedData, approvedUserLines]);
-
-  const mergedSelectedStops = useMemo(() => {
-    const mapByName = new Map<string, {
-      name: string;
-      keys: string[];
-      lines: Set<string>;
-      locations: any[];
-    }>();
-
-    boxSelectedStops.forEach((stop: any) => {
-      const name = stop.name;
-      let existing = mapByName.get(name);
-      if (!existing) {
-        existing = { name, keys: [], lines: new Set<string>(), locations: [] };
-        mapByName.set(name, existing);
-      }
-      existing.keys.push(stop.key);
-      if (stop.location) existing.locations.push(stop.location);
-      if (stop.lines) {
-        stop.lines.forEach((l: string) => {
-          if (isValidBusLineName(l)) existing!.lines.add(l);
-        });
-      }
-    });
-
-    return Array.from(mapByName.values()).map(g => ({
-      name: g.name,
-      key: g.keys[0],
-      keys: g.keys,
-      lines: Array.from(g.lines),
-      location: g.locations[0],
-    }));
-  }, [boxSelectedStops]);
-
-  const removeBoxStops = (keys: string[]) => {
-    const removal = new Set(keys);
-    setBoxSelectedStops(previous => previous.filter(stop => !removal.has(stop.key)));
-  };
-
-  const handleBoxSelectMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    setBoxSelectStartPos({ x, y });
-    setBoxSelectEndPos({ x, y });
-    setIsBoxSelecting(true);
-  };
-
-  const handleBoxSelectMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isBoxSelecting || !boxSelectStartPos) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    setBoxSelectEndPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
-  };
-
-  const handleBoxSelectMouseUp = async (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isBoxSelecting || !boxSelectStartPos || !boxSelectEndPos) {
-      setIsBoxSelecting(false);
-      return;
-    }
-    setIsBoxSelecting(false);
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x1 = boxSelectStartPos.x;
-    const y1 = boxSelectStartPos.y;
-    const x2 = e.clientX - rect.left;
-    const y2 = e.clientY - rect.top;
-    const width = Math.abs(x2 - x1);
-    const height = Math.abs(y2 - y1);
-    const map = mapRef.current;
-    if (!map) return;
-
-    const isClick = width < 5 && height < 5;
-    const extend = e.ctrlKey || e.metaKey;
-    const selected: any[] = [];
-    let nearest = 25;
-    const consider = (stop: any, center: any) => {
-      if (!stop || !center) return;
-      const { x, y } = map.lngLatToContainer(center);
-      if (isClick) {
-        const distance = Math.hypot(x - x1, y - y1);
-        if (distance < nearest) {
-          nearest = distance;
-          selected[0] = stop;
-        }
-      } else if (x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && y >= Math.min(y1, y2) && y <= Math.max(y1, y2)) {
-        selected.push(stop);
-      }
-    };
-    for (const overlay of markerGroupRef.current?.getOverlays() || []) {
-      const key = overlay.getExtData?.<{ key?: string }>()?.key;
-      const stop = key ? allMapStopsRef.current.get(key) : undefined;
-      if (stop) consider({ ...stop, key }, overlay.getCenter?.());
-    }
-    for (const stop of viewportSelectionRef.current?.stops() || []) consider(stop, getLatLng(stop.location));
-    setBoxSelectedStops(previous => {
-      if (!extend) return selected;
-      const next = new Map(previous.map(stop => [stop.key, stop]));
-      for (const stop of selected) {
-        if (isClick && next.has(stop.key)) next.delete(stop.key);
-        else next.set(stop.key, stop);
-      }
-      return [...next.values()];
-    });
-    setBoxSelectStartPos(null);
-    setBoxSelectEndPos(null);
-  };
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (isBoxSelectMode) {
-      map.setStatus({ dragEnable: false, doubleClickZoom: false });
-    } else {
-      map.setStatus({ dragEnable: true, doubleClickZoom: true });
-    }
-  }, [isBoxSelectMode]);
-
-  useEffect(() => {
-    if (!markerGroupRef.current) return;
-    const overlays = markerGroupRef.current.getOverlays();
-    const selectedKeys = new Set(boxSelectedStops.map(s => s.key));
-    overlays.forEach(o => {
-      const ext = o.getExtData ? o.getExtData<{ key?: string; originalColor?: string }>() : null;
-      if (ext && ext.key) {
-        const isSelected = selectedKeys.has(ext.key);
-        if (isSelected) {
-          o.setOptions?.({
-            strokeColor: '#B56666',
-            strokeWeight: 2,
-            radius: TRANSIT_STOP_RADIUS,
-            fillColor: '#F5DDDD',
-          });
-          if (o.setZIndex) o.setZIndex(100);
-        } else {
-          const count = stopCountCacheRef.current.get(ext.key) || 0;
-          const originalColor = stationLineStatsRef.current ? getStopColor(count, '#346DB3') : '#346DB3';
-          o.setOptions({
-            strokeColor: '#fff',
-            strokeWeight: 1.5,
-            radius: TRANSIT_STOP_RADIUS,
-            fillColor: originalColor,
-          });
-          if (o.setZIndex) o.setZIndex(30);
-        }
-      }
-    });
-  }, [boxSelectedStops, cacheUpdateTick, stationLineStats]);
-
-  useEffect(() => {
-    const AMap = window.AMap;
-    if (!mapInstance || !AMap || showMinigameModal) return;
-    const markers = boxSelectedStops.filter(stop => stop.key.startsWith('tile:')).map(stop => new AMap.CircleMarker({
-      center: getLatLng(stop.location),
-      radius: TRANSIT_STOP_RADIUS,
-      fillColor: '#f5dddd',
-      strokeColor: '#b56666',
-      strokeWeight: 2,
-      zIndex: 101,
-      bubble: true,
-    }));
-    if (markers.length) mapInstance.add(markers);
-    return () => { if (markers.length) mapInstance.remove(markers); };
-  }, [boxSelectedStops, mapInstance, showMinigameModal]);
+  const {
+    isBoxSelectMode,
+    setIsBoxSelectMode,
+    isBoxSelecting,
+    boxSelectStartPos,
+    boxSelectEndPos,
+    isBoxPanelCollapsed,
+    setIsBoxPanelCollapsed,
+    boxSelectedLines,
+    mergedSelectedStops,
+    removeBoxStops,
+    handleBoxSelectMouseDown,
+    handleBoxSelectMouseMove,
+    handleBoxSelectMouseUp,
+  } = useBoxSelection({
+    mapRef,
+    mapInstance,
+    markerGroupRef,
+    allMapStopsRef,
+    fetchedLinesCache,
+    stopCountCacheRef,
+    viewportSelectionRef,
+    showMinigameModal,
+    showUserSubmittedData,
+    approvedUserLines,
+    cacheUpdateTick,
+    stationLineStats,
+    stationLineStatsRef,
+    getStopColor,
+    boxSelectedStops,
+    setBoxSelectedStops,
+  });
 
   const fetchStopDetails = async (
     name: string,
@@ -1029,116 +836,6 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     activeRawMarkersRef.current = [];
     roadStopsDataRef.current.clear();
     activeBusLinePolylineRef.current = null;
-  };
-
-  const drawBusPlan = (plan: BusPlan) => {
-    const map = mapRef.current;
-    const AMap = window.AMap;
-    if (!map || !AMap || isMinigameActiveRef.current || plannerSearchVersionRef.current !== searchVersionRef.current) {
-      throw new Error('地图状态已改变，请重新规划。');
-    }
-    if (plannerOverlaysRef.current.length) map.remove(plannerOverlaysRef.current);
-    setPlannerMapSelection(null);
-    const overlays: AMapOverlay[] = [];
-    const markers = plannerTransferMarkers(plan.steps);
-    const stepOverlays = new Map<number, { border: AMapOverlay; line: AMapOverlay; walking: boolean }>();
-    const markerOverlays: AMapOverlay[] = [];
-    let routeIndex: RouteRenderIndex | undefined;
-    plannerMapHitRef.current = point => {
-      const project = (coord: Point) => map.lngLatToContainer(coord);
-      const pixel = project(point);
-      const bounds = map.getBounds();
-      const { width, height } = map.getSize();
-      const southwest = bounds?.getSouthWest();
-      const northeast = bounds?.getNorthEast();
-      const searchRadius = southwest && northeast && width > 0 && height > 0
-        ? 12 * Math.hypot((northeast.lng - southwest.lng) / width, (northeast.lat - southwest.lat) / height)
-        : 0.0002;
-      routeIndex ??= new RouteRenderIndex(plan.steps.map(({ path }, index) => ({
-        name: String(index),
-        path,
-        displayPath: path,
-      })));
-      return pickPlannerMapSelection(point, pixel, project, searchRadius, routeIndex, markers);
-    };
-    plan.steps.forEach((step, index) => {
-      if (step.path.length < 2) return;
-      const walking = step.mode === 'WALK';
-      const opts = {
-        path: step.path,
-        strokeStyle: 'solid',
-        strokeOpacity: 1,
-        lineJoin: 'round',
-        lineCap: 'round',
-        cursor: 'pointer',
-        bubble: false,
-      };
-      const border = new AMap.Polyline({ ...opts, strokeColor: walking ? '#115e59' : '#775419', strokeWeight: walking ? 6 : 9, zIndex: 80 });
-      const line = new AMap.Polyline({ ...opts, strokeColor: walking ? '#14b8a6' : '#FFD43B', strokeWeight: walking ? 4 : 7, zIndex: 81 });
-      for (const overlay of [border, line]) {
-        overlay.on('click', (event: AMapEvent) => {
-          if (event?.lnglat) handlePlannerMapClick(getLatLng(event.lnglat), map, { kind: 'step', indices: [index] });
-          else if (plannerMapModeRef.current && !plannerStopPickerRef.current) setPlannerMapSelection({ kind: 'step', indices: [index] });
-        });
-      }
-      stepOverlays.set(index, { border, line, walking });
-      overlays.push(border, line);
-    });
-    markers.forEach(({ center }, index) => {
-      const marker = new AMap.CircleMarker({
-        center,
-        radius: 4,
-        fillColor: '#dc2626',
-        fillOpacity: 1,
-        strokeColor: '#fff',
-        strokeWeight: 1.5,
-        zIndex: 94,
-        cursor: 'pointer',
-        bubble: false,
-      });
-      marker.on('click', () => {
-        if (!plannerMapModeRef.current || pickPlannerMapStop(center, map)) return;
-        setPlannerMapSelection({ kind: 'transfer', index });
-      });
-      markerOverlays.push(marker);
-      overlays.push(marker);
-    });
-    plannerMapFocusRef.current = selection => {
-      const targets: AMapOverlay[] = [];
-      stepOverlays.forEach(({ border, line, walking }, index) => {
-        const selected = selection?.kind === 'step' && selection.indices.includes(index);
-        border.setOptions?.({
-          strokeColor: walking ? (selected ? '#134e4a' : '#115e59') : (selected ? '#9a3412' : '#775419'),
-          zIndex: selected ? 82 : 80,
-        });
-        line.setOptions?.({
-          strokeColor: walking ? (selected ? '#0d9488' : '#14b8a6') : (selected ? '#f97316' : '#FFD43B'),
-          zIndex: selected ? 83 : 81,
-        });
-        if (selected) targets.push(line);
-      });
-      markerOverlays.forEach((marker, index) => {
-        const selected = selection?.kind === 'transfer' && selection.index === index;
-        marker.setOptions?.({
-          radius: selected ? 6 : 4,
-          strokeColor: selected ? '#c2410c' : '#fff',
-          strokeWeight: selected ? 2 : 1.5,
-          fillOpacity: selected ? 0.75 : 1,
-          zIndex: selected ? 96 : 94,
-        });
-        if (selected) targets.push(marker);
-      });
-      if (selection?.fromDetails && targets.length) {
-        const padding = window.innerWidth >= 640 ? [90, 80, 440, 36] : [64, Math.round(window.innerHeight * 0.52) + 12, 20, 20];
-        map.setFitView(targets, false, padding, 17);
-      }
-    };
-    plannerOverlaysRef.current = overlays;
-    setPlannerRouteVisible(Boolean(overlays.length));
-    map.add(overlays);
-    if (overlays.length) {
-      map.setFitView(overlays, false, window.innerWidth >= 640 ? [100, 50, 120, 440] : [76, 28, 180, 28]);
-    }
   };
 
   const closeActiveLine = () => {
