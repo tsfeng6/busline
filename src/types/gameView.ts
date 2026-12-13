@@ -9,6 +9,7 @@ import type { GameFeedback, GameHint, GameHistoryItem, GameQuestionData, GameSta
 type StateSetter<T> = Dispatch<SetStateAction<T>>;
 
 export type GameViewProps = {
+  mapInstance: import('../features/game/TimeGame').TimeMap | null;
   lobby: ComponentProps<typeof GameLobby>;
   containerRef: RefObject<HTMLDivElement | null>;
   gameAnswerPanelRef: RefObject<HTMLDivElement | null>;

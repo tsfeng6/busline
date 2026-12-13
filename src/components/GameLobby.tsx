@@ -1,4 +1,5 @@
-import { ArrowLeft, ArrowUpRight, Gamepad2, History, Trophy } from 'lucide-react';
+import { TimeGameSetup } from '../features/game/TimeGame';
+import { Clock3, ArrowLeft, ArrowUpRight, Gamepad2, History, Trophy } from 'lucide-react';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { contestRegions, contestRules, contestSeason, contestTagGroups, contests, DEFAULT_LINE_MIN_KM, gameNames } from '../utils/contestRules';
@@ -16,6 +17,7 @@ type Contest = (typeof contests)[number];
 export type ContestRegionId = (typeof contestRegions)[number]['id'];
 
 type LobbyProps = {
+  onTimeGame?: (city: string) => void;
   division: 'contest' | 'simulation';
   onDivision: (division: 'contest' | 'simulation') => void;
   contest: (typeof contests)[number];
@@ -172,6 +174,7 @@ function GameOptions(props: LobbyProps & { competitive: boolean }) {
 }
 
 export function GameLobby(props: LobbyProps) {
+  const [timeMode, setTimeMode] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [boards, setBoards] = useState<Record<string, Board>>({});
   const [refresh, setRefresh] = useState(0);
@@ -291,16 +294,20 @@ export function GameLobby(props: LobbyProps) {
       </> : <div className="workspace-enter grid items-start gap-4 lg:grid-cols-[250px_minmax(0,1fr)]">
         <section aria-label="选择项目" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
           {(Object.entries(gameNames) as [GameMode, string][]).map(([game, title]) => <button
-            key={game} type="button" onClick={() => props.onMode(game)} aria-pressed={props.mode === game}
-            className={choice(props.mode === game) + ' flex items-center gap-2 text-left'}>
-            <GameModeVisual mode={game} active={props.mode === game} />{title}
+            key={game} type="button" onClick={() => { setTimeMode(false); props.onMode(game); }} aria-pressed={!timeMode && props.mode === game}
+            className={choice(!timeMode && props.mode === game) + ' flex items-center gap-2 text-left'}>
+            <GameModeVisual mode={game} active={!timeMode && props.mode === game} />{title}
           </button>)}
-          <p className="px-2 text-xs text-slate-600">本机最佳 {props.bestScore} 分</p>
-          {props.reviewCount > 0 && <button type="button" onClick={props.onReview} className={choice(false) + ' flex items-center gap-2'}>
+          <button type="button" onClick={() => setTimeMode(true)} aria-pressed={timeMode}
+            className={choice(timeMode) + ' flex items-center gap-2 text-left'}>
+            <Clock3 size={20} />看线网猜运营时间
+          </button>
+          {!timeMode && <p className="px-2 text-xs text-slate-600">本机最佳 {props.bestScore} 分</p>}
+          {!timeMode && props.reviewCount > 0 && <button type="button" onClick={props.onReview} className={choice(false) + ' flex items-center gap-2'}>
             <History size={16} />复盘上局
           </button>}
         </section>
-        <GameOptions {...props} competitive={false} />
+        {timeMode && props.onTimeGame ? <TimeGameSetup city={props.city} start={props.onTimeGame} /> : <GameOptions {...props} competitive={false} />}
       </div>}
       {competitive && <footer className="mt-7 space-y-1.5 rounded-2xl border border-m3-outline-variant/50 bg-m3-surface/75 px-4 py-3.5 text-xs leading-6 text-m3-secondary">
         <p>1. 参与竞赛需要您登录巴士线路图账号。</p>

@@ -3609,7 +3609,8 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
   }, [mapInstance]);
 
   useBaseMapLayers({
-    mapInstance, showBaseMap, useSatelliteMap, gamePage, gameState, gameMode,
+    mapInstance, showBaseMap: (gamePage && gameState === 'menu') || showBaseMap,
+    useSatelliteMap, gamePage, gameState, gameMode,
     satelliteLayerRef, roadNetLayerRef,
   });
 
@@ -6351,7 +6352,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
     onReview: startMinigameReview,
   };
   return <GameView {...{
-    lobby, containerRef, gameAnswerPanelRef, currentGameQuestionRef, gameState, isAnswering, gameDrawing: localGameDrawing,
+    lobby, mapInstance, containerRef, gameAnswerPanelRef, currentGameQuestionRef, gameState, isAnswering, gameDrawing: localGameDrawing,
     amapGameDrawing, gameQuestionNum, gameLoading, contestResultLocked, returnToMinigameMenu,
     gameLaunchAnimation, contestTimeLeft, contestStarted: contestDeadlineRef.current !== null, gameQuestionData, gameMode, gameTimeLeft, gameScore,
     confirmQuitGame, setConfirmQuitGame, isAdminVerified, isContest: Boolean(activeContestRef.current), adminQuizAnswer, setAdminQuizAnswer,
