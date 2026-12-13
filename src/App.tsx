@@ -43,8 +43,9 @@ import { createCocomapSearchServices, readCocomapKey } from './utils/cocomap';
 import { CityOverviewLayer } from './components/CityOverviewLayer';
 import { ViewportTransitLayer, type ViewportTransitSelection, type ViewportRoute, type ViewportStop } from './components/ViewportTransitLayer';
 import { ContributorProfileDialog } from './components/ContributorProfileDialog';
-import { CityExplorePanel, CityExplorePill, type ExploreViewMode } from './components/CityExplorePanel';
-import { ExploreTransitLayer } from './components/ExploreTransitLayer';
+import { lazyPanel } from './components/lazyPanel';
+import { CityExplorePill } from './components/CityExplorePill';
+import type { ExploreViewMode } from './components/CityExplorePanel';
 import {
 classifyCityLines,
 countUniqueStops,
@@ -58,7 +59,7 @@ import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS } from './utils/cityOverview';
 import { cityDataCache } from './utils/spatialLoader';
 import { viewportStopMarkers, syncLazyMarkers, clearStopMarkerGroup } from './utils/lazyStopMarker';
 import { RouteRenderIndex, offsetRoutePath } from './utils/routeRenderIndex';
-import { RouteEditPanel, type DraftPreview, type EditorTab, type RouteComparison } from './features/editor/RouteEditPanel';
+import type { DraftPreview, EditorTab, RouteComparison } from './features/editor/RouteEditPanel';
 import { routeEditRequest, submitRouteEdit, type EditableLine, type EditorDraft, type RouteDirection } from './utils/routeEditClient';
 import { gatewayBase, sharedCityDataEnabled } from './utils/sharedCityClient';
 import { isValidBusLineName, matchesReturnedLine, routeFamilyIdentity } from './utils/lineIdentity';
@@ -71,7 +72,6 @@ import { StationRenameDialog } from './features/review/StationRenameDialog';
 import { roadNetworkStyle } from './utils/mapPerformance';
 import { getLatLng } from './utils/mapGeometry';
 import type { BuslineSearchResult } from './utils/buslineSearch';
-import { BusPlanner } from './components/BusPlanner';
 import { pickPlannerMapSelection } from './utils/plannerMapSelection';
 import { isLocalBusLine, plannerTransferMarkers, type BusPlan, type PlannerMapSelection, type PlannerPoint } from './utils/busPlanner';
 import { isLineOperating } from './utils/timeline';
@@ -118,6 +118,11 @@ const getInitialAmapConfig = () => {
 };
 
 const initialAmapConfig = getInitialAmapConfig();
+const BusPlanner = lazyPanel('公交规划', async () => (await import('./components/BusPlanner')).BusPlanner);
+const RouteEditPanel = lazyPanel('线路工作区', async () => (await import('./features/editor/RouteEditPanel')).RouteEditPanel);
+const CityExplorePanel = lazyPanel('城市探索', async () => (await import('./components/CityExplorePanel')).CityExplorePanel);
+const ExploreTransitLayer = lazyPanel('城市线网', async () => (await import('./components/ExploreTransitLayer')).ExploreTransitLayer);
+
 const AMAP_KEY = initialAmapConfig.key;
 const SECURITY_CODE = initialAmapConfig.securityCode;
 const ADMIN_GATEWAY_URL = (import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || '').replace(/\/$/, '');
@@ -3873,7 +3878,7 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
       </AnimatePresence>
 
       <AnimatePresence>
-        {showBusPlanner && <BusPlanner hidden={false} mapSelection={plannerMapSelection} searchServices={cocomapServices}
+        {showBusPlanner && <BusPlanner mapSelection={plannerMapSelection} searchServices={cocomapServices}
           onDetailSelection={setPlannerMapSelection} onDiscard={clearBusPlan} onClose={() => { setShowBusPlanner(false); clearBusPlan(); }}
           currentCity={currentCity} onMapPick={setPlannerStopPicker} onPreload={setPlannerPreloading}
           showDetails={isAdminVerified}
@@ -4181,17 +4186,18 @@ export default function App({ GameView }: { GameView?: React.ComponentType<GameV
             stationMode={editorPage ? 'detail' : stationMode} thick={lineThickness === 'thick'} stationLineStats={stationLineStats}
             subdued={foregroundTransit || hasLocalRoutes}
             blocked={viewportLineBlocked} selection={viewportSelectionRef} onDetailReady={setViewportDetailReady} />
-          <ExploreTransitLayer
+          {!editorPage && exploreCity && exploreDataset && <ExploreTransitLayer
+            onClose={exitExplore}
             map={mapInstance}
-            enabled={Boolean(exploreCity && exploreDataset && !editorPage)}
-            lines={exploreDataset?.lines ?? []}
+            enabled
+            lines={exploreDataset.lines}
             groups={exploreGroups}
             view={exploreView}
             visibleGroupIds={exploreVisibleGroups}
             selectedLine={exploreSelectedLine}
             minute={exploreMinute}
             thin={lineThickness === 'thin'}
-          />
+          />}
           <div ref={containerRef} data-moving-station={isMovingStation}
             className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`} id="amap-container" />
           {editorPage && !reviewing && editorPick && containerRef.current && <EditorMapPick
