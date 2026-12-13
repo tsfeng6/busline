@@ -240,7 +240,7 @@
 }
 
 #amap-container .amap-copyright::after {
-  content: "巴士线路图数据来自网络采集和社区贡献，仅供参考，限于学习和研究使用。";
+  content: "巴士线路图数据来自网络采集和社区贡献，仅供参考，限于个人学习和兴趣研究使用。";
   position: absolute;
   left: calc(100% + 8px);
   bottom: 0;
