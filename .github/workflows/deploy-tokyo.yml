@@ -9,7 +9,10 @@ concurrency:
   group: busline-tokyo-frontend
   cancel-in-progress: false
 jobs:
+  verify:
+    uses: ./.github/workflows/test-city-bvpk.yml
   deploy:
+    needs: [verify]
     if: vars.BUSLINE_SITE_HOST == 'tokyo'
     runs-on: ubuntu-latest
     steps:

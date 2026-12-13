@@ -1,6 +1,7 @@
 name: Test city data and maps
 
 on:
+  workflow_call:
   push:
     branches: [main, codex/city-bvpk, codex/viewport-transit-tiles]
   pull_request:
@@ -23,9 +24,8 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Test city storage, publication and readers
-        run: node --import tsx --test tests/*.test.ts
-      - name: Check types
-        run: |
-          npm run lint
+        run: npm test
+      - name: Check types and static lint
+        run: npm run lint
       - name: Build frontend and server
         run: npm run build
