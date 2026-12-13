@@ -47,7 +47,7 @@ test('a single stroke groups nearby same-name platforms while parallel streets a
 });
 
 test('station platforms are numbered from west clockwise', () => {
-  const platform = (key: string, lng: number, lat: number) => ({ key, locations: [[lng, lat]] as const, lines: [] as string[] });
+  const platform = (key: string, lng: number, lat: number) => ({ key, locations: [[lng, lat] as [number, number]], lines: [] as string[] });
   const west = platform('west', -0.001, 0), north = platform('north', 0, 0.001);
   const east = platform('east', 0.001, 0), south = platform('south', 0, -0.001);
   assert.deepEqual(orderStationPlatforms([south, east, north, west]).map(platform => platform.key),

@@ -144,7 +144,8 @@ export function useStationCoverage({
       coveragePathGroupRef.current = new AMap.OverlayGroup([]);
       map.add(coveragePathGroupRef.current);
     }
-    coveragePathGroupRef.current.clearOverlays();
+    const pathGroup = coveragePathGroupRef.current;
+    pathGroup.clearOverlays();
     const legs = findCoveragePath(origin, { name: target.name, location: target.location }, coverageLayersRef.current);
     if (!legs || !legs.length) {
       setConnectivityToast(`未找到「${origin.name}」到「${target.name}」的连续路径。`);
@@ -157,7 +158,7 @@ export function useStationCoverage({
     const legColors = ['#E11D48', '#7C3AED', '#EA580C'];
     legs.forEach((leg, idx) => {
       const strokeColor = legColors[idx % legColors.length];
-      coveragePathGroupRef.current.addOverlay(new AMap.Polyline({
+      pathGroup.addOverlay(new AMap.Polyline({
         path: leg.path,
         strokeColor,
         strokeWeight: 6,
@@ -171,7 +172,7 @@ export function useStationCoverage({
         bubble: false,
       }));
       if (idx > 0) {
-        coveragePathGroupRef.current.addOverlay(new AMap.CircleMarker({
+        pathGroup.addOverlay(new AMap.CircleMarker({
           center: leg.fromStop.location,
           radius: 6,
           fillColor: '#ffffff',
@@ -182,7 +183,7 @@ export function useStationCoverage({
         }));
       }
     });
-    coveragePathGroupRef.current.addOverlay(new AMap.CircleMarker({
+    pathGroup.addOverlay(new AMap.CircleMarker({
       center: legs[0].fromStop.location,
       radius: 6.5,
       fillColor: '#2563EB',
@@ -191,7 +192,7 @@ export function useStationCoverage({
       strokeWeight: 2.5,
       zIndex: 103,
     }));
-    coveragePathGroupRef.current.addOverlay(new AMap.CircleMarker({
+    pathGroup.addOverlay(new AMap.CircleMarker({
       center: legs[legs.length - 1].toStop.location,
       radius: 6.5,
       fillColor: '#E11D48',

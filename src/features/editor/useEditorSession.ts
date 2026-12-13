@@ -3,6 +3,7 @@ import { useRouteDirections } from '../../components/useRouteDirections';
 import type { ViewportTransitSelection } from '../../components/ViewportTransitLayer';
 import type { TransitSource } from '../../data/transitSource';
 import { isEditPath } from '../../pages/pagePath';
+import type { AMapMap, AMapMarker, AMapOverlay, AMapOverlayGroup } from '../../types/amap';
 import type { BusLine } from '../../types';
 import type { Contribution } from '../../utils/contributionAgreement';
 import { orientPublishedRoute } from '../../utils/routeDirectionOrder';
@@ -49,13 +50,13 @@ export interface UseEditorSessionOptions {
   gamePage: boolean;
   gameAccount: { id: string; displayName: string } | null;
   currentCity: string;
-  mapRef: MutableRefObject<any>;
-  mapInstance: any;
+  mapRef: MutableRefObject<AMapMap | null>;
+  mapInstance: AMapMap | null;
   containerRef: MutableRefObject<HTMLDivElement | null>;
-  lineGroupRef: MutableRefObject<any>;
-  activeBusLinePolylineRef: MutableRefObject<any | null>;
+  lineGroupRef: MutableRefObject<AMapOverlayGroup | null>;
+  activeBusLinePolylineRef: MutableRefObject<AMapOverlay | null>;
   viewportSelectionRef: MutableRefObject<ViewportTransitSelection | null>;
-  drawingGroupRef: MutableRefObject<DrawingGroup>;
+  drawingGroupRef: MutableRefObject<DrawingGroup | null>;
   editorPage: boolean;
   setEditorPage: React.Dispatch<React.SetStateAction<boolean>>;
   editorPageRef: MutableRefObject<boolean>;
@@ -129,9 +130,9 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     if (!gamePage) document.title = editorPage ? '绘制 · 巴士线路图' : '巴士线路图';
   }, [editorPage, gamePage]);
 
-  const draftPreviewGroupRef = useRef<any>(null);
+  const draftPreviewGroupRef = useRef<AMapOverlayGroup | null>(null);
   const draftPreviewFitRef = useRef('');
-  const editorSearchedStopMarkerRef = useRef<any>(null);
+  const editorSearchedStopMarkerRef = useRef<AMapMarker | null>(null);
   const isRoutingRef = useRef(false);
 
   const [stationRename, setStationRename] = useState<StationToRename>();
@@ -176,7 +177,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
 
   useEffect(() => {
     const map = mapInstance;
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (!map || !AMap) return;
     if (!draftPreviewGroupRef.current) {
       draftPreviewGroupRef.current = new AMap.OverlayGroup();
@@ -185,8 +186,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     draftPreviewGroupRef.current.clearOverlays();
     draftPreviewFitRef.current = '';
     if (!draftPreviews.length) return;
-    const overlays: any[] = [];
-    const polylines: any[] = [];
+    const overlays: AMapOverlay[] = [];
+    const polylines: AMapOverlay[] = [];
     for (const preview of draftPreviews) {
       const path = preview.line.path || [];
       if (path.length < 2) continue;
@@ -473,7 +474,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     setSubmitDataSourceText(entry.reason);
     setSubmitDataSourceImages(entry.photos ?? []);
     loadEditorSchedule(entry.line, entry.workspace?.serviceCalendarDraft);
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (mapInstance && AMap && entry.line.path.length > 1) {
       const [west, south, east, north] = entry.line.path.reduce(
         ([w, s, e, n], [lng, lat]) => [Math.min(w, lng), Math.min(s, lat), Math.max(e, lng), Math.max(n, lat)],
@@ -503,7 +504,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   };
 
   useEffect(() => {
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (!reviewing || !reviewComparison || !mapInstance || !AMap) return;
     const info = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -8) });
     const showPreviewInfo = (title: string, details: string, lnglat: unknown) => {
@@ -531,7 +532,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
         zIndex: previous ? 130 : 131,
         bubble: true,
       });
-      path.on('click', (event: { lnglat: unknown }) =>
+      path.on('click', event =>
         showPreviewInfo(line.name, `${caption} · 首末班 ${line.stime || '—'} / ${line.etime || '—'}`, event.lnglat));
       const stops = (line.via_stops ?? []).map(stop => {
         const center = [stop.location.lng, stop.location.lat];
@@ -562,7 +563,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   }, [reviewComparison, reviewView]);
 
   useEffect(() => {
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (!reviewing || !reviewComparison || !mapInstance || !AMap) return;
     const points = (reviewComparison.old?.path ?? []).concat(reviewComparison.proposed?.path ?? []);
     if (!points.length) return;
@@ -909,7 +910,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
 
   useEffect(() => {
     const map = mapInstance;
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (editorSearchedStopMarkerRef.current) {
       try { map?.remove(editorSearchedStopMarkerRef.current); } catch { /* ignore */ }
       editorSearchedStopMarkerRef.current = null;
@@ -1061,7 +1062,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       if (!applyPublishedReverse(branch, dataset?.lines ?? [])) {
         setEditorLineLoading(true);
         try {
-          const road = await planReverseRoad((window as any).AMap, branch.line.path);
+          const road = await planReverseRoad(window.AMap as Parameters<typeof planReverseRoad>[0], branch.line.path);
           if (!editorPageRef.current) return;
           if (!applyReverseRoad(branch, road)) {
             const matched = recoverReverseSegments(branch, dataset?.lines ?? [], road);

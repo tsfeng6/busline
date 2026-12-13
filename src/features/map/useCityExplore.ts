@@ -159,7 +159,7 @@ export function useCityExplore({ transit, currentCity, editorPage, gamePage, map
   // Smoothly fit map bounds once when entering a city's explore mode (without building heavy polylines)
   useEffect(() => {
     const map = mapInstance;
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (!exploreCity || !exploreDataset || !exploreDataset.lines.length || !map || !AMap?.Bounds) return;
     if (exploreFitDoneRef.current === exploreCity) return;
     exploreFitDoneRef.current = exploreCity;
@@ -195,7 +195,7 @@ export function useCityExplore({ transit, currentCity, editorPage, gamePage, map
   // Highlight selected line in explore routes view
   useEffect(() => {
     const map = mapInstance;
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     const clearSelected = () => {
       if (map && exploreSelectedOverlaysRef.current.length) {
         try {

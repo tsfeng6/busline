@@ -37,7 +37,7 @@ export interface UseEditorDrawingActionsOptions {
   isRoutingRef: MutableRefObject<boolean>;
   viewportSelectionRef: MutableRefObject<ViewportTransitSelection | null>;
   pickEditorRef: MutableRefObject<(point: [number, number]) => void>;
-  drawingGroupRef: MutableRefObject<DrawingGroup>;
+  drawingGroupRef: MutableRefObject<DrawingGroup | null>;
   drawnPoints: DrawnNode[];
   setDrawnPoints: React.Dispatch<React.SetStateAction<DrawnNode[]>>;
   drawnPointsRef: MutableRefObject<DrawnNode[]>;
@@ -132,7 +132,7 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
       mode: 'snap' | 'straight',
       onDone: (path: { lng: number; lat: number }[] | null) => void,
     ) => {
-      const AMap = (window as any).AMap;
+      const AMap = window.AMap;
       if (!AMap) { onDone(null); return; }
       if (mode === 'straight') {
         onDone([
@@ -141,6 +141,7 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
         ]);
         return;
       }
+      if (!AMap.Driving) { onDone(null); return; }
       isRoutingRef.current = true;
       setLoading(true);
       const driving = new AMap.Driving({
@@ -425,7 +426,7 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
   }, [editorPage, mapInstance, isDrawingMode, reviewing, editorLineStatus]);
 
   const handleDrawingMapClick = useCallback((e: any) => {
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (
       !AMap
       || editorLineStatusRef.current === 'deleted'

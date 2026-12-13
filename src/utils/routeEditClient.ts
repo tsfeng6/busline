@@ -48,7 +48,7 @@ export async function routeEditRequest<T>(path: string, init?: { method: string;
   if (!response.ok || !result) {
     const message = typeof result?.error === 'string' ? result.error : '线路编辑服务暂时不可用。';
     // Older deployed API versions still return the previous label in errors.
-    throw Object.assign(Error(message.replace(/(每张|一张|同一)?工单/g, (_term, prefix) =>
+    throw Object.assign(Error(message.replace(/(每张|一张|同一)?工单/g, (_term: string, prefix?: string) =>
       prefix === '每张' ? '每次提交' : prefix ? '一次提交' : '提交记录')), { status: response.status, routeRename: result?.routeRename });
   }
   return result;

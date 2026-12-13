@@ -30,7 +30,7 @@ export const cocomapServices = savedCocomapKey ? createCocomapSearchServices(coc
 export const amapSearch = (AMap: any) => cocomapServices ?? AMap;
 
 if (typeof window !== 'undefined') {
-  (window as any)._AMapSecurityConfig = { securityJsCode: SECURITY_CODE };
+  window._AMapSecurityConfig = { securityJsCode: SECURITY_CODE };
 }
 
 export async function mapKeyForPage(signal: AbortSignal) {
@@ -39,7 +39,7 @@ export async function mapKeyForPage(signal: AbortSignal) {
     const response = await fetch('/route-editor/map/config', { signal, cache: 'no-store' });
     const config = response.ok ? await response.json() : null;
     if (signal.aborted || typeof config?.key !== 'string' || !/^[a-z0-9]{32}$/i.test(config.key)) return AMAP_KEY;
-    (window as any)._AMapSecurityConfig = {
+    window._AMapSecurityConfig = {
       serviceHost: window.location.origin + '/route-editor/map/_AMapService',
     };
     return config.key;

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { NearbyState } from '../../components/NearbyRoutes';
 import type { TransitSource } from '../../data/transitSource';
+import type { AMapMap, AMapMarker, AMapNamespace, AMapOverlay, AMapOverlayGroup } from '../../types/amap';
 import type { BusLine } from '../../types';
 import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS } from '../../utils/cityOverview';
-import { syncLazyMarkers, viewportStopMarkers } from '../../utils/lazyStopMarker';
+import { syncLazyMarkers, viewportStopMarkers, type lazyStopMarker } from '../../utils/lazyStopMarker';
 import { APP_LINE_CACHE_ENABLED_KEY, checkAndPurgeIfMonthChanged } from '../../utils/lineCache';
 import { cityTouchesRadius, claimDailyLocation, gpsToMap, nearbyLines } from '../../utils/localTransit';
 import { findMapCity, loadMapCityBoundaries } from '../../utils/mapCityBoundaries';
@@ -20,19 +21,19 @@ export interface UseCityDataStateOptions {
   transit: TransitSource;
   editorPage: boolean;
   gamePage: boolean;
-  mapRef: MutableRefObject<any>;
-  mapInstance: any;
-  markerGroupRef: MutableRefObject<any>;
-  communityRoutesRef: MutableRefObject<any>;
+  mapRef: MutableRefObject<AMapMap | null>;
+  mapInstance: AMapMap | null;
+  markerGroupRef: MutableRefObject<AMapOverlayGroup | null>;
+  communityRoutesRef: MutableRefObject<AMapOverlay | null>;
   allMapStopsRef: MutableRefObject<Map<string, any>>;
   fetchedLinesCache: MutableRefObject<Map<string, BusLine>>;
-  activeRawMarkersRef: MutableRefObject<any[]>;
+  activeRawMarkersRef: MutableRefObject<ReturnType<typeof lazyStopMarker>[]>;
   roadStopsDataRef: MutableRefObject<Map<string, any>>;
   isMinigameActiveRef: MutableRefObject<boolean>;
   foregroundTransitRef: MutableRefObject<boolean>;
   showMinigameModal: boolean;
   showStations: boolean;
-  activeBusLine: any | null;
+  activeBusLine: (BusLine & { buslineOnly?: boolean }) | null;
   lineThickness: 'thick' | 'thin';
   setGameCity: (city: string) => void;
   setGameProvince: (province: string) => void;
@@ -80,7 +81,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
   const [nearbyPanel, setNearbyPanel] = useState<NearbyState | null>(null);
   const locationRequestRef = useRef(0);
   const nearbyRequestRef = useRef<AbortController | null>(null);
-  const locationMarkerRef = useRef<any>(null);
+  const locationMarkerRef = useRef<AMapMarker | null>(null);
 
   const [stationLineStats] = useState(() => {
     const saved = localStorage.getItem('app_station_line_stats');
@@ -198,7 +199,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
   }, [showUserSubmittedData]);
 
   const locateAndReadNearby = async (allowLegacy = false) => {
-    if (!mapRef.current || !(window as any).AMap) return;
+    if (!mapRef.current || !window.AMap) return;
     const request = ++locationRequestRef.current;
     nearbyRequestRef.current?.abort();
     const controller = new AbortController();
@@ -230,7 +231,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
         setGameCountyProvince(matched.province);
       }).catch(() => {});
       const map = mapRef.current;
-      const AMap = (window as any).AMap;
+      const AMap = window.AMap;
       if (!map || !AMap) return;
       if (!isMinigameActiveRef.current) {
         map.setZoomAndCenter(16, position);
@@ -345,7 +346,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
     lastTerminalLinesVersionRef.current = cachedLinesVersionRef.current;
   }, [normalizeStopName]);
 
-  const isTerminalStation = useCallback((stop: any): boolean => {
+  const isTerminalStation = useCallback((stop: { name?: string } | null | undefined): boolean => {
     if (!stop || !stop.name) return false;
     const sClean = normalizeStopName(stop.name);
     if (!sClean) return false;
@@ -370,7 +371,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
     return false;
   }, [normalizeStopName, updateTerminalNamesCache]);
 
-  function syncStopMarkersToMap(map: any, _AMap: any) {
+  function syncStopMarkersToMap(map: AMapMap, _AMap: AMapNamespace) {
     if (!markerGroupRef.current || isMinigameActiveRef.current) return;
 
     if (!showStations || (map.getZoom() < CITY_DETAIL_ZOOM && !activeBusLine)) {
@@ -382,7 +383,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
     let visibleMarkers = rawMarkers;
 
     if (allMapStopsRef.current && allMapStopsRef.current.size > 0) {
-      visibleMarkers = visibleMarkers.filter((marker: any) => {
+      visibleMarkers = visibleMarkers.filter(marker => {
         const ext = marker.getExtData ? marker.getExtData() : null;
         if (ext && ext.key) {
           return allMapStopsRef.current.has(ext.key);
@@ -393,7 +394,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
 
     const isTerminalMode = filterTerminalOnlyRef.current && !activeBusLine;
     if (isTerminalMode) {
-      visibleMarkers = visibleMarkers.filter((marker: any) => {
+      visibleMarkers = visibleMarkers.filter(marker => {
         const ext = marker.getExtData ? marker.getExtData() : null;
         if (ext && ext.key) {
           const stopData = allMapStopsRef.current?.get(ext.key) || roadStopsDataRef.current?.get(ext.key);
@@ -407,9 +408,9 @@ export function useCityDataState(options: UseCityDataStateOptions) {
 
     if (!activeBusLine) visibleMarkers = viewportStopMarkers(visibleMarkers, map);
     if (isTerminalMode) {
-      visibleMarkers.forEach((marker: any) => {
+      visibleMarkers.forEach(marker => {
         try {
-          marker.setOptions({
+          marker.setOptions?.({
             fillColor: '#52525B',
             strokeColor: '#FFFFFF',
             strokeWeight: 1.5,
@@ -420,10 +421,10 @@ export function useCityDataState(options: UseCityDataStateOptions) {
         } catch { /* ignore */ }
       });
     } else {
-      visibleMarkers.forEach((marker: any) => {
+      visibleMarkers.forEach(marker => {
         try {
           const ext = marker.getExtData ? marker.getExtData() : null;
-          marker.setOptions({
+          marker.setOptions?.({
             fillColor: ext?.originalColor || '#3b82f6',
             strokeColor: '#FFFFFF',
             strokeWeight: 1.5,
@@ -440,15 +441,15 @@ export function useCityDataState(options: UseCityDataStateOptions) {
 
   const syncVisibleStopsRef = useRef<() => void>(() => {});
   syncVisibleStopsRef.current = () => {
-    if (mapRef.current && (window as any).AMap) syncStopMarkersToMap(mapRef.current, (window as any).AMap);
+    if (mapRef.current && window.AMap) syncStopMarkersToMap(mapRef.current, window.AMap);
   };
 
   useEffect(() => {
-    if (mapInstance && (window as any).AMap) syncStopMarkersToMap(mapInstance, (window as any).AMap);
+    if (mapInstance && window.AMap) syncStopMarkersToMap(mapInstance, window.AMap);
   }, [showStations, mapInstance, activeBusLine]);
 
   useEffect(() => {
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (
       !mapInstance || !AMap || !showUserSubmittedData || filterUserSubmissions || !approvedUserLines.length
       || showMinigameModal || hasLocalRoutes
@@ -480,7 +481,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
       const visible = sw && ne && mapInstance.getZoom() >= CITY_DETAIL_ZOOM
         ? index.visiblePaths({ minLng: sw.lng, minLat: sw.lat, maxLng: ne.lng, maxLat: ne.lat })
         : new Map();
-      overlay.setPath([...visible.values()].flat());
+      overlay.setPath?.([...visible.values()].flat());
     };
     communityRoutesRef.current = overlay;
     mapInstance.add(overlay);

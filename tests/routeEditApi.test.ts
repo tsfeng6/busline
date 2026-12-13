@@ -1,4 +1,3 @@
-import { createWorkspaceBranch } from '../src/utils/workspaceBranch';
 import { createWorkspaceBranch, nextWorkspaceBranchNumber, workspaceBranchBase } from '../src/utils/workspaceBranch';
 import { contributionVersion, reviewerContributionVersion, reviewerCreditCutoff } from '../src/utils/contributionAgreement';
 import { createContentModerator } from '../src/server/contentModeration';
@@ -86,7 +85,7 @@ test('editing requires login, and review requires both role and matching city pe
     ROUTE_ADMIN_OWNERS: ids.owner, ROUTE_ADMIN_KEY: key, ROUTE_ADMIN_SESSION_SECRET: 'a'.repeat(40), CITY_UPDATE_AMAP_CONFIG_SECRET: callbackSecret,
   }, async req => {
     const id = req.headers.cookie?.match(/(?:^|; *)test-user=([^;]+)/)?.[1] ?? '';
-    if (!Object.values(ids).includes(id)) throw Object.assign(Error('请先登录。'), { status: 401 });
+    if (!(Object.values(ids) as string[]).includes(id)) throw Object.assign(Error('请先登录。'), { status: 401 });
     return { id, nickname: '测试用户' };
   }, async () => [
     ...Object.values(ids).map(id => ({ id, nickname: '测试用户' })),
@@ -948,7 +947,7 @@ test('deleting an already absent direction is treated as satisfied', async () =>
 test('public city contributors include published submitters and reviewers once', async () => {
   const root = await mkdtemp(join(tmpdir(), 'public-contributors-'));
   const app = express();
-  app.use('/route-editor', createRouteEditApi(root, {}, async () => null));
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => null as never));
   const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
   const addUser = db.prepare('INSERT INTO edit_users(id,nickname) VALUES(?,?)');
   addUser.run(ids.author, '提交者');
@@ -1025,7 +1024,7 @@ test('reviewer attribution consent is versioned', async () => {
 
 test('reviewer contribution events require explicit consent', async () => {
   const root = await mkdtemp(join(tmpdir(), 'reviewer-contribution-'));
-  createRouteEditApi(root, {}, async () => null);
+  createRouteEditApi(root, {}, async () => null as never);
   const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
   const reviewer = randomUUID();
   const order = randomUUID();
@@ -1058,7 +1057,7 @@ test('a route family lists all its directions and resolves their stops with or w
   await symlink('release', join(root, 'current'));
   await writeFile(join(data, 'latest.json'), JSON.stringify({ city: '上海', lines: [baseLine, reverse, variant] }));
   const app = express();
-  app.use('/route-editor', createRouteEditApi(root, {}, async () => null));
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => null as never));
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address() as { port: number };

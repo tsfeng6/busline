@@ -29,8 +29,8 @@ test('map search returns only matching saved routes and stops, with their record
  assert.equal(station?.type, 'busstop');
  if (station?.type === 'busstop') {
   assert.deepEqual(station.location, center);
-  assert.deepEqual([...station.lines.keys()], ['1路(甲--乙)', 'X107路(甲--乙)', '1路(乙--甲)']);
-  assert.equal(station.lines.get(reverse.name)?.stime, '06:00');
+  assert.deepEqual([...(station.lines?.keys() ?? [])], ['1路(甲--乙)', 'X107路(甲--乙)', '1路(乙--甲)']);
+  assert.equal(station.lines?.get(reverse.name)?.stime, '06:00');
  }
  assert.deepEqual(search('未收录的商场'), []);
 });

@@ -15,8 +15,8 @@ export function cleanupRow(line: BusLine) {
   const bus = /接驳|公交|摆渡|巴士|替代|专线|通勤|班车|微循环|地铁站|火车站|\d路/.test(title);
   const rule = !bus && rules.find(([, pattern]) => pattern.test(title));
   return {
-    id: line.id, name: line.name, count: line.stops.length,
-    from: line.stops[0]?.name || line.start_stop, to: line.stops.at(-1)?.name || line.end_stop,
+    id: line.id, name: line.name, count: line.stops?.length ?? 0,
+    from: line.stops?.[0]?.name || line.start_stop, to: line.stops?.at(-1)?.name || line.end_stop,
     category: rule ? rule[0] : '手动查找',
     match: rule ? title.match(rule[1])?.[0] : '',
   };

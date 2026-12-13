@@ -35,7 +35,7 @@ test('BVPK1 parts can be read concurrently without changing their published orde
   }, { partConcurrency: 2, onPart: completed => progress.push(completed) });
   assert.equal(peak, 2);
   assert.deepEqual(progress, [1, 2, 3]);
-  assert.deepEqual(data.lines.map(line => line.id), ['1', '2', '3']);
+  assert.deepEqual(data.lines.map((line: { id: string }) => line.id), ['1', '2', '3']);
 });
 
 test('real Jinzhou BVP1 decodes bit-exactly against restored JSON', { skip: !have && 'jinzhou fixtures not present' }, () => {

@@ -7,18 +7,16 @@ import type { Point } from '../../utils/localTransit';
 import { getLatLng, projectMapPointToSegment, squaredMapDistance } from '../../utils/mapGeometry';
 import { getOperatingHours } from '../../utils/operatingHours';
 import type { LatLngPoint } from '../../utils/routeDrawingGraph';
+import type { AMapMap, AMapNamespace, AMapOverlay, AMapOverlayGroup } from '../../types/amap';
 import { orientPublishedRoute } from '../../utils/routeDirectionOrder';
 
 type HighlightLine = BusLine & { buslineOnly?: boolean };
 type HighlightStop = { name: string; location: LatLngPoint };
 type HighlightStopDetails = { name: string; address?: string; lines: string[]; city: string };
-type HighlightPolyline = { on(event: 'click', callback: (event: { lnglat: { getLng(): number; getLat(): number } }) => void): void };
-type HighlightSdk = {
-  Polyline: new (options: Record<string, unknown>) => HighlightPolyline;
-  GeometryUtil?: { distance(a: Point, b: Point): number };
-};
-type HighlightMap = { setFitView(overlay: HighlightPolyline | HighlightPolyline[], immediately?: boolean, padding?: number[]): void };
-type HighlightGroup = { addOverlay(overlay: HighlightPolyline): void; removeOverlay(overlay: HighlightPolyline): void };
+type HighlightPolyline = AMapOverlay;
+type HighlightSdk = AMapNamespace;
+type HighlightMap = AMapMap;
+type HighlightGroup = AMapOverlayGroup;
 
 type HighlightOptions = {
   currentCity: string;
@@ -154,9 +152,11 @@ export function createRouteHighlight({
             if (clickMinIdx > stopIndices[stopIndices.length - 1]) prevStopIdx = stopIndices.length - 2;
 
             let nextStopIdx = prevStopIdx + 1;
-            if (nextStopIdx >= line.via_stops.length) nextStopIdx = line.via_stops.length - 1;
+            const viaStops = line.via_stops ?? [];
+            if (!viaStops.length) return;
+            if (nextStopIdx >= viaStops.length) nextStopIdx = viaStops.length - 1;
 
-            onSegment(bestProjected, lineCity, `${line.via_stops[prevStopIdx].name} - ${line.via_stops[nextStopIdx].name}`);
+            onSegment(bestProjected, lineCity, `${viaStops[prevStopIdx].name} - ${viaStops[nextStopIdx].name}`);
           });
         }
         lineGroupRef.current.addOverlay(polyline);

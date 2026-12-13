@@ -48,7 +48,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
   useEffect(() => { updateTileRequests.current?.(); }, [style.suspendNeighborPrefetch, timelineEnabled]);
 
   useEffect(() => {
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (!map || !enabled || !AMap?.CustomLayer || typeof Worker === 'undefined') return;
     const controller = new AbortController();
     let cleanup: (() => void) | undefined;
@@ -95,6 +95,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
       const hasOverviewTiles = Object.keys(index.groups).some(key => key.startsWith(`${TIMELINE_TILE_ZOOM}/`));
       const lowMemory = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4) <= 4;
       const cache = new TransitTileCache(transport.load, schedulePaint, (lowMemory ? 12 : 28) * 1024 ** 2, lowMemory ? 3 : 5);
+      if (!AMap) return;
       const layer = new AMap.CustomLayer(canvas, { zIndex: 5, zooms: [2, 30] });
       let routePaths = new WeakMap<TransitTileData, { editorPage: boolean; blocked: Options['blocked']; path: Path2D; suspendedPath: Path2D | null; names: string[] }>();
       const stopMetadata = new WeakMap<TransitTileData, { blocked: Options['blocked']; stops: Map<TileStop, ViewportStop | null> }>();

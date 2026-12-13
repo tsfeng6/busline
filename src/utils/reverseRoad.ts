@@ -138,12 +138,12 @@ export function applyReverseRoad(draft: EditorDraft, road: Point[], platforms?: 
   const ratio = length(road) / length(original);
   if (!(ratio >= .8 && ratio <= 1.25)) return false;
   const path: Point[] = [];
-  const nodes = [];
-  const edges = [];
+  const nodes: Array<typeof stops[number] & { lng: number; lat: number; stationLocation?: { lng: number; lat: number }; roadSuggested: boolean }> = [];
+  const edges: Array<{ id: string; fromId: string; toId: string; path: { lng: number; lat: number }[] }> = [];
   let previous = -1, previousBase = 0, opposite = false;
   let lastBase = original[0];
   for (const stop of stops) {
-    const known = stop.matchedPlatform ? stop : platforms?.[nodes.length];
+    const known: typeof stop | { lng: number; lat: number } | undefined = stop.matchedPlatform ? stop : platforms?.[nodes.length];
     const p = point(known ?? stop);
     const base = project(original, p, previousBase);
     const hit = project(road, p, Math.max(0, previous));

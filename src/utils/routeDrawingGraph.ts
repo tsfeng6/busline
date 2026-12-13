@@ -467,12 +467,13 @@ export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[], 
       visited.add(currId);
       const idx = indexById.get(currId);
       if (idx !== undefined) indices.push(idx);
-      const nextEdge = (adj.get(currId) ?? []).find(e => {
-        const other = e.fromId === currId ? e.toId : e.fromId;
+      const currentId: string = currId;
+      const nextEdge: DrawnEdge | undefined = (adj.get(currentId) ?? []).find(e => {
+        const other = e.fromId === currentId ? e.toId : e.fromId;
         return !visited.has(other);
       });
       if (!nextEdge) break;
-      currId = nextEdge.fromId === currId ? nextEdge.toId : nextEdge.fromId;
+      currId = nextEdge.fromId === currentId ? nextEdge.toId : nextEdge.fromId;
     }
     return indices;
   };

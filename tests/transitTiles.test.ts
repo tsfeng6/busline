@@ -160,7 +160,7 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
     const index = JSON.parse(readFileSync(join(out, 'city-data/v1/transit.json'), 'utf8'));
     assert.ok(validTransitTileIndex(index));
     assert.equal(index.revision, git('rev-parse', 'HEAD'));
-    assert.deepEqual(index.timelineCities.map(city => city.hours), cities.map(() => [['05:30', '22:00', 1]]));
+    assert.deepEqual(index.timelineCities?.map(city => city.hours), cities.map(() => [['05:30', '22:00', 1]]));
     for (const z of [TIMELINE_TILE_ZOOM, 13, 15]) {
       const [tile] = tilesInBounds([stop[0], stop[1], stop[0], stop[1]], z);
       const group = transitPackLocation(tile);

@@ -181,7 +181,7 @@ function readGtfs(bytes: Uint8Array) {
 function tableRoutes(lines: Row[], stops: Row[], tracks: Row[]): Route[] {
   const stopsByRoute = group(stops, 'route_id'), tracksByRoute = group(tracks, 'route_id');
   const ids = new Set(lines.map(row => row.route_id));
-  if (ids.size !== lines.length || ids.has(undefined) || ids.has('') ||
+  if (ids.size !== lines.length || lines.some(row => !row.route_id) ||
     [...stopsByRoute.keys(), ...tracksByRoute.keys()].some(id => !ids.has(id))) throw Error('线路方向 ID 重复、缺失或无法关联。');
   return lines.map(row => ({
     id: row.route_id, name: row.name, first: row.first_time, last: row.last_time,

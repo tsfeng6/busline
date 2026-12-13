@@ -69,7 +69,7 @@ export function searchBuslineData(
         distance: distanceMeters(coords, center),
       });
     }
-    if (line) candidate.lines.set(line.name, line);
+    if (line && candidate.lines) candidate.lines.set(line.name, line);
   };
 
   const addLine = (line: BusLine) => {

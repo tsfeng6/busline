@@ -4,7 +4,7 @@ export interface BusLine {
   id: string;
   name: string;
   path: [number, number][];
-  stops: BusStop[];
+  stops?: BusStop[];
   start_stop?: string;
   end_stop?: string;
   via_stops?: any[];

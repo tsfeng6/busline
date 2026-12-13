@@ -1,21 +1,13 @@
 import AMapLoader from '@amap/amap-jsapi-loader';
 import { useEffect, type RefObject } from 'react';
+import type { AMapEvent, AMapMap } from '../../types/amap';
 import { findMapCity, loadMapCityBoundaries } from '../../utils/mapCityBoundaries';
 import { getLatLng } from '../../utils/mapGeometry';
 
-type MapClickEvent = { lnglat?: unknown };
+type MapClickEvent = AMapEvent;
 type MapClickHandler = (event: MapClickEvent) => void;
 type Layer = { setMap(map: null): void };
-
-type LifecycleMap = {
-  getCenter(): { lng: number; lat: number };
-  getZoom(): number;
-  add(layers: unknown[]): void;
-  on(event: 'moveend' | 'zoomend', handler: () => void): void;
-  on(event: 'click', handler: MapClickHandler): void;
-  off(event: 'click', handler: MapClickHandler): void;
-  destroy(): void;
-};
+type LifecycleMap = AMapMap;
 
 type MapSdk = {
   Map: new (container: HTMLDivElement | null, options: {

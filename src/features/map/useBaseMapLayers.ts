@@ -43,7 +43,7 @@ export function useBaseMapLayers({
       const satLayer = satelliteLayerRef.current;
       const roadNetLayer = roadNetLayerRef.current;
 
-      const safeSetMap = (layer: { setMap: (target: unknown) => void } | null, target: unknown) => {
+      const safeSetMap = (layer: BaseTileLayer | null, target: BaseMap | null) => {
         if (!layer) return;
         try {
           layer.setMap(target);

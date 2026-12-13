@@ -141,7 +141,7 @@ export function BusPlanner({ onClose, hidden, disabled, showDetails, currentCity
   };
   const search = async () => {
     if (busy || disabled || hidden || picking !== null || !canSearch) return;
-    const AMap = searchServices ?? (window as any).AMap;
+    const AMap = searchServices ?? window.AMap;
     if (!AMap) { setError('地图服务尚未就绪，请稍后重试。'); return; }
     const session = ++sessionRef.current;
     const isCurrent = () => session === sessionRef.current;

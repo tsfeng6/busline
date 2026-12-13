@@ -309,7 +309,7 @@ export function findCoveragePath(
     };
 
     let frontier: Node[] = [{ stop: origin, legs: [], totalStops: 0 }];
-    let bestResult: { legs: CoveragePathLeg[]; totalStops: number } | null = null;
+    let bestResult = null as { legs: CoveragePathLeg[]; totalStops: number } | null;
     const visitedStation = new Set<string>([`${originKey}:${Math.round(origin.location[0] * 1000)},${Math.round(origin.location[1] * 1000)}`]);
     const expandedLines = new Set<string>();
 

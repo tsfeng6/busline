@@ -94,7 +94,7 @@ export async function visitContributionChain(manifest: SignedContributionManifes
     seen.add(path);
     const bytes = await visit(reference);
     if (!bytes) return;
-    const ledger = head ? verifyContributionFile(manifest, bytes) : decodeLedger(reference, manifest.header.city, bytes);
+    const ledger: { previous?: LedgerReference } = head ? verifyContributionFile(manifest, bytes) : decodeLedger(reference, manifest.header.city, bytes);
     reference = ledger.previous;
     head = false;
   }

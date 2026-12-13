@@ -125,7 +125,7 @@ export async function detectImportCity(
 }
 
 export function makeImportCityLookup(): ((point: Point) => Promise<string>) | undefined {
-  const Geocoder = (window as any).AMap?.Geocoder;
+  const Geocoder = window.AMap?.Geocoder;
   if (!Geocoder) return undefined;
   let geocoder: any;
   try { geocoder = new Geocoder({ extensions: 'base' }); } catch { return undefined; }

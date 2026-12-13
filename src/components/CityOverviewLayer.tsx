@@ -40,7 +40,7 @@ export function CityOverviewLayer({ map, enabled, detailReady, subdued = false }
     return () => cancelAnimationFrame(frame);
   }, [detailReady, map, enabled, target]);
   useEffect(() => {
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (!map || !enabled || !AMap?.TileLayer) return;
     let disposed = false;
     let layer: any;

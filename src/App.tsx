@@ -23,6 +23,8 @@ import { useRouteSelection } from './features/map/useRouteSelection';
 import { useStationCoverage } from './features/map/useStationCoverage';
 import { useTransitEmphasis } from './features/map/useTransitEmphasis';
 import { isEditPath } from './pages/pagePath';
+import type { lazyStopMarker } from './utils/lazyStopMarker';
+import type { AMapEvent, AMapMap, AMapMarker, AMapNamespace, AMapOverlay, AMapOverlayGroup } from './types/amap';
 import type { BusLine } from './types';
 import type { GameViewProps } from './types/gameView';
 import { CITY_DETAIL_ZOOM } from './utils/cityOverview';
@@ -55,22 +57,22 @@ export default function App({
   );
   const reviewing = editorPage && editorTab === 'review';
 
-  const mapRef = useRef<any>(null);
+  const mapRef = useRef<AMapMap | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapDockRef = useRef<HTMLElement>(null);
-  const [mapInstance, setMapInstance] = useState<any>(null);
+  const [mapInstance, setMapInstance] = useState<AMapMap | null>(null);
   const dailyLocationCheckedRef = useRef(false);
 
-  const markerGroupRef = useRef<any>(null);
-  const lineGroupRef = useRef<any>(null);
-  const selectionMarkerRef = useRef<any>(null);
-  const geocoderRef = useRef<any>(null);
-  const roadOverlaysRef = useRef<any[]>([]);
-  const communityRoutesRef = useRef<any>(null);
-  const roadStopMarkersRef = useRef<any[]>([]);
-  const activeRawMarkersRef = useRef<any[]>([]);
+  const markerGroupRef = useRef<AMapOverlayGroup | null>(null);
+  const lineGroupRef = useRef<AMapOverlayGroup | null>(null);
+  const selectionMarkerRef = useRef<AMapMarker | null>(null);
+  const geocoderRef = useRef<NonNullable<AMapNamespace['Geocoder']> extends new (...args: never[]) => infer R ? R | null : null>(null);
+  const roadOverlaysRef = useRef<AMapOverlay[]>([]);
+  const communityRoutesRef = useRef<AMapOverlay | null>(null);
+  const roadStopMarkersRef = useRef<ReturnType<typeof lazyStopMarker>[]>([]);
+  const activeRawMarkersRef = useRef<ReturnType<typeof lazyStopMarker>[]>([]);
   const roadStopsDataRef = useRef<Map<string, any>>(new Map());
-  const activeBusLinePolylineRef = useRef<any | null>(null);
+  const activeBusLinePolylineRef = useRef<AMapOverlay | null>(null);
   const allMapStopsRef = useRef<Map<string, any>>(new Map());
   const fetchedLinesCache = useRef<Map<string, BusLine>>(new Map());
   const stopCountCacheRef = useRef<Map<string, number>>(new Map());
@@ -78,12 +80,12 @@ export default function App({
   const isClearedRef = useRef<boolean>(false);
   const selectedViewportRoutesRef = useRef<ViewportRoute[]>([]);
   const viewportSelectionRef = useRef<ViewportTransitSelection | null>(null);
-  const mapClickHandlerRef = useRef<any>(null);
-  const defaultMapClickHandlerRef = useRef<any>(null);
-  const satelliteLayerRef = useRef<BaseTileLayer>(null);
-  const roadNetLayerRef = useRef<BaseTileLayer>(null);
-  const drawingGroupRef = useRef<DrawingGroup>(null);
-  const countyMaskRef = useRef<any>(null);
+  const mapClickHandlerRef = useRef<((e: AMapEvent) => void) | null>(null);
+  const defaultMapClickHandlerRef = useRef<((e: AMapEvent) => void) | null>(null);
+  const satelliteLayerRef = useRef<BaseTileLayer | null>(null);
+  const roadNetLayerRef = useRef<BaseTileLayer | null>(null);
+  const drawingGroupRef = useRef<DrawingGroup | null>(null);
+  const countyMaskRef = useRef<AMapOverlay | null>(null);
 
   const [lineThickness] = useState<'thick' | 'thin'>('thick');
   const [activeBusLine, setActiveBusLine] = useState<any | null>(null);
@@ -100,7 +102,7 @@ export default function App({
 
   // Refs bridging cyclic callbacks between hooks
   const setLoadingBridgeRef = useRef<(loading: boolean) => void>(() => {});
-  const syncStopMarkersBridgeRef = useRef<(map: any, AMap: any) => void>(() => {});
+  const syncStopMarkersBridgeRef = useRef<(map: AMapMap, AMap: AMapNamespace) => void>(() => {});
   const setFilterTerminalBridgeRef = useRef<(val: boolean) => void>(() => {});
   const clearMapStateForMinigameRef = useRef<() => void>(() => {});
   const resetQuestionMapRef = useRef<() => void>(() => {});
@@ -118,7 +120,7 @@ export default function App({
 
   const setCountyGameMask = (center?: Point, radius = COUNTY_GAME_RADIUS_METERS) => {
     const map = mapRef.current;
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (countyMaskRef.current) { map?.remove(countyMaskRef.current); countyMaskRef.current = null; }
     if (!center || !map || !AMap?.Polygon) return;
     const outer = [[60, -5], [150, -5], [150, 65], [60, 65], [60, -5]];

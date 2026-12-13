@@ -10,24 +10,13 @@ import { loadGameCity } from '../../utils/publishedTransit';
 import { createNetworkContestQuestion } from '../../utils/contestQuestions';
 import { contestRules, type ContestRules } from '../../utils/contestRules';
 import { contestRouteColors } from '../../utils/contestRouteColors';
+import type { AMapMap, AMapNamespace, AMapOverlay, AMapOverlayGroup } from '../../types/amap';
 import { mountContestMap } from '../../utils/contestMap';
 
-type GameOverlay = { on(event: string, callback: (event: { lnglat: { getLng(): number; getLat(): number } }) => void): void };
-type GameMapSdk = {
-  Polyline: new (options: Record<string, unknown>) => GameOverlay;
-  CircleMarker: new (options: Record<string, unknown>) => GameOverlay;
-};
-type GameOverlayGroup = {
-  addOverlay(overlay: GameOverlay): void;
-  addOverlays(overlays: GameOverlay[]): void;
-  getOverlays?(): GameOverlay[];
-};
-type ReviewMap = {
-  setFitView(overlays: GameOverlay[], immediately: boolean, padding: number[]): void;
-  setCenter(point: Point): void;
-  setZoom(zoom: number): void;
-  setZoomAndCenter(zoom: number, point: Point): void;
-};
+type GameOverlay = AMapOverlay;
+type GameMapSdk = AMapNamespace;
+type GameOverlayGroup = AMapOverlayGroup;
+type ReviewMap = AMapMap;
 
 type GameMapOptions = {
   gameHistory: GameHistoryItem[];

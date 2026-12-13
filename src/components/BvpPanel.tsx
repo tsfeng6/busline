@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { AMapMap, AMapOverlay } from '../types/amap';
 import { indexCityGeometry, decodeRoute, parseBvpkHeader, type CityGeometryIndex, type GeoPath } from '../utils/bvpGeometryDecoder';
 
 // 通用 BVP1/BVPK1 开发期测试面板（锦州 / 北京）。浏览器真实调用 TS 解码器；BVPK1 的 Brotli 走浏览器原生 Content-Encoding。
@@ -6,6 +7,16 @@ import { indexCityGeometry, decodeRoute, parseBvpkHeader, type CityGeometryIndex
 type BvpCity = 'jinzhou' | 'beijing';
 interface JinLine { routeIndex: number; id: string; name: string; startStop: string; endStop: string; }
 interface DevStat { lengthsEqual: boolean; mismatch: number; max: number; avg: number; p95: number; maxPoint: [number, number] | null; count: number; }
+interface BvpInfo { sizes?: Record<string, number>; }
+interface VerifyResult { routes: number; points: number; coordMismatch: number; lenMismatch: number; missing: number; anomalies: number[]; pass: boolean; }
+type BvpkResult =
+  | { failed: true }
+  | { failed?: false; header: ReturnType<typeof parseBvpkHeader>; metaLines: number; spans: number; consistent: boolean; geomBytes: number; points: number; tDecomp: number; decodeMs: number };
+interface PerfMetric { median: number; p95: number; }
+interface PerfResult { iter: number; jsonParse: PerfMetric; decodeAll: PerfMetric; single: PerfMetric; memMB: number; }
+interface ShardResult { shardCount: number; shardIdx: number; wholeRawBytes: number; shardRawBytes: number; wholeBrBytes: number; msA: number; msB: number; shardWire: number; }
+type BvpOverlay = AMapOverlay & { setVisible?: (visible: boolean) => void };
+const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const E5 = 111320, E5LAT = 110540;
 function pointwise(original: GeoPath, decoded: GeoPath): DevStat {
   const lengthsEqual = original.length === decoded.length; const n = Math.min(original.length, decoded.length);
@@ -23,29 +34,29 @@ function pointwise(original: GeoPath, decoded: GeoPath): DevStat {
 }
 const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
 const p95of = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.round(0.95 * (s.length - 1)))] : 0; };
-const memMB = () => { const m = (performance as any).memory; return m ? +(m.usedJSHeapSize / 1048576).toFixed(1) : -1; };
+const memMB = () => { const m = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory; return m ? +(m.usedJSHeapSize / 1048576).toFixed(1) : -1; };
 const fmt = (n: number) => n.toLocaleString('en-US');
 const ms = (n: number) => n.toFixed(2);
 async function fetchBytes(url: string): Promise<Uint8Array> { const res = await fetch(url); return new Uint8Array((await res.arrayBuffer()) as ArrayBuffer); }
 
-export function BvpPanel({ map, city }: { map: any; city: BvpCity }) {
+export function BvpPanel({ map, city }: { map: AMapMap | null; city: BvpCity }) {
   const base = `/__debug/geometry/bvp/${city}`;
   const label = city === 'beijing' ? '北京' : '锦州';
   const [index, setIndex] = useState<JinLine[]>([]);
   const [query, setQuery] = useState('');
   const [geomIndex, setGeomIndex] = useState<CityGeometryIndex | null>(null);
-  const [info, setInfo] = useState<any>(null);
+  const [info, setInfo] = useState<BvpInfo | null>(null);
   const [status, setStatus] = useState(`加载${label}实验包…`);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<{ line: JinLine; original: GeoPath; decoded: GeoPath; stat: DevStat; singleMs: number } | null>(null);
   const [initMs, setInitMs] = useState<{ index: number; decodeAll: number; bytes: number } | null>(null);
   const [show, setShow] = useState({ original: true, decoded: true });
-  const [verify, setVerify] = useState<any>(null);
-  const [bvpk, setBvpk] = useState<any>(null);
-  const [perf, setPerf] = useState<any>(null);
-  const [shard, setShard] = useState<any>(null);
+  const [verify, setVerify] = useState<VerifyResult | null>(null);
+  const [bvpk, setBvpk] = useState<BvpkResult | null>(null);
+  const [perf, setPerf] = useState<PerfResult | null>(null);
+  const [shard, setShard] = useState<ShardResult | null>(null);
   const [busy, setBusy] = useState('');
-  const overlays = useRef<any[]>([]);
+  const overlays = useRef<BvpOverlay[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,16 +74,16 @@ export function BvpPanel({ map, city }: { map: any; city: BvpCity }) {
         const bytes = bvpBuf.byteLength; const t0 = performance.now(); const gidx = indexCityGeometry(new Uint8Array(bvpBuf)); const indexMs = performance.now() - t0;
         const t1 = performance.now(); for (let i = 0; i < gidx.spans.length; i++) decodeRoute(gidx, i); const decodeAll = performance.now() - t1;
         setGeomIndex(gidx); setInfo(infoJson); setInitMs({ index: indexMs, decodeAll, bytes }); setStatus('');
-      } catch (e: any) { if (!cancelled) { setError(String(e.message || e)); setStatus(''); } }
+      } catch (e: unknown) { if (!cancelled) { setError(errorMessage(e)); setStatus(''); } }
     })();
     return () => { cancelled = true; clearOverlays(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [city]);
 
   function clearOverlays() { for (const o of overlays.current) { try { map?.remove(o); } catch { /* ignore */ } } overlays.current = []; }
-  function setVis(poly: any, v: boolean) { if (!poly) return; if (typeof poly.setVisible === 'function') poly.setVisible(v); else if (v) poly.show?.(); else poly.hide?.(); }
+  function setVis(poly: BvpOverlay | undefined, v: boolean) { if (!poly) return; if (typeof poly.setVisible === 'function') poly.setVisible(v); else if (v) poly.show?.(); else poly.hide?.(); }
   function draw(original: GeoPath, decoded: GeoPath) {
-    const AMap = (window as any).AMap; if (!AMap || !map) return; clearOverlays();
+    const AMap = window.AMap; if (!AMap || !map) return; clearOverlays();
     if (original.length > 1) { const p = new AMap.Polyline({ path: original, strokeColor: '#ff3b30', strokeWeight: 5, strokeOpacity: 0.85 }); map.add(p); overlays.current.push(p); setVis(p, show.original); }
     if (decoded.length > 1) { const p = new AMap.Polyline({ path: decoded, strokeColor: '#0a84ff', strokeWeight: 3, strokeOpacity: 0.9 }); map.add(p); overlays.current.push(p); setVis(p, show.decoded); }
     try { map.setFitView(overlays.current, false, [60, 60, 60, 60]); } catch { /* ignore */ }
@@ -88,7 +99,7 @@ export function BvpPanel({ map, city }: { map: any; city: BvpCity }) {
       if (orig.error) throw new Error(orig.error);
       const stat = pointwise(orig.path, decoded);
       setSelected({ line, original: orig.path, decoded, stat, singleMs }); draw(orig.path, decoded);
-    } catch (e: any) { setError(String(e.message || e)); }
+    } catch (e: unknown) { setError(errorMessage(e)); }
   }
 
   function toggle(key: 'original' | 'decoded', v: boolean) { setShow((s) => ({ ...s, [key]: v })); setVis(overlays.current[key === 'original' ? 0 : 1], v); }
@@ -98,7 +109,7 @@ export function BvpPanel({ map, city }: { map: any; city: BvpCity }) {
     if (!geomIndex) return; setBusy('verify'); setVerify(null);
     try {
       const restoredText = await fetch(`${base}/file?name=restored.json`).then((r) => r.text());
-      const restored = JSON.parse(restoredText); const meta = restored.lines as any[];
+      const restored = JSON.parse(restoredText) as { lines?: Array<{ path?: GeoPath }> }; const meta = restored.lines ?? [];
       if (meta.length !== geomIndex.spans.length) throw new Error(`线路数不一致 ${meta.length} vs ${geomIndex.spans.length}`);
       let points = 0, coordMismatch = 0, lenMismatch = 0, missing = 0; const anomalies: number[] = [];
       const seen = new Set<number>();
@@ -111,7 +122,7 @@ export function BvpPanel({ map, city }: { map: any; city: BvpCity }) {
         for (let j = 0; j < n; j++) { if (dec[j][0] !== orig[j][0] || dec[j][1] !== orig[j][1]) coordMismatch++; points++; }
       }
       setVerify({ routes: geomIndex.spans.length, points, coordMismatch, lenMismatch, missing, anomalies: anomalies.slice(0, 50), pass: coordMismatch === 0 && lenMismatch === 0 && missing === 0 });
-    } catch (e: any) { setError(`全市校验失败：${e.message || e}`); } finally { setBusy(''); }
+    } catch (e: unknown) { setError(`全市校验失败：${errorMessage(e)}`); } finally { setBusy(''); }
   }
 
   async function runBvpk() {
@@ -127,7 +138,7 @@ export function BvpPanel({ map, city }: { map: any; city: BvpCity }) {
       const gidx = indexCityGeometry(geom); const consistent = meta.lines.length === gidx.spans.length;
       const t1 = performance.now(); let pts = 0; for (let i = 0; i < gidx.spans.length; i++) pts += decodeRoute(gidx, i).length; const decodeMs = performance.now() - t1;
       setBvpk({ header, metaLines: meta.lines.length, spans: gidx.spans.length, consistent, geomBytes: geom.length, points: pts, tDecomp, decodeMs });
-    } catch (e: any) { setBvpk({ failed: true }); setError(`BVPK1 失败（回退原始）：${e.message || e}`); } finally { setBusy(''); }
+    } catch (e: unknown) { setBvpk({ failed: true }); setError(`BVPK1 失败（回退原始）：${errorMessage(e)}`); } finally { setBusy(''); }
   }
 
   async function runPerf() {
@@ -140,7 +151,7 @@ export function BvpPanel({ map, city }: { map: any; city: BvpCity }) {
       for (let k = 0; k < ITER; k++) { const t = performance.now(); for (let i = 0; i < geomIndex.spans.length; i++) decodeRoute(geomIndex, i); decodeAll.push(performance.now() - t); }
       for (let k = 0; k < ITER; k++) { const t = performance.now(); decodeRoute(geomIndex, k % geomIndex.spans.length); single.push(performance.now() - t); }
       setPerf({ iter: ITER, jsonParse: { median: median(jsonTimes), p95: p95of(jsonTimes) }, decodeAll: { median: median(decodeAll), p95: p95of(decodeAll) }, single: { median: median(single), p95: p95of(single) }, memMB: memMB() });
-    } catch (e: any) { setError(String(e)); } finally { setBusy(''); }
+    } catch (e: unknown) { setError(errorMessage(e)); } finally { setBusy(''); }
   }
 
   async function runShard() {
@@ -155,7 +166,7 @@ export function BvpPanel({ map, city }: { map: any; city: BvpCity }) {
       const local = sIdx.spans.length ? 0 : 0; decodeRoute(sIdx, local); const msB = performance.now() - tB;
       const shardWire = (await fetch(`${base}/shard/${shardIdx}`, { method: 'HEAD' }).then((r) => Number(r.headers.get('X-Shard-Raw-Bytes') || 0)).catch(() => 0));
       setShard({ shardCount: si.shardCount, shardIdx, wholeRawBytes: whole.length, shardRawBytes: si.shardRawSizes[shardIdx], wholeBrBytes: si.wholeBrBytes, msA, msB, shardWire });
-    } catch (e: any) { setError(String(e)); } finally { setBusy(''); }
+    } catch (e: unknown) { setError(errorMessage(e)); } finally { setBusy(''); }
   }
 
   return (

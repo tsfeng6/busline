@@ -15,6 +15,6 @@ export function orientPublishedRoute(line: BusLine): BusLine {
   const pathStart = line.path[0], pathEnd = line.path.at(-1);
   const reversePath = pathStart && pathEnd && distance(pathStart, first) + distance(pathEnd, last)
     < distance(pathStart, last) + distance(pathEnd, first);
-  return { ...line, start_stop: last.name, end_stop: first.name, via_stops: [...line.via_stops].reverse(),
+  return { ...line, start_stop: last.name, end_stop: first.name, via_stops: [...(line.via_stops ?? [])].reverse(),
     path: reversePath ? [...line.path].reverse() : line.path };
 }

@@ -454,7 +454,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
     }
     const valid = entry && (!item.replacement
       || baseline.compare(catalog, proposedLine, entry.target).before === item.replacementBefore);
-    const old = valid ? (await catalog.readPart(entry.part)).lines[entry.index] : null;
+    const old = valid && entry ? (await catalog.readPart(entry.part)).lines[entry.index] : null;
     const fresh = orderFor(order.id);
     const currentRole = readRole(user.id);
     mayReadOrder(fresh, user, currentRole);

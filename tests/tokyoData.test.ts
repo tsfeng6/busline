@@ -136,8 +136,9 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     await once(server, 'listening');
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
+    const port = address.port;
     async function api(path: string, body?: unknown, subject = 'author', method = body === undefined ? 'GET' : 'POST') {
-      const response = await fetch(`http://127.0.0.1:${address.port}/route-editor${path}`, {
+      const response = await fetch(`http://127.0.0.1:${port}/route-editor${path}`, {
         method, headers: { Origin: origin, 'Content-Type': 'application/json', 'x-test-role': subject, Cookie: subject === 'owner' ? cookie : '' },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -174,7 +175,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     const city = await resolveCityStorage(manifest, async name => JSON.parse(await readFile(join(live, name), 'utf8')),
       part => readNodeCityBvpkPart(part, name => readFile(join(live, name))));
     assert.equal(city.lines.length, 2);
-    assert.deepEqual(city.lines.map(line => line.id), ['line', 'new-route']);
+    assert.deepEqual(city.lines.map((line: { id: string }) => line.id), ['line', 'new-route']);
     assert.ok(['06:30','06:45'].includes(city.lines[0].stime ?? ''));
     assert.equal(city.lines[1].communityAdded, true);
     const fixed = { mode: 'fixed', plans: [
@@ -191,7 +192,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.equal(departureDirections.directions[0].datedSchedule, true);
     assert.deepEqual(departureDetails.line.serviceCalendar, fixed);
 
-    assert.ok(city.lines.every(line => !line.creatorNickname));
+    assert.ok(city.lines.every((line: { creatorNickname?: string }) => !line.creatorNickname));
     const ledgerBytes = await readFile(join(live, manifest.contributions.path));
     const readEvents = async (pointer: typeof manifest) => {
       const events: ReturnType<typeof verifyContributionFile>['events'] = [];
@@ -240,7 +241,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
       async name => JSON.parse(await readFile(join(live, name), 'utf8')),
       part => readNodeCityBvpkPart(part, name => readFile(join(live, name))));
     const overwritten = await readCity();
-    assert.deepEqual(overwritten.lines.map(line => line.name), ['1路(甲--新站)', '11路']);
+    assert.deepEqual(overwritten.lines.map((line: { name: string }) => line.name), ['1路(甲--新站)', '11路']);
     assert.equal(overwritten.lines[0].id, 'line');
     assert.deepEqual(overwritten.lines[0].serviceCalendar, frequency);
     assert.equal(overwritten.lines[0].stime, undefined);
@@ -274,14 +275,14 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     await writeFile(overrides, JSON.stringify({ 广州: '无效省份' }));
     await assert.rejects(drainRoutePublications(root), /Unknown province for 广州/);
     assert.equal(await readlink(join(root, 'current')), previous);
-    assert.deepEqual((await readCity()).lines.map(line => line.name), ['1路(甲--新站)', '11路']);
+    assert.deepEqual((await readCity()).lines.map((line: { name: string }) => line.name), ['1路(甲--新站)', '11路']);
     await rm(overrides);
 
     const phases: string[] = [];
     await drainRoutePublications(root, undefined, undefined, (phase, cities) => phases.push(phase + ':' + cities.join(',')));
     assert.deepEqual(phases, ['preparing:广州', 'publishing:广州']);
     const refreshed = await readCity();
-    assert.deepEqual(refreshed.lines.map(line => line.name), ['88路(甲--乙)']);
+    assert.deepEqual(refreshed.lines.map((line: { name: string }) => line.name), ['88路(甲--乙)']);
     assert.equal((await stat(join(root, 'current/city-data/v1', unchangedTile))).ino, previousTile.ino);
     assert.equal((await stat(join(previousData, unchangedTile))).ino, previousTile.ino);
     assert.equal((await api('/orders/' + replacementId, undefined, 'owner')).result.order.state, 'published');

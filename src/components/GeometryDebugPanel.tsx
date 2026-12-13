@@ -58,7 +58,7 @@ export function GeometryDebugPanel({ map }: { map: any }) {
   }
 
   function renderLayers(data: LineDebug) {
-    const AMap = (window as any).AMap; if (!AMap || !map) return;
+    const AMap = window.AMap; if (!AMap || !map) return;
     clearOverlays();
     for (const layer of LAYERS) {
       const path = data.layers[layer.key];

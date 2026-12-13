@@ -42,7 +42,7 @@ test('fast recommendations return the first usable plan without checking alterna
   const plans = await planSavedBus(network, place(116), place(116.040), 3000, async (from, to) => {
     checked.push([from[0], to[0]]);
     return verify(from, to);
-  }, () => false, undefined, '推荐', true);
+  }, () => false, undefined, '推荐' as never, true);
   assert.deepEqual(plans.map(plannerBusSequence), ['1路']);
   assert.deepEqual(checked, [[116, 116.006], [116.034, 116.040]]);
 });
@@ -52,7 +52,7 @@ test('fast recommendations keep searching when the first candidate fails walking
   const plans = await planSavedBus(network, place(116), place(116.040), 2000, async (from, to) => {
     if (from[0] === 116 && to[0] === 116.006) { rejected = true; return null; }
     return verify(from, to);
-  }, () => false, undefined, '推荐', true);
+  }, () => false, undefined, '推荐' as never, true);
   assert.equal(rejected, true);
   assert.equal(plans.length, 1);
   assert.equal(plannerBusSequence(plans[0]), '2路 → 3路');
@@ -250,7 +250,7 @@ test('returns the shortest verified long connection after the preferred walking 
 test('fast recommendations stop after the first valid long walking connection', async () => {
   let candidates = 0;
   const plans = await planLongWalkingBus([bus('1路', 116, 116.1), bus('2路', 116.23, 116.6)],
-    place(116), place(116.6), estimateWalking, () => false, () => candidates++, undefined, Infinity, '推荐', true);
+    place(116), place(116.6), estimateWalking, () => false, () => candidates++, undefined, Infinity, '推荐' as never, true);
   assert.equal(candidates, 1);
   assert.equal(plans.length, 1);
   assert.equal(plannerBusSequence(plans[0]), '1路 → 2路');
@@ -319,7 +319,7 @@ test('combines more than eight waypoint legs in order and applies the walking ca
     steps: [{ mode: 'BUS' as const, instruction: `第${index + 1}段`, path: [] as Point[], distance: 1000, time: 0 }],
     buses: 1, walking: 5000, distance: 6000, time: 0,
   }]);
-  const empty = [{ steps: [], buses: 0, walking: 0, distance: 0, time: 0 }];
+  const empty: { steps: PlannerStep[]; buses: number; walking: number; distance: number; time: number }[] = [{ steps: [], buses: 0, walking: 0, distance: 0, time: 0 }];
   const combine = (cap: number) => legs.reduce((before, after) => combineBusPlans(before, after, cap), empty);
   const [plan] = combine(Infinity);
   assert.deepEqual(plan.steps.map(step => step.instruction), legs.map(leg => leg[0].steps[0].instruction));

@@ -142,7 +142,7 @@ export function MapSelectionCard({
             <div className="flex items-center justify-between gap-2">
               {(selectedStop?.address || selectedSegmentAddress) && (
                 <p
-                  title={selectedStop?.address || selectedSegmentAddress}
+                  title={selectedStop?.address || selectedSegmentAddress || undefined}
                   className={`text-[9px] md:text-[11px] font-medium text-slate-500 truncate ${selectedStop ? 'max-w-[65%]' : 'max-w-full'}`}
                 >
                   {selectedStop?.address || selectedSegmentAddress}

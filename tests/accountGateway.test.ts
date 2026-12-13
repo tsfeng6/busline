@@ -227,7 +227,7 @@ test('file imports from the same IP can queue different cities without replacing
 
  const upload = (city: string, importSource?: string) => {
    const data = sample();
-   return uploadCitySnapshot('https://upload.example', {...data, city, lines:data.lines.map(line => ({...line, city}))},
+   return uploadCitySnapshot('https://upload.example', {...data, city, lines:data.lines.map((line: Record<string, unknown>) => ({...line, city}))},
      undefined, browser, {key, source: importSource});
  };
  const cities = ['北京市', '上海市', '赤峰市', '武汉市', '广州市', '南京市', '杭州市', '成都市', '西安市', '长沙市', '福州市', '南宁市'];

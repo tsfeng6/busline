@@ -237,7 +237,7 @@ export function ExploreTransitLayer({
   }, [geometry, view, visibleGroupIds, selectedLine, timelineBucket, thin]);
 
   useEffect(() => {
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (!map || !enabled || !AMap?.CustomLayer) return;
 
     const canvas = document.createElement('canvas');

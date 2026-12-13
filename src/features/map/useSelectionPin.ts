@@ -1,24 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import type { AMapMap, AMapMarker, AMapNamespace } from '../../types/amap';
 import type { Point } from '../../utils/localTransit';
 
-interface SelectionMap {
-  lngLatToContainer(point: Point): { getX(): number; getY(): number };
-  on(event: string, handler: () => void): void;
-  off(event: string, handler: () => void): void;
-  remove(marker: SelectionMarker): void;
-}
-
-interface SelectionMarker {
-  setMap(map: SelectionMap): void;
-  setContent(content: string): void;
-  setPosition(point: Point): void;
-  on(event: string, handler: (event?: { stopPropagation?: () => void }) => void): void;
-}
-
-interface SelectionSdk {
-  Marker: new (options: { position: Point; content: string; offset: unknown; zIndex: number }) => SelectionMarker;
-  Pixel: new (x: number, y: number) => unknown;
-}
+type SelectionMap = AMapMap;
+type SelectionMarker = AMapMarker;
+type SelectionSdk = AMapNamespace;
 
 type PlatformPin = { key: string; ordinal?: number; selected?: boolean; locations: readonly Point[] };
 interface SelectionPinOptions {

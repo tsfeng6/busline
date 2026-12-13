@@ -370,7 +370,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     const totals = { bytes, newPlannerBytes, historySnapshots };
     const unchanged = Boolean(publicationCacheDir && restored && previous?.fingerprint === fingerprint && existsSync(contributionDir) && cached?.id === fingerprint);
     cities++;
-    if (unchanged) {
+    if (unchanged && cached && previous) {
       if (hasContributions && !(await optionalRead(join(output, file)))?.equals(Buffer.from(currentPointer))) {
         await copyContributionReceipt(prefix, currentPointer);
         await copy(file, currentPointer);
@@ -472,7 +472,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       if (Array.isArray(records)) for (const record of records) {
         if (!snapshotId.test(record.id || '')) throw Error('Invalid city history identity');
         const archive = `${prefix}/history/${record.id}.json`;
-        if (unchanged) {
+        if (unchanged && cached && previous) {
           const stored = source(archive);
           if (!JSON.parse(stored)?.contributions || (await optionalRead(join(output, archive)))?.equals(Buffer.from(stored))) continue;
           await copyContributionReceipt(prefix, stored);

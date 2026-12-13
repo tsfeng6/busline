@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { ViewportRoute, ViewportStop, ViewportTransitSelection } from '../../components/ViewportTransitLayer';
 import type { TransitSource } from '../../data/transitSource';
+import type { AMapEvent, AMapMap, AMapMarker, AMapNamespace, AMapOverlay, AMapOverlayGroup } from '../../types/amap';
 import type { BusLine } from '../../types';
 import { isLocalBusLine, plannerTransferMarkers, type BusPlan, type PlannerMapSelection, type PlannerPoint } from '../../utils/busPlanner';
 import type { BuslineSearchResult } from '../../utils/buslineSearch';
 import { TRANSIT_STOP_RADIUS } from '../../utils/cityOverview';
 import { contestRouteEndpoints, fullContestRouteName } from '../../utils/contestRouteName';
-import { clearStopMarkerGroup } from '../../utils/lazyStopMarker';
+import { clearStopMarkerGroup, type lazyStopMarker } from '../../utils/lazyStopMarker';
 import { saveLinesToCache } from '../../utils/lineCache';
 import { isValidBusLineName, matchesReturnedLine, routeFamilyIdentity } from '../../utils/lineIdentity';
 import { distanceMeters, type Point } from '../../utils/localTransit';
@@ -25,17 +26,17 @@ import { useSelectionPin } from './useSelectionPin';
 export interface UseRouteSelectionOptions {
   transit: TransitSource;
   editorPage: boolean;
-  mapRef: MutableRefObject<any>;
-  mapInstance: any;
-  markerGroupRef: MutableRefObject<any>;
-  lineGroupRef: MutableRefObject<any>;
-  selectionMarkerRef: MutableRefObject<any>;
-  geocoderRef: MutableRefObject<any>;
-  roadOverlaysRef: MutableRefObject<any[]>;
-  roadStopMarkersRef: MutableRefObject<any[]>;
-  activeRawMarkersRef: MutableRefObject<any[]>;
+  mapRef: MutableRefObject<AMapMap | null>;
+  mapInstance: AMapMap | null;
+  markerGroupRef: MutableRefObject<AMapOverlayGroup | null>;
+  lineGroupRef: MutableRefObject<AMapOverlayGroup | null>;
+  selectionMarkerRef: MutableRefObject<AMapMarker | null>;
+  geocoderRef: MutableRefObject<NonNullable<AMapNamespace['Geocoder']> extends new (...args: never[]) => infer R ? R | null : null>;
+  roadOverlaysRef: MutableRefObject<AMapOverlay[]>;
+  roadStopMarkersRef: MutableRefObject<ReturnType<typeof lazyStopMarker>[]>;
+  activeRawMarkersRef: MutableRefObject<ReturnType<typeof lazyStopMarker>[]>;
   roadStopsDataRef: MutableRefObject<Map<string, any>>;
-  activeBusLinePolylineRef: MutableRefObject<any | null>;
+  activeBusLinePolylineRef: MutableRefObject<AMapOverlay | null>;
   allMapStopsRef: MutableRefObject<Map<string, any>>;
   fetchedLinesCache: MutableRefObject<Map<string, BusLine>>;
   stopCountCacheRef: MutableRefObject<Map<string, number>>;
@@ -43,8 +44,8 @@ export interface UseRouteSelectionOptions {
   isClearedRef: MutableRefObject<boolean>;
   selectedViewportRoutesRef: MutableRefObject<ViewportRoute[]>;
   viewportSelectionRef: MutableRefObject<ViewportTransitSelection | null>;
-  mapClickHandlerRef: MutableRefObject<any>;
-  defaultMapClickHandlerRef: MutableRefObject<any>;
+  mapClickHandlerRef: MutableRefObject<((e: AMapEvent) => void) | null>;
+  defaultMapClickHandlerRef: MutableRefObject<((e: AMapEvent) => void) | null>;
   isMinigameActiveRef: MutableRefObject<boolean>;
   showMinigameModal: boolean;
   lineThickness: 'thick' | 'thin';
@@ -63,21 +64,21 @@ export interface UseRouteSelectionOptions {
   stationLineStatsRef: MutableRefObject<boolean>;
   getStopColor: (count: number, defaultColor: string) => string;
   showUserSubmittedData: boolean;
-  approvedUserLines: any[];
+  approvedUserLines: BusLine[];
   filterUserSubmissions: boolean;
   isLineNameBlockedRef: (name: string) => boolean;
   setFilterTerminalOnly: (value: boolean) => void;
   filterTerminalOnlyRef: MutableRefObject<boolean>;
-  syncStopMarkersToMap: (map: any, AMap: any) => void;
+  syncStopMarkersToMap: (map: AMapMap, AMap: AMapNamespace) => void;
   clearPriorityCoverage: () => void;
   setApiErrorNotification: (message: string | null) => void;
   dismissSearchSuggestions: () => void;
   setSearchQuery: (query: string) => void;
   setSuggestions: (suggestions: any[]) => void;
   setShowSuggestions: (show: boolean) => void;
-  amapSearch: (AMap: any) => any;
+  amapSearch: (AMap: AMapNamespace) => any;
   loadingDetailsText: string;
-  activeBusLine: any | null;
+  activeBusLine: (BusLine & { buslineOnly?: boolean }) | null;
   setActiveBusLine: React.Dispatch<React.SetStateAction<any | null>>;
   stationConnectivityCard: {
     stop: { name: string; city: string; location: Point };
@@ -216,7 +217,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     return true;
   };
 
-  const pickPlannerMapStop = (point: Point, map: any): boolean => {
+  const pickPlannerMapStop = (point: Point, map: AMapMap): boolean => {
     if (!plannerStopPickerRef.current) return false;
     const pixel = map.lngLatToContainer(point);
     let nearest = 11;
@@ -233,7 +234,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     return true;
   };
 
-  const handlePlannerMapClick = (point: Point, map: any, fallback?: PlannerMapSelection): boolean => {
+  const handlePlannerMapClick = (point: Point, map: AMapMap, fallback?: PlannerMapSelection): boolean => {
     if (!plannerMapModeRef.current) return false;
     const validPoint = point.every(Number.isFinite);
     if (validPoint && pickPlannerMapStop(point, map)) return true;
@@ -258,12 +259,12 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
 
   const boxSelectedLines = useMemo(() => {
     const linesSet = new Set<string>();
-    boxSelectedStops.forEach((stop: any) => {
+    boxSelectedStops.forEach(stop => {
       if (stop.lines) {
         stop.lines.forEach((l: string) => {
           if (isValidBusLineName(l)) {
             if (!showUserSubmittedData) {
-              const isUserLine = approvedUserLines.some((ul: any) => ul.name === l)
+              const isUserLine = approvedUserLines.some(ul => ul.name === l)
                 || fetchedLinesCache.current?.get(l)?.isUserSubmitted;
               if (isUserLine) return;
             }
@@ -363,8 +364,8 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
       }
     };
     for (const overlay of markerGroupRef.current?.getOverlays() || []) {
-      const key = overlay.getExtData?.()?.key;
-      const stop = allMapStopsRef.current.get(key);
+      const key = overlay.getExtData?.<{ key?: string }>()?.key;
+      const stop = key ? allMapStopsRef.current.get(key) : undefined;
       if (stop) consider({ ...stop, key }, overlay.getCenter?.());
     }
     for (const stop of viewportSelectionRef.current?.stops() || []) consider(stop, getLatLng(stop.location));
@@ -395,12 +396,12 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     if (!markerGroupRef.current) return;
     const overlays = markerGroupRef.current.getOverlays();
     const selectedKeys = new Set(boxSelectedStops.map(s => s.key));
-    overlays.forEach((o: any) => {
-      const ext = o.getExtData ? o.getExtData() : null;
+    overlays.forEach(o => {
+      const ext = o.getExtData ? o.getExtData<{ key?: string; originalColor?: string }>() : null;
       if (ext && ext.key) {
         const isSelected = selectedKeys.has(ext.key);
         if (isSelected) {
-          o.setOptions({
+          o.setOptions?.({
             strokeColor: '#B56666',
             strokeWeight: 2,
             radius: TRANSIT_STOP_RADIUS,
@@ -423,7 +424,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
   }, [boxSelectedStops, cacheUpdateTick, stationLineStats]);
 
   useEffect(() => {
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (!mapInstance || !AMap || showMinigameModal) return;
     const markers = boxSelectedStops.filter(stop => stop.key.startsWith('tile:')).map(stop => new AMap.CircleMarker({
       center: getLatLng(stop.location),
@@ -588,7 +589,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
 
   const lookupSelectionLocation = () => {
     const point = selectionPos;
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     const Geocoder = AMap && amapSearch(AMap)?.Geocoder;
     if (!point || !Geocoder) return;
     const version = ++selectionAddressVersionRef.current;
@@ -691,7 +692,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
   const onStopClick = async (item: any) => {
     const map = mapRef.current;
     if (!map) return;
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (!AMap) return;
 
     if (item.location) {
@@ -749,7 +750,8 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     if (!map) return;
     isClearedRef.current = false;
     const version = ++searchVersionRef.current;
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
+    if (!AMap) return;
     clearPriorityCoverage();
     setShowSuggestions(false);
     setSearchQuery(item.name);
@@ -992,13 +994,14 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
       selectionMarkerRef.current = null;
     }
 
-    if (mapRef.current) {
+    const currentMap = mapRef.current;
+    if (currentMap) {
       try {
-        const textOverlays = mapRef.current.getAllOverlays?.('text') || [];
-        textOverlays.forEach((overlay: any) => {
+        const textOverlays = currentMap.getAllOverlays?.('text') || [];
+        textOverlays.forEach(overlay => {
           try {
             overlay.setMap(null);
-            mapRef.current.remove(overlay);
+            currentMap.remove(overlay);
           } catch { /* ignore */ }
         });
       } catch { /* ignore */ }
@@ -1030,16 +1033,16 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
 
   const drawBusPlan = (plan: BusPlan) => {
     const map = mapRef.current;
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (!map || !AMap || isMinigameActiveRef.current || plannerSearchVersionRef.current !== searchVersionRef.current) {
       throw new Error('地图状态已改变，请重新规划。');
     }
     if (plannerOverlaysRef.current.length) map.remove(plannerOverlaysRef.current);
     setPlannerMapSelection(null);
-    const overlays: any[] = [];
+    const overlays: AMapOverlay[] = [];
     const markers = plannerTransferMarkers(plan.steps);
-    const stepOverlays = new Map<number, { border: any; line: any; walking: boolean }>();
-    const markerOverlays: any[] = [];
+    const stepOverlays = new Map<number, { border: AMapOverlay; line: AMapOverlay; walking: boolean }>();
+    const markerOverlays: AMapOverlay[] = [];
     let routeIndex: RouteRenderIndex | undefined;
     plannerMapHitRef.current = point => {
       const project = (coord: Point) => map.lngLatToContainer(coord);
@@ -1073,7 +1076,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
       const border = new AMap.Polyline({ ...opts, strokeColor: walking ? '#115e59' : '#775419', strokeWeight: walking ? 6 : 9, zIndex: 80 });
       const line = new AMap.Polyline({ ...opts, strokeColor: walking ? '#14b8a6' : '#FFD43B', strokeWeight: walking ? 4 : 7, zIndex: 81 });
       for (const overlay of [border, line]) {
-        overlay.on('click', (event: any) => {
+        overlay.on('click', (event: AMapEvent) => {
           if (event?.lnglat) handlePlannerMapClick(getLatLng(event.lnglat), map, { kind: 'step', indices: [index] });
           else if (plannerMapModeRef.current && !plannerStopPickerRef.current) setPlannerMapSelection({ kind: 'step', indices: [index] });
         });
@@ -1101,14 +1104,14 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
       overlays.push(marker);
     });
     plannerMapFocusRef.current = selection => {
-      const targets: any[] = [];
+      const targets: AMapOverlay[] = [];
       stepOverlays.forEach(({ border, line, walking }, index) => {
         const selected = selection?.kind === 'step' && selection.indices.includes(index);
-        border.setOptions({
+        border.setOptions?.({
           strokeColor: walking ? (selected ? '#134e4a' : '#115e59') : (selected ? '#9a3412' : '#775419'),
           zIndex: selected ? 82 : 80,
         });
-        line.setOptions({
+        line.setOptions?.({
           strokeColor: walking ? (selected ? '#0d9488' : '#14b8a6') : (selected ? '#f97316' : '#FFD43B'),
           zIndex: selected ? 83 : 81,
         });
@@ -1116,7 +1119,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
       });
       markerOverlays.forEach((marker, index) => {
         const selected = selection?.kind === 'transfer' && selection.index === index;
-        marker.setOptions({
+        marker.setOptions?.({
           radius: selected ? 6 : 4,
           strokeColor: selected ? '#c2410c' : '#fff',
           strokeWeight: selected ? 2 : 1.5,
@@ -1165,15 +1168,15 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     setSelectedSegmentAddress(null);
     if (hadSegmentLines && roadStopsDataRef.current.size > 0) {
       allMapStopsRef.current = new Map(roadStopsDataRef.current);
-      if (mapInstance && (window as any).AMap) {
-        syncStopMarkersToMap(mapInstance, (window as any).AMap);
+      if (mapInstance && window.AMap) {
+        syncStopMarkersToMap(mapInstance, window.AMap);
       }
     }
   };
 
   const previewRouteDirection = (line: BusLine) => {
     const map = mapRef.current;
-    const AMap = (window as any).AMap;
+    const AMap = window.AMap;
     if (!map || !AMap) return;
     renderBusLine(line, AMap, map);
   };
@@ -1223,7 +1226,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
       const name = fullContestRouteName(direction.line) || direction.info.name;
       const city = direction.route?.city || direction.saved?.city || selectedStop?.city || currentCity;
       const key = JSON.stringify([city.trim().replace(/市$/, ''), routeFamilyIdentity(name)]);
-      const group = groups.get(key) ?? { key, name, city, directions: [] };
+      const group = groups.get(key) ?? { key, name, city, directions: [] as Direction[] };
       group.directions.push(direction);
       groups.set(key, group);
     }

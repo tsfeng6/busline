@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "test": "node --import tsx --test tests/*.test.ts",
-    "lint:types": "tsc --noEmit",
+    "lint:types": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
     "lint:code": "biome lint src tests scripts",
     "lint": "npm run lint:types && npm run lint:code",
     "city-data:update": "tsx scripts/update-city-data.ts",
