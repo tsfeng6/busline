@@ -71,3 +71,28 @@ test('projected station can be picked when the map event targets a canvas instea
   assert.equal(drawingNodeAt(nodes, '1', { x: 50, y: 60 }, project)?.id, 'node');
   assert.equal(drawingNodeAt(nodes, '', { x: 70, y: 65 }, project), undefined);
 });
+
+test('cancelled right-click and release outside the map cannot edit a drawing', () => {
+  const { emit, calls, outside, unbind } = fixture();
+  emit('pointerdown');
+  emit('pointercancel');
+  emit('pointerup');
+  emit('pointerdown');
+  emit('pointerup', 2, 10, outside);
+  emit('contextmenu', 2, 10, outside);
+  assert.deepEqual(calls, ['cancel']);
+  emit('contextmenu');
+  assert.deepEqual(calls, ['cancel', 'menu']);
+  unbind();
+});
+
+test('a second right-click at the same location still opens the menu after a fallback', () => {
+  const { emit, calls, unbind } = fixture();
+  for (let i = 0; i < 2; i++) {
+    emit('pointerdown');
+    emit('pointerup');
+    emit('contextmenu');
+  }
+  assert.deepEqual(calls, ['menu', 'menu']);
+  unbind();
+});
