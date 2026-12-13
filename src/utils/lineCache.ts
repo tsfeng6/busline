@@ -285,6 +285,7 @@ const serializeBusLine = (line: BusLine, city: string): BusLine => ({
   })),
   scheduleFetched: line.scheduleFetched,
   scheduleDataVersion: line.scheduleDataVersion,
+  routeNote: line.routeNote,
   scheduleDescription: line.scheduleDescription,
   sourceQueries: Array.from(new Set(line.sourceQueries || [])),
   stime: formatOperatingTime(line.stime) || undefined,

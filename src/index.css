@@ -232,3 +232,31 @@
     max-height: clamp(3rem, calc(100dvh - var(--busline-keyboard-offset, 0px) - 8rem), min(38dvh, 22rem));
   }
 }
+
+/* Use the map's own width: the editor can be narrower than the viewport. */
+#amap-container {
+  container-name: busline-map;
+  container-type: inline-size;
+}
+
+#amap-container .amap-copyright::after {
+  content: "巴士线路图数据来自网络采集和社区贡献，仅供参考，限于学习和研究使用。";
+  position: absolute;
+  left: calc(100% + 8px);
+  bottom: 0;
+  width: max-content;
+  color: #475569;
+  font: 400 11px/16px system-ui, sans-serif;
+  text-shadow: 0 0 2px white, 0 0 4px white, 0 0 6px white;
+  pointer-events: none;
+}
+
+@container busline-map (max-width: 650px) {
+  #amap-container .amap-copyright::after {
+    left: -72px;
+    bottom: 22px;
+    max-width: calc(100cqw - 76px);
+    white-space: normal;
+    text-wrap: balance;
+  }
+}

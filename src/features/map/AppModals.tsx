@@ -136,7 +136,7 @@ export function AppModals({
 
               {editorPage && <EditorScheduleFields schedule={editor.editorSchedule} />}
               <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-slate-400">线路名称 (必填)</label>
+                <label className="text-[10px] font-bold text-slate-400">线路名称（必填）</label>
                 <input
                   type="text"
                   placeholder="如：923路"
@@ -148,15 +148,18 @@ export function AppModals({
 
               {editorPage && (
                 <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400">备注（可选，最多 30 字）</label>
+                  <label htmlFor="route-note" className="text-[10px] font-bold text-slate-400">线路备注（选填，最多 30 字）</label>
                   <input
                     type="text"
                     maxLength={30}
-                    placeholder="仅显示在工作区草稿上"
+                    id="route-note"
+                    aria-describedby="route-note-hint"
+                    placeholder="例如：仅周末及节假日运营"
                     value={editor.submitLineNote}
                     onChange={event => editor.setSubmitLineNote(event.target.value)}
                     className="px-3 py-1.5 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-emerald-500 text-[11px] font-bold placeholder:text-slate-500 w-full"
                   />
+                  <p id="route-note-hint" className="text-[11px] text-slate-400">审核通过后，备注将在该方向的线路详情中公开。</p>
                 </div>
               )}
 

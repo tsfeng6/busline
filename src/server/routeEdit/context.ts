@@ -423,7 +423,7 @@ export function createRouteEditContext(options: RouteEditContextOptions) {
     try {
       const line = normalizeProposedRoute(city, input);
       assertClean(
-        [line.name, ...(line.via_stops ?? []).map(stop => stop.name), line.scheduleDescription || ''].join('\n'),
+        [line.name, ...(line.via_stops ?? []).map(stop => stop.name), line.scheduleDescription || '', line.routeNote || ''].join('\n'),
         '线路信息',
       );
       return line;

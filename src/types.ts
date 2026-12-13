@@ -10,6 +10,7 @@ export interface BusLine {
   via_stops?: any[];
   scheduleFetched?: boolean;
   scheduleDataVersion?: number;
+  routeNote?: string;
   scheduleDescription?: string;
   departures?: string[];
   serviceCalendar?: ServiceCalendar;

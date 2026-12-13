@@ -376,6 +376,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   const workspaceRouteChanged = Boolean(isDrawingMode && editorTarget && (
     editorTarget.originalPoints !== drawnPoints || editorTarget.originalEdges !== drawnEdges
     || scheduleChanged(editorTarget.line)
+    || (editorTarget.line.routeNote ?? '') !== submitLineNote.trim()
     || editorTarget.line.name !== submitLineName.trim()
     || editorLineStatus !== (editorTarget.draft?.action === 'delete' ? 'deleted' : editorTarget.line.suspended ? 'suspended' : 'normal')
   ));
@@ -430,7 +431,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     restoreEditorInfo.current = null;
     setSubmitCity(entry.city);
     setSubmitLineName(entry.line.name);
-    setSubmitLineNote(entry.note ?? '');
+    setSubmitLineNote(entry.line.routeNote ?? '');
     setSubmitDataSourceText(entry.reason);
     setSubmitDataSourceImages(entry.photos ?? []);
     loadEditorSchedule(entry.line, entry.workspace?.serviceCalendarDraft);
@@ -518,6 +519,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     const line: BusLine = {
       ...original,
       ...editedSchedule(original),
+      routeNote: submitLineNote.trim() || undefined,
       name: submitLineName.trim(),
       city: submitCity.trim(),
       suspended: editorLineStatus === 'suspended' || undefined,
@@ -540,7 +542,6 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       action,
       line,
       city: line.city || '',
-      note: submitLineNote.trim() || undefined,
       reason: submitDataSourceText,
       photos: submitDataSourceImages,
       workspace: {
@@ -728,7 +729,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       restoreEditorInfo.current = () => {
         setSubmitCity(draft.city);
         setSubmitLineName(draft.line.name);
-        setSubmitLineNote(draft.note ?? '');
+        setSubmitLineNote(draft.line.routeNote ?? '');
         loadEditorSchedule(draft.line, draft.workspace?.serviceCalendarDraft);
         setSubmitDataSourceText(draft.reason);
         setSubmitDataSourceImages(draft.photos ?? []);
@@ -879,9 +880,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   const activeWorkspace = editorTarget?.draft?.localId;
   const workspaceRows = editorDrafts.map(draft => draft.localId !== activeWorkspace ? draft : {
     ...draft,
-    line: { ...draft.line, ...editedSchedule(draft.line), name: submitLineName, suspended: editorLineStatus === 'suspended' },
+    line: { ...draft.line, ...editedSchedule(draft.line), routeNote: submitLineNote.trim() || undefined, name: submitLineName, suspended: editorLineStatus === 'suspended' },
     action: editorLineStatus === 'deleted' ? 'delete' as const : undefined,
-    note: submitLineNote.trim() || undefined,
     workspace: {
       ...draft.workspace,
       graph: {

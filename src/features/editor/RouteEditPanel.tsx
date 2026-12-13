@@ -157,6 +157,7 @@ export function RouteEditPanel({ importCity, onImportLines, collapsed, onToggleW
               {route ? <><p>{route.name} · {route.via_stops?.length ?? 0} 站{route.suspended ? ' · 停运线路' : ''}</p>
                 <OperatingHours align="left" first={route.stime} last={route.etime}
                   description={route.scheduleDescription} departures={route.departures} serviceCalendar={route.serviceCalendar} />
+                {route.routeNote && <p>线路备注：{route.routeNote}</p>}
                 </>
                 : <p>{caption === '修改后' ? '将删除此线路（不存在线路）' : '无对应基准线路'}</p>}
             </div>)}
@@ -362,8 +363,9 @@ export function RouteEditPanel({ importCity, onImportLines, collapsed, onToggleW
                 {(endpoints.start || endpoints.end) && <p className="w-full px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">
                   {endpoints.start || '—'} → {endpoints.end || '—'}
                 </p>}
+                {draft.line.routeNote && <p className="w-full break-words px-1 text-xs">线路备注：{draft.line.routeNote}</p>}
                 {draft.note && <p className="w-full break-words px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">
-                  备注：{draft.note}
+                  本地备注：{draft.note}
                 </p>}
                 {draft.line.path.length >= 2 && !draft.workspace?.incomplete && !active &&
                   <button type="button" className="workspace-control relative z-20 inline-flex items-center gap-1 rounded p-1 text-m3-primary"

@@ -13,9 +13,9 @@ import { stationStopMatches, type StationToRename } from '../utils/stationRename
 import { formatOperatingTime } from '../utils/operatingHours';
 import type { BusLine } from '../types';
 
-export type ChangeField = 'name' | 'geometry' | 'stops' | 'schedule' | 'status';
-const fields: ChangeField[] = ['name', 'geometry', 'stops', 'schedule', 'status'];
-type Fingerprints = Record<ChangeField, string>;
+export type ChangeField = 'name' | 'geometry' | 'stops' | 'schedule' | 'status' | 'routeNote';
+const fields: ChangeField[] = ['name', 'geometry', 'stops', 'schedule', 'status', 'routeNote'];
+type Fingerprints = Record<Exclude<ChangeField, 'routeNote'>, string> & { routeNote?: string };
 type IndexedLine = { id: string; name: string; suspended: boolean; hashes?: Fingerprints; part: number; index: number; target: string };
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const coordinate = (value: number) => Math.round(value * 1e6);
@@ -29,6 +29,8 @@ export function fingerprints(line: BusLine): Fingerprints {
     stops: hash((line.via_stops ?? []).map(stop => [key(stop.name || ''), coordinate(stop.location.lng), coordinate(stop.location.lat)])),
     schedule: hash([time(line.stime), time(line.etime), (line.scheduleDescription || '').trim(), ...(line.departures?.length ? [line.departures] : []), ...(line.serviceCalendar ? [line.serviceCalendar] : [])]),
     status: hash(line.suspended === true),
+    // Keep existing baseline hashes stable for routes without a public note.
+    ...(line.routeNote ? { routeNote: hash(line.routeNote) } : {}),
   };
 }
 

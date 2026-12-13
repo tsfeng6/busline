@@ -105,7 +105,7 @@ export function merge(base: CityDataset | null, approval: Approval, items: Chang
       ids.add(line.id);
       routeKeys.add(nextRouteKey);
       additions.push({ ...updated, communityAdded: approval.mode !== 'batch' });
-      if (item.itemId) applied.set(item.itemId, { line: additions.at(-1)!, fields: ['name', 'geometry', 'stops', 'schedule', 'status'] });
+      if (item.itemId) applied.set(item.itemId, { line: additions.at(-1)!, fields: ['name', 'geometry', 'stops', 'schedule', 'status', ...(updated.routeNote ? ['routeNote'] : [])] });
     } else if (item.kind === 'deleted') {
       const matches = item.before ? byFingerprint.get(item.before) : undefined;
       let index = matches?.[0];

@@ -92,3 +92,18 @@ test('workspace stops at first city failure and only acknowledges completed citi
   assert.deepEqual(attempts, ['广州', '深圳']);
   assert.deepEqual(completed, ['广州']);
 });
+
+test('public direction notes survive submission and review while local notes stay private', async () => {
+  const { normalizeProposedRoute, compareLine, lineHash } = await import('../src/server/routeEditBaseline');
+  const draft = { ...root, note: '私人草稿', line: { ...original, routeNote: '  仅周末运营  ' } };
+  const item = buildWorkspaceSubmission([{ type: 'route', draft }], new Map()).get('广州')!.items[0];
+  assert.ok(!JSON.stringify(item).includes('私人草稿'));
+  const approved = normalizeProposedRoute('广州', item.line);
+  assert.equal(approved.routeNote, '仅周末运营');
+  assert.deepEqual(compareLine(original, approved, 'target').fields, ['routeNote']);
+  const cleared = normalizeProposedRoute('广州', { ...approved, routeNote: '  ' });
+  assert.equal(cleared.routeNote, undefined);
+  assert.deepEqual(compareLine(approved, cleared, 'target').fields, ['routeNote']);
+  assert.equal(lineHash(cleared), lineHash(original));
+  assert.throws(() => normalizeProposedRoute('广州', { ...original, routeNote: '字'.repeat(31) }), /30 字/);
+});

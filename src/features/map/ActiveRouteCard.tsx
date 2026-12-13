@@ -110,6 +110,11 @@ export function ActiveRouteCard({
               {lineInfo.start !== '-' ? `${lineInfo.start} → ${lineInfo.end}` : '环线 / 方向未知'}
             </p>
             <OperatingHours align="left" first={activeBusLine.stime} last={activeBusLine.etime} description={activeBusLine.scheduleDescription} departures={activeBusLine.departures} serviceCalendar={activeBusLine.serviceCalendar} />
+            {activeBusLine.routeNote?.trim() && (
+              <p className="break-words text-xs leading-relaxed text-m3-secondary">
+                <span className="mr-1.5 font-semibold">线路备注</span>{activeBusLine.routeNote}
+              </p>
+            )}
             <RouteSourceBadge key={editParams.toString()} city={activeBusLine.city || currentCity}
               id={activeBusLine.id} name={activeBusLine.name} lookup={routeEditorEnabled}
               legacyCreator={activeBusLine.isUserSubmitted ? activeBusLine.creatorNickname || '线路贡献者' : undefined} />
