@@ -1,3 +1,4 @@
+import { DrawingImport } from './DrawingImport';
 import { WorkspaceRouteMenu } from './WorkspaceRouteMenu';
 import { ContributionFields } from '../review/ContributionFields';
 import { BatchImport } from './BatchImport';
@@ -22,8 +23,9 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 const primary = 'workspace-control editor-primary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold';
 const secondary = 'workspace-control editor-secondary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold';
 
-export function RouteEditPanel({ collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
+export function RouteEditPanel({ importCity, onImportLines, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
   tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
+  importCity: string; onImportLines: (rows: EditorDraft[]) => void;
   collapsed?: boolean; onToggleWorkspace?: () => void;
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
@@ -288,8 +290,11 @@ export function RouteEditPanel({ collapsed, onToggleWorkspace, signedIn, loading
     {tab === 'draw' && <aside id="editor-workspace-panel" style={collapsed ? { display: 'none' } : undefined} aria-label="线路工作区" className="editor-review editor-family-directions editor-review-split workspace-enter flex flex-col">
       <div className="editor-review-heading editor-workspace-heading shrink-0">
         <h2 className="text-sm font-extrabold">线路工作区</h2>
-        {signedIn && <button type="button" className={primary + ' justify-self-start'}
-          onClick={onDraw} disabled={!mapReady || submitting || openingDraft}><PencilLine size={15}/>绘制新线路</button>}
+        {signedIn && <div className="grid w-full grid-cols-2 gap-1.5">
+          <button type="button" className="workspace-control editor-primary inline-flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-bold disabled:opacity-40"
+            onClick={onDraw} disabled={!mapReady || submitting || openingDraft}><PencilLine size={15}/>绘制新线路</button>
+          <DrawingImport city={importCity} drafts={drafts} disabled={!mapReady || submitting || !!openingDraft} onImport={onImportLines}/>
+        </div>}
         <p className="editor-mobile-drawing-hint w-full text-xs font-medium text-m3-secondary">建议使用电脑进行绘制操作</p>
       </div>
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
