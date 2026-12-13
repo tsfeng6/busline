@@ -34,7 +34,7 @@ if (typeof window !== 'undefined') {
 }
 
 export async function mapKeyForPage(signal: AbortSignal) {
-  if (initialAmapConfig.isCustom || import.meta.env.VITE_TOKYO_SAME_ORIGIN_ACCOUNT !== 'true') return AMAP_KEY;
+  if (import.meta.env.VITE_TOKYO_SAME_ORIGIN_ACCOUNT !== 'true') return AMAP_KEY;
   try {
     const response = await fetch('/route-editor/map/config', { signal, cache: 'no-store' });
     const config = response.ok ? await response.json() : null;
