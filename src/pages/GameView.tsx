@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { TimeGame } from '../features/game/TimeGame';
 import { ChevronLeft, ChevronRight, History, Loader2, Map as MapIcon, MapPin, Pause, Play, Route, Shield, Sparkles, Trophy, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { GameLobby } from '../components/GameLobby';
@@ -9,7 +11,7 @@ import { contestRouteEndpoints } from '../utils/contestRouteName';
 import { formatGameTime } from '../utils/gameTimer';
 
 export default function GameView({
-  lobby, containerRef, gameAnswerPanelRef, currentGameQuestionRef, gameState, isAnswering, gameDrawing,
+  lobby, mapInstance, containerRef, gameAnswerPanelRef, currentGameQuestionRef, gameState, isAnswering, gameDrawing,
   amapGameDrawing, gameQuestionNum, gameLoading, contestResultLocked, returnToMinigameMenu,
   gameLaunchAnimation, contestTimeLeft, contestStarted, gameQuestionData, gameMode, gameTimeLeft, gameScore,
   confirmQuitGame, setConfirmQuitGame, isAdminVerified, isContest, adminQuizAnswer, setAdminQuizAnswer,
@@ -20,10 +22,13 @@ export default function GameView({
   setReviewShowBasemap, reviewShowBasemap, setReviewShowStops, reviewShowStops, gameAccount, gameAccessToken,
   gameAuthLoading, gameDataError, showSettings, setShowSettings, setGameAccount, setGameAccessToken, setGameAuthLoading,
 }: GameViewProps) {
+  const [timeCity, setTimeCity] = useState('');
   return <div className="relative h-dvh w-full overflow-hidden bg-m3-surface-container-low">
-    <div ref={containerRef} aria-hidden={gameState === 'menu' || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="amap-container" />
+    <div ref={containerRef} aria-hidden={(gameState === 'menu' && !timeCity) || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="amap-container" />
     {isAnswering && gameDrawing && amapGameDrawing !== gameDrawing && <RankedGameDrawing key={gameQuestionNum} drawing={gameDrawing} />}
-    {gameState === 'menu' && <GameLobby {...lobby} />}
+    {gameState === 'menu' && (timeCity
+      ? <TimeGame city={timeCity} map={mapInstance} exit={() => setTimeCity('')} />
+      : <GameLobby {...lobby} onTimeGame={setTimeCity} />)}
       <AnimatePresence>
         {(gameState !== 'menu' || gameLoading) && (
           <>
