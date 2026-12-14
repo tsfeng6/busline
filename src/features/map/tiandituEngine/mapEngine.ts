@@ -38,147 +38,49 @@ import {
 } from './services';
 
 const ZOOM_OFFSET = 1;
-const TDT_TILE_CACHE_NAME = 'busline-tdt-tiles-v1';
-const TDT_TILE_CACHE_MAX_ENTRIES = 1500;
+const OPENFREEMAP_POSITRON_STYLE = 'https://tiles.openfreemap.org/styles/positron';
+const ESRI_SATELLITE_TILES = [
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+];
 
-let tdtProtocolRegistered = false;
-const inFlightTdtTiles = new Map<string, Promise<ArrayBuffer>>();
-let cachedTileWrites = 0;
-
-function trimTdtTileCache() {
-  if (typeof caches === 'undefined') return;
-  void caches.open(TDT_TILE_CACHE_NAME).then(async cache => {
-    const keys = await cache.keys();
-    if (keys.length <= TDT_TILE_CACHE_MAX_ENTRIES) return;
-    const excess = keys.length - Math.floor(TDT_TILE_CACHE_MAX_ENTRIES * 0.8);
-    await Promise.all(keys.slice(0, excess).map(req => cache.delete(req)));
-  }).catch(() => {});
-}
-
-function ensureTdtProtocol() {
-  if (tdtProtocolRegistered) return;
-  tdtProtocolRegistered = true;
-  maplibregl.addProtocol('tdt', async (params, abortController) => {
-    const parsed = new URL(params.url.replace(/^tdt:\/\//, 'https://tdt.local/'));
-    const [, layer, zStr, xStr, yStr] = parsed.pathname.split('/');
-    const tk = parsed.searchParams.get('tk') || '';
-    const z = Number(zStr);
-    const x = Number(xStr);
-    const y = Number(yStr);
-    const cacheKey = `https://tdt-cache.local/${layer}/${z}/${x}/${y}`;
-
-    if (typeof caches !== 'undefined') {
+function applyChineseLabelsAndSatelliteLayers(ml: maplibregl.Map) {
+  const style = ml.getStyle();
+  if (!style) return;
+  for (const layer of style.layers ?? []) {
+    if (layer.type === 'symbol' && layer.layout && 'text-field' in layer.layout) {
       try {
-        const cache = await caches.open(TDT_TILE_CACHE_NAME);
-        const hit = await cache.match(cacheKey);
-        if (hit) {
-          return { data: await hit.arrayBuffer() };
-        }
+        ml.setLayoutProperty(layer.id, 'text-field', [
+          'coalesce',
+          ['get', 'name:zh'],
+          ['get', 'name:zh-Hans'],
+          ['get', 'name'],
+        ]);
       } catch {
-        // Ignore Cache API read errors in private mode
+        // Ignore layers whose text-field expression cannot be updated
       }
     }
-
-    let task = inFlightTdtTiles.get(cacheKey);
-    if (!task) {
-      const sub = Math.abs(x + y) & 7;
-      const upstream = `https://t${sub}.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}&tk=${encodeURIComponent(tk)}`;
-      task = fetch(upstream, { signal: abortController.signal })
-        .then(async res => {
-          if (!res.ok) throw new Error(`Tianditu tile HTTP ${res.status}`);
-          const buf = await res.arrayBuffer();
-          if (typeof caches !== 'undefined' && buf.byteLength > 0) {
-            void caches.open(TDT_TILE_CACHE_NAME).then(cache => {
-              const cachedResp = new Response(buf.slice(0), {
-                headers: { 'Content-Type': res.headers.get('Content-Type') || 'image/png' },
-              });
-              return cache.put(cacheKey, cachedResp);
-            }).then(() => {
-              cachedTileWrites++;
-              if (cachedTileWrites % 100 === 0) trimTdtTileCache();
-            }).catch(() => {});
-          }
-          return buf;
-        })
-        .finally(() => {
-          inFlightTdtTiles.delete(cacheKey);
-        });
-      inFlightTdtTiles.set(cacheKey, task);
-    }
-
-    const buf = await task;
-    return { data: buf.slice(0) };
-  });
-}
-
-function tdtProtocolUrls(layer: string, tk: string): string[] {
-  return [`tdt://${layer}/{z}/{x}/{y}?tk=${encodeURIComponent(tk)}`];
-}
-
-function buildMapStyle(tk: string): maplibregl.StyleSpecification {
-  const sources: Record<string, maplibregl.SourceSpecification> = {};
-  const layers: maplibregl.LayerSpecification[] = [];
-  if (tk) {
-    ensureTdtProtocol();
-    sources.tdt_vec = { type: 'raster', tiles: tdtProtocolUrls('vec', tk), tileSize: 384, maxzoom: 18 };
-    sources.tdt_cva = { type: 'raster', tiles: tdtProtocolUrls('cva', tk), tileSize: 384, maxzoom: 18 };
-    sources.tdt_img = { type: 'raster', tiles: tdtProtocolUrls('img', tk), tileSize: 384, maxzoom: 18 };
-    sources.tdt_cia = { type: 'raster', tiles: tdtProtocolUrls('cia', tk), tileSize: 384, maxzoom: 18 };
-    layers.push(
-      {
-        id: 'tdt_vec',
-        type: 'raster',
-        source: 'tdt_vec',
-        paint: {
-          'raster-saturation': -0.92,
-          'raster-brightness-min': 0.22,
-          'raster-brightness-max': 1.0,
-          'raster-contrast': -0.18,
-          'raster-opacity': 1,
-        },
-      },
-      {
-        id: 'tdt_cva',
-        type: 'raster',
-        source: 'tdt_cva',
-        paint: { 'raster-saturation': -0.85, 'raster-opacity': 0.85 },
-      },
-      {
-        id: 'tdt_img',
-        type: 'raster',
-        source: 'tdt_img',
-        layout: { visibility: 'none' },
-        paint: { 'raster-opacity': 1 },
-      },
-      {
-        id: 'tdt_cia',
-        type: 'raster',
-        source: 'tdt_cia',
-        layout: { visibility: 'none' },
-        paint: { 'raster-opacity': 1 },
-      },
-    );
-  } else {
-    sources.tdt_vec = {
+  }
+  if (!ml.getSource('busline_sat')) {
+    ml.addSource('busline_sat', {
       type: 'raster',
-      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tiles: ESRI_SATELLITE_TILES,
       tileSize: 256,
       maxzoom: 19,
-    };
-    layers.push({
-      id: 'tdt_vec',
-      type: 'raster',
-      source: 'tdt_vec',
-      paint: {
-        'raster-saturation': -0.92,
-        'raster-brightness-min': 0.22,
-        'raster-brightness-max': 1.0,
-        'raster-contrast': -0.18,
-        'raster-opacity': 1,
-      },
     });
   }
-  return { version: 8, sources, layers };
+  if (!ml.getLayer('busline_sat')) {
+    const firstSymbol = (style.layers ?? []).find(l => l.type === 'symbol')?.id;
+    ml.addLayer(
+      {
+        id: 'busline_sat',
+        type: 'raster',
+        source: 'busline_sat',
+        layout: { visibility: 'none' },
+        paint: { 'raster-opacity': 1 },
+      },
+      firstSymbol,
+    );
+  }
 }
 
 type EventHandler = (event: AMapEvent) => void;
@@ -953,12 +855,14 @@ export class TdtMap extends EventEmitter implements AMapMap {
   private vectorRaf = 0;
   private baseOpacity = 1;
   private featuresVisible = true;
+  private satelliteVisible = false;
+  private baseLayerIds: string[] = [];
   private styleLoaded = false;
   private pendingVisibility: Array<() => void> = [];
   private destroyed = false;
   [key: string]: unknown;
 
-  constructor(container: string | HTMLElement, options: Record<string, unknown> = {}, tk = '') {
+  constructor(container: string | HTMLElement, options: Record<string, unknown> = {}, _tk = '') {
     super();
     const el = typeof container === 'string' ? document.getElementById(container) : container;
     if (!el) throw new Error('Map container not found');
@@ -971,7 +875,7 @@ export class TdtMap extends EventEmitter implements AMapMap {
 
     this._ml = new maplibregl.Map({
       container: el,
-      style: buildMapStyle(tk),
+      style: OPENFREEMAP_POSITRON_STYLE,
       center: centerWgs,
       zoom: Math.max(0, amapZoom - ZOOM_OFFSET),
       attributionControl: false,
@@ -989,6 +893,9 @@ export class TdtMap extends EventEmitter implements AMapMap {
 
     this._ml.on('style.load', () => {
       this.styleLoaded = true;
+      const style = this._ml.getStyle();
+      this.baseLayerIds = (style?.layers ?? []).map(l => l.id);
+      applyChineseLabelsAndSatelliteLayers(this._ml);
       for (const fn of this.pendingVisibility) fn();
       this.pendingVisibility = [];
       this._syncBaseLayerOpacity();
@@ -1135,30 +1042,36 @@ export class TdtMap extends EventEmitter implements AMapMap {
 
   private _syncBaseLayerOpacity() {
     this._runWhenStyleReady(() => {
-      const effective = this.featuresVisible ? this.baseOpacity : 0;
-      if (this._ml.getLayer('tdt_vec')) {
-        this._ml.setPaintProperty('tdt_vec', 'raster-opacity', effective);
-      }
-      if (this._ml.getLayer('tdt_cva')) {
-        this._ml.setPaintProperty('tdt_cva', 'raster-opacity', effective * 0.85);
+      const showVector = this.featuresVisible && this.baseOpacity > 0 && !this.satelliteVisible;
+      const visibility = showVector ? 'visible' : 'none';
+      for (const id of this.baseLayerIds) {
+        const layer = this._ml.getLayer(id);
+        if (!layer) continue;
+        // Keep symbol labels visible on top of satellite imagery
+        if (this.satelliteVisible && layer.type === 'symbol') {
+          this._ml.setLayoutProperty(id, 'visibility', 'visible');
+        } else {
+          this._ml.setLayoutProperty(id, 'visibility', visibility);
+        }
       }
     });
   }
 
   _setSatelliteVisible(kind: 'satellite' | 'roadnet', visible: boolean) {
-    const layerId = kind === 'satellite' ? 'tdt_img' : 'tdt_cia';
+    if (kind === 'satellite') this.satelliteVisible = visible;
     this._runWhenStyleReady(() => {
-      if (this._ml.getLayer(layerId)) {
-        this._ml.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');
+      if (this._ml.getLayer('busline_sat')) {
+        this._ml.setLayoutProperty('busline_sat', 'visibility', this.satelliteVisible ? 'visible' : 'none');
       }
+      this._syncBaseLayerOpacity();
     });
   }
 
   _setSatelliteOpacity(kind: 'satellite' | 'roadnet', opacity: number) {
-    const layerId = kind === 'satellite' ? 'tdt_img' : 'tdt_cia';
+    if (kind !== 'satellite') return;
     this._runWhenStyleReady(() => {
-      if (this._ml.getLayer(layerId)) {
-        this._ml.setPaintProperty(layerId, 'raster-opacity', opacity);
+      if (this._ml.getLayer('busline_sat')) {
+        this._ml.setPaintProperty('busline_sat', 'raster-opacity', opacity);
       }
     });
   }

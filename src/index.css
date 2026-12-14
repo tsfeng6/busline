@@ -240,7 +240,7 @@
 }
 
 #amap-container::after {
-  content: "© 天地图 审图号：GS（2026）4921号 · 巴士线路图数据来自网络采集和社区贡献，仅供参考，限于个人学习和兴趣研究使用。如有侵权或投诉请发送至 hextyrz@gmail.com";
+  content: "© OpenFreeMap · OpenStreetMap · 路径规划/定位由天地图提供 · 巴士线路图数据来自网络采集和社区贡献，仅供参考，限于个人学习和兴趣研究使用。如有侵权或投诉请发送至 hextyrz@gmail.com";
   position: absolute;
   left: 10px;
   bottom: 6px;
