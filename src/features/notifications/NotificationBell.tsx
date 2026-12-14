@@ -97,8 +97,30 @@ export function NotificationBell({ className, unread, onUnreadChange }: {
     try {
       const page = await routeEditRequest<Inbox>(before ? '/notifications?before=' + before : '/notifications', undefined, controller.signal);
       if (controller.signal.aborted) return;
-      setInbox(previous => before && previous ? { ...page, messages: [...previous.messages, ...page.messages] } : page);
-      onUnreadChange(page.unread);
+      if (before) {
+        setInbox(previous => previous ? { ...page, messages: [...previous.messages, ...page.messages] } : page);
+        onUnreadChange(page.unread);
+      } else if (page.unread > 0 || page.messages.some(message => !message.readAt)) {
+        const now = Date.now();
+        setInbox({
+          ...page,
+          unread: 0,
+          messages: page.messages.map(message => message.readAt ? message : { ...message, readAt: now }),
+        });
+        onUnreadChange(0);
+        try {
+          const result = await routeEditRequest<{ unread: number }>('/notifications/read', { method: 'POST', body: { all: true } }, controller.signal);
+          if (!controller.signal.aborted) onUnreadChange(result.unread);
+        } catch {
+          if (!controller.signal.aborted) {
+            setInbox(page);
+            onUnreadChange(page.unread);
+          }
+        }
+      } else {
+        setInbox(page);
+        onUnreadChange(page.unread);
+      }
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : '通知暂时无法读取。');
     } finally {
@@ -161,7 +183,12 @@ export function NotificationBell({ className, unread, onUnreadChange }: {
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
-                    <h3 className="min-w-0 break-words font-bold">{message.title}</h3>
+                    <h3 className="min-w-0 break-words font-bold">
+                      {message.type === 'global_announcement' && (
+                        <span className="mr-1.5 inline-block rounded-md bg-blue-100 px-1.5 py-0.5 align-middle text-[11px] font-semibold text-blue-700">公告</span>
+                      )}
+                      {message.title}
+                    </h3>
                     {!message.readAt && <button type="button" disabled={busy} onClick={() => void markRead(message.id)}
                       className="shrink-0 text-xs font-semibold text-m3-primary disabled:opacity-50">标为已读</button>}
                   </div>

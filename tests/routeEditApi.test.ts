@@ -550,6 +550,27 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('owner', moderationPath, 'POST', { action: 'unban' })).status, 200);
     assert.equal((await request('author', '/me')).status, 200);
 
+    // Global announcements reach all users (including accounts with no prior notifications)
+    assert.equal((await request('reviewer', '/admin/announcements', 'POST', { title: '越权', body: '内容' })).status, 403);
+    assert.equal((await request('owner', '/admin/announcements', 'POST', { title: ' ', body: '内容' })).status, 400);
+    const createdAnnouncement = await request('owner', '/admin/announcements', 'POST', {
+      title: '系统升级公告',
+      body: '今晚 23:00 进行例行维护。',
+    });
+    assert.equal(createdAnnouncement.status, 201);
+    const announcementId = (await createdAnnouncement.json()).announcement.id;
+    assert.equal((await request('reviewer', '/notifications/unread').then(r => r.json())).unread, 1);
+    const reviewerInbox = await request('reviewer', '/notifications').then(r => r.json());
+    assert.equal(reviewerInbox.messages[0].type, 'global_announcement');
+    assert.equal(reviewerInbox.messages[0].title, '系统升级公告');
+    assert.equal(reviewerInbox.messages[0].id, -announcementId);
+    assert.equal((await request('reviewer', readPath, 'POST', { all: true }).then(r => r.json())).unread, 0);
+    const adminAnnouncements = await request('owner', '/admin/announcements').then(r => r.json());
+    assert.equal(adminAnnouncements.announcements[0].id, announcementId);
+    assert.equal(adminAnnouncements.announcements[0].readCount, 1);
+    assert.equal((await request('owner', '/admin/announcements/' + announcementId, 'DELETE')).status, 200);
+    assert.equal((await request('author', '/notifications/unread').then(r => r.json())).unread, 0);
+
     adminCookie = '';
     const lockedOwner = await request('owner', '/me').then(response => response.json());
     assert.equal(lockedOwner.adminUnlocked, false);

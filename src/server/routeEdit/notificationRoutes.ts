@@ -16,10 +16,30 @@ export function mountNotificationRoutes(router: Router, ctx: RouteEditContext) {
 
   router.post('/notifications/read', route((req, res, user) => {
     const id = req.body?.id;
-    if (id !== undefined && (!Number.isSafeInteger(id) || id < 1)) throw fail(400, '通知编号无效。');
+    if (id !== undefined && (!Number.isSafeInteger(id) || id === 0)) throw fail(400, '通知编号无效。');
     if (id === undefined && req.body?.all !== true) throw fail(400, '请选择要标记的通知。');
     res.json({ unread: notifications.markRead(user.id, id) });
   }, true));
+
+  router.get('/admin/announcements', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    res.json({ announcements: notifications.listAnnouncements() });
+  }));
+
+  router.post('/admin/announcements', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const announcement = notifications.broadcastAnnouncement(req.body?.title, req.body?.body, user.id);
+    if (!announcement) throw fail(400, '请填写公告标题和正文。标题最多 100 字，正文最多 2000 字。');
+    res.status(201).json({ announcement });
+  }));
+
+  router.delete('/admin/announcements/:id', route((req, res, user) => {
+    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) throw fail(400, '公告编号无效。');
+    if (!notifications.deleteAnnouncement(id)) throw fail(404, '公告不存在或已删除。');
+    res.json({ deleted: true });
+  }));
 
   router.get('/admin/notification-templates', route((req, res, user) => {
     if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
