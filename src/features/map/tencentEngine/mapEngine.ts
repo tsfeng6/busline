@@ -930,20 +930,56 @@ export class QqMap extends EventEmitter implements AMapMap {
       for (const iw of this.infoWindows) iw.syncPosition();
     };
 
-    this.tmap.on('pan', () => { onFrame(); this.emit('mapmove', { lnglat: this.getCenter() }); });
-    this.tmap.on('zoom', () => { onFrame(); this.emit('zoomchange', { lnglat: this.getCenter() }); });
-    this.tmap.on('panend', () => { onFrame(); this.emit('moveend', { lnglat: this.getCenter() }); });
-    this.tmap.on('idle', () => { onFrame(); this.emit('moveend', { lnglat: this.getCenter() }); });
-    this.tmap.on('bounds_changed', () => { onFrame(); });
-    this.tmap.on('resize', () => { onFrame(); this.emit('resize', { lnglat: this.getCenter() }); });
+    let frameRaf = 0;
+    const scheduleFrame = () => {
+      if (this.destroyed || frameRaf) return;
+      frameRaf = requestAnimationFrame(() => {
+        frameRaf = 0;
+        onFrame();
+      });
+    };
 
+    let zoomSettleTimer = 0;
+    let zooming = false;
     let lastZoom = zoom;
+
+    this.tmap.on('panstart', () => {
+      this.emit('movestart', { lnglat: this.getCenter() });
+    });
+    this.tmap.on('pan', () => {
+      scheduleFrame();
+      this.emit('mapmove', { lnglat: this.getCenter() });
+    });
+    this.tmap.on('panend', () => {
+      scheduleFrame();
+      this.emit('moveend', { lnglat: this.getCenter() });
+    });
     this.tmap.on('zoom', () => {
-      const z = this.getZoom();
-      if (Math.abs(z - lastZoom) > 0.001) {
-        lastZoom = z;
-        this.emit('zoomend', { lnglat: this.getCenter() });
+      if (!zooming) {
+        zooming = true;
+        this.emit('zoomstart', { lnglat: this.getCenter() });
       }
+      scheduleFrame();
+      this.emit('zoomchange', { lnglat: this.getCenter() });
+      window.clearTimeout(zoomSettleTimer);
+      zoomSettleTimer = window.setTimeout(() => {
+        zooming = false;
+        const z = this.getZoom();
+        if (Math.abs(z - lastZoom) > 0.001) lastZoom = z;
+        scheduleFrame();
+        this.emit('zoomend', { lnglat: this.getCenter() });
+      }, 140);
+    });
+    this.tmap.on('idle', () => {
+      scheduleFrame();
+      this.emit('moveend', { lnglat: this.getCenter() });
+    });
+    this.tmap.on('bounds_changed', () => {
+      scheduleFrame();
+    });
+    this.tmap.on('resize', () => {
+      scheduleFrame();
+      this.emit('resize', { lnglat: this.getCenter() });
     });
 
     this.tmap.on('click', (e: any) => {

@@ -210,7 +210,7 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
         const stationPaths = new Map<string, Path2D>();
         const stationRadius = TRANSIT_STOP_RADIUS;
         const strokeWidth = transitStrokeWidth(zoom, map.getZooms?.()?.[1] ?? 20, settings.thick);
-        const details = settings.stationMode === 'detail' && timelineMinute === undefined && (editorPage || !settings.subdued)
+        const details = !interacting && settings.stationMode === 'detail' && timelineMinute === undefined && (editorPage || !settings.subdued)
           ? createTransitDetails(context, width, height, zoom, editorPage) : undefined;
         const cells = visibleCells();
         const tiles = sources(cells);
@@ -389,7 +389,9 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
         cache.update(foreground, [...neighbors].slice(0, lowMemory ? 10 : 20), allowNeighbors);
       }
 
+      let interacting = false;
       function start() {
+        interacting = true;
         clearTimeout(settled);
         clearTimeout(idle);
         clearTimeout(retry);
@@ -397,6 +399,7 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
         cache.pause();
       }
       function end(event?: unknown) {
+        interacting = false;
         requestTimelineSummary();
         schedulePaint();
         clearTimeout(settled);
