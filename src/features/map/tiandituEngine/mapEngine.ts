@@ -38,22 +38,92 @@ import {
 } from './services';
 
 const ZOOM_OFFSET = 1;
+const TDT_TILE_CACHE_NAME = 'busline-tdt-tiles-v1';
+const TDT_TILE_CACHE_MAX_ENTRIES = 1500;
 
-function tdtWmtsUrls(layer: string, tk: string): string[] {
-  return [0, 1, 2, 3, 4, 5, 6, 7].map(
-    s =>
-      `https://t${s}.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${encodeURIComponent(tk)}`,
-  );
+let tdtProtocolRegistered = false;
+const inFlightTdtTiles = new Map<string, Promise<ArrayBuffer>>();
+let cachedTileWrites = 0;
+
+function trimTdtTileCache() {
+  if (typeof caches === 'undefined') return;
+  void caches.open(TDT_TILE_CACHE_NAME).then(async cache => {
+    const keys = await cache.keys();
+    if (keys.length <= TDT_TILE_CACHE_MAX_ENTRIES) return;
+    const excess = keys.length - Math.floor(TDT_TILE_CACHE_MAX_ENTRIES * 0.8);
+    await Promise.all(keys.slice(0, excess).map(req => cache.delete(req)));
+  }).catch(() => {});
+}
+
+function ensureTdtProtocol() {
+  if (tdtProtocolRegistered) return;
+  tdtProtocolRegistered = true;
+  maplibregl.addProtocol('tdt', async (params, abortController) => {
+    const parsed = new URL(params.url.replace(/^tdt:\/\//, 'https://tdt.local/'));
+    const [, layer, zStr, xStr, yStr] = parsed.pathname.split('/');
+    const tk = parsed.searchParams.get('tk') || '';
+    const z = Number(zStr);
+    const x = Number(xStr);
+    const y = Number(yStr);
+    const cacheKey = `https://tdt-cache.local/${layer}/${z}/${x}/${y}`;
+
+    if (typeof caches !== 'undefined') {
+      try {
+        const cache = await caches.open(TDT_TILE_CACHE_NAME);
+        const hit = await cache.match(cacheKey);
+        if (hit) {
+          return { data: await hit.arrayBuffer() };
+        }
+      } catch {
+        // Ignore Cache API read errors in private mode
+      }
+    }
+
+    let task = inFlightTdtTiles.get(cacheKey);
+    if (!task) {
+      const sub = Math.abs(x + y) & 7;
+      const upstream = `https://t${sub}.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}&tk=${encodeURIComponent(tk)}`;
+      task = fetch(upstream, { signal: abortController.signal })
+        .then(async res => {
+          if (!res.ok) throw new Error(`Tianditu tile HTTP ${res.status}`);
+          const buf = await res.arrayBuffer();
+          if (typeof caches !== 'undefined' && buf.byteLength > 0) {
+            void caches.open(TDT_TILE_CACHE_NAME).then(cache => {
+              const cachedResp = new Response(buf.slice(0), {
+                headers: { 'Content-Type': res.headers.get('Content-Type') || 'image/png' },
+              });
+              return cache.put(cacheKey, cachedResp);
+            }).then(() => {
+              cachedTileWrites++;
+              if (cachedTileWrites % 100 === 0) trimTdtTileCache();
+            }).catch(() => {});
+          }
+          return buf;
+        })
+        .finally(() => {
+          inFlightTdtTiles.delete(cacheKey);
+        });
+      inFlightTdtTiles.set(cacheKey, task);
+    }
+
+    const buf = await task;
+    return { data: buf.slice(0) };
+  });
+}
+
+function tdtProtocolUrls(layer: string, tk: string): string[] {
+  return [`tdt://${layer}/{z}/{x}/{y}?tk=${encodeURIComponent(tk)}`];
 }
 
 function buildMapStyle(tk: string): maplibregl.StyleSpecification {
   const sources: Record<string, maplibregl.SourceSpecification> = {};
   const layers: maplibregl.LayerSpecification[] = [];
   if (tk) {
-    sources.tdt_vec = { type: 'raster', tiles: tdtWmtsUrls('vec', tk), tileSize: 256, maxzoom: 18 };
-    sources.tdt_cva = { type: 'raster', tiles: tdtWmtsUrls('cva', tk), tileSize: 256, maxzoom: 18 };
-    sources.tdt_img = { type: 'raster', tiles: tdtWmtsUrls('img', tk), tileSize: 256, maxzoom: 18 };
-    sources.tdt_cia = { type: 'raster', tiles: tdtWmtsUrls('cia', tk), tileSize: 256, maxzoom: 18 };
+    ensureTdtProtocol();
+    sources.tdt_vec = { type: 'raster', tiles: tdtProtocolUrls('vec', tk), tileSize: 384, maxzoom: 18 };
+    sources.tdt_cva = { type: 'raster', tiles: tdtProtocolUrls('cva', tk), tileSize: 384, maxzoom: 18 };
+    sources.tdt_img = { type: 'raster', tiles: tdtProtocolUrls('img', tk), tileSize: 384, maxzoom: 18 };
+    sources.tdt_cia = { type: 'raster', tiles: tdtProtocolUrls('cia', tk), tileSize: 384, maxzoom: 18 };
     layers.push(
       {
         id: 'tdt_vec',
@@ -908,6 +978,8 @@ export class TdtMap extends EventEmitter implements AMapMap {
       pitchWithRotate: false,
       dragRotate: false,
       touchPitch: false,
+      fadeDuration: 0,
+      maxTileCacheSize: 300,
     });
 
     this.vectorCanvas = document.createElement('canvas');
