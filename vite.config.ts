@@ -7,77 +7,86 @@ import { viteGeometryDebug } from './src/server/viteGeometryDebug';
 
 const buildId = crypto.randomUUID();
 
-function viteTiandituDevProxy(env: Record<string, string>): Plugin {
-  const serverTk = () => (env.TIANDITU_SERVER_TK || env.TIANDITU_WEB_TK || env.VITE_TIANDITU_TK || '').trim();
-  const webTk = () => (env.TIANDITU_WEB_TK || env.VITE_TIANDITU_TK || '').trim();
+function viteTencentDevProxy(env: Record<string, string>): Plugin {
+  const key = () => (env.TENCENT_MAP_KEY || env.VITE_TENCENT_MAP_KEY || '').trim();
+  const sk = () => (env.TENCENT_MAP_SK || '').trim();
+  const buildUrl = (apiPath: string, params: Record<string, string>) => {
+    const all: Record<string, string> = { ...params, key: key() };
+    const sorted = Object.keys(all).sort();
+    const raw = sorted.map(k => `${k}=${all[k]}`).join('&');
+    const enc = sorted.map(k => `${k}=${encodeURIComponent(all[k])}`).join('&');
+    const sig = sk() ? `&sig=${crypto.createHash('md5').update(`${apiPath}?${raw}${sk()}`).digest('hex')}` : '';
+    return `https://apis.map.qq.com${apiPath}?${enc}${sig}`;
+  };
+  const decodePolyline = (raw: unknown): [number, number][] => {
+    if (!Array.isArray(raw) || raw.length < 2) return [];
+    const coors = raw.map(Number);
+    for (let i = 2; i < coors.length; i++) coors[i] = coors[i - 2] + coors[i] / 1_000_000;
+    const pts: [number, number][] = [];
+    for (let i = 0; i + 1 < coors.length; i += 2) {
+      if (Number.isFinite(coors[i + 1]) && Number.isFinite(coors[i])) pts.push([coors[i + 1], coors[i]]);
+    }
+    return pts;
+  };
   return {
-    name: 'busline-tianditu-dev-proxy',
+    name: 'busline-tencent-dev-proxy',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (!req.url || !req.url.startsWith('/route-editor/map/tianditu')) return next();
+        if (!req.url || !req.url.startsWith('/route-editor/map/tencent')) return next();
         const url = new URL(req.url, 'http://127.0.0.1');
-        if (url.pathname === '/route-editor/map/tianditu-config') {
+        if (url.pathname === '/route-editor/map/tencent-config') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.end(JSON.stringify({ tk: webTk() || null }));
+          res.end(JSON.stringify({ key: key() || null }));
           return;
         }
-        const tk = serverTk();
-        if (!tk) {
+        if (!key()) {
           res.statusCode = 503;
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.end(JSON.stringify({ error: '请在 .env.local 中配置 TIANDITU_SERVER_TK 或 VITE_TIANDITU_TK' }));
+          res.end(JSON.stringify({ error: '请在 .env.local 中配置 VITE_TENCENT_MAP_KEY' }));
           return;
         }
         try {
-          if (url.pathname === '/route-editor/map/tianditu/drive') {
-            const postStr = url.searchParams.get('postStr') || '';
-            const upstream = await fetch(`https://api.tianditu.gov.cn/drive?postStr=${encodeURIComponent(postStr)}&type=search&tk=${encodeURIComponent(tk)}`, {
-              headers: { Referer: 'https://busline.cc/' },
-              signal: AbortSignal.timeout(8000),
-            });
-            const text = await upstream.text();
-            const routeMatch = text.match(/<routelatlon>([\s\S]*?)<\/routelatlon>/i);
-            const distMatch = text.match(/<distance>([\s\S]*?)<\/distance>/i);
-            const durMatch = text.match(/<duration>([\s\S]*?)<\/duration>/i);
-            const coords = routeMatch?.[1]
-              ? routeMatch[1].trim().split(';').map(pair => pair.split(',').map(Number)).filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y))
-              : [];
+          if (url.pathname === '/route-editor/map/tencent/driving' || url.pathname === '/route-editor/map/tencent/walking') {
+            const isWalk = url.pathname.endsWith('/walking');
+            const params: Record<string, string> = {
+              from: url.searchParams.get('from') || '',
+              to: url.searchParams.get('to') || '',
+            };
+            const wp = url.searchParams.get('waypoints');
+            const pol = url.searchParams.get('policy');
+            if (!isWalk && wp) params.waypoints = wp;
+            if (!isWalk && pol) params.policy = pol;
+            const upstream = await fetch(buildUrl(isWalk ? '/ws/direction/v1/walking/' : '/ws/direction/v1/driving/', params), { signal: AbortSignal.timeout(8000) });
+            const data = await upstream.json() as any;
+            const route = data?.result?.routes?.[0];
+            res.statusCode = data?.status === 0 ? 200 : 502;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
-            res.end(JSON.stringify({
-              coords,
-              distanceKm: distMatch ? Number(distMatch[1]) : null,
-              durationSec: durMatch ? Number(durMatch[1]) : null,
-            }));
+            res.end(JSON.stringify(data?.status === 0
+              ? { coords: decodePolyline(route?.polyline), distance: Number(route?.distance ?? 0), duration: Number(route?.duration ?? 0) * 60 }
+              : { error: data?.message || '腾讯地图规划失败' }));
             return;
           }
-          if (url.pathname === '/route-editor/map/tianditu/geocoder') {
-            const postStr = url.searchParams.get('postStr') || '';
-            const upstream = await fetch(`https://api.tianditu.gov.cn/geocoder?postStr=${encodeURIComponent(postStr)}&type=geocode&tk=${encodeURIComponent(tk)}`, {
-              headers: { Referer: 'https://busline.cc/' },
-              signal: AbortSignal.timeout(8000),
-            });
+          if (url.pathname === '/route-editor/map/tencent/geocoder') {
+            const upstream = await fetch(buildUrl('/ws/geocoder/v1/', { location: url.searchParams.get('location') || '', get_poi: '0' }), { signal: AbortSignal.timeout(8000) });
             res.statusCode = upstream.status;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
             res.end(await upstream.text());
             return;
           }
-          if (url.pathname === '/route-editor/map/tianditu/search') {
-            const postStr = url.searchParams.get('postStr') || '';
-            const upstream = await fetch(`https://api.tianditu.gov.cn/v2/search?postStr=${encodeURIComponent(postStr)}&type=query&tk=${encodeURIComponent(tk)}`, {
-              headers: { Referer: 'https://busline.cc/' },
-              signal: AbortSignal.timeout(8000),
-            });
+          if (url.pathname === '/route-editor/map/tencent/district') {
+            const upstream = await fetch(buildUrl('/ws/district/v1/search', { keyword: url.searchParams.get('keyword') || '', get_polygon: '2' }), { signal: AbortSignal.timeout(8000) });
             res.statusCode = upstream.status;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
             res.end(await upstream.text());
             return;
           }
-          if (url.pathname === '/route-editor/map/tianditu/administrative') {
-            const keyword = url.searchParams.get('keyword') || '';
-            const upstream = await fetch(`https://api.tianditu.gov.cn/v2/administrative?keyword=${encodeURIComponent(keyword)}&childLevel=1&extensions=true&tk=${encodeURIComponent(tk)}`, {
-              headers: { Referer: 'https://busline.cc/' },
-              signal: AbortSignal.timeout(8000),
-            });
+          if (url.pathname === '/route-editor/map/tencent/search') {
+            const region = url.searchParams.get('region') || '';
+            const upstream = await fetch(buildUrl('/ws/place/v1/search', {
+              keyword: url.searchParams.get('keyword') || '',
+              boundary: region ? `region(${region},0)` : 'region(全国,0)',
+              page_size: '15',
+            }), { signal: AbortSignal.timeout(8000) });
             res.statusCode = upstream.status;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
             res.end(await upstream.text());
@@ -86,7 +95,7 @@ function viteTiandituDevProxy(env: Record<string, string>): Plugin {
         } catch (err) {
           res.statusCode = 502;
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.end(JSON.stringify({ error: err instanceof Error ? err.message : '天地图代理请求失败' }));
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : '腾讯地图代理请求失败' }));
           return;
         }
         next();
@@ -116,14 +125,11 @@ export default defineConfig(({ mode }) => {
             if (id.includes('node_modules/lucide-react')) {
               return 'vendor-icons';
             }
-            if (id.includes('node_modules/maplibre-gl')) {
-              return 'vendor-maplibre';
-            }
           },
         },
       },
     },
-    plugins: [react(), tailwindcss(), viteGeometryDebug(), viteTiandituDevProxy(env), {
+    plugins: [react(), tailwindcss(), viteGeometryDebug(), viteTencentDevProxy(env), {
       name: 'busline-version',
       apply: 'build',
       generateBundle() {
@@ -144,10 +150,6 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
         },
         '/route-editor/search': {
-          target: 'https://busline.cc',
-          changeOrigin: true,
-        },
-        '/openfreemap': {
           target: 'https://busline.cc',
           changeOrigin: true,
         },

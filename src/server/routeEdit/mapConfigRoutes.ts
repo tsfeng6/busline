@@ -1,5 +1,5 @@
 import type { Router } from 'express';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { amapKeyFormat, isAmapKeyKind } from '../amapKeyStore';
 import { ServerBusPlanner } from '../serverBusPlanner';
 import { fail, idPattern, secureEqual } from './auth';
@@ -31,98 +31,133 @@ export function mountMapConfigRoutes(router: Router, ctx: RouteEditContext) {
     res.set('Cache-Control', 'no-store').json({ key: amapKeys.active('web')?.apiKey ?? null });
   });
 
-  const tiandituServerTk = () => (env.TIANDITU_SERVER_TK || env.TIANDITU_WEB_TK || env.VITE_TIANDITU_TK || '').trim();
-  const tiandituWebTk = () => (env.TIANDITU_WEB_TK || env.VITE_TIANDITU_TK || '').trim();
+  const tencentKey = () => (env.TENCENT_MAP_KEY || env.VITE_TENCENT_MAP_KEY || '').trim();
+  const tencentSk = () => (env.TENCENT_MAP_SK || '').trim();
 
-  router.get('/map/tianditu-config', (_req, res) => {
-    res.set('Cache-Control', 'no-store').json({ tk: tiandituWebTk() || null });
+  function buildTencentWsUrl(apiPath: string, params: Record<string, string>) {
+    const key = tencentKey();
+    if (!key) throw fail(503, '服务端未配置腾讯地图密钥。');
+    const all: Record<string, string> = { ...params, key };
+    const sortedKeys = Object.keys(all).sort();
+    const rawQuery = sortedKeys.map(k => `${k}=${all[k]}`).join('&');
+    const encodedQuery = sortedKeys.map(k => `${k}=${encodeURIComponent(all[k])}`).join('&');
+    const sk = tencentSk();
+    const sigPart = sk
+      ? `&sig=${createHash('md5').update(`${apiPath}?${rawQuery}${sk}`).digest('hex')}`
+      : '';
+    return `https://apis.map.qq.com${apiPath}?${encodedQuery}${sigPart}`;
+  }
+
+  function decodeTencentPolyline(raw: unknown): [number, number][] {
+    if (!Array.isArray(raw) || raw.length < 2) return [];
+    const coors = raw.map(Number);
+    for (let i = 2; i < coors.length; i++) {
+      coors[i] = coors[i - 2] + coors[i] / 1_000_000;
+    }
+    const pts: [number, number][] = [];
+    for (let i = 0; i + 1 < coors.length; i += 2) {
+      const lat = coors[i];
+      const lng = coors[i + 1];
+      if (Number.isFinite(lng) && Number.isFinite(lat)) pts.push([lng, lat]);
+    }
+    return pts;
+  }
+
+  router.get('/map/tencent-config', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ key: tencentKey() || null });
   });
 
-  router.get('/map/tianditu/drive', async (req, res, next) => {
+  router.get('/map/tencent/driving', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
-      const tk = tiandituServerTk();
-      const postStr = typeof req.query.postStr === 'string' ? req.query.postStr : '';
-      if (!tk) throw fail(503, '服务端未配置天地图密钥。');
-      if (!postStr) throw fail(400, '缺少规划参数。');
-      const upstream = `https://api.tianditu.gov.cn/drive?postStr=${encodeURIComponent(postStr)}&type=search&tk=${encodeURIComponent(tk)}`;
-      const response = await fetch(upstream, {
-        headers: { Referer: origin + '/' },
-        signal: AbortSignal.timeout(8000),
-      });
-      const text = await response.text();
-      if (!response.ok) throw fail(502, `天地图规划服务异常（HTTP ${response.status}）。`);
-      const routeMatch = text.match(/<routelatlon>([\s\S]*?)<\/routelatlon>/i);
-      const distMatch = text.match(/<distance>([\s\S]*?)<\/distance>/i);
-      const durMatch = text.match(/<duration>([\s\S]*?)<\/duration>/i);
-      const coords = routeMatch?.[1]
-        ? routeMatch[1]
-            .trim()
-            .split(';')
-            .map(pair => pair.split(',').map(Number))
-            .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat))
-        : [];
+      const from = typeof req.query.from === 'string' ? req.query.from.trim() : '';
+      const to = typeof req.query.to === 'string' ? req.query.to.trim() : '';
+      const waypoints = typeof req.query.waypoints === 'string' ? req.query.waypoints.trim() : '';
+      const policy = typeof req.query.policy === 'string' ? req.query.policy.trim() : '';
+      if (!from || !to) throw fail(400, '缺少起终点坐标。');
+      const params: Record<string, string> = { from, to };
+      if (waypoints) params.waypoints = waypoints;
+      if (policy) params.policy = policy;
+      const upstream = buildTencentWsUrl('/ws/direction/v1/driving/', params);
+      const response = await fetch(upstream, { signal: AbortSignal.timeout(8000) });
+      const data = await response.json().catch(() => null) as any;
+      if (!response.ok || !data || data.status !== 0) {
+        throw fail(502, data?.message || `腾讯地图驾车规划异常（HTTP ${response.status}）。`);
+      }
+      const route = data?.result?.routes?.[0];
+      const coords = decodeTencentPolyline(route?.polyline);
       res.json({
         coords,
-        distanceKm: distMatch ? Number(distMatch[1]) : null,
-        durationSec: durMatch ? Number(durMatch[1]) : null,
+        distance: Number(route?.distance ?? 0),
+        duration: Number(route?.duration ?? 0) * 60,
       });
     } catch (error) {
       next(error);
     }
   });
 
-  router.get('/map/tianditu/geocoder', async (req, res, next) => {
+  router.get('/map/tencent/walking', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
-      const tk = tiandituServerTk();
-      const postStr = typeof req.query.postStr === 'string' ? req.query.postStr : '';
-      if (!tk) throw fail(503, '服务端未配置天地图密钥。');
-      if (!postStr) throw fail(400, '缺少地理编码参数。');
-      const upstream = `https://api.tianditu.gov.cn/geocoder?postStr=${encodeURIComponent(postStr)}&type=geocode&tk=${encodeURIComponent(tk)}`;
-      const response = await fetch(upstream, {
-        headers: { Referer: origin + '/' },
-        signal: AbortSignal.timeout(8000),
+      const from = typeof req.query.from === 'string' ? req.query.from.trim() : '';
+      const to = typeof req.query.to === 'string' ? req.query.to.trim() : '';
+      if (!from || !to) throw fail(400, '缺少起终点坐标。');
+      const upstream = buildTencentWsUrl('/ws/direction/v1/walking/', { from, to });
+      const response = await fetch(upstream, { signal: AbortSignal.timeout(8000) });
+      const data = await response.json().catch(() => null) as any;
+      if (!response.ok || !data || data.status !== 0) {
+        throw fail(502, data?.message || `腾讯地图步行规划异常（HTTP ${response.status}）。`);
+      }
+      const route = data?.result?.routes?.[0];
+      const coords = decodeTencentPolyline(route?.polyline);
+      res.json({
+        coords,
+        distance: Number(route?.distance ?? 0),
+        duration: Number(route?.duration ?? 0) * 60,
       });
-      if (!response.ok) throw fail(502, '天地图逆地理编码服务暂时不可用。');
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/map/tencent/geocoder', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const location = typeof req.query.location === 'string' ? req.query.location.trim() : '';
+      if (!location) throw fail(400, '缺少坐标参数。');
+      const upstream = buildTencentWsUrl('/ws/geocoder/v1/', { location, get_poi: '0' });
+      const response = await fetch(upstream, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw fail(502, '腾讯地图逆地理编码服务暂时不可用。');
       res.type('application/json').send(await response.text());
     } catch (error) {
       next(error);
     }
   });
 
-  router.get('/map/tianditu/search', async (req, res, next) => {
+  router.get('/map/tencent/district', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
-      const tk = tiandituServerTk();
-      const postStr = typeof req.query.postStr === 'string' ? req.query.postStr : '';
-      if (!tk) throw fail(503, '服务端未配置天地图密钥。');
-      if (!postStr) throw fail(400, '缺少搜索参数。');
-      const upstream = `https://api.tianditu.gov.cn/v2/search?postStr=${encodeURIComponent(postStr)}&type=query&tk=${encodeURIComponent(tk)}`;
-      const response = await fetch(upstream, {
-        headers: { Referer: origin + '/' },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!response.ok) throw fail(502, '天地图搜索服务暂时不可用。');
-      res.type('application/json').send(await response.text());
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.get('/map/tianditu/administrative', async (req, res, next) => {
-    try {
-      res.set('Cache-Control', 'no-store');
-      const tk = tiandituServerTk();
       const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim() : '';
-      if (!tk) throw fail(503, '服务端未配置天地图密钥。');
       if (!keyword) throw fail(400, '缺少行政区关键词。');
-      const upstream = `https://api.tianditu.gov.cn/v2/administrative?keyword=${encodeURIComponent(keyword)}&childLevel=1&extensions=true&tk=${encodeURIComponent(tk)}`;
-      const response = await fetch(upstream, {
-        headers: { Referer: origin + '/' },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!response.ok) throw fail(502, '天地图行政区划服务暂时不可用。');
+      const upstream = buildTencentWsUrl('/ws/district/v1/search', { keyword, get_polygon: '2' });
+      const response = await fetch(upstream, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw fail(502, '腾讯地图行政区划服务暂时不可用。');
+      res.type('application/json').send(await response.text());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/map/tencent/search', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim() : '';
+      const region = typeof req.query.region === 'string' ? req.query.region.trim() : '';
+      if (!keyword) throw fail(400, '缺少搜索关键词。');
+      const boundary = region ? `region(${region},0)` : 'region(全国,0)';
+      const upstream = buildTencentWsUrl('/ws/place/v1/search', { keyword, boundary, page_size: '15' });
+      const response = await fetch(upstream, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw fail(502, '腾讯地图地点搜索服务暂时不可用。');
       res.type('application/json').send(await response.text());
     } catch (error) {
       next(error);

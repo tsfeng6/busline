@@ -8,7 +8,10 @@ function outOfChina(lng: number, lat: number): boolean {
   return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
 }
 
-function gcjDelta(lng: number, lat: number): [number, number] {
+/** Browser GPS (WGS-84) -> Tencent Map / Busline native GCJ-02. */
+export function wgs84ToGcj02(point: [number, number]): [number, number] {
+  const [lng, lat] = point;
+  if (outOfChina(lng, lat)) return [lng, lat];
   const x = lng - 105.0;
   const y = lat - 35.0;
   let dLat = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
@@ -25,27 +28,7 @@ function gcjDelta(lng: number, lat: number): [number, number] {
   const sqrtMagic = Math.sqrt(magic);
   dLat = (dLat * 180) / (((A * (1 - EE)) / (magic * sqrtMagic)) * PI);
   dLng = (dLng * 180) / ((A / sqrtMagic) * Math.cos(radLat) * PI);
-  return [dLng, dLat];
-}
-
-export function wgs84ToGcj02(point: [number, number]): [number, number] {
-  const [lng, lat] = point;
-  if (outOfChina(lng, lat)) return [lng, lat];
-  const [dLng, dLat] = gcjDelta(lng, lat);
   return [lng + dLng, lat + dLat];
-}
-
-export function gcj02ToWgs84(point: [number, number]): [number, number] {
-  const [lng, lat] = point;
-  if (outOfChina(lng, lat)) return [lng, lat];
-  let curLng = lng;
-  let curLat = lat;
-  for (let i = 0; i < 4; i++) {
-    const [gLng, gLat] = wgs84ToGcj02([curLng, curLat]);
-    curLng += lng - gLng;
-    curLat += lat - gLat;
-  }
-  return [curLng, curLat];
 }
 
 export function extractPair(input: AMapLngLatLike | null | undefined): [number, number] | null {
@@ -60,7 +43,7 @@ export function extractPair(input: AMapLngLatLike | null | undefined): [number, 
   return Number.isFinite(lng) && Number.isFinite(lat) ? [lng, lat] : null;
 }
 
-export class TdtLngLat implements AMapLngLat {
+export class QqLngLat implements AMapLngLat {
   lng: number;
   lat: number;
   constructor(lng: number, lat: number) {
@@ -73,7 +56,7 @@ export class TdtLngLat implements AMapLngLat {
   toString() { return `${this.lng},${this.lat}`; }
 }
 
-export class TdtPixel implements AMapPixel {
+export class QqPixel implements AMapPixel {
   x: number;
   y: number;
   constructor(x: number, y: number) {
@@ -84,7 +67,7 @@ export class TdtPixel implements AMapPixel {
   getY() { return this.y; }
 }
 
-export class TdtSize implements AMapSize {
+export class QqSize implements AMapSize {
   width: number;
   height: number;
   constructor(width: number, height: number) {
@@ -95,14 +78,14 @@ export class TdtSize implements AMapSize {
   getHeight() { return this.height; }
 }
 
-export class TdtBounds implements AMapBounds {
-  private sw: TdtLngLat;
-  private ne: TdtLngLat;
+export class QqBounds implements AMapBounds {
+  private sw: QqLngLat;
+  private ne: QqLngLat;
   constructor(southWest: AMapLngLatLike, northEast: AMapLngLatLike) {
     const swPair = extractPair(southWest) ?? [0, 0];
     const nePair = extractPair(northEast) ?? [0, 0];
-    this.sw = new TdtLngLat(Math.min(swPair[0], nePair[0]), Math.min(swPair[1], nePair[1]));
-    this.ne = new TdtLngLat(Math.max(swPair[0], nePair[0]), Math.max(swPair[1], nePair[1]));
+    this.sw = new QqLngLat(Math.min(swPair[0], nePair[0]), Math.min(swPair[1], nePair[1]));
+    this.ne = new QqLngLat(Math.max(swPair[0], nePair[0]), Math.max(swPair[1], nePair[1]));
   }
   getSouthWest() { return this.sw; }
   getNorthEast() { return this.ne; }

@@ -3,7 +3,7 @@ import { createCocomapSearchServices, readCocomapKey } from '../../utils/cocomap
 import { gameAccountEnabled } from '../../utils/gameAccount';
 import { gatewayBase } from '../../utils/sharedCityClient';
 
-const ENV_TIANDITU_TK = (import.meta.env.VITE_TIANDITU_TK || '').trim();
+const ENV_TENCENT_KEY = (import.meta.env.VITE_TENCENT_MAP_KEY || '').trim();
 
 export const ADMIN_GATEWAY_URL = (
   import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || ''
@@ -18,18 +18,18 @@ const savedCocomapKey = getSavedCocomapKey();
 export const cocomapServices = savedCocomapKey ? createCocomapSearchServices(cocomapGateway, savedCocomapKey) : null;
 export const amapSearch = (AMap: any) => cocomapServices ?? AMap;
 
-const TDT_CONFIG_SESSION_KEY = 'busline_tianditu_web_tk_v1';
-const TDT_CONFIG_TTL_MS = 10 * 60 * 1000;
+const TENCENT_CONFIG_SESSION_KEY = 'busline_tencent_map_key_v1';
+const TENCENT_CONFIG_TTL_MS = 10 * 60 * 1000;
 
 let mapConfigTask: Promise<string | null> | undefined;
 
-function readCachedWebTk(): string | null {
+function readCachedWebKey(): string | null {
   try {
-    const raw = window.sessionStorage.getItem(TDT_CONFIG_SESSION_KEY);
+    const raw = window.sessionStorage.getItem(TENCENT_CONFIG_SESSION_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { tk?: string; at?: number };
-    if (typeof parsed?.tk === 'string' && parsed.tk.trim() && typeof parsed.at === 'number' && Date.now() - parsed.at < TDT_CONFIG_TTL_MS) {
-      return parsed.tk.trim();
+    const parsed = JSON.parse(raw) as { key?: string; at?: number };
+    if (typeof parsed?.key === 'string' && parsed.key.trim() && typeof parsed.at === 'number' && Date.now() - parsed.at < TENCENT_CONFIG_TTL_MS) {
+      return parsed.key.trim();
     }
   } catch {
     // Ignore sessionStorage errors in private browsing
@@ -37,23 +37,23 @@ function readCachedWebTk(): string | null {
   return null;
 }
 
-function writeCachedWebTk(tk: string): void {
+function writeCachedWebKey(key: string): void {
   try {
-    window.sessionStorage.setItem(TDT_CONFIG_SESSION_KEY, JSON.stringify({ tk, at: Date.now() }));
+    window.sessionStorage.setItem(TENCENT_CONFIG_SESSION_KEY, JSON.stringify({ key, at: Date.now() }));
   } catch {
     // Ignore sessionStorage write errors
   }
 }
 
-function fetchActiveWebTk(signal?: AbortSignal): Promise<string | null> {
+function fetchActiveWebKey(signal?: AbortSignal): Promise<string | null> {
   if (!mapConfigTask) {
-    mapConfigTask = fetch('/route-editor/map/tianditu-config', { signal, cache: 'no-store' })
+    mapConfigTask = fetch('/route-editor/map/tencent-config', { signal, cache: 'no-store' })
       .then(response => (response.ok ? response.json() : null))
       .then(config => {
-        if (typeof config?.tk === 'string' && config.tk.trim()) {
-          const tk = config.tk.trim();
-          writeCachedWebTk(tk);
-          return tk;
+        if (typeof config?.key === 'string' && config.key.trim()) {
+          const key = config.key.trim();
+          writeCachedWebKey(key);
+          return key;
         }
         return null;
       })
@@ -64,20 +64,20 @@ function fetchActiveWebTk(signal?: AbortSignal): Promise<string | null> {
 }
 
 export function prefetchMapConfig(): void {
-  if (typeof window === 'undefined' || ENV_TIANDITU_TK) return;
-  void fetchActiveWebTk();
+  if (typeof window === 'undefined' || ENV_TENCENT_KEY) return;
+  void fetchActiveWebKey();
 }
 
 export async function mapKeyForPage(signal: AbortSignal) {
-  if (ENV_TIANDITU_TK) return ENV_TIANDITU_TK;
-  const cached = readCachedWebTk();
+  if (ENV_TENCENT_KEY) return ENV_TENCENT_KEY;
+  const cached = readCachedWebKey();
   if (cached) {
-    void fetchActiveWebTk();
+    void fetchActiveWebKey();
     return cached;
   }
-  const tk = await fetchActiveWebTk(signal);
+  const key = await fetchActiveWebKey(signal);
   if (signal.aborted) return '';
-  return tk || '';
+  return key || '';
 }
 
 const translations: Record<string, string> = {

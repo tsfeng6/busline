@@ -1,11 +1,3 @@
-import * as maplibregl from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
-import {
-  buildBasemapStyle,
-  DEFAULT_TILES_BASE_URL,
-  type BasemapProvider,
-} from '../../../map/basemapStyle';
-import { initPmtilesProtocol } from '../../../map/initPmtiles';
 import type {
   AMapBounds,
   AMapEvent,
@@ -23,47 +15,67 @@ import type {
 } from '../../../types/amap';
 import {
   extractPair,
-  gcj02ToWgs84,
   haversineMeters,
   pointInRing,
-  TdtBounds,
-  TdtLngLat,
-  TdtPixel,
-  TdtSize,
-  wgs84ToGcj02,
+  QqBounds,
+  QqLngLat,
+  QqPixel,
+  QqSize,
 } from './coords';
 import {
-  setTiandituBrowserTk,
-  TdtDistrictSearch,
-  TdtDriving,
-  TdtGeocoder,
-  TdtGeolocation,
-  TdtPlaceSearch,
-  TdtStationSearch,
-  TdtWalking,
+  TencentDistrictSearch,
+  TencentDriving,
+  TencentGeocoder,
+  TencentGeolocation,
+  TencentPlaceSearch,
+  TencentStationSearch,
+  TencentWalking,
 } from './services';
 
-const ZOOM_OFFSET = 1;
+/* Minimal runtime typing for Tencent Map GL JS (`window.TMap`) */
+interface TMapGlobal {
+  LatLng: new (lat: number, lng: number) => { lat: number; lng: number; getLat(): number; getLng(): number };
+  LatLngBounds: new (sw: unknown, ne: unknown) => unknown;
+  Point: new (x: number, y: number) => { x: number; y: number };
+  Map: new (container: HTMLElement, options: Record<string, unknown>) => any;
+}
 
-function attachSatelliteLayers(ml: maplibregl.Map, tk: string) {
-  if (!tk) return;
-  const tdtUrls = (layer: string) =>
-    [0, 1, 2, 3, 4, 5, 6, 7].map(
-      s =>
-        `https://t${s}.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${encodeURIComponent(tk)}`,
-    );
-  if (!ml.getSource('tdt_img')) {
-    ml.addSource('tdt_img', { type: 'raster', tiles: tdtUrls('img'), tileSize: 384, maxzoom: 18 });
+declare global {
+  interface Window {
+    TMap?: TMapGlobal;
   }
-  if (!ml.getSource('tdt_cia')) {
-    ml.addSource('tdt_cia', { type: 'raster', tiles: tdtUrls('cia'), tileSize: 384, maxzoom: 18 });
-  }
-  if (!ml.getLayer('tdt_img')) {
-    ml.addLayer({ id: 'tdt_img', type: 'raster', source: 'tdt_img', layout: { visibility: 'none' }, paint: { 'raster-opacity': 1 } });
-  }
-  if (!ml.getLayer('tdt_cia')) {
-    ml.addLayer({ id: 'tdt_cia', type: 'raster', source: 'tdt_cia', layout: { visibility: 'none' }, paint: { 'raster-opacity': 1 } });
-  }
+}
+
+let tmapLoadPromise: Promise<TMapGlobal> | null = null;
+let loadedTmapKey = '';
+
+function loadTMapScript(key: string): Promise<TMapGlobal> {
+  if (typeof window === 'undefined') return Promise.reject(new Error('No browser window'));
+  if (window.TMap && (!key || loadedTmapKey === key)) return Promise.resolve(window.TMap);
+  if (tmapLoadPromise && loadedTmapKey === key) return tmapLoadPromise;
+  if (!key) return Promise.reject(new Error('未配置腾讯地图 Key（VITE_TENCENT_MAP_KEY / TENCENT_MAP_KEY）。'));
+  loadedTmapKey = key;
+  tmapLoadPromise = new Promise<TMapGlobal>((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[data-busline-tmap="1"]');
+    if (existing) existing.remove();
+    const script = document.createElement('script');
+    script.dataset.buslineTmap = '1';
+    script.async = true;
+    script.src = `https://map.qq.com/api/gljs?v=1.exp&key=${encodeURIComponent(key)}`;
+    script.onload = () => {
+      if (window.TMap) resolve(window.TMap);
+      else {
+        tmapLoadPromise = null;
+        reject(new Error('腾讯地图 GL SDK 初始化失败'));
+      }
+    };
+    script.onerror = () => {
+      tmapLoadPromise = null;
+      reject(new Error('腾讯地图 GL SDK 加载失败'));
+    };
+    document.head.appendChild(script);
+  });
+  return tmapLoadPromise;
 }
 
 type EventHandler = (event: AMapEvent) => void;
@@ -105,7 +117,7 @@ function flattenPoints(input: unknown): [number, number][] {
   return out;
 }
 
-function boundsFromPoints(points: [number, number][]): TdtBounds | undefined {
+function boundsFromPoints(points: [number, number][]): QqBounds | undefined {
   if (!points.length) return undefined;
   let minLng = Infinity;
   let minLat = Infinity;
@@ -117,7 +129,7 @@ function boundsFromPoints(points: [number, number][]): TdtBounds | undefined {
     if (lat < minLat) minLat = lat;
     if (lat > maxLat) maxLat = lat;
   }
-  return new TdtBounds([minLng, minLat], [maxLng, maxLat]);
+  return new QqBounds([minLng, minLat], [maxLng, maxLat]);
 }
 
 function pointToSegmentDistSq(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -132,7 +144,7 @@ function pointToSegmentDistSq(px: number, py: number, ax: number, ay: number, bx
 }
 
 abstract class BaseVectorOverlay extends EventEmitter implements AMapOverlay {
-  protected map: TdtMap | null = null;
+  protected map: QqMap | null = null;
   protected visible = true;
   protected extData: unknown = undefined;
   options: Record<string, unknown>;
@@ -145,9 +157,8 @@ abstract class BaseVectorOverlay extends EventEmitter implements AMapOverlay {
     if (options.extData !== undefined) this.extData = options.extData;
     if (options.visible === false) this.visible = false;
   }
-
   setMap(map: unknown) {
-    const next = map instanceof TdtMap ? map : null;
+    const next = map instanceof QqMap ? map : null;
     if (this.map === next) return;
     if (this.map) this.map._removeVectorOverlay(this);
     this.map = next;
@@ -156,7 +167,6 @@ abstract class BaseVectorOverlay extends EventEmitter implements AMapOverlay {
   getMap() { return this.map; }
   show() { this.visible = true; this.map?._scheduleVectorDraw(); }
   hide() { this.visible = false; this.map?._scheduleVectorDraw(); }
-  isVisible() { return this.visible; }
   setOptions(opts: Record<string, unknown>) {
     this.options = { ...this.options, ...opts };
     if (typeof opts.zIndex === 'number') this.zIndex = opts.zIndex;
@@ -166,34 +176,34 @@ abstract class BaseVectorOverlay extends EventEmitter implements AMapOverlay {
   setZIndex(z: number) { this.zIndex = z; this.map?._scheduleVectorDraw(); }
   setExtData(data: unknown) { this.extData = data; }
   getExtData<T = unknown>(): T { return this.extData as T; }
-  abstract draw(ctx: CanvasRenderingContext2D, map: TdtMap): void;
-  hitTest(_px: number, _py: number, _map: TdtMap): boolean { return false; }
-  getBounds(): AMapBounds { return new TdtBounds([0, 0], [0, 0]); }
+  abstract draw(ctx: CanvasRenderingContext2D, map: QqMap): void;
+  hitTest(_px: number, _py: number, _map: QqMap): boolean { return false; }
+  getBounds(): AMapBounds { return new QqBounds([0, 0], [0, 0]); }
   hasValidBounds(): boolean { return false; }
 }
 
-class TdtPolyline extends BaseVectorOverlay {
+class QqPolyline extends BaseVectorOverlay {
   private path: [number, number][] = [];
   constructor(options: Record<string, unknown> = {}) {
     super(options);
     if (options.path) this.path = flattenPoints(options.path);
-    if (options.map instanceof TdtMap) this.setMap(options.map);
+    if (options.map instanceof QqMap) this.setMap(options.map);
   }
   setPath(path: unknown) {
     this.path = flattenPoints(path);
     this.map?._scheduleVectorDraw();
   }
-  getPath() { return this.path.map(([lng, lat]) => new TdtLngLat(lng, lat)); }
+  getPath() { return this.path.map(([lng, lat]) => new QqLngLat(lng, lat)); }
   override setOptions(opts: Record<string, unknown>) {
     if (opts.path) this.path = flattenPoints(opts.path);
     super.setOptions(opts);
   }
-  override getBounds() { return boundsFromPoints(this.path) ?? new TdtBounds([0, 0], [0, 0]); }
+  override getBounds() { return boundsFromPoints(this.path) ?? new QqBounds([0, 0], [0, 0]); }
   override hasValidBounds() { return this.path.length > 0; }
 
-  draw(ctx: CanvasRenderingContext2D, map: TdtMap) {
+  draw(ctx: CanvasRenderingContext2D, map: QqMap) {
     if (!this.visible || this.path.length < 2) return;
-    const pts = this.path.map(p => map._projectGcj(p));
+    const pts = this.path.map(p => map._project(p));
     const strokeColor = String(this.options.strokeColor || '#2563eb');
     const strokeWeight = Number(this.options.strokeWeight ?? 4);
     const strokeOpacity = Number(this.options.strokeOpacity ?? 1);
@@ -264,14 +274,14 @@ class TdtPolyline extends BaseVectorOverlay {
     ctx.restore();
   }
 
-  override hitTest(px: number, py: number, map: TdtMap): boolean {
+  override hitTest(px: number, py: number, map: QqMap): boolean {
     if (!this.visible || this.path.length < 2) return false;
     if (!this.hasListeners('click') && !this.hasListeners('mouseover') && !this.hasListeners('mouseout')) return false;
     const threshold = Math.max(7, Number(this.options.strokeWeight ?? 4) / 2 + 4);
     const threshSq = threshold * threshold;
-    let prev = map._projectGcj(this.path[0]);
+    let prev = map._project(this.path[0]);
     for (let i = 1; i < this.path.length; i++) {
-      const cur = map._projectGcj(this.path[i]);
+      const cur = map._project(this.path[i]);
       if (pointToSegmentDistSq(px, py, prev[0], prev[1], cur[0], cur[1]) <= threshSq) return true;
       prev = cur;
     }
@@ -279,16 +289,15 @@ class TdtPolyline extends BaseVectorOverlay {
   }
 }
 
-class TdtPolygon extends BaseVectorOverlay {
+class QqPolygon extends BaseVectorOverlay {
   private rings: [number, number][][] = [];
   constructor(options: Record<string, unknown> = {}) {
     super(options);
     if (options.path) this.parsePath(options.path);
-    if (options.map instanceof TdtMap) this.setMap(options.map);
+    if (options.map instanceof QqMap) this.setMap(options.map);
   }
   private parsePath(raw: unknown) {
     if (!Array.isArray(raw) || !raw.length) { this.rings = []; return; }
-    // Check if nested rings (array of rings) or single ring (array of points)
     const first = raw[0];
     if (Array.isArray(first) && first.length > 0 && Array.isArray(first[0])) {
       this.rings = (raw as unknown[]).map(r => flattenPoints(r)).filter(r => r.length >= 3);
@@ -301,15 +310,15 @@ class TdtPolygon extends BaseVectorOverlay {
     this.parsePath(path);
     this.map?._scheduleVectorDraw();
   }
-  override getBounds() { return boundsFromPoints(this.rings.flat()) ?? new TdtBounds([0, 0], [0, 0]); }
+  override getBounds() { return boundsFromPoints(this.rings.flat()) ?? new QqBounds([0, 0], [0, 0]); }
   override hasValidBounds() { return this.rings.length > 0; }
 
-  draw(ctx: CanvasRenderingContext2D, map: TdtMap) {
+  draw(ctx: CanvasRenderingContext2D, map: QqMap) {
     if (!this.visible || !this.rings.length) return;
     ctx.save();
     ctx.beginPath();
     for (const ring of this.rings) {
-      const pts = ring.map(p => map._projectGcj(p));
+      const pts = ring.map(p => map._project(p));
       if (pts.length < 3) continue;
       ctx.moveTo(pts[0][0], pts[0][1]);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
@@ -333,15 +342,15 @@ class TdtPolygon extends BaseVectorOverlay {
   }
 }
 
-class TdtCircleMarker extends BaseVectorOverlay {
+class QqCircleMarker extends BaseVectorOverlay {
   private center: [number, number] | null = null;
   constructor(options: Record<string, unknown> = {}) {
     super(options);
     this.center = extractPair(options.center as AMapLngLatLike);
-    if (options.map instanceof TdtMap) this.setMap(options.map);
+    if (options.map instanceof QqMap) this.setMap(options.map);
   }
   getCenter() {
-    return this.center ? new TdtLngLat(this.center[0], this.center[1]) : new TdtLngLat(0, 0);
+    return this.center ? new QqLngLat(this.center[0], this.center[1]) : new QqLngLat(0, 0);
   }
   setCenter(center: AMapLngLatLike) {
     this.center = extractPair(center);
@@ -351,17 +360,16 @@ class TdtCircleMarker extends BaseVectorOverlay {
     if (opts.center) this.center = extractPair(opts.center as AMapLngLatLike);
     super.setOptions(opts);
   }
-  override getBounds() { return (this.center ? boundsFromPoints([this.center]) : undefined) ?? new TdtBounds([0, 0], [0, 0]); }
+  override getBounds() { return (this.center ? boundsFromPoints([this.center]) : undefined) ?? new QqBounds([0, 0], [0, 0]); }
   override hasValidBounds() { return this.center !== null; }
 
-  draw(ctx: CanvasRenderingContext2D, map: TdtMap) {
+  draw(ctx: CanvasRenderingContext2D, map: QqMap) {
     if (!this.visible || !this.center) return;
-    const [x, y] = map._projectGcj(this.center);
+    const [x, y] = map._project(this.center);
     const radius = Number(this.options.radius ?? 6);
     const fillOpacity = Number(this.options.fillOpacity ?? 1);
     const strokeWeight = Number(this.options.strokeWeight ?? 1);
     const strokeOpacity = Number(this.options.strokeOpacity ?? 1);
-
     ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
@@ -379,18 +387,17 @@ class TdtCircleMarker extends BaseVectorOverlay {
     ctx.restore();
   }
 
-  override hitTest(px: number, py: number, map: TdtMap): boolean {
+  override hitTest(px: number, py: number, map: QqMap): boolean {
     if (!this.visible || !this.center) return false;
     if (!this.hasListeners('click') && !this.hasListeners('mouseover') && !this.hasListeners('mouseout')) return false;
-    const [x, y] = map._projectGcj(this.center);
+    const [x, y] = map._project(this.center);
     const r = Number(this.options.radius ?? 6) + 5;
     return (px - x) ** 2 + (py - y) ** 2 <= r * r;
   }
 }
 
-class TdtMarker extends EventEmitter implements AMapMarker {
-  private map: TdtMap | null = null;
-  private mlMarker: maplibregl.Marker | null = null;
+class QqMarker extends EventEmitter implements AMapMarker {
+  private map: QqMap | null = null;
   private el: HTMLDivElement;
   private labelEl: HTMLDivElement | null = null;
   private pos: [number, number] = [0, 0];
@@ -402,6 +409,7 @@ class TdtMarker extends EventEmitter implements AMapMarker {
     super();
     this.options = { ...options };
     this.el = document.createElement('div');
+    this.el.style.cssText = 'position:absolute;top:0;left:0;pointer-events:auto;will-change:transform;';
     this.el.style.cursor = typeof options.cursor === 'string' ? options.cursor : 'pointer';
     if (typeof options.zIndex === 'number') this.el.style.zIndex = String(options.zIndex);
     const pair = extractPair(options.position as AMapLngLatLike);
@@ -420,73 +428,94 @@ class TdtMarker extends EventEmitter implements AMapMarker {
     this.el.addEventListener('click', e => {
       if (this.options.bubble !== true) e.stopPropagation();
       this.emit('click', {
-        lnglat: new TdtLngLat(this.pos[0], this.pos[1]),
+        lnglat: new QqLngLat(this.pos[0], this.pos[1]),
         target: this,
         originEvent: e,
         stopPropagation: () => e.stopPropagation(),
       });
     });
     this.el.addEventListener('mouseenter', e => {
-      this.emit('mouseover', { lnglat: new TdtLngLat(this.pos[0], this.pos[1]), target: this, originEvent: e });
+      this.emit('mouseover', { lnglat: new QqLngLat(this.pos[0], this.pos[1]), target: this, originEvent: e });
     });
     this.el.addEventListener('mouseleave', e => {
-      this.emit('mouseout', { lnglat: new TdtLngLat(this.pos[0], this.pos[1]), target: this, originEvent: e });
+      this.emit('mouseout', { lnglat: new QqLngLat(this.pos[0], this.pos[1]), target: this, originEvent: e });
     });
-    if (options.map instanceof TdtMap) this.setMap(options.map);
+    if (options.draggable) this._wireDrag();
+    if (options.map instanceof QqMap) this.setMap(options.map);
   }
 
-  private resolveAnchor(): maplibregl.PositionAnchor {
-    const a = String(this.options.anchor || 'center');
-    const map: Record<string, maplibregl.PositionAnchor> = {
-      'top-left': 'top-left',
-      'top-center': 'top',
-      'top-right': 'top-right',
-      'middle-left': 'left',
-      'center': 'center',
-      'middle-right': 'right',
-      'bottom-left': 'bottom-left',
-      'bottom-center': 'bottom',
-      'bottom-right': 'bottom-right',
+  private _wireDrag() {
+    let dragging = false;
+    const onMove = (e: PointerEvent) => {
+      if (!dragging || !this.map) return;
+      const rect = this.map.getContainer().getBoundingClientRect();
+      const ll = this.map.containerToLngLat(new QqPixel(e.clientX - rect.left, e.clientY - rect.top));
+      this.pos = [ll.lng, ll.lat];
+      this.syncPosition();
+      this.emit('dragging', { lnglat: ll, target: this, originEvent: e });
     };
-    return map[a] || 'center';
+    const onUp = (e: PointerEvent) => {
+      if (!dragging) return;
+      dragging = false;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      this.emit('dragend', { lnglat: new QqLngLat(this.pos[0], this.pos[1]), target: this, originEvent: e });
+    };
+    this.el.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      dragging = true;
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+  }
+
+  private anchorTransform(): string {
+    const a = String(this.options.anchor || 'center');
+    const map: Record<string, string> = {
+      'top-left': 'translate(0%, 0%)',
+      'top-center': 'translate(-50%, 0%)',
+      'top-right': 'translate(-100%, 0%)',
+      'middle-left': 'translate(0%, -50%)',
+      'center': 'translate(-50%, -50%)',
+      'middle-right': 'translate(-100%, -50%)',
+      'bottom-left': 'translate(0%, -100%)',
+      'bottom-center': 'translate(-50%, -100%)',
+      'bottom-right': 'translate(-100%, -100%)',
+    };
+    return map[a] || 'translate(-50%, -50%)';
+  }
+
+  syncPosition() {
+    if (!this.map) return;
+    if (!this.visible) {
+      this.el.style.display = 'none';
+      return;
+    }
+    const [x, y] = this.map._project(this.pos);
+    const offset = this.options.offset as AMapPixel | undefined;
+    const ox = offset ? (offset.x ?? 0) : 0;
+    const oy = offset ? (offset.y ?? 0) : 0;
+    this.el.style.display = '';
+    this.el.style.transform = `translate3d(${x + ox}px, ${y + oy}px, 0) ${this.anchorTransform()}`;
   }
 
   setMap(map: unknown) {
-    const next = map instanceof TdtMap ? map : null;
+    const next = map instanceof QqMap ? map : null;
     if (this.map === next) return;
-    if (this.mlMarker) {
-      this.mlMarker.remove();
-      this.mlMarker = null;
+    if (this.map) {
+      this.map._removeDomMarker(this);
+      this.el.remove();
     }
     this.map = next;
     if (next) {
-      const offset = this.options.offset as AMapPixel | undefined;
-      const ml = new maplibregl.Marker({
-        element: this.el,
-        anchor: this.resolveAnchor(),
-        offset: offset ? [offset.x ?? 0, offset.y ?? 0] : [0, 0],
-        draggable: Boolean(this.options.draggable),
-      })
-        .setLngLat(gcj02ToWgs84(this.pos))
-        .addTo(next._ml);
-      if (this.options.draggable) {
-        ml.on('drag', () => {
-          const ll = ml.getLngLat();
-          this.pos = wgs84ToGcj02([ll.lng, ll.lat]);
-          this.emit('dragging', { lnglat: new TdtLngLat(this.pos[0], this.pos[1]), target: this });
-        });
-        ml.on('dragend', () => {
-          const ll = ml.getLngLat();
-          this.pos = wgs84ToGcj02([ll.lng, ll.lat]);
-          this.emit('dragend', { lnglat: new TdtLngLat(this.pos[0], this.pos[1]), target: this });
-        });
-      }
-      this.mlMarker = ml;
-      this.el.style.display = this.visible ? '' : 'none';
+      next._attachDomNode(this.el);
+      next._addDomMarker(this);
+      this.syncPosition();
     }
   }
   getMap() { return this.map; }
-  show() { this.visible = true; this.el.style.display = ''; }
+  show() { this.visible = true; this.syncPosition(); }
   hide() { this.visible = false; this.el.style.display = 'none'; }
   setContent(content: string | HTMLElement) {
     this.el.innerHTML = '';
@@ -498,9 +527,9 @@ class TdtMarker extends EventEmitter implements AMapMarker {
     const pair = extractPair(position);
     if (!pair) return;
     this.pos = pair;
-    this.mlMarker?.setLngLat(gcj02ToWgs84(pair));
+    this.syncPosition();
   }
-  getPosition() { return new TdtLngLat(this.pos[0], this.pos[1]); }
+  getPosition() { return new QqLngLat(this.pos[0], this.pos[1]); }
   setLabel(label: { content?: string; offset?: AMapPixel; direction?: string }) {
     if (!this.labelEl) {
       this.labelEl = document.createElement('div');
@@ -520,11 +549,11 @@ class TdtMarker extends EventEmitter implements AMapMarker {
   setTop(isTop: boolean) { this.el.style.zIndex = isTop ? '999' : String(this.options.zIndex ?? 100); }
   setExtData(data: unknown) { this.extData = data; }
   getExtData<T = unknown>(): T { return this.extData as T; }
-  getBounds() { return boundsFromPoints([this.pos]) ?? new TdtBounds([0, 0], [0, 0]); }
+  getBounds() { return boundsFromPoints([this.pos]) ?? new QqBounds([0, 0], [0, 0]); }
 }
 
-class TdtOverlayGroup extends EventEmitter implements AMapOverlayGroup {
-  private map: TdtMap | null = null;
+class QqOverlayGroup extends EventEmitter implements AMapOverlayGroup {
+  private map: QqMap | null = null;
   private items: AMapOverlay[] = [];
   private visible = true;
 
@@ -533,7 +562,7 @@ class TdtOverlayGroup extends EventEmitter implements AMapOverlayGroup {
     this.addOverlays(overlays);
   }
   setMap(map: unknown) {
-    const next = map instanceof TdtMap ? map : null;
+    const next = map instanceof QqMap ? map : null;
     this.map = next;
     for (const item of this.items) item.setMap(next);
   }
@@ -571,39 +600,57 @@ class TdtOverlayGroup extends EventEmitter implements AMapOverlayGroup {
   }
 }
 
-class TdtInfoWindow implements AMapInfoWindow {
-  private popup: maplibregl.Popup;
-  private content: string | HTMLElement = '';
+class QqInfoWindow implements AMapInfoWindow {
+  private map: QqMap | null = null;
+  private el: HTMLDivElement;
+  private pos: [number, number] | null = null;
+  private offset: [number, number];
+
   constructor(options: Record<string, unknown> = {}) {
     const offset = options.offset as AMapPixel | undefined;
-    this.popup = new maplibregl.Popup({
-      closeButton: false,
-      closeOnClick: false,
-      offset: offset ? [offset.x ?? 0, offset.y ?? 0] : [0, -10],
-    });
+    this.offset = offset ? [offset.x ?? 0, offset.y ?? -10] : [0, -10];
+    this.el = document.createElement('div');
+    this.el.style.cssText = 'position:absolute;top:0;left:0;z-index:600;pointer-events:auto;background:#fff;border-radius:12px;box-shadow:0 8px 24px rgba(15,23,42,0.16);padding:8px 10px;';
     if (options.content) this.setContent(options.content as string | HTMLElement);
   }
   setContent(content: string | HTMLElement) {
-    this.content = content;
-    if (typeof content === 'string') this.popup.setHTML(content);
-    else this.popup.setDOMContent(content);
+    this.el.innerHTML = '';
+    if (typeof content === 'string') this.el.innerHTML = content;
+    else this.el.appendChild(content);
+  }
+  syncPosition() {
+    if (!this.map || !this.pos) return;
+    const [x, y] = this.map._project(this.pos);
+    this.el.style.transform = `translate3d(${x + this.offset[0]}px, ${y + this.offset[1]}px, 0) translate(-50%, -100%)`;
   }
   open(map: unknown, position: unknown) {
-    if (!(map instanceof TdtMap)) return;
+    if (!(map instanceof QqMap)) return;
     const pair = extractPair(position as AMapLngLatLike);
     if (!pair) return;
-    if (this.content) this.setContent(this.content);
-    this.popup.setLngLat(gcj02ToWgs84(pair)).addTo(map._ml);
+    if (this.map && this.map !== map) this.close();
+    this.map = map;
+    this.pos = pair;
+    map._attachDomNode(this.el);
+    map._addInfoWindow(this);
+    this.syncPosition();
   }
   setPosition(position: AMapLngLatLike) {
     const pair = extractPair(position);
-    if (pair) this.popup.setLngLat(gcj02ToWgs84(pair));
+    if (!pair) return;
+    this.pos = pair;
+    this.syncPosition();
   }
-  close() { this.popup.remove(); }
+  close() {
+    if (this.map) {
+      this.map._removeInfoWindow(this);
+      this.el.remove();
+      this.map = null;
+    }
+  }
 }
 
-class TdtCustomLayer implements AMapTileLayer {
-  private map: TdtMap | null = null;
+class QqCustomLayer implements AMapTileLayer {
+  private map: QqMap | null = null;
   private canvas: HTMLCanvasElement;
   private options: Record<string, unknown>;
   render?: () => void;
@@ -613,7 +660,7 @@ class TdtCustomLayer implements AMapTileLayer {
     this.options = { ...options };
   }
   setMap(map: unknown) {
-    const next = map instanceof TdtMap ? map : null;
+    const next = map instanceof QqMap ? map : null;
     if (this.map === next) return;
     if (this.map) {
       this.map._removeCustomLayer(this);
@@ -646,8 +693,8 @@ class TdtCustomLayer implements AMapTileLayer {
   }
 }
 
-class TdtCustomTileLayer implements AMapTileLayer {
-  private map: TdtMap | null = null;
+class QqCustomTileLayer implements AMapTileLayer {
+  private map: QqMap | null = null;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D | null;
   private options: Record<string, unknown>;
@@ -663,7 +710,7 @@ class TdtCustomTileLayer implements AMapTileLayer {
     this.ctx = this.canvas.getContext('2d');
   }
   setMap(map: unknown) {
-    const next = map instanceof TdtMap ? map : null;
+    const next = map instanceof QqMap ? map : null;
     if (this.map === next) return;
     if (this.map) {
       cancelAnimationFrame(this.raf);
@@ -741,46 +788,41 @@ class TdtCustomTileLayer implements AMapTileLayer {
         const key = `${z}/${x}/${y}`;
         const url = getTileUrl(x, y, z);
         if (!url || url.startsWith('data:image/gif')) continue;
-        let entry = this.cache.get(key);
+        const entry = this.cache.get(key);
         if (!entry) {
           this.cache.set(key, 'loading');
           const img = new Image();
           img.crossOrigin = 'anonymous';
-          img.onload = () => {
-            this.cache.set(key, img);
-            this.scheduleDraw();
-          };
+          img.onload = () => { this.cache.set(key, img); this.scheduleDraw(); };
           img.onerror = () => { this.cache.set(key, 'error'); };
           img.src = url;
           continue;
         }
         if (entry === 'loading' || entry === 'error') continue;
-        const tl = this.map._projectGcj([tileXToLng(x), tileYToLat(y)]);
-        const br = this.map._projectGcj([tileXToLng(x + 1), tileYToLat(y + 1)]);
+        const tl = this.map._project([tileXToLng(x), tileYToLat(y)]);
+        const br = this.map._project([tileXToLng(x + 1), tileYToLat(y + 1)]);
         ctx.drawImage(entry, tl[0], tl[1], br[0] - tl[0], br[1] - tl[1]);
       }
     }
   }
 }
 
-class TdtSatelliteLayer implements AMapTileLayer {
-  private map: TdtMap | null = null;
+class QqSatelliteLayer implements AMapTileLayer {
+  private map: QqMap | null = null;
   private kind: 'satellite' | 'roadnet';
   constructor(kind: 'satellite' | 'roadnet') { this.kind = kind; }
   setMap(map: unknown) {
-    const next = map instanceof TdtMap ? map : null;
+    const next = map instanceof QqMap ? map : null;
     if (this.map && this.map !== next) this.map._setSatelliteVisible(this.kind, false);
     this.map = next;
     if (next) next._setSatelliteVisible(this.kind, true);
   }
-  setOpacity(opacity: number) {
-    if (this.map) this.map._setSatelliteOpacity(this.kind, opacity);
-  }
+  setOpacity(_opacity: number) {}
   show() { this.map?._setSatelliteVisible(this.kind, true); }
   hide() { this.map?._setSatelliteVisible(this.kind, false); }
 }
 
-class TdtMassMarks extends BaseVectorOverlay implements AMapMassMarks {
+class QqMassMarks extends BaseVectorOverlay implements AMapMassMarks {
   private items: Array<{ lnglat: [number, number]; raw: Record<string, unknown> }> = [];
   private opacity = 1;
   constructor(data: unknown[] = [], options: Record<string, unknown> = {}) {
@@ -800,7 +842,7 @@ class TdtMassMarks extends BaseVectorOverlay implements AMapMassMarks {
   setStyle(style: unknown) { this.options.style = style; this.map?._scheduleVectorDraw(); }
   setOpacity(opacity: number) { this.opacity = opacity; this.map?._scheduleVectorDraw(); }
   clear() { this.items = []; this.map?._scheduleVectorDraw(); }
-  draw(ctx: CanvasRenderingContext2D, map: TdtMap) {
+  draw(ctx: CanvasRenderingContext2D, map: QqMap) {
     if (!this.visible || !this.items.length || this.opacity <= 0) return;
     ctx.save();
     ctx.globalAlpha = this.opacity;
@@ -808,7 +850,7 @@ class TdtMassMarks extends BaseVectorOverlay implements AMapMassMarks {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.5;
     for (const item of this.items) {
-      const [x, y] = map._projectGcj(item.lnglat);
+      const [x, y] = map._project(item.lnglat);
       ctx.beginPath();
       ctx.arc(x, y, 4.5, 0, Math.PI * 2);
       ctx.fill();
@@ -816,24 +858,28 @@ class TdtMassMarks extends BaseVectorOverlay implements AMapMassMarks {
     }
     ctx.restore();
   }
-  hitItem(px: number, py: number, map: TdtMap): { lnglat: [number, number]; raw: Record<string, unknown> } | null {
+  hitItem(px: number, py: number, map: QqMap): { lnglat: [number, number]; raw: Record<string, unknown> } | null {
     if (!this.visible || !this.items.length) return null;
     for (const item of this.items) {
-      const [x, y] = map._projectGcj(item.lnglat);
+      const [x, y] = map._project(item.lnglat);
       if ((px - x) ** 2 + (py - y) ** 2 <= 64) return item;
     }
     return null;
   }
 }
 
-export class TdtMap extends EventEmitter implements AMapMap {
-  _ml: maplibregl.Map;
+export class QqMap extends EventEmitter implements AMapMap {
+  private TMap: TMapGlobal;
+  private tmap: any;
   private container: HTMLElement;
+  private overlayRoot: HTMLDivElement;
   private vectorCanvas: HTMLCanvasElement;
   private vectorCtx: CanvasRenderingContext2D | null;
   private vectorOverlays = new Set<BaseVectorOverlay>();
-  private customLayers = new Set<TdtCustomLayer>();
-  private tileCanvasLayers = new Set<TdtCustomTileLayer>();
+  private customLayers = new Set<QqCustomLayer>();
+  private tileCanvasLayers = new Set<QqCustomTileLayer>();
+  private domMarkers = new Set<QqMarker>();
+  private infoWindows = new Set<QqInfoWindow>();
   private hoveredOverlay: BaseVectorOverlay | null = null;
   private vectorRaf = 0;
   private baseOpacity = 1;
@@ -841,198 +887,141 @@ export class TdtMap extends EventEmitter implements AMapMap {
   private pointLabelsVisible = true;
   private satelliteVisible = false;
   private roadnetVisible = false;
-  private basemapProvider: BasemapProvider = 'pmtiles';
-  private hideLabels = false;
-  private tiandituTk = '';
-  private pmtilesFallbackTriggered = false;
-  private baseLayerIds: string[] = [];
-  private styleLoaded = false;
-  private pendingVisibility: Array<() => void> = [];
   private destroyed = false;
+  private resizeObserver: ResizeObserver | null = null;
   [key: string]: unknown;
 
-  constructor(container: string | HTMLElement, options: Record<string, unknown> = {}, tk = '') {
+  constructor(TMap: TMapGlobal, container: string | HTMLElement, options: Record<string, unknown> = {}) {
     super();
-    initPmtilesProtocol();
-    this.tiandituTk = tk;
-    this.hideLabels = Boolean(options.hideLabels);
+    this.TMap = TMap;
     const el = typeof container === 'string' ? document.getElementById(container) : container;
     if (!el) throw new Error('Map container not found');
     this.container = el;
     if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
 
     const centerGcj = extractPair(options.center as AMapLngLatLike) ?? [116.3912, 39.9062];
-    const centerWgs = gcj02ToWgs84(centerGcj);
-    const amapZoom = typeof options.zoom === 'number' ? options.zoom : 11;
+    const zoom = typeof options.zoom === 'number' ? options.zoom : 11;
 
-    this._ml = new maplibregl.Map({
-      container: el,
-      style: buildBasemapStyle(this.basemapProvider, {
-        tiandituTk: this.tiandituTk,
-        hideLabels: this.hideLabels,
-      }),
-      center: centerWgs,
-      zoom: Math.max(0, amapZoom - ZOOM_OFFSET),
-      attributionControl: false,
-      pitchWithRotate: false,
-      dragRotate: false,
-      touchPitch: false,
-      fadeDuration: 0,
-      maxTileCacheSize: 300,
+    this.tmap = new TMap.Map(el, {
+      center: new TMap.LatLng(centerGcj[1], centerGcj[0]),
+      zoom,
+      viewMode: '2D',
+      rotatable: false,
+      pitchable: false,
+      showControl: false,
+      baseMap: { type: 'vector', features: ['base', 'building2d', 'label', 'point'] },
     });
+
+    this.overlayRoot = document.createElement('div');
+    this.overlayRoot.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:10;overflow:hidden;';
+    el.appendChild(this.overlayRoot);
 
     this.vectorCanvas = document.createElement('canvas');
     this.vectorCanvas.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:20;';
-    this._attachCanvas(this.vectorCanvas);
+    this.overlayRoot.appendChild(this.vectorCanvas);
     this.vectorCtx = this.vectorCanvas.getContext('2d');
 
-    this._ml.on('style.load', () => {
-      this.styleLoaded = true;
-      const style = this._ml.getStyle();
-      this.baseLayerIds = (style?.layers ?? [])
-        .map(l => l.id)
-        .filter(id => id !== 'tdt_img' && id !== 'tdt_cia');
-      attachSatelliteLayers(this._ml, this.tiandituTk);
-      for (const fn of this.pendingVisibility) fn();
-      this.pendingVisibility = [];
-      this._syncBaseLayerOpacity();
-      this._syncSatelliteLayers();
-    });
-
-  const triggerTiandituFallback = (reason: string) => {
-      if (this.destroyed || this.basemapProvider !== 'pmtiles' || this.pmtilesFallbackTriggered) return;
-      if (!this.tiandituTk) return;
-      this.pmtilesFallbackTriggered = true;
-      console.warn(
-        '[busline-basemap] 自托管 PMTiles 底图不可用，已自动平滑降级到天地图底图:',
-        reason,
-      );
-      this.setBasemapProvider('tianditu');
-    };
-
-    const pmtilesWatchdog = window.setTimeout(() => {
-      if (this.destroyed || this.basemapProvider !== 'pmtiles' || this.pmtilesFallbackTriggered) return;
-      let loaded = false;
-      try {
-        loaded = Boolean(this._ml.getSource('protomaps') && this._ml.isSourceLoaded('protomaps'));
-      } catch {
-        loaded = false;
-      }
-      if (!loaded) {
-        triggerTiandituFallback('PMTiles source load timeout (2.5s)');
-      }
-    }, 2500);
-
-    this._ml.on('remove', () => window.clearTimeout(pmtilesWatchdog));
-
-    this._ml.on('error', (event: { error?: { message?: string }; sourceId?: string }) => {
-      if (this.destroyed || this.basemapProvider !== 'pmtiles' || this.pmtilesFallbackTriggered) return;
-      const msg = event?.error?.message || '';
-      const isPmtilesFailure =
-        event?.sourceId === 'protomaps'
-        || event?.sourceId === 'cn_boundaries'
-        || msg.includes('pmtiles')
-        || msg.includes(DEFAULT_TILES_BASE_URL)
-        || msg.includes('Failed to fetch')
-        || msg.includes('Load failed')
-        || msg.includes('NetworkError')
-        || msg.includes('HTTP');
-      if (!isPmtilesFailure) return;
-      window.clearTimeout(pmtilesWatchdog);
-      triggerTiandituFallback(msg || event?.sourceId || 'PMTiles error');
-    });
-
     const onFrame = () => {
+      if (this.destroyed) return;
       this._drawVectors();
       for (const layer of this.customLayers) layer.triggerRender();
       for (const layer of this.tileCanvasLayers) layer.draw();
+      for (const marker of this.domMarkers) marker.syncPosition();
+      for (const iw of this.infoWindows) iw.syncPosition();
     };
 
-    this._ml.on('move', () => {
-      onFrame();
-      this.emit('mapmove', { lnglat: this.getCenter() });
-    });
-    this._ml.on('zoom', () => {
-      onFrame();
-      this.emit('zoomchange', { lnglat: this.getCenter() });
-    });
-    this._ml.on('moveend', () => {
-      onFrame();
-      this.emit('moveend', { lnglat: this.getCenter() });
-    });
-    this._ml.on('zoomend', () => {
-      onFrame();
-      this.emit('zoomend', { lnglat: this.getCenter() });
-    });
-    this._ml.on('resize', () => {
-      onFrame();
-      this.emit('resize', { lnglat: this.getCenter() });
-    });
-    this._ml.on('dragstart', () => this.emit('dragstart', { lnglat: this.getCenter() }));
-    this._ml.on('dragend', () => this.emit('dragend', { lnglat: this.getCenter() }));
+    this.tmap.on('pan', () => { onFrame(); this.emit('mapmove', { lnglat: this.getCenter() }); });
+    this.tmap.on('zoom', () => { onFrame(); this.emit('zoomchange', { lnglat: this.getCenter() }); });
+    this.tmap.on('panend', () => { onFrame(); this.emit('moveend', { lnglat: this.getCenter() }); });
+    this.tmap.on('idle', () => { onFrame(); this.emit('moveend', { lnglat: this.getCenter() }); });
+    this.tmap.on('bounds_changed', () => { onFrame(); });
+    this.tmap.on('resize', () => { onFrame(); this.emit('resize', { lnglat: this.getCenter() }); });
 
-    this._ml.on('click', (e: maplibregl.MapMouseEvent) => {
-      const [gLng, gLat] = wgs84ToGcj02([e.lngLat.lng, e.lngLat.lat]);
-      const lnglat = new TdtLngLat(gLng, gLat);
-      const pixel = new TdtPixel(e.point.x, e.point.y);
-      const hit = this._findTopHit(e.point.x, e.point.y);
+    let lastZoom = zoom;
+    this.tmap.on('zoom', () => {
+      const z = this.getZoom();
+      if (Math.abs(z - lastZoom) > 0.001) {
+        lastZoom = z;
+        this.emit('zoomend', { lnglat: this.getCenter() });
+      }
+    });
+
+    this.tmap.on('click', (e: any) => {
+      const lat = e?.latLng?.getLat?.() ?? e?.latLng?.lat;
+      const lng = e?.latLng?.getLng?.() ?? e?.latLng?.lng;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      const lnglat = new QqLngLat(lng, lat);
+      const [px, py] = this._project([lng, lat]);
+      const pixel = new QqPixel(px, py);
+      const hit = this._findTopHit(px, py);
       if (hit) {
-        if (hit instanceof TdtMassMarks) {
-          const item = hit.hitItem(e.point.x, e.point.y, this);
-          if (item) hit.emit('click', { lnglat, pixel, target: hit, data: item.raw, originEvent: e.originalEvent });
+        if (hit instanceof QqMassMarks) {
+          const item = hit.hitItem(px, py, this);
+          if (item) hit.emit('click', { lnglat, pixel, target: hit, data: item.raw, originEvent: e?.originalEvent });
           return;
         }
-        hit.emit('click', { lnglat, pixel, target: hit, originEvent: e.originalEvent });
+        hit.emit('click', { lnglat, pixel, target: hit, originEvent: e?.originalEvent });
         return;
       }
-      this.emit('click', { lnglat, pixel, originEvent: e.originalEvent });
+      this.emit('click', { lnglat, pixel, originEvent: e?.originalEvent });
     });
 
-    this._ml.on('mousemove', (e: maplibregl.MapMouseEvent) => {
-      const [gLng, gLat] = wgs84ToGcj02([e.lngLat.lng, e.lngLat.lat]);
-      const lnglat = new TdtLngLat(gLng, gLat);
-      const pixel = new TdtPixel(e.point.x, e.point.y);
-      const hit = this._findTopHit(e.point.x, e.point.y);
+    this.tmap.on('mousemove', (e: any) => {
+      const lat = e?.latLng?.getLat?.() ?? e?.latLng?.lat;
+      const lng = e?.latLng?.getLng?.() ?? e?.latLng?.lng;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      const lnglat = new QqLngLat(lng, lat);
+      const [px, py] = this._project([lng, lat]);
+      const pixel = new QqPixel(px, py);
+      const hit = this._findTopHit(px, py);
       if (hit !== this.hoveredOverlay) {
         if (this.hoveredOverlay) {
-          this.hoveredOverlay.emit('mouseout', { lnglat, pixel, target: this.hoveredOverlay, originEvent: e.originalEvent });
+          this.hoveredOverlay.emit('mouseout', { lnglat, pixel, target: this.hoveredOverlay, originEvent: e?.originalEvent });
         }
         this.hoveredOverlay = hit;
         if (hit) {
-          hit.emit('mouseover', { lnglat, pixel, target: hit, originEvent: e.originalEvent });
+          hit.emit('mouseover', { lnglat, pixel, target: hit, originEvent: e?.originalEvent });
         }
       }
-      this.emit('mousemove', { lnglat, pixel, originEvent: e.originalEvent });
+      this.emit('mousemove', { lnglat, pixel, originEvent: e?.originalEvent });
     });
 
-    this._ml.on('mousedown', (e: maplibregl.MapMouseEvent) => {
-      const [gLng, gLat] = wgs84ToGcj02([e.lngLat.lng, e.lngLat.lat]);
-      this.emit('mousedown', { lnglat: new TdtLngLat(gLng, gLat), pixel: new TdtPixel(e.point.x, e.point.y), originEvent: e.originalEvent });
+    this.tmap.on('mousedown', (e: any) => {
+      const lat = e?.latLng?.getLat?.() ?? e?.latLng?.lat ?? 0;
+      const lng = e?.latLng?.getLng?.() ?? e?.latLng?.lng ?? 0;
+      const [px, py] = this._project([lng, lat]);
+      this.emit('mousedown', { lnglat: new QqLngLat(lng, lat), pixel: new QqPixel(px, py), originEvent: e?.originalEvent });
     });
-    this._ml.on('mouseup', (e: maplibregl.MapMouseEvent) => {
-      const [gLng, gLat] = wgs84ToGcj02([e.lngLat.lng, e.lngLat.lat]);
-      this.emit('mouseup', { lnglat: new TdtLngLat(gLng, gLat), pixel: new TdtPixel(e.point.x, e.point.y), originEvent: e.originalEvent });
+    this.tmap.on('mouseup', (e: any) => {
+      const lat = e?.latLng?.getLat?.() ?? e?.latLng?.lat ?? 0;
+      const lng = e?.latLng?.getLng?.() ?? e?.latLng?.lng ?? 0;
+      const [px, py] = this._project([lng, lat]);
+      this.emit('mouseup', { lnglat: new QqLngLat(lng, lat), pixel: new QqPixel(px, py), originEvent: e?.originalEvent });
     });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => onFrame());
+      this.resizeObserver.observe(el);
+    }
+    requestAnimationFrame(() => onFrame());
   }
 
-  _attachCanvas(canvas: HTMLCanvasElement) {
-    const canvasContainer = this._ml.getCanvasContainer();
-    if (canvasContainer) canvasContainer.appendChild(canvas);
-    else this.container.appendChild(canvas);
-  }
-  _addVectorOverlay(overlay: BaseVectorOverlay) {
-    this.vectorOverlays.add(overlay);
-    this._scheduleVectorDraw();
-  }
+  _attachCanvas(canvas: HTMLCanvasElement) { this.overlayRoot.appendChild(canvas); }
+  _attachDomNode(node: HTMLElement) { this.overlayRoot.appendChild(node); }
+  _addVectorOverlay(overlay: BaseVectorOverlay) { this.vectorOverlays.add(overlay); this._scheduleVectorDraw(); }
   _removeVectorOverlay(overlay: BaseVectorOverlay) {
     this.vectorOverlays.delete(overlay);
     if (this.hoveredOverlay === overlay) this.hoveredOverlay = null;
     this._scheduleVectorDraw();
   }
-  _addCustomLayer(layer: TdtCustomLayer) { this.customLayers.add(layer); }
-  _removeCustomLayer(layer: TdtCustomLayer) { this.customLayers.delete(layer); }
-  _addTileCanvasLayer(layer: TdtCustomTileLayer) { this.tileCanvasLayers.add(layer); }
-  _removeTileCanvasLayer(layer: TdtCustomTileLayer) { this.tileCanvasLayers.delete(layer); }
+  _addCustomLayer(layer: QqCustomLayer) { this.customLayers.add(layer); }
+  _removeCustomLayer(layer: QqCustomLayer) { this.customLayers.delete(layer); }
+  _addTileCanvasLayer(layer: QqCustomTileLayer) { this.tileCanvasLayers.add(layer); }
+  _removeTileCanvasLayer(layer: QqCustomTileLayer) { this.tileCanvasLayers.delete(layer); }
+  _addDomMarker(marker: QqMarker) { this.domMarkers.add(marker); }
+  _removeDomMarker(marker: QqMarker) { this.domMarkers.delete(marker); }
+  _addInfoWindow(iw: QqInfoWindow) { this.infoWindows.add(iw); }
+  _removeInfoWindow(iw: QqInfoWindow) { this.infoWindows.delete(iw); }
 
   _scheduleVectorDraw() {
     if (this.destroyed) return;
@@ -1040,9 +1029,13 @@ export class TdtMap extends EventEmitter implements AMapMap {
     this.vectorRaf = requestAnimationFrame(() => this._drawVectors());
   }
 
-  _projectGcj(pair: [number, number]): [number, number] {
-    const pt = this._ml.project(gcj02ToWgs84(pair));
-    return [pt.x, pt.y];
+  _project(pair: [number, number]): [number, number] {
+    try {
+      const pt = this.tmap.projectToContainer(new this.TMap.LatLng(pair[1], pair[0]));
+      return [pt?.x ?? 0, pt?.y ?? 0];
+    } catch {
+      return [0, 0];
+    }
   }
 
   private _drawVectors() {
@@ -1067,7 +1060,7 @@ export class TdtMap extends EventEmitter implements AMapMap {
   private _findTopHit(px: number, py: number): BaseVectorOverlay | null {
     const sorted = [...this.vectorOverlays].sort((a, b) => b.zIndex - a.zIndex);
     for (const overlay of sorted) {
-      if (overlay instanceof TdtMassMarks) {
+      if (overlay instanceof QqMassMarks) {
         if (overlay.hitItem(px, py, this)) return overlay;
       } else if (overlay.hitTest(px, py, this)) {
         return overlay;
@@ -1076,127 +1069,91 @@ export class TdtMap extends EventEmitter implements AMapMap {
     return null;
   }
 
-  private _runWhenStyleReady(fn: () => void) {
-    if (this.styleLoaded) fn();
-    else this.pendingVisibility.push(fn);
+  private _setBaseDomOpacity(opacity: string) {
+    for (const child of Array.from(this.container.children)) {
+      if (child === this.overlayRoot) continue;
+      (child as HTMLElement).style.opacity = opacity;
+    }
   }
 
-  setBasemapProvider(provider: BasemapProvider) {
-    if (this.destroyed || this.basemapProvider === provider) return;
-    this.basemapProvider = provider;
-    this.styleLoaded = false;
-    this._ml.setStyle(
-      buildBasemapStyle(provider, {
-        tiandituTk: this.tiandituTk,
-        hideLabels: this.hideLabels,
-      }),
-    );
-  }
-
-  getBasemapProvider(): BasemapProvider {
-    return this.basemapProvider;
-  }
-
-  setHideLabels(hide: boolean) {
-    if (this.destroyed || this.hideLabels === hide) return;
-    this.hideLabels = hide;
-    this.styleLoaded = false;
-    this._ml.setStyle(
-      buildBasemapStyle(this.basemapProvider, {
-        tiandituTk: this.tiandituTk,
-        hideLabels: this.hideLabels,
-      }),
-    );
-  }
-
-  private _syncBaseLayerOpacity() {
-    this._runWhenStyleReady(() => {
-      const showBase = this.featuresVisible && this.baseOpacity > 0 && !this.satelliteVisible;
-      const showSymbols = showBase && this.pointLabelsVisible && !this.hideLabels;
-      for (const id of this.baseLayerIds) {
-        const layer = this._ml.getLayer(id);
-        if (!layer) continue;
-        if (layer.type === 'symbol') {
-          this._ml.setLayoutProperty(id, 'visibility', showSymbols ? 'visible' : 'none');
-        } else {
-          this._ml.setLayoutProperty(id, 'visibility', showBase ? 'visible' : 'none');
-        }
+  private _syncBaseMap() {
+    if (this.destroyed) return;
+    try {
+      if (this.satelliteVisible) {
+        this._setBaseDomOpacity('1');
+        this.tmap.setBaseMap(
+          this.roadnetVisible
+            ? [{ type: 'satellite' }, { type: 'vector', features: ['label'] }]
+            : { type: 'satellite' },
+        );
+        return;
       }
-    });
-  }
-
-  private _syncSatelliteLayers() {
-    this._runWhenStyleReady(() => {
-      if (this._ml.getLayer('tdt_img')) {
-        this._ml.setLayoutProperty('tdt_img', 'visibility', this.satelliteVisible ? 'visible' : 'none');
+      const showBase = this.featuresVisible && this.baseOpacity > 0;
+      this._setBaseDomOpacity(showBase ? String(this.baseOpacity) : '0');
+      if (showBase) {
+        const features = this.pointLabelsVisible
+          ? ['base', 'building2d', 'label', 'point']
+          : ['base', 'building2d'];
+        this.tmap.setBaseMap({ type: 'vector', features });
       }
-      if (this._ml.getLayer('tdt_cia')) {
-        this._ml.setLayoutProperty('tdt_cia', 'visibility', this.roadnetVisible && !this.hideLabels ? 'visible' : 'none');
-      }
-    });
+    } catch {
+      // Ignore TMap baseMap update errors during teardown
+    }
   }
 
   _setSatelliteVisible(kind: 'satellite' | 'roadnet', visible: boolean) {
     if (kind === 'satellite') this.satelliteVisible = visible;
     else this.roadnetVisible = visible;
-    this._syncSatelliteLayers();
-    this._syncBaseLayerOpacity();
+    this._syncBaseMap();
   }
 
-  _setSatelliteOpacity(kind: 'satellite' | 'roadnet', opacity: number) {
-    const layerId = kind === 'satellite' ? 'tdt_img' : 'tdt_cia';
-    this._runWhenStyleReady(() => {
-      if (this._ml.getLayer(layerId)) {
-        this._ml.setPaintProperty(layerId, 'raster-opacity', opacity);
-      }
-    });
-  }
-
-  getZoom(): number { return this._ml.getZoom() + ZOOM_OFFSET; }
+  getZoom(): number { return Number(this.tmap.getZoom?.() ?? 11); }
   setZoom(zoom: number, immediately?: boolean) {
-    const target = Math.max(0, zoom - ZOOM_OFFSET);
-    if (immediately) this._ml.jumpTo({ zoom: target });
-    else this._ml.easeTo({ zoom: target, duration: 220 });
+    if (immediately) this.tmap.setZoom(zoom);
+    else this.tmap.easeTo({ zoom }, { duration: 220 });
   }
   zoomIn() { this.setZoom(this.getZoom() + 1); }
   zoomOut() { this.setZoom(this.getZoom() - 1); }
   getCenter(): AMapLngLat {
-    const c = this._ml.getCenter();
-    const [lng, lat] = wgs84ToGcj02([c.lng, c.lat]);
-    return new TdtLngLat(lng, lat);
+    const c = this.tmap.getCenter();
+    return new QqLngLat(c.getLng?.() ?? c.lng, c.getLat?.() ?? c.lat);
   }
   setCenter(center: AMapLngLatLike, immediately?: boolean) {
     const pair = extractPair(center);
     if (!pair) return;
-    const wgs = gcj02ToWgs84(pair);
-    if (immediately) this._ml.jumpTo({ center: wgs });
-    else this._ml.easeTo({ center: wgs, duration: 220 });
+    const ll = new this.TMap.LatLng(pair[1], pair[0]);
+    if (immediately) this.tmap.setCenter(ll);
+    else this.tmap.easeTo({ center: ll }, { duration: 220 });
   }
   setZoomAndCenter(zoom: number, center: AMapLngLatLike, immediately?: boolean) {
     const pair = extractPair(center);
     if (!pair) return;
-    const wgs = gcj02ToWgs84(pair);
-    const target = Math.max(0, zoom - ZOOM_OFFSET);
-    if (immediately) this._ml.jumpTo({ center: wgs, zoom: target });
-    else this._ml.easeTo({ center: wgs, zoom: target, duration: 260 });
+    const ll = new this.TMap.LatLng(pair[1], pair[0]);
+    if (immediately) {
+      this.tmap.setCenter(ll);
+      this.tmap.setZoom(zoom);
+    } else {
+      this.tmap.easeTo({ center: ll, zoom }, { duration: 260 });
+    }
   }
   getBounds(): AMapBounds {
-    const b = this._ml.getBounds();
-    const sw = wgs84ToGcj02([b.getWest(), b.getSouth()]);
-    const ne = wgs84ToGcj02([b.getEast(), b.getNorth()]);
-    return new TdtBounds(sw, ne);
+    const b = this.tmap.getBounds();
+    const sw = b.getSouthWest();
+    const ne = b.getNorthEast();
+    return new QqBounds([sw.getLng?.() ?? sw.lng, sw.getLat?.() ?? sw.lat], [ne.getLng?.() ?? ne.lng, ne.getLat?.() ?? ne.lat]);
   }
   setBounds(bounds: AMapBounds, immediately?: boolean, avoid?: number[]) {
     const sw = extractPair(bounds.getSouthWest());
     const ne = extractPair(bounds.getNorthEast());
     if (!sw || !ne) return;
+    const tBounds = new this.TMap.LatLngBounds(
+      new this.TMap.LatLng(sw[1], sw[0]),
+      new this.TMap.LatLng(ne[1], ne[0]),
+    );
     const padding = Array.isArray(avoid) && avoid.length === 4
       ? { top: avoid[0], bottom: avoid[1], left: avoid[2], right: avoid[3] }
       : 32;
-    this._ml.fitBounds([gcj02ToWgs84(sw), gcj02ToWgs84(ne)], {
-      padding,
-      duration: immediately ? 0 : 280,
-    });
+    this.tmap.fitBounds(tBounds, { padding, ease: immediately ? undefined : { duration: 260 } });
   }
   setFitView(overlays?: unknown, immediately?: boolean, avoid?: number[], maxZoom?: number) {
     const list: AMapOverlay[] = overlays
@@ -1218,56 +1175,35 @@ export class TdtMap extends EventEmitter implements AMapMap {
       if (ne.lat > maxLat) maxLat = ne.lat;
     }
     if (!Number.isFinite(minLng)) return;
-    const padding = Array.isArray(avoid) && avoid.length === 4
-      ? { top: avoid[0], bottom: avoid[1], left: avoid[2], right: avoid[3] }
-      : 40;
-    this._ml.fitBounds([gcj02ToWgs84([minLng, minLat]), gcj02ToWgs84([maxLng, maxLat])], {
-      padding,
-      duration: immediately ? 0 : 280,
-      ...(typeof maxZoom === 'number' ? { maxZoom: Math.max(0, maxZoom - ZOOM_OFFSET) } : {}),
-    });
+    this.setBounds(new QqBounds([minLng, minLat], [maxLng, maxLat]), immediately, avoid);
+    if (typeof maxZoom === 'number' && this.getZoom() > maxZoom) this.setZoom(maxZoom, immediately);
   }
   getSize() {
-    return new TdtSize(this.container.clientWidth || 1, this.container.clientHeight || 1);
+    return new QqSize(this.container.clientWidth || 1, this.container.clientHeight || 1);
   }
-  resize() { this._ml.resize(); }
+  resize() { this.tmap.resize?.(); }
   getContainer() { return this.container; }
   getLayers(): AMapTileLayer[] {
     return [{
       setMap: () => {},
       setOpacity: (value: number) => {
         this.baseOpacity = value;
-        this._syncBaseLayerOpacity();
+        this._syncBaseMap();
       },
     }];
   }
   setFeatures(features: string[]) {
     this.featuresVisible = Array.isArray(features) && features.length > 0;
     this.pointLabelsVisible = Array.isArray(features) && features.includes('point');
-    this._syncBaseLayerOpacity();
+    this._syncBaseMap();
   }
-  setMapStyle(_style: string) {
-    // Tianditu white-style is handled via GPU raster paint filters.
-  }
+  setMapStyle(_style: string) {}
   setStatus(status: Record<string, unknown>) {
-    if (typeof status.dragEnable === 'boolean') {
-      if (status.dragEnable) this._ml.dragPan.enable();
-      else this._ml.dragPan.disable();
-    }
-    if (typeof status.zoomEnable === 'boolean') {
-      if (status.zoomEnable) {
-        this._ml.scrollZoom.enable();
-        this._ml.doubleClickZoom.enable();
-        this._ml.touchZoomRotate.enable();
-      } else {
-        this._ml.scrollZoom.disable();
-        this._ml.doubleClickZoom.disable();
-        this._ml.touchZoomRotate.disable();
-      }
-    }
+    if (typeof status.dragEnable === 'boolean') this.tmap.setDraggable?.(status.dragEnable);
+    if (typeof status.zoomEnable === 'boolean') this.tmap.setScrollable?.(status.zoomEnable);
   }
   setDefaultCursor(cursor: string) {
-    this._ml.getCanvas().style.cursor = cursor;
+    this.container.style.cursor = cursor;
   }
   add(overlays: unknown) {
     const list = Array.isArray(overlays) ? overlays : [overlays];
@@ -1284,26 +1220,24 @@ export class TdtMap extends EventEmitter implements AMapMap {
   destroy() {
     this.destroyed = true;
     cancelAnimationFrame(this.vectorRaf);
-    this.vectorCanvas.remove();
-    this._ml.remove();
+    this.resizeObserver?.disconnect();
+    this.overlayRoot.remove();
+    try { this.tmap.destroy?.(); } catch {}
   }
   lngLatToContainer(lnglat: AMapLngLatLike): AMapPixel {
     const pair = extractPair(lnglat) ?? [0, 0];
-    const [x, y] = this._projectGcj(pair);
-    return new TdtPixel(x, y);
+    const [x, y] = this._project(pair);
+    return new QqPixel(x, y);
   }
   containerToLngLat(pixel: AMapPixel): AMapLngLat {
     const x = typeof pixel.getX === 'function' ? pixel.getX() : pixel.x;
     const y = typeof pixel.getY === 'function' ? pixel.getY() : pixel.y;
-    const wgs = this._ml.unproject([x, y]);
-    const [lng, lat] = wgs84ToGcj02([wgs.lng, wgs.lat]);
-    return new TdtLngLat(lng, lat);
+    const ll = this.tmap.unprojectFromContainer(new this.TMap.Point(x, y));
+    return new QqLngLat(ll?.getLng?.() ?? ll?.lng ?? 0, ll?.getLat?.() ?? ll?.lat ?? 0);
   }
-  plugin(_plugins: string | string[], callback: () => void) {
-    callback();
-  }
+  plugin(_plugins: string | string[], callback: () => void) { callback(); }
   getCity(callback: (result: { province?: string; city?: string; district?: string; citycode?: string }) => void) {
-    const geocoder = new TdtGeocoder();
+    const geocoder = new TencentGeocoder();
     geocoder.getAddress(this.getCenter(), (status, res: any) => {
       if (status === 'complete') callback(res?.regeocode?.addressComponent ?? {});
       else callback({});
@@ -1311,42 +1245,42 @@ export class TdtMap extends EventEmitter implements AMapMap {
   }
 }
 
-export function createTiandituSdk(tk: string): AMapNamespace {
-  setTiandituBrowserTk(tk);
-  class BoundMap extends TdtMap {
+export async function loadTencentMapSdk(key: string): Promise<AMapNamespace> {
+  const TMap = await loadTMapScript(key);
+  class BoundMap extends QqMap {
     constructor(container: string | HTMLElement, options?: Record<string, unknown>) {
-      super(container, options, tk);
+      super(TMap, container, options);
     }
   }
-  const TileLayerCtor = Object.assign(TdtCustomTileLayer, {
-    Satellite: class extends TdtSatelliteLayer { constructor() { super('satellite'); } },
-    RoadNet: class extends TdtSatelliteLayer { constructor() { super('roadnet'); } },
+  const TileLayerCtor = Object.assign(QqCustomTileLayer, {
+    Satellite: class extends QqSatelliteLayer { constructor() { super('satellite'); } },
+    RoadNet: class extends QqSatelliteLayer { constructor() { super('roadnet'); } },
   });
 
-  const sdk: AMapNamespace = {
+  return {
     Map: BoundMap as unknown as AMapNamespace['Map'],
-    Polyline: TdtPolyline as unknown as AMapNamespace['Polyline'],
-    Polygon: TdtPolygon as unknown as AMapNamespace['Polygon'],
-    Circle: TdtCircleMarker as unknown as AMapNamespace['Circle'],
-    CircleMarker: TdtCircleMarker as unknown as AMapNamespace['CircleMarker'],
-    Marker: TdtMarker as unknown as AMapNamespace['Marker'],
-    Text: TdtMarker as unknown as AMapNamespace['Text'],
-    OverlayGroup: TdtOverlayGroup as unknown as AMapNamespace['OverlayGroup'],
-    InfoWindow: TdtInfoWindow as unknown as AMapNamespace['InfoWindow'],
-    MassMarks: TdtMassMarks as unknown as AMapNamespace['MassMarks'],
-    CustomLayer: TdtCustomLayer as unknown as AMapNamespace['CustomLayer'],
-    Pixel: TdtPixel as unknown as AMapNamespace['Pixel'],
-    Size: TdtSize as unknown as AMapNamespace['Size'],
-    Bounds: TdtBounds as unknown as AMapNamespace['Bounds'],
-    LngLat: TdtLngLat as unknown as AMapNamespace['LngLat'],
+    Polyline: QqPolyline as unknown as AMapNamespace['Polyline'],
+    Polygon: QqPolygon as unknown as AMapNamespace['Polygon'],
+    Circle: QqCircleMarker as unknown as AMapNamespace['Circle'],
+    CircleMarker: QqCircleMarker as unknown as AMapNamespace['CircleMarker'],
+    Marker: QqMarker as unknown as AMapNamespace['Marker'],
+    Text: QqMarker as unknown as AMapNamespace['Text'],
+    OverlayGroup: QqOverlayGroup as unknown as AMapNamespace['OverlayGroup'],
+    InfoWindow: QqInfoWindow as unknown as AMapNamespace['InfoWindow'],
+    MassMarks: QqMassMarks as unknown as AMapNamespace['MassMarks'],
+    CustomLayer: QqCustomLayer as unknown as AMapNamespace['CustomLayer'],
+    Pixel: QqPixel as unknown as AMapNamespace['Pixel'],
+    Size: QqSize as unknown as AMapNamespace['Size'],
+    Bounds: QqBounds as unknown as AMapNamespace['Bounds'],
+    LngLat: QqLngLat as unknown as AMapNamespace['LngLat'],
     TileLayer: TileLayerCtor as unknown as AMapNamespace['TileLayer'],
-    Driving: TdtDriving as unknown as AMapNamespace['Driving'],
-    Walking: TdtWalking as unknown as AMapNamespace['Walking'],
-    Geocoder: TdtGeocoder as unknown as AMapNamespace['Geocoder'],
-    Geolocation: TdtGeolocation as unknown as AMapNamespace['Geolocation'],
-    DistrictSearch: TdtDistrictSearch as unknown as AMapNamespace['DistrictSearch'],
-    PlaceSearch: TdtPlaceSearch as unknown as AMapNamespace['PlaceSearch'],
-    StationSearch: TdtStationSearch as unknown as AMapNamespace['StationSearch'],
+    Driving: TencentDriving as unknown as AMapNamespace['Driving'],
+    Walking: TencentWalking as unknown as AMapNamespace['Walking'],
+    Geocoder: TencentGeocoder as unknown as AMapNamespace['Geocoder'],
+    Geolocation: TencentGeolocation as unknown as AMapNamespace['Geolocation'],
+    DistrictSearch: TencentDistrictSearch as unknown as AMapNamespace['DistrictSearch'],
+    PlaceSearch: TencentPlaceSearch as unknown as AMapNamespace['PlaceSearch'],
+    StationSearch: TencentStationSearch as unknown as AMapNamespace['StationSearch'],
     DrivingPolicy: {
       LEAST_TIME: 0,
       LEAST_FEE: 1,
@@ -1357,9 +1291,6 @@ export function createTiandituSdk(tk: string): AMapNamespace {
       distance: haversineMeters,
       isPointInRing: pointInRing,
     },
-    plugin(_plugins: string | string[], callback: () => void) {
-      callback();
-    },
+    plugin(_plugins: string | string[], callback: () => void) { callback(); },
   };
-  return sdk;
 }

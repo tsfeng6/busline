@@ -240,10 +240,10 @@
 }
 
 #amap-container::after {
-  content: "© OpenStreetMap contributors · 标准界线来源：自然资源部标准地图/天地图 · 巴士线路图数据来自网络采集和社区贡献，仅供参考，限于个人学习和兴趣研究使用。如有侵权或投诉请发送至 hextyrz@gmail.com";
+  content: "巴士线路图数据来自网络采集和社区贡献，仅供参考，限于个人学习和兴趣研究使用。如有侵权或投诉请发送至 hextyrz@gmail.com";
   position: absolute;
   left: 10px;
-  bottom: 6px;
+  bottom: 26px;
   z-index: 25;
   max-width: calc(100cqw - 20px);
   color: #475569;

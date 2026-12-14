@@ -2,7 +2,7 @@ import { useEffect, type RefObject } from 'react';
 import type { AMapEvent, AMapMap, AMapNamespace } from '../../types/amap';
 import { findMapCity, loadMapCityBoundaries } from '../../utils/mapCityBoundaries';
 import { getLatLng } from '../../utils/mapGeometry';
-import { createTiandituSdk } from './tiandituEngine/mapEngine';
+import { loadTencentMapSdk } from './tencentEngine/mapEngine';
 
 type MapClickEvent = AMapEvent;
 type MapClickHandler = (event: MapClickEvent) => void;
@@ -45,10 +45,11 @@ export function useMapLifecycle({
 
     const configController = new AbortController();
     const configTimeout = window.setTimeout(() => configController.abort(), 2500);
-    void mapKeyForPage(configController.signal).then(tk => {
+    void mapKeyForPage(configController.signal).then(async key => {
       window.clearTimeout(configTimeout);
       if (disposed) return null;
-      const sdk = createTiandituSdk(tk);
+      const sdk = await loadTencentMapSdk(key);
+      if (disposed) return null;
       window.AMap = sdk;
       return sdk;
     }).then((sdk: MapSdk | null) => {
@@ -129,9 +130,9 @@ export function useMapLifecycle({
       map.on('click', defaultClickHandler);
     }).catch(e => {
       if (disposed) return;
-      console.error('Tianditu map engine init error:', e);
+      console.error('Tencent map engine init error:', e);
       setLoading(false);
-      setApiErrorNotification('天地图服务暂时不可用，请稍后刷新。');
+      setApiErrorNotification('腾讯地图服务暂时不可用，请稍后刷新。');
     });
 
     return () => {
