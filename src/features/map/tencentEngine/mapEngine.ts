@@ -471,7 +471,7 @@ class QqMarker extends EventEmitter implements AMapMarker {
   }
 
   private anchorTransform(): string {
-    const a = String(this.options.anchor || 'center');
+    const a = String(this.options.anchor || 'top-left');
     const map: Record<string, string> = {
       'top-left': 'translate(0%, 0%)',
       'top-center': 'translate(-50%, 0%)',
@@ -483,7 +483,7 @@ class QqMarker extends EventEmitter implements AMapMarker {
       'bottom-center': 'translate(-50%, -100%)',
       'bottom-right': 'translate(-100%, -100%)',
     };
-    return map[a] || 'translate(-50%, -50%)';
+    return map[a] || 'translate(0%, 0%)';
   }
 
   syncPosition() {
@@ -1003,6 +1003,7 @@ export class QqMap extends EventEmitter implements AMapMap {
       this.resizeObserver = new ResizeObserver(() => onFrame());
       this.resizeObserver.observe(el);
     }
+    this._syncBaseMap();
     requestAnimationFrame(() => onFrame());
   }
 
@@ -1069,10 +1070,12 @@ export class QqMap extends EventEmitter implements AMapMap {
     return null;
   }
 
-  private _setBaseDomOpacity(opacity: string) {
+  private _setBaseDomStyle(opacity: string, filter: string) {
     for (const child of Array.from(this.container.children)) {
       if (child === this.overlayRoot) continue;
-      (child as HTMLElement).style.opacity = opacity;
+      const el = child as HTMLElement;
+      el.style.opacity = opacity;
+      el.style.filter = filter;
     }
   }
 
@@ -1080,7 +1083,7 @@ export class QqMap extends EventEmitter implements AMapMap {
     if (this.destroyed) return;
     try {
       if (this.satelliteVisible) {
-        this._setBaseDomOpacity('1');
+        this._setBaseDomStyle('1', 'none');
         this.tmap.setBaseMap(
           this.roadnetVisible
             ? [{ type: 'satellite' }, { type: 'vector', features: ['label'] }]
@@ -1089,7 +1092,8 @@ export class QqMap extends EventEmitter implements AMapMap {
         return;
       }
       const showBase = this.featuresVisible && this.baseOpacity > 0;
-      this._setBaseDomOpacity(showBase ? String(this.baseOpacity) : '0');
+      const monoFilter = 'grayscale(92%) brightness(1.06) contrast(0.9)';
+      this._setBaseDomStyle(showBase ? String(this.baseOpacity) : '0', showBase ? monoFilter : 'none');
       if (showBase) {
         const features = this.pointLabelsVisible
           ? ['base', 'building2d', 'label', 'point']

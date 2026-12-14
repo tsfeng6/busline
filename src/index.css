@@ -235,6 +235,9 @@
 
 /* Use the map's own width: the editor can be narrower than the viewport. */
 #amap-container {
+  position: relative;
+  isolation: isolate;
+  z-index: 0;
   container-name: busline-map;
   container-type: inline-size;
 }
