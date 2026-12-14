@@ -247,7 +247,7 @@
   position: absolute;
   left: 10px;
   bottom: 26px;
-  z-index: 25;
+  z-index: 2005;
   max-width: calc(100cqw - 20px);
   color: #475569;
   font: 400 11px/16px system-ui, sans-serif;
