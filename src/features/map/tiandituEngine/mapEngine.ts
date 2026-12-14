@@ -27,6 +27,7 @@ import {
   wgs84ToGcj02,
 } from './coords';
 import {
+  setTiandituBrowserTk,
   TdtDistrictSearch,
   TdtDriving,
   TdtGeocoder,
@@ -1249,6 +1250,7 @@ export class TdtMap extends EventEmitter implements AMapMap {
 }
 
 export function createTiandituSdk(tk: string): AMapNamespace {
+  setTiandituBrowserTk(tk);
   class BoundMap extends TdtMap {
     constructor(container: string | HTMLElement, options?: Record<string, unknown>) {
       super(container, options, tk);

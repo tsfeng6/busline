@@ -3,6 +3,29 @@ import { extractPair, gcj02ToWgs84, TdtLngLat, wgs84ToGcj02 } from './coords';
 
 const TIANDITU_API_BASE = '/route-editor/map/tianditu';
 
+let activeBrowserTk = '';
+export function setTiandituBrowserTk(tk: string) {
+  activeBrowserTk = tk.trim();
+}
+
+function parseDriveXml(text: string): { coords: [number, number][]; distanceKm: number | null; durationSec: number | null } {
+  const routeMatch = text.match(/<routelatlon>([\s\S]*?)<\/routelatlon>/i);
+  const distMatch = text.match(/<distance>([\s\S]*?)<\/distance>/i);
+  const durMatch = text.match(/<duration>([\s\S]*?)<\/duration>/i);
+  const coords = routeMatch?.[1]
+    ? routeMatch[1]
+        .trim()
+        .split(';')
+        .map(pair => pair.split(',').map(Number) as [number, number])
+        .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat))
+    : [];
+  return {
+    coords,
+    distanceKm: distMatch ? Number(distMatch[1]) : null,
+    durationSec: durMatch ? Number(durMatch[1]) : null,
+  };
+}
+
 async function fetchDriveRoute(
   originGcj: [number, number],
   destGcj: [number, number],
@@ -21,26 +44,48 @@ async function fetchDriveRoute(
     ...(mid ? { mid } : {}),
     style,
   });
-  const response = await fetch(`${TIANDITU_API_BASE}/drive?postStr=${encodeURIComponent(postStr)}`, {
-    cache: 'no-store',
-  });
-  const data = await response.json().catch(() => null) as {
-    coords?: [number, number][];
-    distanceKm?: number | null;
-    durationSec?: number | null;
-    error?: string;
-  } | null;
-  if (!response.ok || !data || !Array.isArray(data.coords) || data.coords.length < 2) {
-    throw new Error(data?.error || '天地图路径规划失败');
+
+  let coords: [number, number][] = [];
+  let distanceKm: number | null = null;
+  let durationSec: number | null = null;
+
+  if (activeBrowserTk) {
+    const directUrl = `https://api.tianditu.gov.cn/drive?postStr=${encodeURIComponent(postStr)}&type=search&tk=${encodeURIComponent(activeBrowserTk)}`;
+    const resp = await fetch(directUrl, { cache: 'no-store' });
+    if (resp.ok) {
+      const parsed = parseDriveXml(await resp.text());
+      coords = parsed.coords;
+      distanceKm = parsed.distanceKm;
+      durationSec = parsed.durationSec;
+    }
   }
-  const path = data.coords.map(pair => {
+
+  if (coords.length < 2) {
+    const response = await fetch(`${TIANDITU_API_BASE}/drive?postStr=${encodeURIComponent(postStr)}`, {
+      cache: 'no-store',
+    });
+    const data = await response.json().catch(() => null) as {
+      coords?: [number, number][];
+      distanceKm?: number | null;
+      durationSec?: number | null;
+      error?: string;
+    } | null;
+    if (!response.ok || !data || !Array.isArray(data.coords) || data.coords.length < 2) {
+      throw new Error(data?.error || '天地图路径规划失败');
+    }
+    coords = data.coords;
+    distanceKm = data.distanceKm ?? null;
+    durationSec = data.durationSec ?? null;
+  }
+
+  const path = coords.map(pair => {
     const [gLng, gLat] = wgs84ToGcj02(pair);
     return new TdtLngLat(gLng, gLat);
   });
   return {
     path,
-    distance: Math.round((data.distanceKm ?? 0) * 1000),
-    time: Math.round(data.durationSec ?? 0),
+    distance: Math.round((distanceKm ?? 0) * 1000),
+    time: Math.round(durationSec ?? 0),
   };
 }
 
@@ -116,7 +161,10 @@ export class TdtGeocoder {
     }
     const [lng, lat] = gcj02ToWgs84(pair);
     const postStr = JSON.stringify({ lon: lng, lat, ver: 1 });
-    void fetch(`${TIANDITU_API_BASE}/geocoder?postStr=${encodeURIComponent(postStr)}`, { cache: 'no-store' })
+    const url = activeBrowserTk
+      ? `https://api.tianditu.gov.cn/geocoder?postStr=${encodeURIComponent(postStr)}&type=geocode&tk=${encodeURIComponent(activeBrowserTk)}`
+      : `${TIANDITU_API_BASE}/geocoder?postStr=${encodeURIComponent(postStr)}`;
+    void fetch(url, { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data: any) => {
         const comp = data?.result?.addressComponent ?? {};
@@ -193,7 +241,10 @@ function parseWktBoundaries(wkt: unknown): TdtLngLat[][] {
 export class TdtDistrictSearch {
   constructor(_options?: Record<string, unknown>) {}
   search(keyword: string, cb: (status: string, result: unknown) => void) {
-    void fetch(`${TIANDITU_API_BASE}/administrative?keyword=${encodeURIComponent(keyword)}`, { cache: 'no-store' })
+    const url = activeBrowserTk
+      ? `https://api.tianditu.gov.cn/v2/administrative?keyword=${encodeURIComponent(keyword)}&childLevel=1&extensions=true&tk=${encodeURIComponent(activeBrowserTk)}`
+      : `${TIANDITU_API_BASE}/administrative?keyword=${encodeURIComponent(keyword)}`;
+    void fetch(url, { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data: any) => {
         const list = Array.isArray(data?.data?.district) ? data.data.district : [];
@@ -234,7 +285,10 @@ export class TdtPlaceSearch {
       count: 15,
       ...(this.city ? { specify: this.city } : {}),
     });
-    void fetch(`${TIANDITU_API_BASE}/search?postStr=${encodeURIComponent(postStr)}`, { cache: 'no-store' })
+    const url = activeBrowserTk
+      ? `https://api.tianditu.gov.cn/v2/search?postStr=${encodeURIComponent(postStr)}&type=query&tk=${encodeURIComponent(activeBrowserTk)}`
+      : `${TIANDITU_API_BASE}/search?postStr=${encodeURIComponent(postStr)}`;
+    void fetch(url, { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data: any) => {
         const pois = (Array.isArray(data?.pois) ? data.pois : []).map((poi: any) => {
