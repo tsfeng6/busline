@@ -1,7 +1,14 @@
 import React, { Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { BUS_CATEGORIES, BUS_CATEGORY_CHIP_ACTIVE_CLASSES, BUS_CATEGORY_GUIDELINES, STOP_MODES } from '../../utils/routeTags';
+import {
+  BUS_CATEGORIES,
+  BUS_CATEGORY_BADGE_CLASSES,
+  BUS_CATEGORY_CHIP_ACTIVE_CLASSES,
+  BUS_CATEGORY_DOT_CLASSES,
+  BUS_CATEGORY_GUIDELINES,
+  STOP_MODES,
+} from '../../utils/routeTags';
 import { QQIcon } from '../../components/QQIcon';
 import { compressImageToBase64 } from '../../utils/compressImageToBase64';
 import type { useEditorSession } from '../editor/useEditorSession';
@@ -137,12 +144,24 @@ export function AppModals({
 
               {editorPage && <EditorScheduleFields schedule={editor.editorSchedule} />}
               {editorPage && (
-                <fieldset className="flex flex-col gap-2 rounded-xl border border-slate-700/70 bg-slate-800/45 p-2.5">
-                  <legend className="px-1 text-[10px] font-bold text-slate-400">线路标签（选填）</legend>
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-semibold text-slate-400">巴士类别</span>
-                    </div>
+                <div className="flex flex-col gap-3 rounded-2xl border border-[#dfd9c8] bg-[#f7f4ea] p-3 text-[#162743]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#162743]">线路标签（选填）</span>
+                    {(editor.submitBusCategory || editor.submitStopMode) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          editor.setSubmitBusCategory('');
+                          editor.setSubmitStopMode('');
+                        }}
+                        className="text-[11px] font-semibold text-slate-500 hover:text-[#162743]"
+                      >
+                        清空标签
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] font-semibold text-[#5b6472]">巴士类别</span>
                     <div className="flex flex-wrap gap-1.5">
                       {BUS_CATEGORIES.map(category => {
                         const active = editor.submitBusCategory === category;
@@ -153,39 +172,46 @@ export function AppModals({
                             aria-pressed={active}
                             title={BUS_CATEGORY_GUIDELINES[category]}
                             onClick={() => editor.setSubmitBusCategory(active ? '' : category)}
-                            className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold transition-all ${
                               active
                                 ? BUS_CATEGORY_CHIP_ACTIVE_CLASSES[category]
-                                : 'border-slate-600/80 bg-slate-800/80 text-slate-300 hover:border-slate-500 hover:text-white'
+                                : `${BUS_CATEGORY_BADGE_CLASSES[category]} hover:brightness-95`
                             }`}
                           >
-                            {category}
+                            <span
+                              aria-hidden="true"
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? 'bg-white' : BUS_CATEGORY_DOT_CLASSES[category]}`}
+                            />
+                            <span>{category}</span>
                           </button>
                         );
                       })}
                     </div>
                     {editor.submitBusCategory && (
-                      <p className="mt-0.5 rounded-lg bg-slate-900/55 px-2.5 py-1.5 text-[10px] leading-relaxed text-slate-300">
-                        <span className="font-bold text-white">{editor.submitBusCategory}：</span>
+                      <p className="mt-1 rounded-xl border border-[#e3decb] bg-white px-3 py-2 text-[11px] leading-relaxed text-[#334155]">
+                        <span className="font-bold text-[#162743]">{editor.submitBusCategory}：</span>
                         {BUS_CATEGORY_GUIDELINES[editor.submitBusCategory]}
                       </p>
                     )}
-                    <details className="mt-0.5 text-[10px] text-slate-400">
-                      <summary className="cursor-pointer select-none font-semibold text-slate-300 hover:text-white">
+                    <details className="mt-0.5 text-[11px] text-[#475569]">
+                      <summary className="cursor-pointer select-none font-semibold text-[#2563eb] hover:underline">
                         查看巴士类别划分准则
                       </summary>
-                      <ul className="mt-1.5 space-y-1 rounded-lg bg-slate-900/60 p-2 leading-relaxed text-slate-300">
+                      <ul className="mt-2 space-y-2 rounded-xl border border-[#e3decb] bg-white p-3 text-[11px] leading-relaxed text-[#334155] shadow-sm">
                         {BUS_CATEGORIES.map(category => (
-                          <li key={category}>
-                            <span className="font-bold text-white">{category}：</span>
-                            {BUS_CATEGORY_GUIDELINES[category]}
+                          <li key={category} className="flex flex-col gap-0.5">
+                            <span className={`inline-flex w-fit items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${BUS_CATEGORY_BADGE_CLASSES[category]}`}>
+                              <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${BUS_CATEGORY_DOT_CLASSES[category]}`} />
+                              {category}
+                            </span>
+                            <span className="pl-0.5 text-[#475569]">{BUS_CATEGORY_GUIDELINES[category]}</span>
                           </li>
                         ))}
                       </ul>
                     </details>
                   </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-semibold text-slate-400">停靠方式类别</span>
+                  <div className="flex flex-col gap-1.5 border-t border-[#e5e0d0] pt-2.5">
+                    <span className="text-[11px] font-semibold text-[#5b6472]">停靠方式类别</span>
                     <div className="flex flex-wrap gap-1.5">
                       {STOP_MODES.map(mode => {
                         const active = editor.submitStopMode === mode;
@@ -195,10 +221,10 @@ export function AppModals({
                             type="button"
                             aria-pressed={active}
                             onClick={() => editor.setSubmitStopMode(active ? '' : mode)}
-                            className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                            className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition-all ${
                               active
-                                ? 'border-slate-400 bg-slate-200 text-slate-900 shadow-sm'
-                                : 'border-slate-600/80 bg-slate-800/80 text-slate-300 hover:border-slate-500 hover:text-white'
+                                ? 'border-[#162743] bg-[#162743] text-white shadow-sm'
+                                : 'border-[#d8d3c2] bg-white text-[#334155] hover:border-[#94a3b8] hover:text-[#162743]'
                             }`}
                           >
                             {mode}
@@ -207,7 +233,7 @@ export function AppModals({
                       })}
                     </div>
                   </div>
-                </fieldset>
+                </div>
               )}
               <div className="flex flex-col gap-1">
                 <label className="text-[10px] font-bold text-slate-400">线路名称（必填）</label>

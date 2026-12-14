@@ -35,23 +35,33 @@ export function normalizeStopMode(value: unknown): StopMode | undefined {
 }
 
 export const BUS_CATEGORY_BADGE_CLASSES: Record<BusCategory, string> = {
-  '城市城乡公交': 'bg-blue-100 text-blue-800 border-blue-200',
-  '城乡客运班线': 'bg-emerald-100 text-emerald-800 border-emerald-200',
-  '道路客运班线': 'bg-amber-100 text-amber-800 border-amber-200',
-  '机场巴士': 'bg-violet-100 text-violet-800 border-violet-200',
-  '旅游专线': 'bg-rose-100 text-rose-800 border-rose-200',
-  '特定人群班车': 'bg-cyan-100 text-cyan-800 border-cyan-200',
+  '城市城乡公交': 'bg-blue-50 text-blue-700 border-blue-300',
+  '城乡客运班线': 'bg-emerald-50 text-emerald-700 border-emerald-300',
+  '道路客运班线': 'bg-amber-50 text-amber-800 border-amber-300',
+  '机场巴士': 'bg-violet-50 text-violet-700 border-violet-300',
+  '旅游专线': 'bg-rose-50 text-rose-700 border-rose-300',
+  '特定人群班车': 'bg-cyan-50 text-cyan-800 border-cyan-300',
   '其他': 'bg-slate-100 text-slate-700 border-slate-300',
 };
 
 export const BUS_CATEGORY_CHIP_ACTIVE_CLASSES: Record<BusCategory, string> = {
-  '城市城乡公交': 'bg-blue-600 text-white border-blue-500 shadow-sm',
-  '城乡客运班线': 'bg-emerald-600 text-white border-emerald-500 shadow-sm',
-  '道路客运班线': 'bg-amber-600 text-white border-amber-500 shadow-sm',
-  '机场巴士': 'bg-violet-600 text-white border-violet-500 shadow-sm',
-  '旅游专线': 'bg-rose-600 text-white border-rose-500 shadow-sm',
-  '特定人群班车': 'bg-cyan-600 text-white border-cyan-500 shadow-sm',
-  '其他': 'bg-slate-600 text-white border-slate-500 shadow-sm',
+  '城市城乡公交': 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-300/70 shadow-sm',
+  '城乡客运班线': 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-300/70 shadow-sm',
+  '道路客运班线': 'bg-amber-600 text-white border-amber-600 ring-2 ring-amber-300/70 shadow-sm',
+  '机场巴士': 'bg-violet-600 text-white border-violet-600 ring-2 ring-violet-300/70 shadow-sm',
+  '旅游专线': 'bg-rose-600 text-white border-rose-600 ring-2 ring-rose-300/70 shadow-sm',
+  '特定人群班车': 'bg-cyan-600 text-white border-cyan-600 ring-2 ring-cyan-300/70 shadow-sm',
+  '其他': 'bg-slate-700 text-white border-slate-700 ring-2 ring-slate-300/80 shadow-sm',
+};
+
+export const BUS_CATEGORY_DOT_CLASSES: Record<BusCategory, string> = {
+  '城市城乡公交': 'bg-blue-500',
+  '城乡客运班线': 'bg-emerald-500',
+  '道路客运班线': 'bg-amber-500',
+  '机场巴士': 'bg-violet-500',
+  '旅游专线': 'bg-rose-500',
+  '特定人群班车': 'bg-cyan-500',
+  '其他': 'bg-slate-500',
 };
 
 export const BUS_CATEGORY_GUIDELINES: Record<BusCategory, string> = {

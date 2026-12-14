@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 import { ChevronLeft, Edit3, X } from 'lucide-react';
 import type { BusLine } from '../../types';
 import { routeEditRequest, type RouteDirection } from '../../utils/routeEditClient';
-import { BUS_CATEGORY_BADGE_CLASSES, STOP_MODE_BADGE_CLASS } from '../../utils/routeTags';
+import { BUS_CATEGORY_BADGE_CLASSES, BUS_CATEGORY_DOT_CLASSES, STOP_MODE_BADGE_CLASS } from '../../utils/routeTags';
 import { OperatingHours } from '../../components/OperatingHours';
 import { RouteCommentsSection } from '../../components/RouteCommentsSection';
 import { RouteRatingSection } from '../../components/RouteRatingSection';
@@ -82,7 +82,8 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack,
         {(busCategory || stopMode) && (
           <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3 pb-0.5">
             {busCategory && (
-              <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${BUS_CATEGORY_BADGE_CLASSES[busCategory]}`}>
+              <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${BUS_CATEGORY_BADGE_CLASSES[busCategory]}`}>
+                <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${BUS_CATEGORY_DOT_CLASSES[busCategory]}`} />
                 {busCategory}
               </span>
             )}
