@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Bell, X } from 'lucide-react';
+import { Ban, Bell, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import { routeEditRequest } from '../../utils/routeEditClient';
 
 type Notice = {
   id: number;
+  type?: string;
   title: string;
   body: string;
   reason: string;
@@ -11,6 +12,25 @@ type Notice = {
   readAt: number | null;
 };
 type Inbox = { messages: Notice[]; next: number | null; unread: number };
+
+function noticeStatusVisual(message: Pick<Notice, 'type' | 'title'>) {
+  const type = message.type || '';
+  if (type === 'route_approved' || type === 'reviewer_approved') {
+    return { Icon: CheckCircle2, className: 'text-emerald-600' };
+  }
+  if (type === 'route_rejected' || type === 'reviewer_rejected') {
+    return { Icon: XCircle, className: 'text-red-600' };
+  }
+  if (type === 'account_banned') {
+    return { Icon: Ban, className: 'text-red-600' };
+  }
+  if (!type) {
+    if (message.title.includes('封禁')) return { Icon: Ban, className: 'text-red-600' };
+    if (message.title.includes('驳回') || message.title.includes('未通过')) return { Icon: XCircle, className: 'text-red-600' };
+    if (message.title.includes('通过')) return { Icon: CheckCircle2, className: 'text-emerald-600' };
+  }
+  return { Icon: Info, className: 'text-blue-600' };
+}
 
 export function useNotificationUnread(accountId?: string) {
   const [count, setCount] = useState<{ accountId: string; unread: number }>();
@@ -131,17 +151,27 @@ export function NotificationBell({ className, unread, onUnreadChange }: {
           {error && <p role="alert" className="px-5 py-3 text-sm text-red-800">{error}</p>}
           {!error && !inbox && <p role="status" className="p-5 text-sm text-slate-600">正在读取通知…</p>}
           {inbox?.messages.length === 0 && <p className="p-5 text-sm text-slate-600">暂无通知。</p>}
-          {inbox?.messages.map(message => <article key={message.id}
-            className={`border-b border-m3-outline-variant/30 px-5 py-4 ${message.readAt ? '' : 'bg-m3-primary-container/25'}`}>
-            <div className="flex items-start justify-between gap-2">
-              <h3 className="min-w-0 break-words font-bold">{message.title}</h3>
-              {!message.readAt && <button type="button" disabled={busy} onClick={() => void markRead(message.id)}
-                className="shrink-0 text-xs font-semibold text-m3-primary disabled:opacity-50">标为已读</button>}
-            </div>
-            <p className="mt-2 whitespace-pre-wrap break-words text-sm">{message.body}</p>
-            {message.reason && <p className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-m3-surface-container p-3 text-sm"><strong>理由</strong>{'\n'}{message.reason}</p>}
-            <time dateTime={new Date(message.created).toISOString()} className="mt-2 block text-xs text-slate-600">{new Date(message.created).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}</time>
-          </article>)}
+          {inbox?.messages.map(message => {
+            const { Icon, className: iconClass } = noticeStatusVisual(message);
+            return <article key={message.id}
+              className={`border-b border-m3-outline-variant/30 px-5 py-4 ${message.readAt ? '' : 'bg-m3-primary-container/25'}`}>
+              <div className="flex items-start gap-2.5">
+                <span className={`mt-0.5 shrink-0 ${iconClass}`} aria-hidden="true">
+                  <Icon size={18} strokeWidth={2.2} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="min-w-0 break-words font-bold">{message.title}</h3>
+                    {!message.readAt && <button type="button" disabled={busy} onClick={() => void markRead(message.id)}
+                      className="shrink-0 text-xs font-semibold text-m3-primary disabled:opacity-50">标为已读</button>}
+                  </div>
+                  <p className="mt-1.5 whitespace-pre-wrap break-words text-sm">{message.body}</p>
+                  {message.reason && <p className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-m3-surface-container p-3 text-sm"><strong>理由</strong>{'\n'}{message.reason}</p>}
+                  <time dateTime={new Date(message.created).toISOString()} className="mt-2 block text-xs text-slate-600">{new Date(message.created).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}</time>
+                </div>
+              </div>
+            </article>;
+          })}
           {(inbox?.next || (error && !inbox)) && <button type="button" disabled={busy} onClick={() => void load(inbox?.next ?? undefined)}
             className="block w-full px-5 py-3 text-sm font-semibold text-m3-primary disabled:opacity-50">{busy ? '正在读取…' : inbox ? '加载更早通知' : '重试'}</button>}
         </div>
