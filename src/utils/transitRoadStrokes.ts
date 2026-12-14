@@ -100,11 +100,16 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
 
   function snap(points: Float32Array, separate = false) {
     const trace: Sample[] = [];
+    const spanX = points[points.length - 2] - points[0];
+    const spanY = points[points.length - 1] - points[1];
+    const span = Math.hypot(spanX, spanY);
     let distance = 0;
     for (let i = 2; i < points.length; i += 2) {
       const x = points[i - 2], y = points[i - 1], dx = points[i] - x, dy = points[i + 1] - y;
       const length = Math.hypot(dx, dy);
       if (!length) continue;
+      // A normal offset is discontinuous around a corner. Keep junctions intact.
+      if (separate && (!span || dx * spanX + dy * spanY < angleCosine * length * span)) return points;
       const sections = Math.ceil(length / step);
       for (let j = trace.length ? 1 : 0; j <= sections; j++) {
         if (++samples > maxSamples || checks >= maxChecks) return points;
@@ -114,12 +119,12 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
         const sample: Sample = { ...point, vertex: j === 0 || j === sections, distance: distance + f * length };
         if (separate) {
           const opposite = findMatches(point, -ux, -uy).narrow;
-          if (opposite && opposite.distance <= 2 * units) {
+          if (opposite && opposite.distance <= 0.5 * units && opposite.offset >= -0.001) {
             // Screen Y increases southward. Shift right of the shared centre,
             // tapering at tile edges to keep neighbouring tiles connected.
             const shift = 3 * units;
-            const fade = Math.min(1, point.x / step, point.y / step,
-              (TRANSIT_TILE_EXTENT - point.x) / step, (TRANSIT_TILE_EXTENT - point.y) / step);
+            const fade = Math.min(1, point.x / (3 * step), point.y / (3 * step),
+              (TRANSIT_TILE_EXTENT - point.x) / (3 * step), (TRANSIT_TILE_EXTENT - point.y) / (3 * step));
             sample.narrow = { ...opposite, distance: shift,
               x: point.x + fade * ((opposite.x - point.x) / 2 - uy * shift),
               y: point.y + fade * ((opposite.y - point.y) / 2 + ux * shift) };
@@ -141,7 +146,7 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
         let end = start + 1, low = first.offset, high = first.offset;
         for (; end < trace.length; end++) {
           const candidate = trace[end][mode];
-          if (!candidate || (!separate && candidate.path !== first.path) || selected.has(end)) break;
+          if (!candidate || candidate.path !== first.path || selected.has(end)) break;
           const nextLow = Math.min(low, candidate.offset), nextHigh = Math.max(high, candidate.offset);
           if (nextHigh - nextLow > spread) break;
           const previous = trace[end - 1][mode]!;
@@ -157,10 +162,33 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
       }
     }
     if (![...selected.values()].some(match => match.distance > .01)) return points;
+    // A partial offset can swap sides twice where a shared road meets a
+    // divided one. Only split a continuous common centreline, never an island.
+    if (separate && (selected.size !== trace.length || distance < 60 * units)) return points;
+
+    // Ramp displacement down before a split or reference change. A hard
+    // switch can move the stroke across the road in a single sample.
+    const weight = new Float32Array(trace.length).fill(1);
+    if (!separate) {
+      for (const direction of [1, -1]) {
+        let boundary = -1;
+        for (let i = direction === 1 ? 0 : trace.length - 1; i >= 0 && i < trace.length; i += direction) {
+          const match = selected.get(i);
+          if (!match) { boundary = i; continue; }
+          const prior = selected.get(i - direction);
+          if (prior && (prior.path !== match.path || Math.abs(prior.offset - match.offset) > 2)) boundary = i;
+          if (boundary >= 0) {
+            const run = Math.abs(trace[i].distance - trace[boundary].distance);
+            weight[i] = Math.min(weight[i], run / Math.max(3 * step, 5 * match.distance));
+          }
+        }
+      }
+    }
     const result: number[] = [];
     trace.forEach((point, index) => {
       const match = selected.get(index);
-      if (match) result.push(match.x, match.y);
+      if (match) result.push(point.x + (match.x - point.x) * weight[index],
+        point.y + (match.y - point.y) * weight[index]);
       // Stay on the original geometry immediately after a shared segment, even
       // when the next original vertex is hundreds of metres past the split.
       else if (point.vertex || selected.has(index - 1) || selected.has(index + 1)) result.push(point.x, point.y);

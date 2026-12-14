@@ -292,3 +292,38 @@ test('shared centreline separates to the right in both directions without changi
   assert.equal(east.paths[0][1], 500);
   assert.equal(west.paths[0][1], 500);
 });
+
+test('opposing traces do not exchange sides when they briefly converge or differ by one tile unit', () => {
+  const tile = { z: 15, x: 26982, y: 12410 };
+  const east = { city: '北京', id: 'a', name: 'F30路', paths: [Float32Array.of(0, 500, 4096, 500)] };
+  for (const path of [
+    Float32Array.of(4096, 520, 2400, 500, 1200, 500, 0, 520),
+    Float32Array.of(4096, 501, 0, 501),
+    Float32Array.of(4096, 500, 2400, 500, 2400, 1300),
+  ]) {
+    const west = { ...east, id: 'b', paths: [path] };
+    const result = mergeTransitRoadStrokes([west, east], tile);
+    assert.equal(result.size, 0);
+  }
+});
+
+test('switching between nearby reference lines never cuts diagonally across a straight road', () => {
+  const route = (id: string, ...path: number[]): TileRoute => ({
+    city: '玉林', id, name: id, paths: [Float32Array.from(path)],
+  });
+  const left = route('a', 0, 980, 1800, 980);
+  const right = route('b', 1800, 1020, 4096, 1020);
+  const straight = route('c', 0, 1000, 4096, 1000);
+  const result = mergeTransitRoadStrokes([straight, left, right], { z: 15, x: 26982, y: 12410 });
+  const path = result.get(straight)![0];
+  assert.equal(path[1], 980);
+  assert.equal(path.at(-1), 1020);
+  for (let i = 3; i < path.length; i += 2) assert.ok(Math.abs(path[i] - path[i - 2]) < 10);
+});
+
+test('Fangshan Yaoshang shared right-angle turn keeps both directions on the junction', () => {
+  const tile = { z: 15, x: 26961, y: 12450 };
+  const inbound = { city: '北京', name: 'F30路', id: 'a', paths: [Float32Array.of(0,3698, 142,3685, 142,3995)] };
+  const outbound = { ...inbound, id: 'b', paths: [Float32Array.of(142,4000, 142,3685, 0,3698)] };
+  assert.equal(mergeTransitRoadStrokes([inbound, outbound], tile).size, 0);
+});
