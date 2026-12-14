@@ -14,11 +14,19 @@ export function loadPublishedOverview(refresh=false):Promise<PublishedOverview>{
    const controller = new AbortController();
    const timer = setTimeout(() => controller.abort(), 30000);
    try {
-    const value = await fetchVersionedIndexJson<{ cities?: unknown[]; schemaVersion?: number; tiles?: OverviewTileIndex }>(
-     import.meta.env.BASE_URL,
-     file,
-     { query: '?v=local-games-v1', signal: controller.signal, forceRefresh: refresh },
-    );
+    let value: { cities?: unknown[]; schemaVersion?: number; tiles?: OverviewTileIndex };
+    if (typeof fetchVersionedIndexJson === 'function') {
+     value = await fetchVersionedIndexJson<{ cities?: unknown[]; schemaVersion?: number; tiles?: OverviewTileIndex }>(
+      import.meta.env.BASE_URL,
+      file,
+      { query: '?v=local-games-v1', signal: controller.signal, forceRefresh: refresh },
+     );
+    } else {
+     const response = await globalThis.fetch(`${import.meta.env.BASE_URL}city-data/v1/${file}?v=local-games-v1`,
+      { cache: 'no-cache', redirect: 'error', signal: controller.signal });
+     if (!response.ok) throw Error('暂时无法读取已收录城市，请稍后重试。');
+     value = await response.json();
+    }
     if(!Array.isArray(value.cities))throw Error('城市目录格式无效。');
     return { ...value, cities: value.cities };
    } finally { clearTimeout(timer); }
