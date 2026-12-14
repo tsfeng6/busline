@@ -844,7 +844,6 @@ export class TdtMap extends EventEmitter implements AMapMap {
   private basemapProvider: BasemapProvider = 'pmtiles';
   private hideLabels = false;
   private tiandituTk = '';
-  private pmtilesErrors = 0;
   private pmtilesFallbackTriggered = false;
   private baseLayerIds: string[] = [];
   private styleLoaded = false;
@@ -900,6 +899,32 @@ export class TdtMap extends EventEmitter implements AMapMap {
       this._syncSatelliteLayers();
     });
 
+  const triggerTiandituFallback = (reason: string) => {
+      if (this.destroyed || this.basemapProvider !== 'pmtiles' || this.pmtilesFallbackTriggered) return;
+      if (!this.tiandituTk) return;
+      this.pmtilesFallbackTriggered = true;
+      console.warn(
+        '[busline-basemap] 自托管 PMTiles 底图不可用，已自动平滑降级到天地图底图:',
+        reason,
+      );
+      this.setBasemapProvider('tianditu');
+    };
+
+    const pmtilesWatchdog = window.setTimeout(() => {
+      if (this.destroyed || this.basemapProvider !== 'pmtiles' || this.pmtilesFallbackTriggered) return;
+      let loaded = false;
+      try {
+        loaded = Boolean(this._ml.getSource('protomaps') && this._ml.isSourceLoaded('protomaps'));
+      } catch {
+        loaded = false;
+      }
+      if (!loaded) {
+        triggerTiandituFallback('PMTiles source load timeout (2.5s)');
+      }
+    }, 2500);
+
+    this._ml.on('remove', () => window.clearTimeout(pmtilesWatchdog));
+
     this._ml.on('error', (event: { error?: { message?: string }; sourceId?: string }) => {
       if (this.destroyed || this.basemapProvider !== 'pmtiles' || this.pmtilesFallbackTriggered) return;
       const msg = event?.error?.message || '';
@@ -909,17 +934,12 @@ export class TdtMap extends EventEmitter implements AMapMap {
         || msg.includes('pmtiles')
         || msg.includes(DEFAULT_TILES_BASE_URL)
         || msg.includes('Failed to fetch')
+        || msg.includes('Load failed')
+        || msg.includes('NetworkError')
         || msg.includes('HTTP');
       if (!isPmtilesFailure) return;
-      this.pmtilesErrors++;
-      if (this.pmtilesErrors >= 2 && this.tiandituTk) {
-        this.pmtilesFallbackTriggered = true;
-        console.warn(
-          '[busline-basemap] 自托管 PMTiles 底图加载失败，已自动平滑降级到天地图底图:',
-          msg || event?.sourceId || 'unknown error',
-        );
-        this.setBasemapProvider('tianditu');
-      }
+      window.clearTimeout(pmtilesWatchdog);
+      triggerTiandituFallback(msg || event?.sourceId || 'PMTiles error');
     });
 
     const onFrame = () => {
