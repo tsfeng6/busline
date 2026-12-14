@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 import { ChevronLeft, Edit3, X } from 'lucide-react';
 import type { BusLine } from '../../types';
 import { routeEditRequest, type RouteDirection } from '../../utils/routeEditClient';
+import { BUS_CATEGORY_BADGE_CLASSES, STOP_MODE_BADGE_CLASS } from '../../utils/routeTags';
 import { OperatingHours } from '../../components/OperatingHours';
 import { RouteCommentsSection } from '../../components/RouteCommentsSection';
 import { RouteRatingSection } from '../../components/RouteRatingSection';
@@ -31,6 +32,8 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack,
   const [commentCount, setCommentCount] = useState(0);
   const [ratingRevision, setRatingRevision] = useState(0);
   const suspended = directions.length > 0 && directions.every(direction => direction.suspended);
+  const busCategory = detail?.busCategory ?? directions.find(direction => direction.busCategory)?.busCategory;
+  const stopMode = detail?.stopMode ?? directions.find(direction => direction.stopMode)?.stopMode;
   const editParams = new URLSearchParams({ city: family.city, family: family.name });
   const current = selected ?? family.initial;
   if (current) { editParams.set('id', current.id); editParams.set('name', current.name); }
@@ -76,6 +79,20 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack,
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain custom-scrollbar">
+        {(busCategory || stopMode) && (
+          <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3 pb-0.5">
+            {busCategory && (
+              <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${BUS_CATEGORY_BADGE_CLASSES[busCategory]}`}>
+                {busCategory}
+              </span>
+            )}
+            {stopMode && (
+              <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${STOP_MODE_BADGE_CLASS}`}>
+                {stopMode}
+              </span>
+            )}
+          </div>
+        )}
         <div className="space-y-2 px-4 py-3">
           {family.city && family.city !== '全国' && !published && !error && <p role="status" className="text-xs text-m3-secondary">正在读取全部方向…</p>}
           {error && <button type="button" className="text-xs font-semibold text-m3-primary" onClick={retry}>重新读取全部方向</button>}

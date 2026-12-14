@@ -124,7 +124,7 @@ export function merge(base: CityDataset | null, approval: Approval, items: Chang
       ids.add(line.id);
       routeKeys.set(nextRouteKey, 1);
       additions.push({ ...updated, communityAdded: Boolean(collectedBase) || approval.mode !== 'batch' });
-      if (item.itemId) applied.set(item.itemId, { line: additions.at(-1)!, fields: ['name', 'geometry', 'stops', 'schedule', 'status', ...(updated.routeNote ? ['routeNote'] : [])] });
+      if (item.itemId) applied.set(item.itemId, { line: additions.at(-1)!, fields: ['name', 'geometry', 'stops', 'schedule', 'status', ...(updated.routeNote ? ['routeNote'] : []), ...(updated.busCategory || updated.stopMode ? ['routeTags'] : [])] });
     } else if (item.kind === 'deleted') {
       const matches = item.before ? byFingerprint.get(item.before) : undefined;
       let index = matches?.[0];

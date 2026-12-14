@@ -6,11 +6,13 @@ export type WorkspaceIssue = {
 import type { ServiceCalendarDraft } from './routeServiceCalendar';
 import type { Contribution } from './contributionAgreement';
 import type { BusLine } from '../types';
+import type { BusCategory, StopMode } from './routeTags';
 import type { DrawingGraph } from './routeDrawingGraph';
 
 export type RouteDirection = {
   id: string; name: string; city: string; startStop?: string; endStop?: string;
   stime?: string; etime?: string; suspended?: boolean; fixedSchedule?: boolean; datedSchedule?: boolean;
+  busCategory?: BusCategory; stopMode?: StopMode;
 };
 
 export type RouteDataSource = { type: 'amap' } | { type: 'contributor'; name: string; avatarUrl?: string };
@@ -137,7 +139,7 @@ export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'bat
 }
 
 export const routeEditFields: Record<string, string> = {
-  name: '名称', geometry: '走向', stops: '站点', schedule: '运营时间', status: '运营状态', routeNote: '线路备注',
+  name: '名称', geometry: '走向', stops: '站点', schedule: '运营时间', status: '运营状态', routeNote: '线路备注', routeTags: '线路标签',
 };
 export const routeEditStates: Record<string, string> = {
   pending: '待审核', approved: '已通过，待发布', rejected: '已驳回', published: '已发布', conflict: '发布冲突',

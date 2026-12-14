@@ -431,7 +431,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
     mayReadOrder(order, user, role);
     const offset = Math.max(0, Math.min(10000, Number.parseInt(String(req.query.offset), 10) || 0));
     const kind = ['new', 'modified', 'deleted'].includes(String(req.query.kind)) ? String(req.query.kind) : '';
-    const field = ['name', 'geometry', 'stops', 'schedule', 'status', 'routeNote'].includes(String(req.query.field)) ? String(req.query.field) : '';
+    const field = ['name', 'geometry', 'stops', 'schedule', 'status', 'routeNote', 'routeTags'].includes(String(req.query.field)) ? String(req.query.field) : '';
     const where = "order_id=? AND (?='' OR kind=?) AND (?='' OR EXISTS(SELECT 1 FROM json_each(edit_items.fields) WHERE value=?))";
     const filters = [order.id, kind, kind, field, field];
     const catalog = order.state === 'pending' ? await baseline.get(order.city) : undefined;

@@ -104,7 +104,7 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
         }
       }
       const statusOnly = original && !workspace.manuallyEdited && (action === 'delete' || (line.suspended &&
-        (['name', 'routeNote', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures'] as const)
+        (['name', 'routeNote', 'busCategory', 'stopMode', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures'] as const)
           .every(key => JSON.stringify(line[key] || null) === JSON.stringify(original[key] || null))));
       const preparedRoad = Boolean(original && !statusOnly);
       let next = statusOnly ? { ...original, suspended: line.suspended }

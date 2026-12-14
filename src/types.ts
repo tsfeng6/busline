@@ -1,4 +1,5 @@
 import type { ServiceCalendar } from './utils/routeServiceCalendar';
+import type { BusCategory, StopMode } from './utils/routeTags';
 
 export interface BusLine {
   id: string;
@@ -11,6 +12,8 @@ export interface BusLine {
   scheduleFetched?: boolean;
   scheduleDataVersion?: number;
   routeNote?: string;
+  busCategory?: BusCategory;
+  stopMode?: StopMode;
   scheduleDescription?: string;
   departures?: string[];
   serviceCalendar?: ServiceCalendar;

@@ -1,5 +1,6 @@
 import { normalizeServiceCalendar } from './routeServiceCalendar';
 import { normalizeRouteDepartures } from './routeDepartures';
+import { normalizeBusCategory, normalizeStopMode } from './routeTags';
 import type { BusLine } from '../types';
 
 export const CITY_DATA_SCHEMA = 1;
@@ -75,6 +76,10 @@ export function normalizeCityDataset(input: any): CityDataset {
     const name = text(line.name);
     const routeNote = typeof line.routeNote === 'string' ? line.routeNote.trim() : '';
     if (routeNote.length > 30) throw Error('线路备注最多 30 字。');
+    const busCategory = normalizeBusCategory(line.busCategory);
+    const stopMode = normalizeStopMode(line.stopMode);
+    if (line.busCategory !== undefined && line.busCategory !== '' && !busCategory) throw Error('巴士类别无效。');
+    if (line.stopMode !== undefined && line.stopMode !== '' && !stopMode) throw Error('停靠方式类别无效。');
     const departures = normalizeRouteDepartures(line.departures);
     const serviceCalendar = normalizeServiceCalendar(line.serviceCalendar);
     if (line.serviceCalendar !== undefined && !serviceCalendar) throw Error('请完整填写分日期运营计划。');
@@ -84,6 +89,8 @@ export function normalizeCityDataset(input: any): CityDataset {
         ? line.path : line.path.map((point: any) => { const p = location(point); return [p.lng, p.lat]; }),
       via_stops: (Array.isArray(line.via_stops) ? line.via_stops : []).slice(0, 5000).map((stop: any) => ({ id: text(stop.id), name: text(stop.name), location: location(stop.location) })),
       ...(routeNote ? { routeNote } : {}),
+      ...(busCategory ? { busCategory } : {}),
+      ...(stopMode ? { stopMode } : {}),
       start_stop: text(line.start_stop), end_stop: text(line.end_stop),
       ...(serviceCalendar ? { serviceCalendar } : departures.length ? { departures }
         : { stime: text(line.stime, 20), etime: text(line.etime, 20), scheduleDescription: text(line.scheduleDescription, 4000) }),

@@ -13,9 +13,9 @@ import { stationStopMatches, type StationToRename } from '../utils/stationRename
 import { formatOperatingTime } from '../utils/operatingHours';
 import type { BusLine } from '../types';
 
-export type ChangeField = 'name' | 'geometry' | 'stops' | 'schedule' | 'status' | 'routeNote';
-const fields: ChangeField[] = ['name', 'geometry', 'stops', 'schedule', 'status', 'routeNote'];
-type Fingerprints = Record<Exclude<ChangeField, 'routeNote'>, string> & { routeNote?: string };
+export type ChangeField = 'name' | 'geometry' | 'stops' | 'schedule' | 'status' | 'routeNote' | 'routeTags';
+const fields: ChangeField[] = ['name', 'geometry', 'stops', 'schedule', 'status', 'routeNote', 'routeTags'];
+type Fingerprints = Record<Exclude<ChangeField, 'routeNote' | 'routeTags'>, string> & { routeNote?: string; routeTags?: string };
 type IndexedLine = { id: string; name: string; suspended: boolean; hashes?: Fingerprints; part: number; index: number; target: string };
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const coordinate = (value: number) => Math.round(value * 1e6);
@@ -29,8 +29,9 @@ export function fingerprints(line: BusLine): Fingerprints {
     stops: hash((line.via_stops ?? []).map(stop => [key(stop.name || ''), coordinate(stop.location.lng), coordinate(stop.location.lat)])),
     schedule: hash([time(line.stime), time(line.etime), (line.scheduleDescription || '').trim(), ...(line.departures?.length ? [line.departures] : []), ...(line.serviceCalendar ? [line.serviceCalendar] : [])]),
     status: hash(line.suspended === true),
-    // Keep existing baseline hashes stable for routes without a public note.
+    // Keep existing baseline hashes stable for routes without a public note or tags.
     ...(line.routeNote ? { routeNote: hash(line.routeNote) } : {}),
+    ...(line.busCategory || line.stopMode ? { routeTags: hash([line.busCategory || '', line.stopMode || '']) } : {}),
   };
 }
 
@@ -291,7 +292,9 @@ export class RouteEditBaseline {
         return { id: line.id, name: line.name, city: line.city || city, stime: line.stime, etime: line.etime,
           fixedSchedule: Boolean(line.departures?.length || line.serviceCalendar?.mode === 'fixed'),
           datedSchedule: Boolean(line.serviceCalendar), startStop: line.start_stop || line.via_stops?.[0]?.name, endStop: line.end_stop || line.via_stops?.at(-1)?.name,
-          suspended: Boolean(line.suspended) };
+          suspended: Boolean(line.suspended),
+          ...(line.busCategory ? { busCategory: line.busCategory } : {}),
+          ...(line.stopMode ? { stopMode: line.stopMode } : {}) };
       }));
   }
 

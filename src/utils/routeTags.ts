@@ -1,0 +1,67 @@
+export const BUS_CATEGORIES = [
+  '城市城乡公交',
+  '城乡客运班线',
+  '道路客运班线',
+  '机场巴士',
+  '旅游专线',
+  '特定人群班车',
+  '其他',
+] as const;
+
+export type BusCategory = (typeof BUS_CATEGORIES)[number];
+
+export const STOP_MODES = [
+  '逢站必停',
+  '响应式停靠',
+  '预约响应',
+  '招手即停',
+] as const;
+
+export type StopMode = (typeof STOP_MODES)[number];
+
+const busCategorySet = new Set<string>(BUS_CATEGORIES);
+const stopModeSet = new Set<string>(STOP_MODES);
+
+export function normalizeBusCategory(value: unknown): BusCategory | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return busCategorySet.has(trimmed) ? (trimmed as BusCategory) : undefined;
+}
+
+export function normalizeStopMode(value: unknown): StopMode | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return stopModeSet.has(trimmed) ? (trimmed as StopMode) : undefined;
+}
+
+export const BUS_CATEGORY_BADGE_CLASSES: Record<BusCategory, string> = {
+  '城市城乡公交': 'bg-blue-100 text-blue-800 border-blue-200',
+  '城乡客运班线': 'bg-emerald-100 text-emerald-800 border-emerald-200',
+  '道路客运班线': 'bg-amber-100 text-amber-800 border-amber-200',
+  '机场巴士': 'bg-violet-100 text-violet-800 border-violet-200',
+  '旅游专线': 'bg-rose-100 text-rose-800 border-rose-200',
+  '特定人群班车': 'bg-cyan-100 text-cyan-800 border-cyan-200',
+  '其他': 'bg-slate-100 text-slate-700 border-slate-300',
+};
+
+export const BUS_CATEGORY_CHIP_ACTIVE_CLASSES: Record<BusCategory, string> = {
+  '城市城乡公交': 'bg-blue-600 text-white border-blue-500 shadow-sm',
+  '城乡客运班线': 'bg-emerald-600 text-white border-emerald-500 shadow-sm',
+  '道路客运班线': 'bg-amber-600 text-white border-amber-500 shadow-sm',
+  '机场巴士': 'bg-violet-600 text-white border-violet-500 shadow-sm',
+  '旅游专线': 'bg-rose-600 text-white border-rose-500 shadow-sm',
+  '特定人群班车': 'bg-cyan-600 text-white border-cyan-500 shadow-sm',
+  '其他': 'bg-slate-600 text-white border-slate-500 shadow-sm',
+};
+
+export const BUS_CATEGORY_GUIDELINES: Record<BusCategory, string> = {
+  '城市城乡公交': '按《城市公共交通分类标准》划分的城市道路公共交通，包括常规公共汽车、快速公共汽车系统、无轨电车，以及按公交化模式运营的城乡公交、镇村公交。',
+  '城乡客运班线': '按《道路旅客运输及客运站管理规定》划分的三类、四类客运班线，主要运行于设区的市域或县域内，包括农客、村村通、赶集班等。',
+  '道路客运班线': '按《道路旅客运输及客运站管理规定》划分的一类、二类客运班线，主要承担跨省或跨设区的市的城际客运。',
+  '机场巴士': '以机场为主要服务对象，连接机场与市区、交通枢纽或周边城市的固定线路，包括市区机场线、机场接驳线、周边城市机场班线。',
+  '旅游专线': '以旅游景区、景点为主要起讫点或主要服务目的，具有固定线路、站点、班次或季节性计划的线路，包括城市旅游公交、景区直通车等定线旅游客运。',
+  '特定人群班车': '面向学校、单位、驾校、企业、园区、社区等特定人群固定开行的班车，包括校车、单位通勤车、驾校班车、园区及社区班车等。',
+  '其他': '不属于以上六类的固定线路，如定制公交及未归入前六类的固定班车等；完全无固定线路、站点、班次的需求响应式公交，因不符合“线路固定率高于90%”的规定，暂不纳入。',
+};
+
+export const STOP_MODE_BADGE_CLASS = 'bg-m3-surface-container text-m3-on-surface-variant border-m3-outline-variant/50';

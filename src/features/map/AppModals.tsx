@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { BUS_CATEGORIES, BUS_CATEGORY_CHIP_ACTIVE_CLASSES, BUS_CATEGORY_GUIDELINES, STOP_MODES } from '../../utils/routeTags';
 import { QQIcon } from '../../components/QQIcon';
 import { compressImageToBase64 } from '../../utils/compressImageToBase64';
 import type { useEditorSession } from '../editor/useEditorSession';
@@ -135,6 +136,79 @@ export function AppModals({
               </div>
 
               {editorPage && <EditorScheduleFields schedule={editor.editorSchedule} />}
+              {editorPage && (
+                <fieldset className="flex flex-col gap-2 rounded-xl border border-slate-700/70 bg-slate-800/45 p-2.5">
+                  <legend className="px-1 text-[10px] font-bold text-slate-400">线路标签（选填）</legend>
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold text-slate-400">巴士类别</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {BUS_CATEGORIES.map(category => {
+                        const active = editor.submitBusCategory === category;
+                        return (
+                          <button
+                            key={category}
+                            type="button"
+                            aria-pressed={active}
+                            title={BUS_CATEGORY_GUIDELINES[category]}
+                            onClick={() => editor.setSubmitBusCategory(active ? '' : category)}
+                            className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                              active
+                                ? BUS_CATEGORY_CHIP_ACTIVE_CLASSES[category]
+                                : 'border-slate-600/80 bg-slate-800/80 text-slate-300 hover:border-slate-500 hover:text-white'
+                            }`}
+                          >
+                            {category}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {editor.submitBusCategory && (
+                      <p className="mt-0.5 rounded-lg bg-slate-900/55 px-2.5 py-1.5 text-[10px] leading-relaxed text-slate-300">
+                        <span className="font-bold text-white">{editor.submitBusCategory}：</span>
+                        {BUS_CATEGORY_GUIDELINES[editor.submitBusCategory]}
+                      </p>
+                    )}
+                    <details className="mt-0.5 text-[10px] text-slate-400">
+                      <summary className="cursor-pointer select-none font-semibold text-slate-300 hover:text-white">
+                        查看巴士类别划分准则
+                      </summary>
+                      <ul className="mt-1.5 space-y-1 rounded-lg bg-slate-900/60 p-2 leading-relaxed text-slate-300">
+                        {BUS_CATEGORIES.map(category => (
+                          <li key={category}>
+                            <span className="font-bold text-white">{category}：</span>
+                            {BUS_CATEGORY_GUIDELINES[category]}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[10px] font-semibold text-slate-400">停靠方式类别</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {STOP_MODES.map(mode => {
+                        const active = editor.submitStopMode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => editor.setSubmitStopMode(active ? '' : mode)}
+                            className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                              active
+                                ? 'border-slate-400 bg-slate-200 text-slate-900 shadow-sm'
+                                : 'border-slate-600/80 bg-slate-800/80 text-slate-300 hover:border-slate-500 hover:text-white'
+                            }`}
+                          >
+                            {mode}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </fieldset>
+              )}
               <div className="flex flex-col gap-1">
                 <label className="text-[10px] font-bold text-slate-400">线路名称（必填）</label>
                 <input

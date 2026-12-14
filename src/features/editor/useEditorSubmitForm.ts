@@ -1,4 +1,5 @@
 import { useMemo, useReducer, type Dispatch, type SetStateAction } from 'react';
+import type { BusCategory, StopMode } from '../../utils/routeTags';
 
 export interface EditorSubmitFormState {
   showSubmitModal: boolean;
@@ -7,6 +8,8 @@ export interface EditorSubmitFormState {
   submitCity: string;
   submitLineName: string;
   submitLineNote: string;
+  submitBusCategory: BusCategory | '';
+  submitStopMode: StopMode | '';
   submitDataSourceText: string;
   submitDataSourceImages: string[];
 }
@@ -18,6 +21,8 @@ const initialSubmitFormState: EditorSubmitFormState = {
   submitCity: '',
   submitLineName: '',
   submitLineNote: '',
+  submitBusCategory: '',
+  submitStopMode: '',
   submitDataSourceText: '',
   submitDataSourceImages: [],
 };
@@ -55,6 +60,8 @@ export function useEditorSubmitForm() {
     setSubmitCity: makeSetter(dispatch, 'submitCity'),
     setSubmitLineName: makeSetter(dispatch, 'submitLineName'),
     setSubmitLineNote: makeSetter(dispatch, 'submitLineNote'),
+    setSubmitBusCategory: makeSetter(dispatch, 'submitBusCategory'),
+    setSubmitStopMode: makeSetter(dispatch, 'submitStopMode'),
     setSubmitDataSourceText: makeSetter(dispatch, 'submitDataSourceText'),
     setSubmitDataSourceImages: makeSetter(dispatch, 'submitDataSourceImages'),
   }), []);

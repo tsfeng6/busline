@@ -164,6 +164,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
               {route ? <><p>{route.name} · {route.via_stops?.length ?? 0} 站{route.suspended ? ' · 停运线路' : ''}</p>
                 <OperatingHours align="left" first={route.stime} last={route.etime}
                   description={route.scheduleDescription} departures={route.departures} serviceCalendar={route.serviceCalendar} />
+                {(route.busCategory || route.stopMode) && <p>线路标签：{[route.busCategory, route.stopMode].filter(Boolean).join(' · ')}</p>}
                 {route.routeNote && <p>线路备注：{route.routeNote}</p>}
                 </>
                 : <p>{caption === '修改后' ? '将删除此线路（不存在线路）' : '无对应基准线路'}</p>}
@@ -370,6 +371,9 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
                 {(endpoints.start || endpoints.end) && <p className="w-full px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">
                   {endpoints.start || '—'} → {endpoints.end || '—'}
                 </p>}
+                {(draft.line.busCategory || draft.line.stopMode) && (
+                  <p className="w-full break-words px-1 text-xs">线路标签：{[draft.line.busCategory, draft.line.stopMode].filter(Boolean).join(' · ')}</p>
+                )}
                 {draft.line.routeNote && <p className="w-full break-words px-1 text-xs">线路备注：{draft.line.routeNote}</p>}
                 {draft.note && <p className="w-full break-words px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">
                   本地备注：{draft.note}

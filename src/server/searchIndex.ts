@@ -123,6 +123,8 @@ export function initSearchDb(dbPath: string): DatabaseSync {
       fixed_schedule INTEGER NOT NULL DEFAULT 0,
       dated_schedule INTEGER NOT NULL DEFAULT 0,
       suspended INTEGER NOT NULL DEFAULT 0,
+      bus_category TEXT NOT NULL DEFAULT '',
+      stop_mode TEXT NOT NULL DEFAULT '',
       part INTEGER NOT NULL DEFAULT 0,
       part_index INTEGER NOT NULL DEFAULT 0
     );
@@ -147,6 +149,13 @@ export function initSearchDb(dbPath: string): DatabaseSync {
   for (const name of ['fixed_schedule', 'dated_schedule']) {
     if (columns.has(name)) continue;
     try { db.exec(`ALTER TABLE lines ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0`); }
+    catch (error) {
+      if (!(error instanceof Error) || !error.message.includes('duplicate column name')) throw error;
+    }
+  }
+  for (const name of ['bus_category', 'stop_mode']) {
+    if (columns.has(name)) continue;
+    try { db.exec(`ALTER TABLE lines ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`); }
     catch (error) {
       if (!(error instanceof Error) || !error.message.includes('duplicate column name')) throw error;
     }
@@ -207,8 +216,8 @@ export async function syncSearchIndex(root: string, options?: { force?: boolean;
         west=excluded.west, south=excluded.south, east=excluded.east, north=excluded.north
     `);
     const insertLine = db.prepare(`
-      INSERT INTO lines(city_key, city, line_id, name, name_norm, base_name, start_stop, end_stop, stime, etime, suspended, fixed_schedule, dated_schedule, part, part_index)
-      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO lines(city_key, city, line_id, name, name_norm, base_name, start_stop, end_stop, stime, etime, suspended, fixed_schedule, dated_schedule, bus_category, stop_mode, part, part_index)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertStop = db.prepare(`
       INSERT INTO stops(city_key, city, name, name_norm, lng, lat, line_count, sample_lines)
@@ -250,7 +259,7 @@ export async function syncSearchIndex(root: string, options?: { force?: boolean;
       // Deduplicate stops by normalized name within ~120m
       type StopBucket = { name: string; nameNorm: string; lng: number; lat: number; lines: Set<string> };
       const stopsByNorm = new Map<string, StopBucket[]>();
-      const lineRecords: [string, string, string, string, string, string, string, string, string, string, number, number, number, number, number][] = [];
+      const lineRecords: [string, string, string, string, string, string, string, string, string, string, number, number, number, string, string, number, number][] = [];
 
       let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
       const trackCoord = (lng: number, lat: number) => {
@@ -284,6 +293,8 @@ export async function syncSearchIndex(root: string, options?: { force?: boolean;
             line.suspended ? 1 : 0,
             line.departures?.length || line.serviceCalendar?.mode === 'fixed' ? 1 : 0,
             line.serviceCalendar ? 1 : 0,
+            line.busCategory || '',
+            line.stopMode || '',
             part,
             idx,
           ]);
@@ -728,11 +739,18 @@ export class NationalSearchService {
     const db = this.open();
     if (!db) return [];
     const family = routeFamilyIdentity(name);
-    const rows = db.prepare(`SELECT line_id AS id,name,city,start_stop AS startStop,end_stop AS endStop,stime,etime,suspended,fixed_schedule AS fixedSchedule,dated_schedule AS datedSchedule
+    const rows = db.prepare(`SELECT line_id AS id,name,city,start_stop AS startStop,end_stop AS endStop,stime,etime,suspended,fixed_schedule AS fixedSchedule,dated_schedule AS datedSchedule,bus_category AS busCategory,stop_mode AS stopMode
       FROM lines WHERE base_name=? AND city_key=? ORDER BY part,part_index`)
       .all(lineBaseIdentity(name), cityDataKey(city));
     return rows.filter(row => routeFamilyIdentity(String(row.name)) === family)
-      .map(row => ({ ...row, suspended: Boolean(row.suspended), fixedSchedule: Boolean(row.fixedSchedule), datedSchedule: Boolean(row.datedSchedule) })) as RouteDirection[];
+      .map(row => ({
+        ...row,
+        suspended: Boolean(row.suspended),
+        fixedSchedule: Boolean(row.fixedSchedule),
+        datedSchedule: Boolean(row.datedSchedule),
+        busCategory: row.busCategory || undefined,
+        stopMode: row.stopMode || undefined,
+      })) as RouteDirection[];
   }
 
   /** Reads a single BusLine (with full geometry) directly from its BVPK part without loading the whole city. */
