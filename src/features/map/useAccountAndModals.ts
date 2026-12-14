@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getWechatRegistrationToken } from '../../components/WechatAccountLink';
+import { getWechatRegistrationToken } from '../../utils/wechatToken';
 
 export interface UseAccountAndModalsOptions {
   adminGatewayUrl: string;

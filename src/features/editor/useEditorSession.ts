@@ -16,8 +16,6 @@ import {
   type DrawnNode,
 } from '../../utils/routeDrawingGraph';
 import { routeEditRequest, type EditableLine, type EditorDraft, type RouteDirection } from '../../utils/routeEditClient';
-import { reverseDirection } from '../../utils/reverseDirection';
-import { applyPublishedReverse, applyReverseRoad, planReverseRoad, recoverReverseSegments } from '../../utils/reverseRoad';
 import { stationStopMatches, type StationToRename } from '../../utils/stationRename';
 import { stopNameKey } from '../../utils/stopIdentity';
 import { createWorkspaceBranch, nextWorkspaceBranchNumber, workspaceBranchBase } from '../../utils/workspaceBranch';
@@ -25,7 +23,7 @@ import { useDrawingNotice } from './DrawingNotice';
 import type { DrawingSubMode } from './drawingState';
 import { pickEditorFeature, type MapPick } from './EditorMapPick';
 import type { DraftPreview, EditorTab, RouteComparison } from './RouteEditPanel';
-import { submitWorkspace, type WorkspaceGateway } from './submitWorkspace';
+import type { WorkspaceGateway } from './submitWorkspace';
 import { useDrawingContextMenu } from './useDrawingContextMenu';
 import { useDrawingHistory } from './useDrawingHistory';
 import type { DrawingGroup } from './useDrawingLayer';
@@ -951,6 +949,10 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       const dataset = await transit.loadCity(source.city).catch(() => null);
       if (!editorPageRef.current) return;
       const id = crypto.randomUUID();
+      const [{ reverseDirection }, { applyPublishedReverse, applyReverseRoad, planReverseRoad, recoverReverseSegments }] = await Promise.all([
+        import('../../utils/reverseDirection'),
+        import('../../utils/reverseRoad'),
+      ]);
       const branch = reverseDirection(
         source,
         id,
@@ -1027,6 +1029,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     const steps = orderedWorkspaceSteps([...selected, ...additions], stationDrafts, workspaceOrder);
     let sentCount = 0;
     try {
+      const { submitWorkspace } = await import('./submitWorkspace');
       await submitWorkspace(workspaceGateway, steps, contribution, (city, group) => {
         setEditorDrafts(current => current.filter(draft => !group.stepIds.has(draft.localId)));
         setStationDrafts(current => current.flatMap(draft => {

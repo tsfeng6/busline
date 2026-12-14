@@ -6,10 +6,14 @@ import type { TransitSource } from '../../data/transitSource';
 import { sharedCityDataEnabled } from '../../utils/sharedCityClient';
 import { TRANSIT_STOP_RADIUS } from '../../utils/cityOverview';
 import { isLineOperating } from '../../utils/timeline';
-import {
-  classifyCityLines, countUniqueStops, flattenLeafGroups, leafGroupIds, shortCityName,
-  type ExploreChangeRecord,
-} from '../../utils/cityExplore';
+import { shortCityName } from '../../utils/geoPolygon';
+import type { ExploreChangeRecord, ExploreRouteGroup } from '../../utils/cityExplore';
+
+const flattenLeafGroupsLocal = (groups: ExploreRouteGroup[]): ExploreRouteGroup[] =>
+  groups.flatMap(group => (group.subgroups?.length ? group.subgroups : [group]));
+
+const leafGroupIdsLocal = (groups: ExploreRouteGroup[]): string[] =>
+  flattenLeafGroupsLocal(groups).map(group => group.id);
 
 type ExploreOptions = {
   transit: TransitSource;
@@ -23,7 +27,13 @@ export function useCityExplore({ transit, currentCity, editorPage, gamePage, map
   const [publishedCities, setPublishedCities] = useState<PublishedCity[]>([]);
   const [exploreCity, setExploreCity] = useState<string | null>(null);
   const [exploreView, setExploreView] = useState<ExploreViewMode>('overview');
-  const [exploreDataset, setExploreDataset] = useState<{ city: string; lines: BusLine[]; capturedAt?: string } | null>(null);
+  const [exploreDataset, setExploreDataset] = useState<{
+    city: string;
+    lines: BusLine[];
+    capturedAt?: string;
+    groups?: ExploreRouteGroup[];
+    totalStops?: number;
+  } | null>(null);
   const [exploreLoading, setExploreLoading] = useState(false);
   const [exploreError, setExploreError] = useState('');
   const [exploreHistory, setExploreHistory] = useState<ExploreChangeRecord[]>([]);
@@ -56,19 +66,14 @@ export function useCityExplore({ transit, currentCity, editorPage, gamePage, map
     return hit?.city ?? null;
   }, [currentCity, publishedCities]);
 
-  const exploreGroups = useMemo(() => (
-    exploreDataset ? classifyCityLines(exploreDataset.lines) : []
-  ), [exploreDataset]);
+  const exploreGroups = useMemo(() => exploreDataset?.groups ?? [], [exploreDataset]);
 
   const exploreTotalRoutes = useMemo(
     () => exploreGroups.reduce((sum, group) => sum + group.routes.length, 0),
     [exploreGroups],
   );
 
-  const exploreTotalStops = useMemo(
-    () => (exploreDataset ? countUniqueStops(exploreDataset.lines) : 0),
-    [exploreDataset],
-  );
+  const exploreTotalStops = exploreDataset?.totalStops ?? 0;
 
   const exploreScheduledLines = useMemo(() => {
     if (!exploreDataset) return [] as BusLine[];
@@ -106,7 +111,7 @@ export function useCityExplore({ transit, currentCity, editorPage, gamePage, map
 
   // Sync visible group IDs whenever active classification groups change
   useEffect(() => {
-    setExploreVisibleGroups(new Set(leafGroupIds(exploreGroups)));
+    setExploreVisibleGroups(new Set(flattenLeafGroupsLocal(exploreGroups).map(group => group.id)));
   }, [exploreGroups]);
 
   // Load city lines and public recent history when entering explore mode
@@ -117,14 +122,20 @@ export function useCityExplore({ transit, currentCity, editorPage, gamePage, map
     setExploreError('');
     setExploreHistoryLoading(true);
     setExploreHistory([]);
-    void transit.loadCity(exploreCity).then(dataset => {
+    void Promise.all([transit.loadCity(exploreCity), import('../../utils/cityExplore')]).then(([dataset, exploreMod]) => {
       if (cancelled) return;
       if (!dataset || !dataset.lines.length) {
-        setExploreDataset({ city: exploreCity, lines: [] });
+        setExploreDataset({ city: exploreCity, lines: [], groups: [], totalStops: 0 });
         setExploreError('暂未读取到该城市的线路数据。');
         return;
       }
-      setExploreDataset({ city: dataset.city || exploreCity, lines: dataset.lines, capturedAt: dataset.capturedAt });
+      setExploreDataset({
+        city: dataset.city || exploreCity,
+        lines: dataset.lines,
+        capturedAt: dataset.capturedAt,
+        groups: exploreMod.classifyCityLines(dataset.lines),
+        totalStops: exploreMod.countUniqueStops(dataset.lines),
+      });
     }).catch(() => {
       if (!cancelled) setExploreError('读取城市线路数据失败，请稍后重试。');
     }).finally(() => {
@@ -209,7 +220,7 @@ export function useCityExplore({ transit, currentCity, editorPage, gamePage, map
     clearSelected();
     if (!exploreCity || exploreView !== 'routes' || !exploreSelectedLine || !map || !AMap) return;
 
-    const group = flattenLeafGroups(exploreGroups).find(g =>
+    const group = flattenLeafGroupsLocal(exploreGroups).find(g =>
       g.routes.some(r => r.directions.some(d => d.id === exploreSelectedLine.id && d.name === exploreSelectedLine.name)),
     );
     const color = group?.color || '#346DB3';
@@ -283,10 +294,10 @@ export function useCityExplore({ transit, currentCity, editorPage, gamePage, map
     onSoloGroupIds: ids => {
       setExploreVisibleGroups(prev => {
         const isAlreadySolo = prev.size === ids.length && ids.every(id => prev.has(id));
-        return isAlreadySolo ? new Set(leafGroupIds(exploreGroups)) : new Set(ids);
+        return isAlreadySolo ? new Set(leafGroupIdsLocal(exploreGroups)) : new Set(ids);
       });
     },
-    onShowAllGroups: () => setExploreVisibleGroups(new Set(leafGroupIds(exploreGroups))),
+    onShowAllGroups: () => setExploreVisibleGroups(new Set(leafGroupIdsLocal(exploreGroups))),
     selectedLine: exploreSelectedLine,
     onSelectLine: setExploreSelectedLine,
     minute: exploreMinute,

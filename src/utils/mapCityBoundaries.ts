@@ -1,4 +1,4 @@
-import { pointInRing, toRing, type PolygonRing } from './cityExplore';
+import { pointInRing, toRing, type PolygonRing } from './geoPolygon';
 import { decodeDeltaE6, decodeVarintDelta } from './geometryEncoding';
 import type { Point } from './localTransit';
 

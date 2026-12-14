@@ -21,9 +21,21 @@ import { getGameHint, isGameHintComplete } from '../../utils/gameHint';
 import { getContestTotalTime } from '../../utils/gameTimer';
 import { gameAccountEnabled, submitContestResult, type GameAccount } from '../../utils/gameAccount';
 import { contests, contestTagGroups, contestRules, contestPrompts, type ContestRules } from '../../utils/contestRules';
-import { createSimulationQuestion } from '../../utils/simulationQuestion';
-import { drawContestQuestion } from '../../utils/contestDrawing';
 import { loadPublishedCities, loadGameCity, loadGameCityImage } from '../../utils/publishedTransit';
+
+let loadedDrawContestQuestion: typeof import('../../utils/contestDrawing').drawContestQuestion | undefined;
+const createSimulationQuestion: typeof import('../../utils/simulationQuestion').createSimulationQuestion = async (...args) => {
+  const [simMod, drawMod] = await Promise.all([
+    import('../../utils/simulationQuestion'),
+    import('../../utils/contestDrawing'),
+  ]);
+  loadedDrawContestQuestion = drawMod.drawContestQuestion;
+  return simMod.createSimulationQuestion(...args);
+};
+const drawContestQuestion: typeof import('../../utils/contestDrawing').drawContestQuestion = (...args) => {
+  if (!loadedDrawContestQuestion) throw Error('绘图模块尚未加载');
+  return loadedDrawContestQuestion(...args);
+};
 
 type GameSessionOptions = {
   gamePage: boolean;
@@ -103,10 +115,12 @@ export function useGameSession({
     const used = gameHints.usedOnQuestion + 1;
     if (question.mode === 'accessibility') {
       if (used === 1) {
-        setLocalGameDrawing(drawContestQuestion({
-          ...question, options: [], isFillIn: false, showStops: gameRulesRef.current?.showStops,
-          contextPaths: accessibilityContextRef.current,
-        }, question.mode));
+        void import('../../utils/contestDrawing').then(({ drawContestQuestion }) => {
+          setLocalGameDrawing(drawContestQuestion({
+            ...question, options: [], isFillIn: false, showStops: gameRulesRef.current?.showStops,
+            contextPaths: accessibilityContextRef.current,
+          }, question.mode));
+        });
       } else {
         setMapMode('normal');
       }

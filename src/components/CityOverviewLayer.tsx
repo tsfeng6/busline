@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { CITY_DETAIL_ZOOM, overviewTileLookup, validTileIndex } from '../utils/cityOverview';
 
 import { loadPublishedOverview } from '../utils/publishedTransit';
@@ -6,7 +6,7 @@ import { loadPublishedOverview } from '../utils/publishedTransit';
 const EMPTY_TILE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const OVERVIEW_OPACITY = .8;
 
-export function CityOverviewLayer({ map, enabled, detailReady, subdued = false }: { map: any; enabled: boolean; detailReady: boolean; subdued?: boolean }) {
+export const CityOverviewLayer = memo(function CityOverviewLayer({ map, enabled, detailReady, subdued = false }: { map: any; enabled: boolean; detailReady: boolean; subdued?: boolean }) {
   const layerRef = useRef<any>(null);
   const opacity = useRef(OVERVIEW_OPACITY);
   const detail = useRef(detailReady);
@@ -85,4 +85,4 @@ export function CityOverviewLayer({ map, enabled, detailReady, subdued = false }
     };
   }, [map, enabled]);
   return null;
-}
+});

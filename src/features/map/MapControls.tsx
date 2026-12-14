@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Layers, MapPin, Navigation } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { QQIcon } from '../../components/QQIcon';
@@ -15,7 +15,7 @@ interface MapControlsProps {
   handleLocate: () => void;
 }
 
-export function MapControls({
+export const MapControls = memo(function MapControls({
   visible, hideOnMobile, mapMode, setMapMode, stationMode, setStationMode, onOpenGroup, handleLocate,
 }: MapControlsProps) {
   const [mapOrbMenu, setMapOrbMenu] = useState<'station' | 'basemap' | null>(null);
@@ -151,4 +151,4 @@ export function MapControls({
       </button>
     </div>
   );
-}
+});

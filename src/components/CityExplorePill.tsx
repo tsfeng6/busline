@@ -1,6 +1,6 @@
 import { motion } from 'motion/react';
 import { Compass } from 'lucide-react';
-import { shortCityName } from '../utils/cityExplore';
+import { shortCityName } from '../utils/geoPolygon';
 
 export function CityExplorePill({ city, onEnter }: { city: string; onEnter: () => void }) {
   const shortName = shortCityName(city);

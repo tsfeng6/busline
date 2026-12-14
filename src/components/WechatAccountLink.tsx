@@ -124,10 +124,8 @@ function ContributionHeatmap({ daily, weeks = 18 }: { daily: Record<string, numb
   );
 }
 
-export function getWechatRegistrationToken() {
-  const query = new URLSearchParams(window.location.search), fragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-  return (query.get('wechat') === 'register' ? query.get('token') : fragment.get('wechat') === 'register' ? fragment.get('token') : '') || '';
-}
+import { getWechatRegistrationToken } from '../utils/wechatToken';
+export { getWechatRegistrationToken };
 
 function rememberEditorLocation() {
   if (!/^\/edit(?:\/index\.html|\/)?$/.test(window.location.pathname)) return;

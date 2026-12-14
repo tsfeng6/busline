@@ -1,6 +1,6 @@
 import type { StationDisplayMode } from '../types/map';
 import { createTransitDetails } from '../utils/transitDetails';
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { memo, useEffect, useRef, type MutableRefObject } from 'react';
 import { groupTransitPlatforms } from '../utils/transitPlatforms';
 import { TransitTileCache } from '../utils/transitTileCache';
 import { fetchVersionedIndexJson } from '../utils/indexCache';
@@ -37,7 +37,7 @@ type Options = {
   onDetailReady: (ready: boolean) => void;
 };
 
-export function ViewportTransitLayer({ map, enabled, selection, ...style }: Options) {
+export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, enabled, selection, ...style }: Options) {
   const options = useRef(style);
   options.current = style;
   const repaint = useRef<(() => void) | undefined>(undefined);
@@ -486,7 +486,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
   }, [map, enabled, selection]);
 
   return null;
-}
+});
 
 function appendRoutePath(path: Path2D, paths: Float32Array[]) {
   for (const points of paths) {

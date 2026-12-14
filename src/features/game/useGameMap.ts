@@ -7,11 +7,9 @@ import type { GameMode } from '../../utils/offlineGame';
 import type { RankedPuzzle } from '../../utils/rankedGame';
 import type { LatLngPoint } from '../../utils/routeDrawingGraph';
 import { loadGameCity } from '../../utils/publishedTransit';
-import { createNetworkContestQuestion } from '../../utils/contestQuestions';
 import { contestRules, type ContestRules } from '../../utils/contestRules';
 import { contestRouteColors } from '../../utils/contestRouteColors';
 import type { AMapMap, AMapNamespace, AMapOverlay, AMapOverlayGroup } from '../../types/amap';
-import { mountContestMap } from '../../utils/contestMap';
 
 type GameOverlay = AMapOverlay;
 type GameMapSdk = AMapNamespace;
@@ -59,7 +57,7 @@ export function useGameMap({
     if (gameState !== 'review' || reviewItem?.mode !== 'city' || reviewItem.networkPaths) return;
     let active = true;
     setReviewNetworkStatus('正在读取复盘线网…');
-    void loadGameCity(reviewItem.targetCity).then(data => {
+    void Promise.all([loadGameCity(reviewItem.targetCity), import('../../utils/contestQuestions')]).then(([data, { createNetworkContestQuestion }]) => {
       if (!active) return;
       const { networkPaths, networkStops } = createNetworkContestQuestion('city', data, contestRules('city', ['fill']), [], '');
       setGameHistory(items => items.map(item => item === reviewItem ? { ...item, networkPaths, networkStops } : item));
@@ -271,11 +269,18 @@ export function useGameMap({
     if (gameState !== 'playing' || gameLoading || !rules || !question || !AMap || !mapInstance || !localGameDrawing
       || (gameMode !== 'line' && gameMode !== 'station' && gameMode !== 'accessibility')) return;
     if (!rules.showBasemap && !accessibilityMapRevealed) return;
-    const cleanup = mountContestMap(mapInstance, AMap, question, gameMode, rules.showStops, gameAnswerPanelRef.current);
-    if (!cleanup) return;
-    setAmapGameDrawing(localGameDrawing);
+    let cancelled = false;
+    let cleanup: (() => void) | undefined;
+    void import('../../utils/contestMap').then(({ mountContestMap }) => {
+      if (cancelled) return;
+      const unmount = mountContestMap(mapInstance, AMap, question, gameMode, rules.showStops, gameAnswerPanelRef.current);
+      if (!unmount) return;
+      cleanup = unmount;
+      setAmapGameDrawing(localGameDrawing);
+    });
     return () => {
-      cleanup();
+      cancelled = true;
+      cleanup?.();
       setAmapGameDrawing(null);
     };
   }, [gameState, gameLoading, gameMode, accessibilityMapRevealed, localGameDrawing, mapInstance]);
