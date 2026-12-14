@@ -66,7 +66,6 @@ export function graphFromBusLine(line: BusLine): DrawingGraph {
 
   const nodes: DrawnNode[] = [];
   const edges: DrawnEdge[] = [];
-  let previous = 0;
 
   const firstStop = stops[0];
   const startsAtFirstStop = Boolean(
@@ -79,24 +78,64 @@ export function graphFromBusLine(line: BusLine): DrawingGraph {
     nodes.push({ id: 'start', lng: path[0][0], lat: path[0][1], isStop: false, name: '' });
   }
 
+  let prevSeg = 0;
+  let prevT = 0;
+  let prevPt: LatLngPoint = { lng: path[0][0], lat: path[0][1] };
+  const lastSegIdx = Math.max(0, path.length - 2);
+
+  const pushUnique = (list: LatLngPoint[], pt: LatLngPoint) => {
+    const prev = list[list.length - 1];
+    if (!prev || prev.lng !== pt.lng || prev.lat !== pt.lat) list.push(pt);
+  };
+
   for (const [i, stop] of stops.entries()) {
     const { lng, lat } = stop.location;
-    let index = previous;
+    let bestSeg = prevSeg;
+    let bestT = prevT;
+    let bestPt: LatLngPoint = prevPt;
     let bestDist = Infinity;
-    for (let j = previous; j < path.length; j++) {
-      const d = (path[j][0] - lng) ** 2 + (path[j][1] - lat) ** 2;
-      if (d < bestDist) {
-        index = j;
-        bestDist = d;
+
+    if (path.length === 1) {
+      bestPt = { lng: path[0][0], lat: path[0][1] };
+    } else {
+      for (let j = prevSeg; j <= lastSegIdx; j++) {
+        const ax = path[j][0];
+        const ay = path[j][1];
+        const bx = path[j + 1][0];
+        const by = path[j + 1][1];
+        const dx = bx - ax;
+        const dy = by - ay;
+        const lenSq = dx * dx + dy * dy;
+        const minT = j === prevSeg ? prevT : 0;
+        let t = minT;
+        if (lenSq > 0) {
+          const rawT = ((lng - ax) * dx + (lat - ay) * dy) / lenSq;
+          t = rawT < minT ? minT : rawT > 1 ? 1 : rawT;
+        }
+        const px = t <= 0 ? ax : t >= 1 ? bx : ax + t * dx;
+        const py = t <= 0 ? ay : t >= 1 ? by : ay + t * dy;
+        const d = (px - lng) ** 2 + (py - lat) ** 2;
+        if (d < bestDist) {
+          bestDist = d;
+          bestSeg = j;
+          bestT = t;
+          bestPt = { lng: px, lat: py };
+          if (d === 0) break;
+        }
       }
-      if (d === 0) break;
     }
+
     const id = `${String(stop.id || 'stop')}:${i}`;
     const node: DrawnNode = { id, lng, lat, name: stop.name, isStop: true };
     const prevNode = nodes[nodes.length - 1];
     nodes.push(node);
     if (prevNode) {
-      const slice = path.slice(previous, index + 1).map(([pLng, pLat]) => ({ lng: pLng, lat: pLat }));
+      const slice: LatLngPoint[] = [];
+      pushUnique(slice, prevPt);
+      for (let k = prevSeg + 1; k <= bestSeg; k++) {
+        pushUnique(slice, { lng: path[k][0], lat: path[k][1] });
+      }
+      pushUnique(slice, bestPt);
       edges.push({
         id: `edge_${prevNode.id}_${id}`,
         fromId: prevNode.id,
@@ -104,7 +143,9 @@ export function graphFromBusLine(line: BusLine): DrawingGraph {
         path: slice.length >= 2 ? slice : [{ lng: prevNode.lng, lat: prevNode.lat }, { lng, lat }],
       });
     }
-    previous = index;
+    prevSeg = bestSeg;
+    prevT = bestT;
+    prevPt = bestPt;
   }
 
   const lastPath = path[path.length - 1];
@@ -117,7 +158,11 @@ export function graphFromBusLine(line: BusLine): DrawingGraph {
   if (!endsAtLastStop && lastNode) {
     const endNode: DrawnNode = { id: 'end', lng: lastPath[0], lat: lastPath[1], name: '', isStop: false };
     nodes.push(endNode);
-    const slice = path.slice(previous).map(([pLng, pLat]) => ({ lng: pLng, lat: pLat }));
+    const slice: LatLngPoint[] = [];
+    pushUnique(slice, prevPt);
+    for (let k = prevSeg + 1; k < path.length; k++) {
+      pushUnique(slice, { lng: path[k][0], lat: path[k][1] });
+    }
     edges.push({
       id: `edge_${lastNode.id}_end`,
       fromId: lastNode.id,

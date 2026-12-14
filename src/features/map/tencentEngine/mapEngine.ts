@@ -49,13 +49,8 @@ declare global {
 let tmapLoadPromise: Promise<TMapGlobal> | null = null;
 let loadedTmapKey = '';
 
-function loadTMapScript(key: string): Promise<TMapGlobal> {
-  if (typeof window === 'undefined') return Promise.reject(new Error('No browser window'));
-  if (window.TMap && (!key || loadedTmapKey === key)) return Promise.resolve(window.TMap);
-  if (tmapLoadPromise && loadedTmapKey === key) return tmapLoadPromise;
-  if (!key) return Promise.reject(new Error('未配置腾讯地图 Key（VITE_TENCENT_MAP_KEY / TENCENT_MAP_KEY）。'));
-  loadedTmapKey = key;
-  tmapLoadPromise = new Promise<TMapGlobal>((resolve, reject) => {
+function injectTMapScriptOnce(key: string): Promise<TMapGlobal> {
+  return new Promise<TMapGlobal>((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>('script[data-busline-tmap="1"]');
     if (existing) existing.remove();
     const script = document.createElement('script');
@@ -64,16 +59,28 @@ function loadTMapScript(key: string): Promise<TMapGlobal> {
     script.src = `https://map.qq.com/api/gljs?v=1.exp&key=${encodeURIComponent(key)}`;
     script.onload = () => {
       if (window.TMap) resolve(window.TMap);
-      else {
-        tmapLoadPromise = null;
-        reject(new Error('腾讯地图 GL SDK 初始化失败'));
-      }
+      else reject(new Error('腾讯地图 GL SDK 初始化失败'));
     };
     script.onerror = () => {
-      tmapLoadPromise = null;
       reject(new Error('腾讯地图 GL SDK 加载失败'));
     };
     document.head.appendChild(script);
+  });
+}
+
+function loadTMapScript(key: string): Promise<TMapGlobal> {
+  if (typeof window === 'undefined') return Promise.reject(new Error('No browser window'));
+  if (window.TMap && (!key || loadedTmapKey === key)) return Promise.resolve(window.TMap);
+  if (tmapLoadPromise && loadedTmapKey === key) return tmapLoadPromise;
+  if (!key) return Promise.reject(new Error('未配置腾讯地图 Key（VITE_TENCENT_MAP_KEY / TENCENT_MAP_KEY）。'));
+  loadedTmapKey = key;
+  tmapLoadPromise = injectTMapScriptOnce(key).catch(async () => {
+    await new Promise(resolve => setTimeout(resolve, 600));
+    if (window.TMap) return window.TMap;
+    return injectTMapScriptOnce(key);
+  }).catch(err => {
+    tmapLoadPromise = null;
+    throw err;
   });
   return tmapLoadPromise;
 }

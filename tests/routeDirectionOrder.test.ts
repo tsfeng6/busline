@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { BusLine } from '../src/types';
 import { orientPublishedRoute } from '../src/utils/routeDirectionOrder';
-import { graphFromBusLine, serializeDrawingGraph } from '../src/utils/routeDrawingGraph';
+import { cutBetweenNodes, graphFromBusLine, serializeDrawingGraph } from '../src/utils/routeDrawingGraph';
 
 const via_stops = [
   { name: '大里新城', location: { lng: 110.1, lat: 22.6 } },
@@ -54,4 +54,27 @@ test('ambiguous endpoint metadata does not reverse the route', () => {
     const line = { ...reverseDirection(), name };
     assert.equal(orientPublishedRoute(line), line, name);
   }
+});
+
+test('graphFromBusLine splits long straight segments cleanly at stop projections with no overshoot stubs when cut', () => {
+  const line: BusLine = {
+    id: 'straight-test',
+    name: '测试路',
+    path: [[116.0, 39.7], [116.1, 39.7]],
+    stops: [],
+    via_stops: [
+      { id: 's0', name: '起点', location: { lng: 116.0, lat: 39.7 } },
+      { id: 's1', name: '高岭北', location: { lng: 116.03, lat: 39.7 } },
+      { id: 's2', name: '马厂', location: { lng: 116.07, lat: 39.7 } },
+      { id: 's3', name: '终点', location: { lng: 116.1, lat: 39.7 } },
+    ],
+  };
+  const graph = graphFromBusLine(line);
+  const { graph: cutGraph, cut } = cutBetweenNodes(graph, 's1:1', 's2:2');
+  assert.equal(cut, true);
+  const leftEdge = cutGraph.edges.find(e => e.toId === 's1:1');
+  const rightEdge = cutGraph.edges.find(e => e.fromId === 's2:2');
+  assert.ok(leftEdge && rightEdge);
+  assert.equal(leftEdge.path.at(-1)?.lng, 116.03);
+  assert.equal(rightEdge.path[0]?.lng, 116.07);
 });

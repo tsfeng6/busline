@@ -44,7 +44,7 @@ export function useMapLifecycle({
     let disposed = false;
 
     const configController = new AbortController();
-    const configTimeout = window.setTimeout(() => configController.abort(), 2500);
+    const configTimeout = window.setTimeout(() => configController.abort(), 12000);
     void mapKeyForPage(configController.signal).then(async key => {
       window.clearTimeout(configTimeout);
       if (disposed) return null;

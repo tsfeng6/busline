@@ -18,47 +18,62 @@ const savedCocomapKey = getSavedCocomapKey();
 export const cocomapServices = savedCocomapKey ? createCocomapSearchServices(cocomapGateway, savedCocomapKey) : null;
 export const amapSearch = (AMap: any) => cocomapServices ?? AMap;
 
-const TENCENT_CONFIG_SESSION_KEY = 'busline_tencent_map_key_v1';
-const TENCENT_CONFIG_TTL_MS = 10 * 60 * 1000;
+const TENCENT_CONFIG_STORAGE_KEY = 'busline_tencent_map_key_v1';
+const TENCENT_CONFIG_TTL_MS = 24 * 60 * 60 * 1000;
 
 let mapConfigTask: Promise<string | null> | undefined;
 
 function readCachedWebKey(): string | null {
-  try {
-    const raw = window.sessionStorage.getItem(TENCENT_CONFIG_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { key?: string; at?: number };
-    if (typeof parsed?.key === 'string' && parsed.key.trim() && typeof parsed.at === 'number' && Date.now() - parsed.at < TENCENT_CONFIG_TTL_MS) {
-      return parsed.key.trim();
+  for (const store of [
+    () => window.localStorage,
+    () => window.sessionStorage,
+  ]) {
+    try {
+      const raw = store().getItem(TENCENT_CONFIG_STORAGE_KEY);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as { key?: string; at?: number };
+      if (typeof parsed?.key === 'string' && parsed.key.trim() && typeof parsed.at === 'number' && Date.now() - parsed.at < TENCENT_CONFIG_TTL_MS) {
+        return parsed.key.trim();
+      }
+    } catch {
+      // Ignore storage errors in private browsing
     }
-  } catch {
-    // Ignore sessionStorage errors in private browsing
   }
   return null;
 }
 
 function writeCachedWebKey(key: string): void {
-  try {
-    window.sessionStorage.setItem(TENCENT_CONFIG_SESSION_KEY, JSON.stringify({ key, at: Date.now() }));
-  } catch {
-    // Ignore sessionStorage write errors
-  }
+  const payload = JSON.stringify({ key, at: Date.now() });
+  try { window.localStorage.setItem(TENCENT_CONFIG_STORAGE_KEY, payload); } catch { /* ignore */ }
+  try { window.sessionStorage.setItem(TENCENT_CONFIG_STORAGE_KEY, payload); } catch { /* ignore */ }
 }
 
-function fetchActiveWebKey(signal?: AbortSignal): Promise<string | null> {
+async function fetchWebKeyOnce(): Promise<string | null> {
+  const response = await fetch('/route-editor/map/tencent-config', { cache: 'no-store' });
+  if (!response.ok) return null;
+  const config = await response.json().catch(() => null) as { key?: unknown } | null;
+  if (typeof config?.key === 'string' && config.key.trim()) {
+    const key = config.key.trim();
+    writeCachedWebKey(key);
+    return key;
+  }
+  return null;
+}
+
+function fetchActiveWebKey(): Promise<string | null> {
   if (!mapConfigTask) {
-    mapConfigTask = fetch('/route-editor/map/tencent-config', { signal, cache: 'no-store' })
-      .then(response => (response.ok ? response.json() : null))
-      .then(config => {
-        if (typeof config?.key === 'string' && config.key.trim()) {
-          const key = config.key.trim();
-          writeCachedWebKey(key);
-          return key;
+    mapConfigTask = (async () => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const key = await fetchWebKeyOnce();
+          if (key) return key;
+        } catch {
+          // Retry once on transient network hiccup
         }
-        return null;
-      })
-      .catch(() => null)
-      .finally(() => { mapConfigTask = undefined; });
+        if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 600));
+      }
+      return null;
+    })().finally(() => { mapConfigTask = undefined; });
   }
   return mapConfigTask;
 }
@@ -75,7 +90,15 @@ export async function mapKeyForPage(signal: AbortSignal) {
     void fetchActiveWebKey();
     return cached;
   }
-  const key = await fetchActiveWebKey(signal);
+  const key = await new Promise<string | null>(resolve => {
+    if (signal.aborted) { resolve(null); return; }
+    const onAbort = () => resolve(null);
+    signal.addEventListener('abort', onAbort, { once: true });
+    void fetchActiveWebKey().then(result => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(result);
+    });
+  });
   if (signal.aborted) return '';
   return key || '';
 }
