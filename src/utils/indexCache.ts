@@ -18,14 +18,20 @@ function canUseCacheStorage(): boolean {
   return typeof window !== 'undefined' && typeof caches !== 'undefined';
 }
 
+function normalizeBaseUrl(baseUrl: string): string {
+  if (!baseUrl || baseUrl === './' || baseUrl === '.') return '/';
+  return baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+}
+
 export function getPublicationCommit(baseUrl: string, forceRefresh = false): Promise<string | null> {
+  const normalizedBase = normalizeBaseUrl(baseUrl);
   if (publicationCommitTask && !forceRefresh && Date.now() - publicationCommitAt < 30_000) {
     return publicationCommitTask;
   }
   publicationCommitAt = Date.now();
   publicationCommitTask = (async () => {
     try {
-      const res = await globalThis.fetch(`${baseUrl}city-data/v1/publication.json`, {
+      const res = await globalThis.fetch(`${normalizedBase}city-data/v1/publication.json`, {
         cache: 'no-cache',
         redirect: 'error',
       });
@@ -44,8 +50,9 @@ export async function fetchVersionedIndexJson<T = unknown>(
   file: string,
   options: { query?: string; signal?: AbortSignal; forceRefresh?: boolean } = {},
 ): Promise<T> {
+  const normalizedBase = normalizeBaseUrl(baseUrl);
   const { query = '', signal, forceRefresh = false } = options;
-  const url = `${baseUrl}city-data/v1/${file}${query}`;
+  const url = `${normalizedBase}city-data/v1/${file}${query}`;
   const dedupKey = `${file}:${query}`;
 
   if (!forceRefresh) {
