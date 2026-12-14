@@ -1,17 +1,25 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { PROVINCE_CITIES } from '../data/provinceCities';
 import { ContributionFields } from '../features/review/ContributionFields';
 import { cityDataKey, normalizeCityDataset } from '../utils/cityDataset';
 import { cleanupRow, deletionItem, type CleanupRow } from '../utils/cityCleanup';
 import { contributionForSubmit, emptyContribution } from '../utils/contributionAgreement';
+import { provinceForCity } from '../utils/localTransit';
 import { routeEditRequest, submitRouteEdit, type EditableLine, type RouteSubmissionItem } from '../utils/routeEditClient';
 import { readCityJSON, sharedCityStaticURL } from '../utils/sharedCityRead';
 
 type City = { cityKey: string; city: string; current: { id: string; lineDirections: number } };
 const field = 'rounded-xl border border-black/10 bg-white px-3 py-2 text-sm';
 const message = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试。';
+const PROVINCE_ORDER = Object.keys(PROVINCE_CITIES);
+
+function resolveProvince(cityName: string) {
+  return provinceForCity(cityName) || (cityName.startsWith('台湾') ? '台湾省' : '其他');
+}
 
 export function AdminCityCleanup() {
   const [cities, setCities] = useState<City[]>([]);
+  const [province, setProvince] = useState('');
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('正在读取城市…');
@@ -22,17 +30,61 @@ export function AdminCityCleanup() {
     ).then(result => {
       const list = result.cities.filter((c): c is City => !!c.current);
       setCities(list.sort((a, b) => a.city.localeCompare(b.city, 'zh-CN')));
-      setStatus(list.length ? '请选择城市' : '暂无城市数据');
+      setStatus(list.length ? '' : '暂无城市数据');
     }).catch(error => { if (!controller.signal.aborted) setStatus(message(error)); });
     return () => controller.abort();
   }, []);
-  const city = cities.find(c => c.cityKey === key);
+
+  const provinceGroups = useMemo(() => {
+    const map = new Map<string, City[]>();
+    for (const item of cities) {
+      const group = resolveProvince(item.city);
+      const list = map.get(group);
+      if (list) list.push(item); else map.set(group, [item]);
+    }
+    return [...map.entries()]
+      .sort(([a], [b]) => {
+        const ia = PROVINCE_ORDER.indexOf(a);
+        const ib = PROVINCE_ORDER.indexOf(b);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return a.localeCompare(b, 'zh-CN');
+      })
+      .map(([name, list]) => ({
+        name,
+        cities: list.sort((a, b) => {
+          const order = PROVINCE_CITIES[name];
+          if (order) {
+            const ia = order.indexOf(a.city);
+            const ib = order.indexOf(b.city);
+            if (ia !== -1 && ib !== -1) return ia - ib;
+            if (ia !== -1) return -1;
+            if (ib !== -1) return 1;
+          }
+          return a.city.localeCompare(b.city, 'zh-CN');
+        }),
+      }));
+  }, [cities]);
+
+  const provinceCities = provinceGroups.find(g => g.name === province)?.cities ?? [];
+  const city = provinceCities.find(c => c.cityKey === key) ?? cities.find(c => c.cityKey === key);
+
   return <section className="space-y-4 rounded-2xl bg-[#fffdf6] p-5 text-[#162743]">
     <div className="flex flex-wrap items-center gap-3">
       <h2 className="font-bold">按城市清理非公交线路</h2>
-      <select aria-label="城市" className={field} disabled={busy} value={key} onChange={e => setKey(e.target.value)}>
-        <option value="">{status}</option>
-        {cities.map(c => <option key={c.cityKey} value={c.cityKey}>{c.city} · {c.current.lineDirections} 个方向</option>)}
+      <select aria-label="省份" className={field} disabled={busy || !provinceGroups.length} value={province} onChange={e => {
+        const nextProvince = e.target.value;
+        setProvince(nextProvince);
+        const list = provinceGroups.find(g => g.name === nextProvince)?.cities ?? [];
+        setKey(list.length === 1 ? list[0].cityKey : '');
+      }}>
+        <option value="">{status || '请选择省份'}</option>
+        {provinceGroups.map(g => <option key={g.name} value={g.name}>{g.name} · {g.cities.length} 个</option>)}
+      </select>
+      <select aria-label="城市" className={field} disabled={busy || !province} value={key} onChange={e => setKey(e.target.value)}>
+        <option value="">{province ? '请选择城市' : '请先选择省份'}</option>
+        {provinceCities.map(c => <option key={c.cityKey} value={c.cityKey}>{c.city} · {c.current.lineDirections} 个方向</option>)}
       </select>
     </div>
     <p className="text-sm text-slate-600">仅检查所选城市。逐方向核对后提交删除申请，审核通过后生效。</p>

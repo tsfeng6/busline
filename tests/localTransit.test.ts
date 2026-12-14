@@ -67,6 +67,9 @@ test('published county centers are explicitly saved government stops, not invent
  const snapshot=data();snapshot.stops.push({id:'generic',name:'地区政府',address:'1路',location:{lng:116,lat:39}});
  const seats=savedCountySeats(snapshot);assert.equal(seats.length,1);assert.equal(seats[0].name,'海淀区');assert.equal(seats[0].source,'government-stop');
  assert.equal(provinceForCity('北京'),'北京市');assert.equal(provinceForCity('阿克苏地区'),'新疆维吾尔自治区');
+ assert.equal(provinceForCity('神农架林区'),'湖北省');assert.equal(provinceForCity('济源市'),'河南省');
+ assert.equal(provinceForCity('仙桃市'),'湖北省');assert.equal(provinceForCity('七台河市'),'黑龙江省');
+ assert.equal(provinceForCity('石河子市'),'新疆维吾尔自治区');assert.equal(provinceForCity('海南诸县'),'海南省');
 });
 test('all offline modes use real saved answers and the chosen city; county windows stay clipped',()=>{
  const snapshot=data(),random=()=>.5;
