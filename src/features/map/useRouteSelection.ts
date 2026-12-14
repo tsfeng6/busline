@@ -49,6 +49,7 @@ export interface UseRouteSelectionOptions {
   mapClickHandlerRef: MutableRefObject<((e: AMapEvent) => void) | null>;
   defaultMapClickHandlerRef: MutableRefObject<((e: AMapEvent) => void) | null>;
   isMinigameActiveRef: MutableRefObject<boolean>;
+  isDrawingModeRef?: MutableRefObject<boolean>;
   showMinigameModal: boolean;
   lineThickness: 'thick' | 'thin';
   currentCity: string;
@@ -125,6 +126,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     mapClickHandlerRef,
     defaultMapClickHandlerRef,
     isMinigameActiveRef,
+    isDrawingModeRef,
     showMinigameModal,
     lineThickness,
     currentCity,
@@ -350,6 +352,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     stopCountCacheRef,
     activeRawMarkersRef,
     isMinigameActiveRef,
+    isDrawingModeRef,
     plannerMapModeRef,
     getRandomPastelColor,
     getStopColor,

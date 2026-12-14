@@ -28,6 +28,7 @@ type HighlightOptions = {
   stopCountCacheRef: RefObject<Map<string, number>>;
   activeRawMarkersRef: RefObject<ReturnType<typeof lazyStopMarker>[]>;
   isMinigameActiveRef: RefObject<boolean>;
+  isDrawingModeRef?: RefObject<boolean>;
   plannerMapModeRef: RefObject<boolean>;
   getRandomPastelColor: () => string;
   getStopColor: (count: number, color: string) => string;
@@ -45,7 +46,7 @@ type HighlightOptions = {
 
 export function createRouteHighlight({
   currentCity, lineThickness, lineGroupRef, markerGroupRef, activeBusLinePolylineRef, allMapStopsRef,
-  stopCountCacheRef, activeRawMarkersRef, isMinigameActiveRef, plannerMapModeRef, getRandomPastelColor, getStopColor,
+  stopCountCacheRef, activeRawMarkersRef, isMinigameActiveRef, isDrawingModeRef, plannerMapModeRef, getRandomPastelColor, getStopColor,
   handlePlannerMapClick, selectPlannerStop, syncStopMarkersToMap, loadStopDetails, loadingDetails, onCache,
   onDisplayed, onActivate, onSegment, onStop,
 }: HighlightOptions) {
@@ -91,6 +92,7 @@ export function createRouteHighlight({
           onActivate(line);
           activeBusLinePolylineRef.current = polyline;
           polyline.on('click', e => {
+            if (isDrawingModeRef?.current) return;
             const clickLngLat: Point = [e.lnglat.getLng(), e.lnglat.getLat()];
             if (handlePlannerMapClick(clickLngLat as Point, map)) return;
 
@@ -194,7 +196,7 @@ export function createRouteHighlight({
           extData: { key: `${stop.location.lng},${stop.location.lat}`, type: 'busLineStop' }
         });
         marker.on('click', async () => {
-          if (isMinigameActiveRef.current) return;
+          if (isMinigameActiveRef.current || isDrawingModeRef?.current) return;
           const stopLatLng = getLatLng(stop.location);
           if (selectPlannerStop({ city: lineCity, name: stop.name, location: stopLatLng }, [line.name]) || handlePlannerMapClick(stopLatLng, map)) return;
 

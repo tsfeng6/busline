@@ -30,6 +30,8 @@ export interface UseCityDataStateOptions {
   activeRawMarkersRef: MutableRefObject<ReturnType<typeof lazyStopMarker>[]>;
   roadStopsDataRef: MutableRefObject<Map<string, any>>;
   isMinigameActiveRef: MutableRefObject<boolean>;
+  isDrawingMode?: boolean;
+  isDrawingModeRef?: MutableRefObject<boolean>;
   foregroundTransitRef: MutableRefObject<boolean>;
   showMinigameModal: boolean;
   showStations: boolean;
@@ -54,6 +56,8 @@ export function useCityDataState(options: UseCityDataStateOptions) {
     activeRawMarkersRef,
     roadStopsDataRef,
     isMinigameActiveRef,
+    isDrawingMode = false,
+    isDrawingModeRef,
     foregroundTransitRef,
     showMinigameModal,
     showStations,
@@ -374,7 +378,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
   function syncStopMarkersToMap(map: AMapMap, _AMap: AMapNamespace) {
     if (!markerGroupRef.current || isMinigameActiveRef.current) return;
 
-    if (!showStations || (map.getZoom() < CITY_DETAIL_ZOOM && !activeBusLine)) {
+    if (isDrawingModeRef?.current || !showStations || (map.getZoom() < CITY_DETAIL_ZOOM && !activeBusLine)) {
       syncLazyMarkers(markerGroupRef.current, []);
       return;
     }
@@ -446,7 +450,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
 
   useEffect(() => {
     if (mapInstance && window.AMap) syncStopMarkersToMap(mapInstance, window.AMap);
-  }, [showStations, mapInstance, activeBusLine]);
+  }, [showStations, mapInstance, activeBusLine, isDrawingMode]);
 
   useEffect(() => {
     const AMap = window.AMap;

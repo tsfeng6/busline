@@ -158,6 +158,7 @@ export default function App({
   const cityData = useCityDataState({
     transit, editorPage, gamePage, mapRef, mapInstance, markerGroupRef, communityRoutesRef, allMapStopsRef,
     fetchedLinesCache, activeRawMarkersRef, roadStopsDataRef, isMinigameActiveRef: game.isMinigameActiveRef,
+    isDrawingMode, isDrawingModeRef,
     foregroundTransitRef: foregroundTransitRefBridge, showMinigameModal: game.showMinigameModal,
     showStations: prefs.showStations, activeBusLine, lineThickness,
     setGameCity: game.setGameCity, setGameProvince: game.setGameProvince, setGameCountyProvince: game.setGameCountyProvince,
@@ -286,7 +287,7 @@ export default function App({
     roadOverlaysRef, roadStopMarkersRef, activeRawMarkersRef, roadStopsDataRef, activeBusLinePolylineRef,
     allMapStopsRef, fetchedLinesCache, stopCountCacheRef, searchVersionRef, isClearedRef,
     selectedViewportRoutesRef, viewportSelectionRef, mapClickHandlerRef, defaultMapClickHandlerRef,
-    isMinigameActiveRef: game.isMinigameActiveRef, showMinigameModal, lineThickness, currentCity,
+    isMinigameActiveRef: game.isMinigameActiveRef, isDrawingModeRef, showMinigameModal, lineThickness, currentCity,
     setCurrentCity: cityData.setCurrentCity, setLoading: cityData.setLoading, setIsSearching: cityData.setIsSearching,
     setCityDataNotice, hasLocalRoutes: cityData.hasLocalRoutes, setHasLocalRoutes: cityData.setHasLocalRoutes,
     cacheUpdateTick: cityData.cacheUpdateTick, setCacheUpdateTick: cityData.setCacheUpdateTick,
@@ -302,6 +303,12 @@ export default function App({
     stationConnectivityCard, setStationConnectivityCard, boxSelectedStops, setBoxSelectedStops, parseLineInfo,
   });
   handleManualSearchRef.current = routeSel.handleManualSearch;
+
+  useEffect(() => {
+    if (!isDrawingMode) return;
+    routeSel.setSelectedStop(null);
+    routeSel.setSelectionPos(null);
+  }, [isDrawingMode]);
 
   const { foregroundTransit, foregroundTransitRef } = useTransitEmphasis(
     routeSel.plannerRouteVisible || Boolean(activeBusLine) || coverage.coverageActive
