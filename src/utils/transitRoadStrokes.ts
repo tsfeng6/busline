@@ -4,10 +4,11 @@ import { TRANSIT_TILE_EXTENT, tileLngLat, type TileRoute, type TransitTile } fro
 type Point = { x: number; y: number };
 type Segment = { a: Point; b: Point; dx: number; dy: number; length: number; path: number };
 type Match = Point & { path: number; distance: number; offset: number };
-type Sample = Point & { distance: number; vertex: boolean; narrow?: Match; wide?: Match };
+type Sample = Point & { distance: number; vertex: boolean; match?: Match };
 
-const narrowDistance = 8;
-const wideDistance = 10;
+// Tiles have no elevation or road IDs. A long parallel run is not evidence
+// of a shared road (e.g. an expressway and its frontage road).
+const alignmentToleranceMeters = 2;
 const stepMeters = 9;
 const maxSamples = 60000;
 const maxChecks = 1500000;
@@ -30,7 +31,7 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
 
   const [, latitude] = tileLngLat([tile.x + .5, tile.y + .5], tile.z);
   const units = TRANSIT_TILE_EXTENT * 2 ** tile.z / (40075017 * Math.cos(latitude * Math.PI / 180));
-  const radius = wideDistance * units;
+  const radius = alignmentToleranceMeters * units;
   const step = stepMeters * units;
   const cellSize = 32 * units;
   const stride = Math.ceil(TRANSIT_TILE_EXTENT / cellSize) + 4;
@@ -65,13 +66,13 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
     }
   }
 
-  function findMatches(point: Point, ux: number, uy: number) {
-    let narrow: Match | undefined, wide: Match | undefined;
+  function findMatch(point: Point, ux: number, uy: number) {
+    let nearest: Match | undefined;
     const boundary = onTileEdge(point);
     for (let x = Math.floor((point.x - radius) / cellSize); x <= Math.floor((point.x + radius) / cellSize); x++) {
       for (let y = Math.floor((point.y - radius) / cellSize); y <= Math.floor((point.y + radius) / cellSize); y++) {
         for (const segment of grid.get(cell(x, y)) ?? []) {
-          if (++checks > maxChecks) return { narrow, wide };
+          if (++checks > maxChecks) return nearest;
           const { a, b, dx, dy, length, path } = segment;
           // Parallel segments facing the other way belong to a separate carriageway.
           if ((dx * ux + dy * uy) / length < angleCosine) continue;
@@ -84,18 +85,13 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
           }
           const distance = Math.hypot(px - point.x, py - point.y);
           if (distance > radius) continue;
-          const nearer = distance <= narrowDistance * units && (!narrow || distance < narrow.distance);
-          // Use a consistent reference when several tracks share the same direction.
-          const preferred = !wide || path < wide.path || (path === wide.path && distance < wide.distance);
-          if (nearer || preferred) {
-            const match = { x: px, y: py, path, distance, offset: ((py - point.y) * ux - (px - point.x) * uy) / units };
-            if (nearer) narrow = match;
-            if (preferred) wide = match;
+          if (!nearest || distance < nearest.distance) {
+            nearest = { x: px, y: py, path, distance, offset: ((py - point.y) * ux - (px - point.x) * uy) / units };
           }
         }
       }
     }
-    return { narrow, wide };
+    return nearest;
   }
 
   function snap(points: Float32Array, separate = false) {
@@ -118,48 +114,40 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
         const ux = dx / length, uy = dy / length;
         const sample: Sample = { ...point, vertex: j === 0 || j === sections, distance: distance + f * length };
         if (separate) {
-          const opposite = findMatches(point, -ux, -uy).narrow;
+          const opposite = findMatch(point, -ux, -uy);
           if (opposite && opposite.distance <= 0.5 * units && opposite.offset >= -0.001) {
             // Screen Y increases southward. Shift right of the shared centre,
             // tapering at tile edges to keep neighbouring tiles connected.
             const shift = 3 * units;
             const fade = Math.min(1, point.x / (3 * step), point.y / (3 * step),
               (TRANSIT_TILE_EXTENT - point.x) / (3 * step), (TRANSIT_TILE_EXTENT - point.y) / (3 * step));
-            sample.narrow = { ...opposite, distance: shift,
+            sample.match = { ...opposite, distance: shift,
               x: point.x + fade * ((opposite.x - point.x) / 2 - uy * shift),
               y: point.y + fade * ((opposite.y - point.y) / 2 + ux * shift) };
           }
-        } else Object.assign(sample, findMatches(point, ux, uy));
+        } else sample.match = findMatch(point, ux, uy);
         trace.push(sample);
       }
       distance += length;
     }
     const selected = new Map<number, Match>();
-    // Larger offsets need a longer same-direction run and a stable signed offset. This
-    // keeps ordinary crossings and paths fanning out at a junction separate.
-    for (const [mode, minimum, spread] of [['wide', 90, 9], ['narrow', 20, 10]] as const) {
-      if (separate && mode === 'wide') continue;
-      let start = 0;
-      while (start < trace.length) {
-        const first = trace[start][mode];
-        if (!first || selected.has(start)) { start++; continue; }
-        let end = start + 1, low = first.offset, high = first.offset;
-        for (; end < trace.length; end++) {
-          const candidate = trace[end][mode];
-          if (!candidate || candidate.path !== first.path || selected.has(end)) break;
-          const nextLow = Math.min(low, candidate.offset), nextHigh = Math.max(high, candidate.offset);
-          if (nextHigh - nextLow > spread) break;
-          const previous = trace[end - 1][mode]!;
-          const progress = trace[end].distance - trace[end - 1].distance;
-          if (Math.hypot(candidate.x - previous.x, candidate.y - previous.y) > progress * 1.7 + units) break;
-          low = nextLow;
-          high = nextHigh;
-        }
-        if (trace[end - 1].distance - trace[start].distance >= minimum * units) {
-          for (let i = start; i < end; i++) selected.set(i, trace[i][mode]!);
-        }
-        start = end;
+    // Align only sustained overlaps on the same reference path.
+    let start = 0;
+    while (start < trace.length) {
+      const first = trace[start].match;
+      if (!first) { start++; continue; }
+      let end = start + 1;
+      for (; end < trace.length; end++) {
+        const candidate = trace[end].match;
+        if (!candidate || candidate.path !== first.path) break;
+        const previous = trace[end - 1].match!;
+        const progress = trace[end].distance - trace[end - 1].distance;
+        if (Math.hypot(candidate.x - previous.x, candidate.y - previous.y) > progress * 1.7 + units) break;
       }
+      if (trace[end - 1].distance - trace[start].distance >= 20 * units) {
+        for (let i = start; i < end; i++) selected.set(i, trace[i].match!);
+      }
+      start = end;
     }
     if (![...selected.values()].some(match => match.distance > .01)) return points;
     // A partial offset can swap sides twice where a shared road meets a
@@ -179,7 +167,7 @@ export function mergeTransitRoadStrokes(routes: TileRoute[], tile: TransitTile) 
           if (prior && (prior.path !== match.path || Math.abs(prior.offset - match.offset) > 2)) boundary = i;
           if (boundary >= 0) {
             const run = Math.abs(trace[i].distance - trace[boundary].distance);
-            weight[i] = Math.min(weight[i], run / Math.max(3 * step, 5 * match.distance));
+            weight[i] = Math.min(weight[i], run / (3 * step));
           }
         }
       }

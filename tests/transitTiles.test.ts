@@ -43,15 +43,15 @@ test('viewport strokes merge same-direction carriageways and ramps while preserv
   });
   const tile = { z: 15, x: 26982, y: 12410 };
   const main = route('a', 0, 1500, 4096, 1500);
-  const sameDirection = route('ab', 0, 1541, 4096, 1541);
+  const sameDirection = route('ab', 0, 1506, 4096, 1506);
   const opposite = route('b', 4096, 1520, 0, 1520);
   const anotherOpposite = route('bb', 4096, 1525, 0, 1525);
   const distantParallel = route('bc', 0, 1549, 4096, 1549);
-  const diverges = route('c', 400, 1520, 1400, 1520, 2200, 2000);
+  const diverges = route('c', 400, 1506, 1400, 1506, 2200, 2000);
   const crossing = route('d', 900, 1000, 900, 2000);
   const separate = route('e', 300, 1670, 3500, 1670);
   const ramp = route('f', 2100, 2200, 3200, 2700);
-  const sameRamp = route('g', 2100, 2225, 3200, 2725);
+  const sameRamp = route('g', 2100, 2206, 3200, 2706);
   const subway = { ...route('0', 0, 1530, 4096, 1530), name: '地铁1号线' };
   const merged = mergeTransitRoadStrokes([
     separate, opposite, anotherOpposite, main, sameDirection, distantParallel, diverges, crossing, ramp, sameRamp, subway,
@@ -73,7 +73,7 @@ test('viewport strokes merge same-direction carriageways and ramps while preserv
 
 test('a short shared road section consolidates the close strokes and leaves the turn in place', () => {
   const road: TileRoute = { id: 'a', city: '北京', name: 'A', paths: [Float32Array.of(0, 1600, 4096, 1600)] };
-  const turn: TileRoute = { id: 'b', city: '北京', name: 'B', paths: [Float32Array.of(1200, 1620, 1310, 1620, 1800, 2100)] };
+  const turn: TileRoute = { id: 'b', city: '北京', name: 'B', paths: [Float32Array.of(1200, 1606, 1310, 1606, 1800, 2100)] };
   const [display] = mergeTransitRoadStrokes([road, turn], { z: 15, x: 26982, y: 12410 }).get(turn)!;
   assert.deepEqual([...display.slice(0, 2)], [1200, 1600]);
   assert.deepEqual([...display.slice(-2)], [1800, 2100]);
@@ -311,14 +311,14 @@ test('switching between nearby reference lines never cuts diagonally across a st
   const route = (id: string, ...path: number[]): TileRoute => ({
     city: '玉林', id, name: id, paths: [Float32Array.from(path)],
   });
-  const left = route('a', 0, 980, 1800, 980);
-  const right = route('b', 1800, 1020, 4096, 1020);
+  const left = route('a', 0, 994, 1800, 994);
+  const right = route('b', 1800, 1006, 4096, 1006);
   const straight = route('c', 0, 1000, 4096, 1000);
   const result = mergeTransitRoadStrokes([straight, left, right], { z: 15, x: 26982, y: 12410 });
   const path = result.get(straight)![0];
-  assert.equal(path[1], 980);
-  assert.equal(path.at(-1), 1020);
-  for (let i = 3; i < path.length; i += 2) assert.ok(Math.abs(path[i] - path[i - 2]) < 10);
+  assert.equal(path[1], 994);
+  assert.equal(path.at(-1), 1006);
+  for (let i = 3; i < path.length; i += 2) assert.ok(Math.abs(path[i] - path[i - 2]) < 4);
 });
 
 test('Fangshan Yaoshang shared right-angle turn keeps both directions on the junction', () => {
@@ -326,4 +326,16 @@ test('Fangshan Yaoshang shared right-angle turn keeps both directions on the jun
   const inbound = { city: '北京', name: 'F30路', id: 'a', paths: [Float32Array.of(0,3698, 142,3685, 142,3995)] };
   const outbound = { ...inbound, id: 'b', paths: [Float32Array.of(142,4000, 142,3685, 0,3698)] };
   assert.equal(mergeTransitRoadStrokes([inbound, outbound], tile).size, 0);
+});
+
+test('Qingyuan Road keeps elevated and surface routes distinct even through long parallel runs', () => {
+  const tile = { z: 15, x: 26973, y: 12436 };
+  const surface = { city: '北京', name: '366路', id: 'a',
+    paths: [Float32Array.of(3952, 0, 3976, 300, 3998, 600, 4023, 900, 4048, 1200)] };
+  const elevated = { ...surface, name: '兴41路', id: 'b',
+    paths: [Float32Array.of(3983, 0, 4006, 300, 4030, 600, 4056, 900, 4083, 1200)] };
+  for (const first of [surface, elevated]) {
+    const second = first === surface ? elevated : surface;
+    assert.equal(mergeTransitRoadStrokes([{ ...first, id: '0' }, second], tile).size, 0);
+  }
 });
