@@ -147,6 +147,10 @@ export default defineConfig(({ mode }) => {
           target: 'https://busline.cc',
           changeOrigin: true,
         },
+        '/openfreemap': {
+          target: 'https://busline.cc',
+          changeOrigin: true,
+        },
       },
     },
   };

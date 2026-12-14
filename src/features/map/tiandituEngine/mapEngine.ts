@@ -38,7 +38,8 @@ import {
 } from './services';
 
 const ZOOM_OFFSET = 1;
-const OPENFREEMAP_POSITRON_STYLE = 'https://tiles.openfreemap.org/styles/positron';
+const OPENFREEMAP_ORIGIN = 'https://tiles.openfreemap.org/';
+const OPENFREEMAP_POSITRON_STYLE = '/openfreemap/styles/positron';
 const ESRI_SATELLITE_TILES = [
   'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
 ];
@@ -884,6 +885,12 @@ export class TdtMap extends EventEmitter implements AMapMap {
       touchPitch: false,
       fadeDuration: 0,
       maxTileCacheSize: 300,
+      transformRequest: (url: string) => {
+        if (url.startsWith(OPENFREEMAP_ORIGIN)) {
+          return { url: url.replace(OPENFREEMAP_ORIGIN, `${window.location.origin}/openfreemap/`) };
+        }
+        return { url };
+      },
     });
 
     this.vectorCanvas = document.createElement('canvas');
