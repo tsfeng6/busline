@@ -240,7 +240,7 @@
 }
 
 #amap-container .amap-copyright::after {
-  content: "巴士线路图数据来自网络采集和社区贡献，仅供参考，限于个人学习和兴趣研究使用。";
+  content: "巴士线路图数据来自网络采集和社区贡献，仅供参考，限于个人学习和兴趣研究使用。如有侵权或投诉请发送至 hextyrz@gmail.com";
   position: absolute;
   left: calc(100% + 8px);
   bottom: 0;
@@ -251,7 +251,7 @@
   pointer-events: none;
 }
 
-@container busline-map (max-width: 650px) {
+@container busline-map (max-width: 900px) {
   #amap-container .amap-copyright::after {
     left: -72px;
     bottom: 22px;
