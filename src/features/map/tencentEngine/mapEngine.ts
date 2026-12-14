@@ -143,6 +143,30 @@ function pointToSegmentDistSq(px: number, py: number, ax: number, ay: number, bx
   return (px - cx) ** 2 + (py - cy) ** 2;
 }
 
+const MAX_MERCATOR_LAT = 85.05112878;
+const DEG2RAD = Math.PI / 180;
+
+function lngToMercX(lng: number): number {
+  return (lng + 180) / 360;
+}
+
+function latToMercY(lat: number): number {
+  const clamped = lat > MAX_MERCATOR_LAT ? MAX_MERCATOR_LAT : lat < -MAX_MERCATOR_LAT ? -MAX_MERCATOR_LAT : lat;
+  const rad = clamped * DEG2RAD;
+  return 0.5 - Math.log(Math.tan(Math.PI / 4 + rad * 0.5)) / (2 * Math.PI);
+}
+
+interface FrameProjector {
+  width: number;
+  height: number;
+  minLng: number;
+  maxLng: number;
+  minLat: number;
+  maxLat: number;
+  projectX(lng: number): number;
+  projectY(lat: number): number;
+}
+
 abstract class BaseVectorOverlay extends EventEmitter implements AMapOverlay {
   protected map: QqMap | null = null;
   protected visible = true;
@@ -176,8 +200,9 @@ abstract class BaseVectorOverlay extends EventEmitter implements AMapOverlay {
   setZIndex(z: number) { this.zIndex = z; this.map?._scheduleVectorDraw(); }
   setExtData(data: unknown) { this.extData = data; }
   getExtData<T = unknown>(): T { return this.extData as T; }
-  abstract draw(ctx: CanvasRenderingContext2D, map: QqMap): void;
-  hitTest(_px: number, _py: number, _map: QqMap): boolean { return false; }
+  getComplexity(): number { return 1; }
+  abstract draw(ctx: CanvasRenderingContext2D, map: QqMap, proj: FrameProjector): void;
+  hitTest(_px: number, _py: number, _map: QqMap, _proj: FrameProjector): boolean { return false; }
   getBounds(): AMapBounds { return new QqBounds([0, 0], [0, 0]); }
   hasValidBounds(): boolean { return false; }
 }
@@ -198,31 +223,87 @@ function parseMultiPolyline(input: unknown): [number, number][][] {
   return single.length >= 2 ? [single] : [];
 }
 
+interface PolylineSegment {
+  pts: [number, number][];
+  minLng: number;
+  minLat: number;
+  maxLng: number;
+  maxLat: number;
+}
+
 class QqPolyline extends BaseVectorOverlay {
-  private paths: [number, number][][] = [];
+  private segments: PolylineSegment[] = [];
+  private bbox: [number, number, number, number] | null = null;
+  private totalVertices = 0;
+
   constructor(options: Record<string, unknown> = {}) {
     super(options);
-    if (options.path) this.paths = parseMultiPolyline(options.path);
+    if (options.path) this._setParsedPaths(parseMultiPolyline(options.path));
     if (options.map instanceof QqMap) this.setMap(options.map);
   }
+
+  private _setParsedPaths(raw: [number, number][][]) {
+    let minLng = Infinity;
+    let minLat = Infinity;
+    let maxLng = -Infinity;
+    let maxLat = -Infinity;
+    let verts = 0;
+    const segs: PolylineSegment[] = [];
+    for (const pts of raw) {
+      if (pts.length < 2) continue;
+      let sMinLng = Infinity;
+      let sMinLat = Infinity;
+      let sMaxLng = -Infinity;
+      let sMaxLat = -Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const lng = pts[i][0];
+        const lat = pts[i][1];
+        if (lng < sMinLng) sMinLng = lng;
+        if (lng > sMaxLng) sMaxLng = lng;
+        if (lat < sMinLat) sMinLat = lat;
+        if (lat > sMaxLat) sMaxLat = lat;
+      }
+      if (sMinLng < minLng) minLng = sMinLng;
+      if (sMaxLng > maxLng) maxLng = sMaxLng;
+      if (sMinLat < minLat) minLat = sMinLat;
+      if (sMaxLat > maxLat) maxLat = sMaxLat;
+      verts += pts.length;
+      segs.push({ pts, minLng: sMinLng, minLat: sMinLat, maxLng: sMaxLng, maxLat: sMaxLat });
+    }
+    this.segments = segs;
+    this.totalVertices = verts;
+    this.bbox = segs.length ? [minLng, minLat, maxLng, maxLat] : null;
+  }
+
+  override getComplexity(): number { return this.totalVertices; }
+
   setPath(path: unknown) {
-    this.paths = parseMultiPolyline(path);
+    this._setParsedPaths(parseMultiPolyline(path));
     this.map?._scheduleVectorDraw();
   }
   getPath() {
-    if (this.paths.length === 1) return this.paths[0].map(([lng, lat]) => new QqLngLat(lng, lat));
-    return this.paths.map(seg => seg.map(([lng, lat]) => new QqLngLat(lng, lat)));
+    if (this.segments.length === 1) return this.segments[0].pts.map(([lng, lat]) => new QqLngLat(lng, lat));
+    return this.segments.map(seg => seg.pts.map(([lng, lat]) => new QqLngLat(lng, lat)));
   }
   override setOptions(opts: Record<string, unknown>) {
-    if (opts.path) this.paths = parseMultiPolyline(opts.path);
+    if (opts.path) this._setParsedPaths(parseMultiPolyline(opts.path));
     super.setOptions(opts);
   }
-  override getBounds() { return boundsFromPoints(this.paths.flat()) ?? new QqBounds([0, 0], [0, 0]); }
-  override hasValidBounds() { return this.paths.length > 0; }
+  override getBounds() {
+    if (!this.bbox) return new QqBounds([0, 0], [0, 0]);
+    return new QqBounds([this.bbox[0], this.bbox[1]], [this.bbox[2], this.bbox[3]]);
+  }
+  override hasValidBounds() { return this.segments.length > 0; }
 
-  draw(ctx: CanvasRenderingContext2D, map: QqMap) {
-    if (!this.visible || !this.paths.length) return;
-    const projectedSegments = this.paths.map(seg => seg.map(p => map._project(p)));
+  draw(ctx: CanvasRenderingContext2D, _map: QqMap, proj: FrameProjector) {
+    if (!this.visible || !this.segments.length || !this.bbox) return;
+    if (
+      this.bbox[2] < proj.minLng || this.bbox[0] > proj.maxLng
+      || this.bbox[3] < proj.minLat || this.bbox[1] > proj.maxLat
+    ) {
+      return;
+    }
+
     const strokeColor = String(this.options.strokeColor || '#2563eb');
     const strokeWeight = Number(this.options.strokeWeight ?? 4);
     const strokeOpacity = Number(this.options.strokeOpacity ?? 1);
@@ -237,10 +318,29 @@ class QqPolyline extends BaseVectorOverlay {
 
     const trace = () => {
       ctx.beginPath();
-      for (const pts of projectedSegments) {
-        if (pts.length < 2) continue;
-        ctx.moveTo(pts[0][0], pts[0][1]);
-        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      for (let s = 0; s < this.segments.length; s++) {
+        const seg = this.segments[s];
+        if (
+          seg.maxLng < proj.minLng || seg.minLng > proj.maxLng
+          || seg.maxLat < proj.minLat || seg.minLat > proj.maxLat
+        ) {
+          continue;
+        }
+        const pts = seg.pts;
+        const len = pts.length;
+        if (len < 2) continue;
+        let lastX = proj.projectX(pts[0][0]);
+        let lastY = proj.projectY(pts[0][1]);
+        ctx.moveTo(lastX, lastY);
+        const lastIdx = len - 1;
+        for (let i = 1; i < len; i++) {
+          const x = proj.projectX(pts[i][0]);
+          const y = proj.projectY(pts[i][1]);
+          if (i !== lastIdx && Math.abs(x - lastX) < 0.75 && Math.abs(y - lastY) < 0.75) continue;
+          ctx.lineTo(x, y);
+          lastX = x;
+          lastY = y;
+        }
       }
     };
 
@@ -266,50 +366,84 @@ class QqPolyline extends BaseVectorOverlay {
       ctx.strokeStyle = 'rgba(255,255,255,0.92)';
       ctx.lineWidth = Math.max(1.4, strokeWeight * 0.28);
       const spacing = Math.max(36, strokeWeight * 7);
-      for (const pts of projectedSegments) {
+      const sz = Math.max(3, strokeWeight * 0.42);
+      for (let s = 0; s < this.segments.length; s++) {
+        const seg = this.segments[s];
+        if (
+          seg.maxLng < proj.minLng || seg.minLng > proj.maxLng
+          || seg.maxLat < proj.minLat || seg.minLat > proj.maxLat
+        ) {
+          continue;
+        }
+        const pts = seg.pts;
         let carry = spacing * 0.5;
+        let ax = proj.projectX(pts[0][0]);
+        let ay = proj.projectY(pts[0][1]);
         for (let i = 1; i < pts.length; i++) {
-          const [ax, ay] = pts[i - 1];
-          const [bx, by] = pts[i];
+          const bx = proj.projectX(pts[i][0]);
+          const by = proj.projectY(pts[i][1]);
           const segLen = Math.hypot(bx - ax, by - ay);
-          if (segLen < 1) continue;
+          if (segLen < 1) {
+            ax = bx;
+            ay = by;
+            continue;
+          }
           const angle = Math.atan2(by - ay, bx - ax);
           let d = carry;
           while (d <= segLen) {
             const t = d / segLen;
             const x = ax + (bx - ax) * t;
             const y = ay + (by - ay) * t;
-            const sz = Math.max(3, strokeWeight * 0.42);
-            ctx.save();
-            ctx.translate(x, y);
-            ctx.rotate(angle);
-            ctx.beginPath();
-            ctx.moveTo(-sz, -sz * 0.75);
-            ctx.lineTo(sz * 0.4, 0);
-            ctx.lineTo(-sz, sz * 0.75);
-            ctx.stroke();
-            ctx.restore();
+            if (x >= -16 && y >= -16 && x <= proj.width + 16 && y <= proj.height + 16) {
+              ctx.save();
+              ctx.translate(x, y);
+              ctx.rotate(angle);
+              ctx.beginPath();
+              ctx.moveTo(-sz, -sz * 0.75);
+              ctx.lineTo(sz * 0.4, 0);
+              ctx.lineTo(-sz, sz * 0.75);
+              ctx.stroke();
+              ctx.restore();
+            }
             d += spacing;
           }
           carry = d - segLen;
+          ax = bx;
+          ay = by;
         }
       }
     }
     ctx.restore();
   }
 
-  override hitTest(px: number, py: number, map: QqMap): boolean {
-    if (!this.visible || !this.paths.length) return false;
-    if (!this.hasListeners('click') && !this.hasListeners('mouseover') && !this.hasListeners('mouseout')) return false;
+  override hitTest(px: number, py: number, _map: QqMap, proj: FrameProjector): boolean {
+    if (!this.visible || !this.segments.length || !this.bbox) return false;
+    if (
+      this.bbox[2] < proj.minLng || this.bbox[0] > proj.maxLng
+      || this.bbox[3] < proj.minLat || this.bbox[1] > proj.maxLat
+    ) {
+      return false;
+    }
     const threshold = Math.max(7, Number(this.options.strokeWeight ?? 4) / 2 + 4);
     const threshSq = threshold * threshold;
-    for (const seg of this.paths) {
-      if (seg.length < 2) continue;
-      let prev = map._project(seg[0]);
-      for (let i = 1; i < seg.length; i++) {
-        const cur = map._project(seg[i]);
-        if (pointToSegmentDistSq(px, py, prev[0], prev[1], cur[0], cur[1]) <= threshSq) return true;
-        prev = cur;
+    for (let s = 0; s < this.segments.length; s++) {
+      const seg = this.segments[s];
+      if (
+        seg.maxLng < proj.minLng || seg.minLng > proj.maxLng
+        || seg.maxLat < proj.minLat || seg.minLat > proj.maxLat
+      ) {
+        continue;
+      }
+      const pts = seg.pts;
+      if (pts.length < 2) continue;
+      let ax = proj.projectX(pts[0][0]);
+      let ay = proj.projectY(pts[0][1]);
+      for (let i = 1; i < pts.length; i++) {
+        const bx = proj.projectX(pts[i][0]);
+        const by = proj.projectY(pts[i][1]);
+        if (pointToSegmentDistSq(px, py, ax, ay, bx, by) <= threshSq) return true;
+        ax = bx;
+        ay = by;
       }
     }
     return false;
@@ -340,15 +474,16 @@ class QqPolygon extends BaseVectorOverlay {
   override getBounds() { return boundsFromPoints(this.rings.flat()) ?? new QqBounds([0, 0], [0, 0]); }
   override hasValidBounds() { return this.rings.length > 0; }
 
-  draw(ctx: CanvasRenderingContext2D, map: QqMap) {
+  draw(ctx: CanvasRenderingContext2D, _map: QqMap, proj: FrameProjector) {
     if (!this.visible || !this.rings.length) return;
     ctx.save();
     ctx.beginPath();
     for (const ring of this.rings) {
-      const pts = ring.map(p => map._project(p));
-      if (pts.length < 3) continue;
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      if (ring.length < 3) continue;
+      ctx.moveTo(proj.projectX(ring[0][0]), proj.projectY(ring[0][1]));
+      for (let i = 1; i < ring.length; i++) {
+        ctx.lineTo(proj.projectX(ring[i][0]), proj.projectY(ring[i][1]));
+      }
       ctx.closePath();
     }
     const fillOpacity = Number(this.options.fillOpacity ?? 0.3);
@@ -390,10 +525,12 @@ class QqCircleMarker extends BaseVectorOverlay {
   override getBounds() { return (this.center ? boundsFromPoints([this.center]) : undefined) ?? new QqBounds([0, 0], [0, 0]); }
   override hasValidBounds() { return this.center !== null; }
 
-  draw(ctx: CanvasRenderingContext2D, map: QqMap) {
+  draw(ctx: CanvasRenderingContext2D, _map: QqMap, proj: FrameProjector) {
     if (!this.visible || !this.center) return;
-    const [x, y] = map._project(this.center);
+    const x = proj.projectX(this.center[0]);
+    const y = proj.projectY(this.center[1]);
     const radius = Number(this.options.radius ?? 6);
+    if (x < -radius - 6 || y < -radius - 6 || x > proj.width + radius + 6 || y > proj.height + radius + 6) return;
     const fillOpacity = Number(this.options.fillOpacity ?? 1);
     const strokeWeight = Number(this.options.strokeWeight ?? 1);
     const strokeOpacity = Number(this.options.strokeOpacity ?? 1);
@@ -414,10 +551,10 @@ class QqCircleMarker extends BaseVectorOverlay {
     ctx.restore();
   }
 
-  override hitTest(px: number, py: number, map: QqMap): boolean {
+  override hitTest(px: number, py: number, _map: QqMap, proj: FrameProjector): boolean {
     if (!this.visible || !this.center) return false;
-    if (!this.hasListeners('click') && !this.hasListeners('mouseover') && !this.hasListeners('mouseout')) return false;
-    const [x, y] = map._project(this.center);
+    const x = proj.projectX(this.center[0]);
+    const y = proj.projectY(this.center[1]);
     const r = Number(this.options.radius ?? 6) + 5;
     return (px - x) ** 2 + (py - y) ** 2 <= r * r;
   }
@@ -849,54 +986,175 @@ class QqSatelliteLayer implements AMapTileLayer {
   hide() { this.map?._setSatelliteVisible(this.kind, false); }
 }
 
+interface MassMarkItem {
+  lng: number;
+  lat: number;
+  styleIdx: number;
+  raw: Record<string, unknown>;
+}
+
 class QqMassMarks extends BaseVectorOverlay implements AMapMassMarks {
-  private items: Array<{ lnglat: [number, number]; raw: Record<string, unknown> }> = [];
+  private items: MassMarkItem[] = [];
+  private buckets: MassMarkItem[][] = [[], [], []];
+  private bbox: [number, number, number, number] | null = null;
   private opacity = 1;
+  private occGrid: Uint16Array | null = null;
+  private occCols = 0;
+  private occRows = 0;
+  private occStamp = 0;
+
   constructor(data: unknown[] = [], options: Record<string, unknown> = {}) {
     super(options);
     this.setData(data);
   }
+  override getComplexity(): number { return this.items.length; }
   setData(data: unknown[]) {
-    this.items = (Array.isArray(data) ? data : [])
-      .map(d => {
+    const items: MassMarkItem[] = [];
+    const buckets: MassMarkItem[][] = [[], [], []];
+    let minLng = Infinity;
+    let minLat = Infinity;
+    let maxLng = -Infinity;
+    let maxLat = -Infinity;
+    if (Array.isArray(data)) {
+      for (let i = 0; i < data.length; i++) {
+        const d = data[i];
         const rec = (d && typeof d === 'object' ? d : {}) as Record<string, unknown>;
         const pair = extractPair(rec.lnglat as AMapLngLatLike);
-        return pair ? { lnglat: pair, raw: rec } : null;
-      })
-      .filter((x): x is { lnglat: [number, number]; raw: Record<string, unknown> } => x !== null);
+        if (!pair) continue;
+        const lng = pair[0];
+        const lat = pair[1];
+        const rawStyle = typeof rec.style === 'number' ? rec.style : 0;
+        const styleIdx = rawStyle >= 0 && rawStyle < 3 ? rawStyle : 0;
+        const item: MassMarkItem = { lng, lat, styleIdx, raw: rec };
+        items.push(item);
+        buckets[styleIdx].push(item);
+        if (lng < minLng) minLng = lng;
+        if (lng > maxLng) maxLng = lng;
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+      }
+    }
+    this.items = items;
+    this.buckets = buckets;
+    this.bbox = items.length ? [minLng, minLat, maxLng, maxLat] : null;
     this.map?._scheduleVectorDraw();
   }
   setStyle(style: unknown) { this.options.style = style; this.map?._scheduleVectorDraw(); }
   setOpacity(opacity: number) { this.opacity = opacity; this.map?._scheduleVectorDraw(); }
-  clear() { this.items = []; this.map?._scheduleVectorDraw(); }
-  draw(ctx: CanvasRenderingContext2D, map: QqMap) {
-    if (!this.visible || !this.items.length || this.opacity <= 0) return;
+  clear() {
+    this.items = [];
+    this.buckets = [[], [], []];
+    this.bbox = null;
+    this.map?._scheduleVectorDraw();
+  }
+  draw(ctx: CanvasRenderingContext2D, _map: QqMap, proj: FrameProjector) {
+    if (!this.visible || !this.items.length || this.opacity <= 0 || !this.bbox) return;
+    if (
+      this.bbox[2] < proj.minLng || this.bbox[0] > proj.maxLng
+      || this.bbox[3] < proj.minLat || this.bbox[1] > proj.maxLat
+    ) {
+      return;
+    }
+
     const styleColors = ['#1d4ed8', '#0d9488', '#d97706'];
+    const radius = this.items.length > 2000 ? 2.6 : 3.5;
+    const useGrid = this.items.length > 1500;
+    const w = proj.width;
+    const h = proj.height;
+    let occGrid = this.occGrid;
+    let cols = this.occCols;
+    if (useGrid) {
+      const needCols = Math.ceil(w / 2) + 2;
+      const needRows = Math.ceil(h / 2) + 2;
+      if (!occGrid || this.occCols !== needCols || this.occRows !== needRows) {
+        occGrid = new Uint16Array(needCols * needRows);
+        this.occGrid = occGrid;
+        this.occCols = needCols;
+        this.occRows = needRows;
+        this.occStamp = 0;
+      }
+      cols = needCols;
+    }
+
     ctx.save();
     ctx.globalAlpha = this.opacity;
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1;
-    const size = map.getSize();
-    const radius = this.items.length > 2000 ? 2.6 : 3.5;
-    for (const item of this.items) {
-      const [x, y] = map._project(item.lnglat);
-      if (x < -10 || y < -10 || x > size.width + 10 || y > size.height + 10) continue;
-      const styleIdx = typeof item.raw.style === 'number' ? item.raw.style : 0;
-      ctx.fillStyle = styleColors[styleIdx] || styleColors[0];
+
+    // Draw lower priority (2-transfer orange) first, then 1-transfer teal, then direct blue on top
+    for (let b = 2; b >= 0; b--) {
+      const bucket = this.buckets[b];
+      if (!bucket.length) continue;
+      let stamp = 0;
+      if (useGrid && occGrid) {
+        this.occStamp = (this.occStamp + 1) & 0xffff;
+        if (this.occStamp === 0) {
+          occGrid.fill(0);
+          this.occStamp = 1;
+        }
+        stamp = this.occStamp;
+      }
+      ctx.fillStyle = styleColors[b];
       ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      let drawn = 0;
+      for (let i = 0; i < bucket.length; i++) {
+        const item = bucket[i];
+        if (
+          item.lng < proj.minLng || item.lng > proj.maxLng
+          || item.lat < proj.minLat || item.lat > proj.maxLat
+        ) {
+          continue;
+        }
+        const x = proj.projectX(item.lng);
+        const y = proj.projectY(item.lat);
+        if (x < -8 || y < -8 || x > w + 8 || y > h + 8) continue;
+        if (useGrid && occGrid) {
+          const gx = (x + 2) >> 1;
+          const gy = (y + 2) >> 1;
+          if (gx >= 0 && gx < cols && gy >= 0 && gy < this.occRows) {
+            const idx = gy * cols + gx;
+            if (occGrid[idx] === stamp) continue;
+            occGrid[idx] = stamp;
+          }
+        }
+        ctx.moveTo(x + radius, y);
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        drawn++;
+      }
+      if (drawn > 0) {
+        ctx.fill();
+        if (drawn <= 1200) ctx.stroke();
+      }
     }
     ctx.restore();
   }
-  hitItem(px: number, py: number, map: QqMap): { lnglat: [number, number]; raw: Record<string, unknown> } | null {
-    if (!this.visible || !this.items.length) return null;
-    for (const item of this.items) {
-      const [x, y] = map._project(item.lnglat);
-      if ((px - x) ** 2 + (py - y) ** 2 <= 64) return item;
+  hitItem(px: number, py: number, _map: QqMap, proj: FrameProjector): { lnglat: [number, number]; raw: Record<string, unknown> } | null {
+    if (!this.visible || !this.items.length || !this.bbox) return null;
+    if (
+      this.bbox[2] < proj.minLng || this.bbox[0] > proj.maxLng
+      || this.bbox[3] < proj.minLat || this.bbox[1] > proj.maxLat
+    ) {
+      return null;
     }
-    return null;
+    let best: MassMarkItem | null = null;
+    let bestDistSq = 64;
+    for (let i = 0; i < this.items.length; i++) {
+      const item = this.items[i];
+      if (
+        item.lng < proj.minLng || item.lng > proj.maxLng
+        || item.lat < proj.minLat || item.lat > proj.maxLat
+      ) {
+        continue;
+      }
+      const x = proj.projectX(item.lng);
+      const y = proj.projectY(item.lat);
+      const dSq = (px - x) * (px - x) + (py - y) * (py - y);
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        best = item;
+      }
+    }
+    return best ? { lnglat: [best.lng, best.lat], raw: best.raw } : null;
   }
 }
 
@@ -907,6 +1165,12 @@ export class QqMap extends EventEmitter implements AMapMap {
   private overlayRoot: HTMLDivElement;
   private vectorCanvas: HTMLCanvasElement;
   private vectorCtx: CanvasRenderingContext2D | null;
+  private vectorSnapshotCanvas: HTMLCanvasElement | null = null;
+  private vectorSnapshotCtx: CanvasRenderingContext2D | null = null;
+  private vectorSnapshotNw: [number, number] | null = null;
+  private vectorSnapshotSe: [number, number] | null = null;
+  private vectorSnapshotValid = false;
+  private isGesturing = false;
   private vectorOverlays = new Set<BaseVectorOverlay>();
   private customLayers = new Set<QqCustomLayer>();
   private tileCanvasLayers = new Set<QqCustomTileLayer>();
@@ -981,12 +1245,16 @@ export class QqMap extends EventEmitter implements AMapMap {
     this.tmap.on('panstart', () => {
       if (!panning) {
         panning = true;
+        this.isGesturing = true;
+        this._captureVectorSnapshot();
         this.emit('movestart', { lnglat: this.getCenter() });
       }
     });
     this.tmap.on('pan', () => {
       if (!panning) {
         panning = true;
+        this.isGesturing = true;
+        this._captureVectorSnapshot();
         this.emit('movestart', { lnglat: this.getCenter() });
       }
       scheduleFrame();
@@ -995,6 +1263,10 @@ export class QqMap extends EventEmitter implements AMapMap {
       panSettleTimer = window.setTimeout(() => {
         if (!panning) return;
         panning = false;
+        if (!zooming) {
+          this.isGesturing = false;
+          this._invalidateVectorSnapshot();
+        }
         scheduleFrame();
         this.emit('moveend', { lnglat: this.getCenter() });
       }, 160);
@@ -1002,12 +1274,18 @@ export class QqMap extends EventEmitter implements AMapMap {
     this.tmap.on('panend', () => {
       window.clearTimeout(panSettleTimer);
       panning = false;
+      if (!zooming) {
+        this.isGesturing = false;
+        this._invalidateVectorSnapshot();
+      }
       scheduleFrame();
       this.emit('moveend', { lnglat: this.getCenter() });
     });
     this.tmap.on('zoom', () => {
       if (!zooming) {
         zooming = true;
+        this.isGesturing = true;
+        this._captureVectorSnapshot();
         this.emit('zoomstart', { lnglat: this.getCenter() });
       }
       scheduleFrame();
@@ -1015,6 +1293,10 @@ export class QqMap extends EventEmitter implements AMapMap {
       window.clearTimeout(zoomSettleTimer);
       zoomSettleTimer = window.setTimeout(() => {
         zooming = false;
+        if (!panning) {
+          this.isGesturing = false;
+          this._invalidateVectorSnapshot();
+        }
         const z = this.getZoom();
         if (Math.abs(z - lastZoom) > 0.001) lastZoom = z;
         scheduleFrame();
@@ -1023,6 +1305,8 @@ export class QqMap extends EventEmitter implements AMapMap {
     });
     this.tmap.on('idle', () => {
       if (panning || zooming) return;
+      this.isGesturing = false;
+      this._invalidateVectorSnapshot();
       scheduleFrame();
       this.emit('moveend', { lnglat: this.getCenter() });
     });
@@ -1030,6 +1314,7 @@ export class QqMap extends EventEmitter implements AMapMap {
       scheduleFrame();
     });
     this.tmap.on('resize', () => {
+      this._invalidateVectorSnapshot();
       scheduleFrame();
       this.emit('resize', { lnglat: this.getCenter() });
     });
@@ -1041,10 +1326,11 @@ export class QqMap extends EventEmitter implements AMapMap {
       const lnglat = new QqLngLat(lng, lat);
       const [px, py] = this._project([lng, lat]);
       const pixel = new QqPixel(px, py);
-      const hit = this._findTopHit(px, py);
+      const proj = this._createFrameProjector();
+      const hit = this._findTopHit(px, py, 'click', proj);
       if (hit) {
         if (hit instanceof QqMassMarks) {
-          const item = hit.hitItem(px, py, this);
+          const item = hit.hitItem(px, py, this, proj);
           if (item) hit.emit('click', { lnglat, pixel, target: hit, data: item.raw, originEvent: e?.originalEvent });
           if (hit.options.bubble !== true) return;
         } else {
@@ -1056,23 +1342,39 @@ export class QqMap extends EventEmitter implements AMapMap {
     });
 
     this.tmap.on('mousemove', (e: any) => {
+      const hasMapMove = this.hasListeners('mousemove');
+      let hasOverlayHover = false;
+      if (!panning && !zooming) {
+        for (const overlay of this.vectorOverlays) {
+          if (overlay.hasListeners('mouseover') || overlay.hasListeners('mouseout')) {
+            hasOverlayHover = true;
+            break;
+          }
+        }
+      }
+      if (!hasMapMove && !hasOverlayHover) return;
       const lat = e?.latLng?.getLat?.() ?? e?.latLng?.lat;
       const lng = e?.latLng?.getLng?.() ?? e?.latLng?.lng;
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
       const lnglat = new QqLngLat(lng, lat);
       const [px, py] = this._project([lng, lat]);
       const pixel = new QqPixel(px, py);
-      const hit = this._findTopHit(px, py);
-      if (hit !== this.hoveredOverlay) {
-        if (this.hoveredOverlay) {
-          this.hoveredOverlay.emit('mouseout', { lnglat, pixel, target: this.hoveredOverlay, originEvent: e?.originalEvent });
-        }
-        this.hoveredOverlay = hit;
-        if (hit) {
-          hit.emit('mouseover', { lnglat, pixel, target: hit, originEvent: e?.originalEvent });
+      if (hasOverlayHover) {
+        const proj = this._createFrameProjector();
+        const hit = this._findTopHit(px, py, 'hover', proj);
+        if (hit !== this.hoveredOverlay) {
+          if (this.hoveredOverlay) {
+            this.hoveredOverlay.emit('mouseout', { lnglat, pixel, target: this.hoveredOverlay, originEvent: e?.originalEvent });
+          }
+          this.hoveredOverlay = hit;
+          if (hit) {
+            hit.emit('mouseover', { lnglat, pixel, target: hit, originEvent: e?.originalEvent });
+          }
         }
       }
-      this.emit('mousemove', { lnglat, pixel, originEvent: e?.originalEvent });
+      if (hasMapMove) {
+        this.emit('mousemove', { lnglat, pixel, originEvent: e?.originalEvent });
+      }
     });
 
     this.tmap.on('mousedown', (e: any) => {
@@ -1115,6 +1417,7 @@ export class QqMap extends EventEmitter implements AMapMap {
 
   _scheduleVectorDraw() {
     if (this.destroyed) return;
+    this._invalidateVectorSnapshot();
     cancelAnimationFrame(this.vectorRaf);
     this.vectorRaf = requestAnimationFrame(() => this._drawVectors());
   }
@@ -1128,6 +1431,95 @@ export class QqMap extends EventEmitter implements AMapMap {
     }
   }
 
+  private _hasHeavyVectors(): boolean {
+    let total = 0;
+    for (const overlay of this.vectorOverlays) {
+      total += overlay.getComplexity();
+      if (total > 800) return true;
+    }
+    return false;
+  }
+
+  private _invalidateVectorSnapshot() {
+    this.vectorSnapshotValid = false;
+  }
+
+  private _captureVectorSnapshot() {
+    if (this.vectorSnapshotValid || !this._hasHeavyVectors()) return;
+    const w = this.vectorCanvas.width;
+    const h = this.vectorCanvas.height;
+    if (w <= 0 || h <= 0) return;
+    try {
+      const bounds = this.getBounds();
+      const sw = bounds.getSouthWest();
+      const ne = bounds.getNorthEast();
+      if (!this.vectorSnapshotCanvas) {
+        this.vectorSnapshotCanvas = document.createElement('canvas');
+        this.vectorSnapshotCtx = this.vectorSnapshotCanvas.getContext('2d');
+      }
+      if (!this.vectorSnapshotCtx) return;
+      if (this.vectorSnapshotCanvas.width !== w || this.vectorSnapshotCanvas.height !== h) {
+        this.vectorSnapshotCanvas.width = w;
+        this.vectorSnapshotCanvas.height = h;
+      }
+      this.vectorSnapshotCtx.setTransform(1, 0, 0, 1, 0, 0);
+      this.vectorSnapshotCtx.clearRect(0, 0, w, h);
+      this.vectorSnapshotCtx.drawImage(this.vectorCanvas, 0, 0);
+      this.vectorSnapshotNw = [sw.lng, ne.lat];
+      this.vectorSnapshotSe = [ne.lng, sw.lat];
+      this.vectorSnapshotValid = true;
+    } catch {
+      this.vectorSnapshotValid = false;
+    }
+  }
+
+  private _createFrameProjector(): FrameProjector {
+    const size = this.getSize();
+    try {
+      const bounds = this.getBounds();
+      const sw = bounds.getSouthWest();
+      const ne = bounds.getNorthEast();
+      const mxSW = lngToMercX(sw.lng);
+      const mxNE = lngToMercX(ne.lng);
+      const mySW = latToMercY(sw.lat);
+      const myNE = latToMercY(ne.lat);
+      const dmx = mxNE - mxSW;
+      const dmy = myNE - mySW;
+      if (Math.abs(dmx) > 1e-10 && Math.abs(dmy) > 1e-10) {
+        const pSW = this._project([sw.lng, sw.lat]);
+        const pNE = this._project([ne.lng, ne.lat]);
+        const scaleX = (pNE[0] - pSW[0]) / dmx;
+        const scaleY = (pNE[1] - pSW[1]) / dmy;
+        const x0 = pSW[0];
+        const y0 = pSW[1];
+        const lngPad = Math.max(0.02, Math.abs(ne.lng - sw.lng) * 0.15);
+        const latPad = Math.max(0.02, Math.abs(ne.lat - sw.lat) * 0.15);
+        return {
+          width: size.width,
+          height: size.height,
+          minLng: Math.min(sw.lng, ne.lng) - lngPad,
+          maxLng: Math.max(sw.lng, ne.lng) + lngPad,
+          minLat: Math.min(sw.lat, ne.lat) - latPad,
+          maxLat: Math.max(sw.lat, ne.lat) + latPad,
+          projectX: (lng: number) => x0 + (lngToMercX(lng) - mxSW) * scaleX,
+          projectY: (lat: number) => y0 + (latToMercY(lat) - mySW) * scaleY,
+        };
+      }
+    } catch {
+      // Fall back to direct SDK projection if bounds are unavailable
+    }
+    return {
+      width: size.width,
+      height: size.height,
+      minLng: -180,
+      maxLng: 180,
+      minLat: -90,
+      maxLat: 90,
+      projectX: (lng: number) => this._project([lng, 0])[0],
+      projectY: (lat: number) => this._project([0, lat])[1],
+    };
+  }
+
   private _drawVectors() {
     if (this.destroyed || !this.vectorCtx) return;
     const size = this.getSize();
@@ -1139,20 +1531,50 @@ export class QqMap extends EventEmitter implements AMapMap {
       this.vectorCanvas.height = h;
       this.vectorCanvas.style.width = `${size.width}px`;
       this.vectorCanvas.style.height = `${size.height}px`;
+      this._invalidateVectorSnapshot();
     }
     const ctx = this.vectorCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.width, size.height);
+    if (!this.vectorOverlays.size) return;
+
+    if (
+      this.isGesturing
+      && this.vectorSnapshotValid
+      && this.vectorSnapshotCanvas
+      && this.vectorSnapshotNw
+      && this.vectorSnapshotSe
+    ) {
+      const tl = this._project(this.vectorSnapshotNw);
+      const br = this._project(this.vectorSnapshotSe);
+      const dw = br[0] - tl[0];
+      const dh = br[1] - tl[1];
+      if (Number.isFinite(dw) && Number.isFinite(dh) && dw > 1 && dh > 1) {
+        ctx.drawImage(this.vectorSnapshotCanvas, tl[0], tl[1], dw, dh);
+        return;
+      }
+    }
+
+    const proj = this._createFrameProjector();
     const sorted = [...this.vectorOverlays].sort((a, b) => a.zIndex - b.zIndex);
-    for (const overlay of sorted) overlay.draw(ctx, this);
+    for (const overlay of sorted) overlay.draw(ctx, this, proj);
   }
 
-  private _findTopHit(px: number, py: number): BaseVectorOverlay | null {
+  private _findTopHit(
+    px: number,
+    py: number,
+    mode: 'click' | 'hover',
+    proj: FrameProjector,
+  ): BaseVectorOverlay | null {
     const sorted = [...this.vectorOverlays].sort((a, b) => b.zIndex - a.zIndex);
     for (const overlay of sorted) {
+      const hasListener = mode === 'click'
+        ? overlay.hasListeners('click')
+        : (overlay.hasListeners('mouseover') || overlay.hasListeners('mouseout'));
+      if (!hasListener) continue;
       if (overlay instanceof QqMassMarks) {
-        if (overlay.hitItem(px, py, this)) return overlay;
-      } else if (overlay.hitTest(px, py, this)) {
+        if (overlay.hitItem(px, py, this, proj)) return overlay;
+      } else if (overlay.hitTest(px, py, this, proj)) {
         return overlay;
       }
     }

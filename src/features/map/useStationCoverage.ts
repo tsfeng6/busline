@@ -120,8 +120,8 @@ export function useStationCoverage({
     const drawable = lines.filter(line => line.path.length >= 2);
     const color = COVERAGE_COLORS[depth];
     const baseWeight = COVERAGE_WEIGHTS[depth];
-    for (let offset = 0; offset < drawable.length && !cancelled(); offset += 80) {
-      const path = drawable.slice(offset, offset + 80).map(line => line.path);
+    for (let offset = 0; offset < drawable.length && !cancelled(); offset += 250) {
+      const path = drawable.slice(offset, offset + 250).map(line => line.path);
       const overlay = new AMap.Polyline({
         path, strokeColor: color,
         strokeWeight: lineThickness === 'thin' ? Math.max(2, baseWeight - 1.2) : baseWeight,
