@@ -105,7 +105,8 @@ export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'bat
             const entry = batch.find(candidate => candidate.id === row.item);
             if (!entry) throw Error('无法匹配待核实线路。');
             const { verifyRedraw } = await import('../features/editor/verifyRedraw');
-            const line = await verifyRedraw(entry.line, signal, entry.preparedRoad ? 'review' : 'planAndReview');
+            // Never overwrite the user's manually edited path on submit; show their final drawn route for confirmation.
+            const line = await verifyRedraw(entry.line, signal, 'review');
             await routeEditRequest(`/orders/${id}/items/${entry.id}`, {
               method: 'PUT', body: { ...entry, line, roadVerified: true },
             }, signal);

@@ -214,7 +214,7 @@ function* buildSavedNetwork(lines: readonly BusLine[]): Generator<void, SavedNet
   let processed = 0;
   for (const line of lines) {
     if (++processed % 128 === 0) yield;
-    if (!isLocalBusLine(line.name) || !line.via_stops || line.via_stops.length < 2) continue;
+    if (line.suspended || !isLocalBusLine(line.name) || !line.via_stops || line.via_stops.length < 2) continue;
     const stops = line.via_stops.flatMap(stop => {
       const point: Point = Array.isArray(stop?.location) ? stop.location as Point
         : [stop?.location?.lng, stop?.location?.lat];

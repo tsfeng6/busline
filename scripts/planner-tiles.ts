@@ -23,7 +23,7 @@ export async function publishPlannerCity(
       partStart += manifest.parts[partIndex++].lineCount;
     }
     routes.push(null);
-    if (!line.path?.length || !isLocalBusLine(line.name) || !line.via_stops || line.via_stops.length < 2) continue;
+    if (line.suspended || !line.path?.length || !isLocalBusLine(line.name) || !line.via_stops || line.via_stops.length < 2) continue;
     const visits: PlannerStopRow[] = line.via_stops.map(stop => {
       const point = stop?.location;
       const [lng, lat] = Array.isArray(point) ? point : [point?.lng, point?.lat];
