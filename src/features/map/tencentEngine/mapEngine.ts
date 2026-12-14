@@ -940,17 +940,35 @@ export class QqMap extends EventEmitter implements AMapMap {
     };
 
     let zoomSettleTimer = 0;
+    let panSettleTimer = 0;
     let zooming = false;
+    let panning = false;
     let lastZoom = zoom;
 
     this.tmap.on('panstart', () => {
-      this.emit('movestart', { lnglat: this.getCenter() });
+      if (!panning) {
+        panning = true;
+        this.emit('movestart', { lnglat: this.getCenter() });
+      }
     });
     this.tmap.on('pan', () => {
+      if (!panning) {
+        panning = true;
+        this.emit('movestart', { lnglat: this.getCenter() });
+      }
       scheduleFrame();
       this.emit('mapmove', { lnglat: this.getCenter() });
+      window.clearTimeout(panSettleTimer);
+      panSettleTimer = window.setTimeout(() => {
+        if (!panning) return;
+        panning = false;
+        scheduleFrame();
+        this.emit('moveend', { lnglat: this.getCenter() });
+      }, 160);
     });
     this.tmap.on('panend', () => {
+      window.clearTimeout(panSettleTimer);
+      panning = false;
       scheduleFrame();
       this.emit('moveend', { lnglat: this.getCenter() });
     });
@@ -971,6 +989,7 @@ export class QqMap extends EventEmitter implements AMapMap {
       }, 140);
     });
     this.tmap.on('idle', () => {
+      if (panning || zooming) return;
       scheduleFrame();
       this.emit('moveend', { lnglat: this.getCenter() });
     });

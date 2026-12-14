@@ -155,9 +155,7 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
         const settings = options.current;
         const { editorPage } = settings;
         const timelineMinute = settings.timelineMinute;
-        // Coordinates and line widths below are in CSS pixels. During timeline scrubbing
-        // cap DPR to avoid 9x CoreGraphics fill-rate stalls on iOS/Safari Retina displays.
-        const maxRatio = timelineMinute !== undefined ? (lowMemory ? 1.5 : 2) : (lowMemory ? 2 : 3);
+        const maxRatio = timelineMinute !== undefined ? (lowMemory ? 1.5 : 2) : (lowMemory ? 1.5 : 2);
         const ratio = Math.min(devicePixelRatio || 1, maxRatio);
         const center = map.getCenter();
         const zoom = map.getZoom();
@@ -172,6 +170,20 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
         }
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
         context.clearRect(0, 0, width, height);
+
+        // During active pan/zoom gestures, blit the cached bitmap in ~0.2ms instead of
+        // re-stroking thousands of Path2D routes and running platform clustering on every frame.
+        if (interacting && snapshotBounds && snapshotCanvas && snapshotCanvas.width > 0 && snapshotCanvas.height > 0) {
+          const tl = map.lngLatToContainer(snapshotBounds.nw);
+          const br = map.lngLatToContainer(snapshotBounds.se);
+          const dw = br.x - tl.x;
+          const dh = br.y - tl.y;
+          if (Number.isFinite(dw) && Number.isFinite(dh) && dw > 1 && dh > 1) {
+            context.globalAlpha = 1;
+            context.drawImage(snapshotCanvas, tl.x, tl.y, dw, dh);
+            return;
+          }
+        }
         context.globalAlpha = settings.subdued ? .24 : .93;
         context.strokeStyle = '#346DB3';
         // Butt/bevel avoids CoreGraphics per-vertex round-cap tessellation on Safari/iOS.
@@ -390,7 +402,26 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
       }
 
       let interacting = false;
+      let snapshotCanvas: HTMLCanvasElement | null = null;
+      let snapshotBounds: { nw: [number, number]; se: [number, number] } | null = null;
+      function captureSnapshot() {
+        if (canvas.width <= 0 || canvas.height <= 0) return;
+        const b = bounds();
+        if (!b) return;
+        if (!snapshotCanvas) snapshotCanvas = document.createElement('canvas');
+        if (snapshotCanvas.width !== canvas.width || snapshotCanvas.height !== canvas.height) {
+          snapshotCanvas.width = canvas.width;
+          snapshotCanvas.height = canvas.height;
+        }
+        const sctx = snapshotCanvas.getContext('2d');
+        if (!sctx) return;
+        sctx.setTransform(1, 0, 0, 1, 0, 0);
+        sctx.clearRect(0, 0, snapshotCanvas.width, snapshotCanvas.height);
+        sctx.drawImage(canvas, 0, 0);
+        snapshotBounds = { nw: [b[0], b[3]], se: [b[2], b[1]] };
+      }
       function start() {
+        if (!interacting) captureSnapshot();
         interacting = true;
         clearTimeout(settled);
         clearTimeout(idle);
@@ -400,6 +431,8 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
       }
       function end(event?: unknown) {
         interacting = false;
+        snapshotBounds = null;
+        paintDirty = true;
         requestTimelineSummary();
         schedulePaint();
         clearTimeout(settled);
