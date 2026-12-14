@@ -239,12 +239,13 @@
   container-type: inline-size;
 }
 
-#amap-container .amap-copyright::after {
-  content: "巴士线路图数据来自网络采集和社区贡献，仅供参考，限于个人学习和兴趣研究使用。如有侵权或投诉请发送至 hextyrz@gmail.com";
+#amap-container::after {
+  content: "© 天地图 审图号：GS（2026）4921号 · 巴士线路图数据来自网络采集和社区贡献，仅供参考，限于个人学习和兴趣研究使用。如有侵权或投诉请发送至 hextyrz@gmail.com";
   position: absolute;
-  left: calc(100% + 8px);
-  bottom: 0;
-  width: max-content;
+  left: 10px;
+  bottom: 6px;
+  z-index: 25;
+  max-width: calc(100cqw - 20px);
   color: #475569;
   font: 400 11px/16px system-ui, sans-serif;
   text-shadow: 0 0 2px white, 0 0 4px white, 0 0 6px white;
@@ -252,10 +253,7 @@
 }
 
 @container busline-map (max-width: 900px) {
-  #amap-container .amap-copyright::after {
-    left: -72px;
-    bottom: 22px;
-    max-width: calc(100cqw - 76px);
+  #amap-container::after {
     white-space: normal;
     text-wrap: balance;
   }

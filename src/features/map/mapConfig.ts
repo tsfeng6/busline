@@ -1,20 +1,9 @@
 import type { GameViewProps } from '../../types/gameView';
-import { resolveAmapCredentials } from '../../utils/amapCredentials';
 import { createCocomapSearchServices, readCocomapKey } from '../../utils/cocomap';
 import { gameAccountEnabled } from '../../utils/gameAccount';
 import { gatewayBase } from '../../utils/sharedCityClient';
 
-const getInitialAmapConfig = () => {
-  const defaultKey = import.meta.env.VITE_AMAP_KEY || '20f5c6b65349e5d4cb5f58c7e0c4a4ba';
-  const defaultSecurityCode = import.meta.env.VITE_AMAP_SECURITY_CODE || '312d8a4369a48971f1f9e2b19280d075';
-  let storage: Storage | undefined;
-  try { storage = typeof window === 'undefined' ? undefined : window.localStorage; } catch { storage = undefined; }
-  return resolveAmapCredentials(storage, defaultKey, defaultSecurityCode);
-};
-
-const initialAmapConfig = getInitialAmapConfig();
-const AMAP_KEY = initialAmapConfig.key;
-const SECURITY_CODE = initialAmapConfig.securityCode;
+const ENV_TIANDITU_TK = (import.meta.env.VITE_TIANDITU_TK || '').trim();
 
 export const ADMIN_GATEWAY_URL = (
   import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || ''
@@ -29,22 +18,18 @@ const savedCocomapKey = getSavedCocomapKey();
 export const cocomapServices = savedCocomapKey ? createCocomapSearchServices(cocomapGateway, savedCocomapKey) : null;
 export const amapSearch = (AMap: any) => cocomapServices ?? AMap;
 
-if (typeof window !== 'undefined') {
-  window._AMapSecurityConfig = { securityJsCode: SECURITY_CODE };
-}
-
-const MAP_CONFIG_SESSION_KEY = 'busline_amap_web_key_v1';
-const MAP_CONFIG_TTL_MS = 10 * 60 * 1000;
+const TDT_CONFIG_SESSION_KEY = 'busline_tianditu_web_tk_v1';
+const TDT_CONFIG_TTL_MS = 10 * 60 * 1000;
 
 let mapConfigTask: Promise<string | null> | undefined;
 
-function readCachedWebKey(): string | null {
+function readCachedWebTk(): string | null {
   try {
-    const raw = window.sessionStorage.getItem(MAP_CONFIG_SESSION_KEY);
+    const raw = window.sessionStorage.getItem(TDT_CONFIG_SESSION_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { key?: string; at?: number };
-    if (typeof parsed?.key === 'string' && /^[a-z0-9]{32}$/i.test(parsed.key) && typeof parsed.at === 'number' && Date.now() - parsed.at < MAP_CONFIG_TTL_MS) {
-      return parsed.key;
+    const parsed = JSON.parse(raw) as { tk?: string; at?: number };
+    if (typeof parsed?.tk === 'string' && parsed.tk.trim() && typeof parsed.at === 'number' && Date.now() - parsed.at < TDT_CONFIG_TTL_MS) {
+      return parsed.tk.trim();
     }
   } catch {
     // Ignore sessionStorage errors in private browsing
@@ -52,22 +37,23 @@ function readCachedWebKey(): string | null {
   return null;
 }
 
-function writeCachedWebKey(key: string): void {
+function writeCachedWebTk(tk: string): void {
   try {
-    window.sessionStorage.setItem(MAP_CONFIG_SESSION_KEY, JSON.stringify({ key, at: Date.now() }));
+    window.sessionStorage.setItem(TDT_CONFIG_SESSION_KEY, JSON.stringify({ tk, at: Date.now() }));
   } catch {
     // Ignore sessionStorage write errors
   }
 }
 
-function fetchActiveWebKey(signal?: AbortSignal): Promise<string | null> {
+function fetchActiveWebTk(signal?: AbortSignal): Promise<string | null> {
   if (!mapConfigTask) {
-    mapConfigTask = fetch('/route-editor/map/config', { signal, cache: 'no-store' })
+    mapConfigTask = fetch('/route-editor/map/tianditu-config', { signal, cache: 'no-store' })
       .then(response => (response.ok ? response.json() : null))
       .then(config => {
-        if (typeof config?.key === 'string' && /^[a-z0-9]{32}$/i.test(config.key)) {
-          writeCachedWebKey(config.key);
-          return config.key as string;
+        if (typeof config?.tk === 'string' && config.tk.trim()) {
+          const tk = config.tk.trim();
+          writeCachedWebTk(tk);
+          return tk;
         }
         return null;
       })
@@ -78,27 +64,20 @@ function fetchActiveWebKey(signal?: AbortSignal): Promise<string | null> {
 }
 
 export function prefetchMapConfig(): void {
-  if (typeof window === 'undefined' || import.meta.env.VITE_TOKYO_SAME_ORIGIN_ACCOUNT !== 'true') return;
-  void fetchActiveWebKey();
+  if (typeof window === 'undefined' || ENV_TIANDITU_TK) return;
+  void fetchActiveWebTk();
 }
 
 export async function mapKeyForPage(signal: AbortSignal) {
-  if (import.meta.env.VITE_TOKYO_SAME_ORIGIN_ACCOUNT !== 'true') return AMAP_KEY;
-  const cached = readCachedWebKey();
+  if (ENV_TIANDITU_TK) return ENV_TIANDITU_TK;
+  const cached = readCachedWebTk();
   if (cached) {
-    window._AMapSecurityConfig = {
-      serviceHost: window.location.origin + '/route-editor/map/_AMapService',
-    };
-    // Silently refresh in background so admin key switches propagate on next reload.
-    void fetchActiveWebKey();
+    void fetchActiveWebTk();
     return cached;
   }
-  const key = await fetchActiveWebKey(signal);
-  if (signal.aborted || !key) return AMAP_KEY;
-  window._AMapSecurityConfig = {
-    serviceHost: window.location.origin + '/route-editor/map/_AMapService',
-  };
-  return key;
+  const tk = await fetchActiveWebTk(signal);
+  if (signal.aborted) return '';
+  return tk || '';
 }
 
 const translations: Record<string, string> = {

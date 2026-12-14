@@ -1,20 +1,14 @@
-import AMapLoader from '@amap/amap-jsapi-loader';
 import { useEffect, type RefObject } from 'react';
-import type { AMapEvent, AMapMap } from '../../types/amap';
+import type { AMapEvent, AMapMap, AMapNamespace } from '../../types/amap';
 import { findMapCity, loadMapCityBoundaries } from '../../utils/mapCityBoundaries';
 import { getLatLng } from '../../utils/mapGeometry';
+import { createTiandituSdk } from './tiandituEngine/mapEngine';
 
 type MapClickEvent = AMapEvent;
 type MapClickHandler = (event: MapClickEvent) => void;
 type Layer = { setMap(map: null): void };
 type LifecycleMap = AMapMap;
-
-type MapSdk = {
-  Map: new (container: HTMLDivElement | null, options: {
-    center: number[]; zoom: number; viewMode: '2D'; mapStyle: string; features: string[]; lang: string;
-  }) => LifecycleMap;
-  OverlayGroup: new () => object;
-};
+type MapSdk = AMapNamespace;
 
 type MapLifecycleOptions = {
   gamePage: boolean;
@@ -51,14 +45,12 @@ export function useMapLifecycle({
 
     const configController = new AbortController();
     const configTimeout = window.setTimeout(() => configController.abort(), 2500);
-    void mapKeyForPage(configController.signal).then(key => {
+    void mapKeyForPage(configController.signal).then(tk => {
       window.clearTimeout(configTimeout);
       if (disposed) return null;
-      return AMapLoader.load({
-        key,
-        version: '2.0',
-        plugins: gamePage ? [] : ['AMap.Scale', 'AMap.ToolBar', 'AMap.Geocoder', 'AMap.Geolocation', 'AMap.Driving', 'AMap.Walking'],
-      });
+      const sdk = createTiandituSdk(tk);
+      window.AMap = sdk;
+      return sdk;
     }).then((sdk: MapSdk | null) => {
       if (disposed || !sdk) return;
       const savedCenter = localStorage.getItem('map_center');
@@ -76,7 +68,7 @@ export function useMapLifecycle({
       const savedZoom = localStorage.getItem('map_zoom');
       const zoom = savedZoom ? parseFloat(savedZoom) : initialZoom;
 
-      map = new sdk.Map(containerRef.current, {
+      map = new sdk.Map(containerRef.current as HTMLElement, {
         center: initialCenter,
         zoom,
         viewMode: '2D',
@@ -137,9 +129,9 @@ export function useMapLifecycle({
       map.on('click', defaultClickHandler);
     }).catch(e => {
       if (disposed) return;
-      console.error('AMapLoader load error:', e);
+      console.error('Tianditu map engine init error:', e);
       setLoading(false);
-      setApiErrorNotification('公共高德地图服务暂时不可用，请稍后刷新。');
+      setApiErrorNotification('天地图服务暂时不可用，请稍后刷新。');
     });
 
     return () => {

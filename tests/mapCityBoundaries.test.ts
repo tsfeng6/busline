@@ -88,7 +88,7 @@ test('map movement and zoom use only locally loaded boundaries, including outsid
   };
   const hook: typeof useMapLifecycle = runInNewContext(executable + '\nuseMapLifecycle;', {
     useEffect: (effect: () => () => void) => { dispose = effect(); },
-    AMapLoader: { load: async () => sdk }, AMap: sdk,
+    createTiandituSdk: () => sdk, AMap: sdk,
     window: { setTimeout, clearTimeout, AMap: sdk },
     localStorage: { getItem: () => null, setItem() {} },
     fetch: () => unexpectedRequest('fetch'),

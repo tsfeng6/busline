@@ -31,6 +31,104 @@ export function mountMapConfigRoutes(router: Router, ctx: RouteEditContext) {
     res.set('Cache-Control', 'no-store').json({ key: amapKeys.active('web')?.apiKey ?? null });
   });
 
+  const tiandituServerTk = () => (env.TIANDITU_SERVER_TK || env.TIANDITU_WEB_TK || env.VITE_TIANDITU_TK || '').trim();
+  const tiandituWebTk = () => (env.TIANDITU_WEB_TK || env.VITE_TIANDITU_TK || '').trim();
+
+  router.get('/map/tianditu-config', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ tk: tiandituWebTk() || null });
+  });
+
+  router.get('/map/tianditu/drive', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const tk = tiandituServerTk();
+      const postStr = typeof req.query.postStr === 'string' ? req.query.postStr : '';
+      if (!tk) throw fail(503, '服务端未配置天地图密钥。');
+      if (!postStr) throw fail(400, '缺少规划参数。');
+      const upstream = `https://api.tianditu.gov.cn/drive?postStr=${encodeURIComponent(postStr)}&type=search&tk=${encodeURIComponent(tk)}`;
+      const response = await fetch(upstream, {
+        headers: { Referer: origin + '/' },
+        signal: AbortSignal.timeout(8000),
+      });
+      const text = await response.text();
+      if (!response.ok) throw fail(502, `天地图规划服务异常（HTTP ${response.status}）。`);
+      const routeMatch = text.match(/<routelatlon>([\s\S]*?)<\/routelatlon>/i);
+      const distMatch = text.match(/<distance>([\s\S]*?)<\/distance>/i);
+      const durMatch = text.match(/<duration>([\s\S]*?)<\/duration>/i);
+      const coords = routeMatch?.[1]
+        ? routeMatch[1]
+            .trim()
+            .split(';')
+            .map(pair => pair.split(',').map(Number))
+            .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat))
+        : [];
+      res.json({
+        coords,
+        distanceKm: distMatch ? Number(distMatch[1]) : null,
+        durationSec: durMatch ? Number(durMatch[1]) : null,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/map/tianditu/geocoder', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const tk = tiandituServerTk();
+      const postStr = typeof req.query.postStr === 'string' ? req.query.postStr : '';
+      if (!tk) throw fail(503, '服务端未配置天地图密钥。');
+      if (!postStr) throw fail(400, '缺少地理编码参数。');
+      const upstream = `https://api.tianditu.gov.cn/geocoder?postStr=${encodeURIComponent(postStr)}&type=geocode&tk=${encodeURIComponent(tk)}`;
+      const response = await fetch(upstream, {
+        headers: { Referer: origin + '/' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw fail(502, '天地图逆地理编码服务暂时不可用。');
+      res.type('application/json').send(await response.text());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/map/tianditu/search', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const tk = tiandituServerTk();
+      const postStr = typeof req.query.postStr === 'string' ? req.query.postStr : '';
+      if (!tk) throw fail(503, '服务端未配置天地图密钥。');
+      if (!postStr) throw fail(400, '缺少搜索参数。');
+      const upstream = `https://api.tianditu.gov.cn/v2/search?postStr=${encodeURIComponent(postStr)}&type=query&tk=${encodeURIComponent(tk)}`;
+      const response = await fetch(upstream, {
+        headers: { Referer: origin + '/' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw fail(502, '天地图搜索服务暂时不可用。');
+      res.type('application/json').send(await response.text());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/map/tianditu/administrative', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const tk = tiandituServerTk();
+      const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim() : '';
+      if (!tk) throw fail(503, '服务端未配置天地图密钥。');
+      if (!keyword) throw fail(400, '缺少行政区关键词。');
+      const upstream = `https://api.tianditu.gov.cn/v2/administrative?keyword=${encodeURIComponent(keyword)}&childLevel=1&extensions=true&tk=${encodeURIComponent(tk)}`;
+      const response = await fetch(upstream, {
+        headers: { Referer: origin + '/' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw fail(502, '天地图行政区划服务暂时不可用。');
+      res.type('application/json').send(await response.text());
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.use('/map/_AMapService', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
