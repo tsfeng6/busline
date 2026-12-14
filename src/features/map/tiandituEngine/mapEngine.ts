@@ -1,5 +1,11 @@
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import {
+  buildBasemapStyle,
+  DEFAULT_TILES_BASE_URL,
+  type BasemapProvider,
+} from '../../../map/basemapStyle';
+import { initPmtilesProtocol } from '../../../map/initPmtiles';
 import type {
   AMapBounds,
   AMapEvent,
@@ -38,49 +44,25 @@ import {
 } from './services';
 
 const ZOOM_OFFSET = 1;
-const OPENFREEMAP_ORIGIN = 'https://tiles.openfreemap.org/';
-const OPENFREEMAP_POSITRON_STYLE = '/openfreemap/styles/positron';
-const ESRI_SATELLITE_TILES = [
-  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-];
 
-function applyChineseLabelsAndSatelliteLayers(ml: maplibregl.Map) {
-  const style = ml.getStyle();
-  if (!style) return;
-  for (const layer of style.layers ?? []) {
-    if (layer.type === 'symbol' && layer.layout && 'text-field' in layer.layout) {
-      try {
-        ml.setLayoutProperty(layer.id, 'text-field', [
-          'coalesce',
-          ['get', 'name:zh'],
-          ['get', 'name:zh-Hans'],
-          ['get', 'name'],
-        ]);
-      } catch {
-        // Ignore layers whose text-field expression cannot be updated
-      }
-    }
-  }
-  if (!ml.getSource('busline_sat')) {
-    ml.addSource('busline_sat', {
-      type: 'raster',
-      tiles: ESRI_SATELLITE_TILES,
-      tileSize: 256,
-      maxzoom: 19,
-    });
-  }
-  if (!ml.getLayer('busline_sat')) {
-    const firstSymbol = (style.layers ?? []).find(l => l.type === 'symbol')?.id;
-    ml.addLayer(
-      {
-        id: 'busline_sat',
-        type: 'raster',
-        source: 'busline_sat',
-        layout: { visibility: 'none' },
-        paint: { 'raster-opacity': 1 },
-      },
-      firstSymbol,
+function attachSatelliteLayers(ml: maplibregl.Map, tk: string) {
+  if (!tk) return;
+  const tdtUrls = (layer: string) =>
+    [0, 1, 2, 3, 4, 5, 6, 7].map(
+      s =>
+        `https://t${s}.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${encodeURIComponent(tk)}`,
     );
+  if (!ml.getSource('tdt_img')) {
+    ml.addSource('tdt_img', { type: 'raster', tiles: tdtUrls('img'), tileSize: 384, maxzoom: 18 });
+  }
+  if (!ml.getSource('tdt_cia')) {
+    ml.addSource('tdt_cia', { type: 'raster', tiles: tdtUrls('cia'), tileSize: 384, maxzoom: 18 });
+  }
+  if (!ml.getLayer('tdt_img')) {
+    ml.addLayer({ id: 'tdt_img', type: 'raster', source: 'tdt_img', layout: { visibility: 'none' }, paint: { 'raster-opacity': 1 } });
+  }
+  if (!ml.getLayer('tdt_cia')) {
+    ml.addLayer({ id: 'tdt_cia', type: 'raster', source: 'tdt_cia', layout: { visibility: 'none' }, paint: { 'raster-opacity': 1 } });
   }
 }
 
@@ -856,15 +838,25 @@ export class TdtMap extends EventEmitter implements AMapMap {
   private vectorRaf = 0;
   private baseOpacity = 1;
   private featuresVisible = true;
+  private pointLabelsVisible = true;
   private satelliteVisible = false;
+  private roadnetVisible = false;
+  private basemapProvider: BasemapProvider = 'pmtiles';
+  private hideLabels = false;
+  private tiandituTk = '';
+  private pmtilesErrors = 0;
+  private pmtilesFallbackTriggered = false;
   private baseLayerIds: string[] = [];
   private styleLoaded = false;
   private pendingVisibility: Array<() => void> = [];
   private destroyed = false;
   [key: string]: unknown;
 
-  constructor(container: string | HTMLElement, options: Record<string, unknown> = {}, _tk = '') {
+  constructor(container: string | HTMLElement, options: Record<string, unknown> = {}, tk = '') {
     super();
+    initPmtilesProtocol();
+    this.tiandituTk = tk;
+    this.hideLabels = Boolean(options.hideLabels);
     const el = typeof container === 'string' ? document.getElementById(container) : container;
     if (!el) throw new Error('Map container not found');
     this.container = el;
@@ -876,7 +868,10 @@ export class TdtMap extends EventEmitter implements AMapMap {
 
     this._ml = new maplibregl.Map({
       container: el,
-      style: OPENFREEMAP_POSITRON_STYLE,
+      style: buildBasemapStyle(this.basemapProvider, {
+        tiandituTk: this.tiandituTk,
+        hideLabels: this.hideLabels,
+      }),
       center: centerWgs,
       zoom: Math.max(0, amapZoom - ZOOM_OFFSET),
       attributionControl: false,
@@ -885,12 +880,6 @@ export class TdtMap extends EventEmitter implements AMapMap {
       touchPitch: false,
       fadeDuration: 0,
       maxTileCacheSize: 300,
-      transformRequest: (url: string) => {
-        if (url.startsWith(OPENFREEMAP_ORIGIN)) {
-          return { url: url.replace(OPENFREEMAP_ORIGIN, `${window.location.origin}/openfreemap/`) };
-        }
-        return { url };
-      },
     });
 
     this.vectorCanvas = document.createElement('canvas');
@@ -901,11 +890,36 @@ export class TdtMap extends EventEmitter implements AMapMap {
     this._ml.on('style.load', () => {
       this.styleLoaded = true;
       const style = this._ml.getStyle();
-      this.baseLayerIds = (style?.layers ?? []).map(l => l.id);
-      applyChineseLabelsAndSatelliteLayers(this._ml);
+      this.baseLayerIds = (style?.layers ?? [])
+        .map(l => l.id)
+        .filter(id => id !== 'tdt_img' && id !== 'tdt_cia');
+      attachSatelliteLayers(this._ml, this.tiandituTk);
       for (const fn of this.pendingVisibility) fn();
       this.pendingVisibility = [];
       this._syncBaseLayerOpacity();
+      this._syncSatelliteLayers();
+    });
+
+    this._ml.on('error', (event: { error?: { message?: string }; sourceId?: string }) => {
+      if (this.destroyed || this.basemapProvider !== 'pmtiles' || this.pmtilesFallbackTriggered) return;
+      const msg = event?.error?.message || '';
+      const isPmtilesFailure =
+        event?.sourceId === 'protomaps'
+        || event?.sourceId === 'cn_boundaries'
+        || msg.includes('pmtiles')
+        || msg.includes(DEFAULT_TILES_BASE_URL)
+        || msg.includes('Failed to fetch')
+        || msg.includes('HTTP');
+      if (!isPmtilesFailure) return;
+      this.pmtilesErrors++;
+      if (this.pmtilesErrors >= 2 && this.tiandituTk) {
+        this.pmtilesFallbackTriggered = true;
+        console.warn(
+          '[busline-basemap] 自托管 PMTiles 底图加载失败，已自动平滑降级到天地图底图:',
+          msg || event?.sourceId || 'unknown error',
+        );
+        this.setBasemapProvider('tianditu');
+      }
     });
 
     const onFrame = () => {
@@ -1047,38 +1061,73 @@ export class TdtMap extends EventEmitter implements AMapMap {
     else this.pendingVisibility.push(fn);
   }
 
+  setBasemapProvider(provider: BasemapProvider) {
+    if (this.destroyed || this.basemapProvider === provider) return;
+    this.basemapProvider = provider;
+    this.styleLoaded = false;
+    this._ml.setStyle(
+      buildBasemapStyle(provider, {
+        tiandituTk: this.tiandituTk,
+        hideLabels: this.hideLabels,
+      }),
+    );
+  }
+
+  getBasemapProvider(): BasemapProvider {
+    return this.basemapProvider;
+  }
+
+  setHideLabels(hide: boolean) {
+    if (this.destroyed || this.hideLabels === hide) return;
+    this.hideLabels = hide;
+    this.styleLoaded = false;
+    this._ml.setStyle(
+      buildBasemapStyle(this.basemapProvider, {
+        tiandituTk: this.tiandituTk,
+        hideLabels: this.hideLabels,
+      }),
+    );
+  }
+
   private _syncBaseLayerOpacity() {
     this._runWhenStyleReady(() => {
-      const showVector = this.featuresVisible && this.baseOpacity > 0 && !this.satelliteVisible;
-      const visibility = showVector ? 'visible' : 'none';
+      const showBase = this.featuresVisible && this.baseOpacity > 0 && !this.satelliteVisible;
+      const showSymbols = showBase && this.pointLabelsVisible && !this.hideLabels;
       for (const id of this.baseLayerIds) {
         const layer = this._ml.getLayer(id);
         if (!layer) continue;
-        // Keep symbol labels visible on top of satellite imagery
-        if (this.satelliteVisible && layer.type === 'symbol') {
-          this._ml.setLayoutProperty(id, 'visibility', 'visible');
+        if (layer.type === 'symbol') {
+          this._ml.setLayoutProperty(id, 'visibility', showSymbols ? 'visible' : 'none');
         } else {
-          this._ml.setLayoutProperty(id, 'visibility', visibility);
+          this._ml.setLayoutProperty(id, 'visibility', showBase ? 'visible' : 'none');
         }
+      }
+    });
+  }
+
+  private _syncSatelliteLayers() {
+    this._runWhenStyleReady(() => {
+      if (this._ml.getLayer('tdt_img')) {
+        this._ml.setLayoutProperty('tdt_img', 'visibility', this.satelliteVisible ? 'visible' : 'none');
+      }
+      if (this._ml.getLayer('tdt_cia')) {
+        this._ml.setLayoutProperty('tdt_cia', 'visibility', this.roadnetVisible && !this.hideLabels ? 'visible' : 'none');
       }
     });
   }
 
   _setSatelliteVisible(kind: 'satellite' | 'roadnet', visible: boolean) {
     if (kind === 'satellite') this.satelliteVisible = visible;
-    this._runWhenStyleReady(() => {
-      if (this._ml.getLayer('busline_sat')) {
-        this._ml.setLayoutProperty('busline_sat', 'visibility', this.satelliteVisible ? 'visible' : 'none');
-      }
-      this._syncBaseLayerOpacity();
-    });
+    else this.roadnetVisible = visible;
+    this._syncSatelliteLayers();
+    this._syncBaseLayerOpacity();
   }
 
   _setSatelliteOpacity(kind: 'satellite' | 'roadnet', opacity: number) {
-    if (kind !== 'satellite') return;
+    const layerId = kind === 'satellite' ? 'tdt_img' : 'tdt_cia';
     this._runWhenStyleReady(() => {
-      if (this._ml.getLayer('busline_sat')) {
-        this._ml.setPaintProperty('busline_sat', 'raster-opacity', opacity);
+      if (this._ml.getLayer(layerId)) {
+        this._ml.setPaintProperty(layerId, 'raster-opacity', opacity);
       }
     });
   }
@@ -1174,6 +1223,7 @@ export class TdtMap extends EventEmitter implements AMapMap {
   }
   setFeatures(features: string[]) {
     this.featuresVisible = Array.isArray(features) && features.length > 0;
+    this.pointLabelsVisible = Array.isArray(features) && features.includes('point');
     this._syncBaseLayerOpacity();
   }
   setMapStyle(_style: string) {
