@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, readlink, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, readlink, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cityDataKey } from '../src/utils/cityDataset';
 import { provinceForCity } from '../src/utils/localTransit';
@@ -64,6 +64,7 @@ export async function writeCityProvinceIndex(data: string, overrides: Record<str
     const target = `provinces/${province}/${key}`;
     if (currentPath !== target) {
       await mkdir(join(data, 'provinces', province), { recursive: true });
+      await rm(join(data, target), { recursive: true, force: true });
       await rename(join(data, currentPath), join(data, target));
       if (entry.isSymbolicLink()) await unlink(original);
       await symlink(target, original);

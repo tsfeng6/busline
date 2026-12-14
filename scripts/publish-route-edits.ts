@@ -208,7 +208,11 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
       try {
         const metadata = await read(`${prefix}/meta.json`);
         const purgedRouteKeys = new Set<string>();
-        if (metadata?.routeReviewId !== approval.id) {
+        const prevReviewIds: string[] = Array.isArray(metadata?.routeReviewIds)
+          ? metadata.routeReviewIds.filter((v: unknown): v is string => typeof v === 'string')
+          : [];
+        const alreadyCommitted = metadata?.routeReviewId === approval.id || prevReviewIds.includes(approval.id);
+        if (!alreadyCommitted) {
           const applied = new Map<string, AppliedContribution>();
           const latest = await read(`${prefix}/latest.json`);
           let historical: ReturnType<typeof recordedContributions> = [];
@@ -295,6 +299,11 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
                 expiresAt: cityDatasetExpiresAt(dataset), retrievalComplete: dataset.retrievalComplete,
                 filtered: false, lineDirections: dataset.lines.length, stops: dataset.stops.length,
                 snapshotId: id, routeReviewId: approval.id,
+                routeReviewIds: [
+                  ...prevReviewIds.filter(rid => rid !== approval.id),
+                  ...(typeof metadata?.routeReviewId === 'string' && metadata.routeReviewId !== approval.id && !prevReviewIds.includes(metadata.routeReviewId) ? [metadata.routeReviewId] : []),
+                  approval.id,
+                ].slice(-50),
               }) },
             ]);
           } catch (error) {
@@ -412,7 +421,11 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
       try {
         const metadata = await read(`${prefix}/meta.json`);
         const purgedRouteKeys = new Set<string>();
-        if (metadata?.routeReviewId !== approval.id) {
+        const prevReviewIds: string[] = Array.isArray(metadata?.routeReviewIds)
+          ? metadata.routeReviewIds.filter((v: unknown): v is string => typeof v === 'string')
+          : [];
+        const alreadyCommitted = metadata?.routeReviewId === approval.id || prevReviewIds.includes(approval.id);
+        if (!alreadyCommitted) {
           const applied = new Map<string, AppliedContribution>();
           const latest = await read(`${prefix}/latest.json`);
           let historical: ReturnType<typeof recordedContributions> = [];
@@ -499,6 +512,11 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
                 expiresAt: cityDatasetExpiresAt(dataset), retrievalComplete: dataset.retrievalComplete,
                 filtered: false, lineDirections: dataset.lines.length, stops: dataset.stops.length,
                 snapshotId: id, routeReviewId: approval.id,
+                routeReviewIds: [
+                  ...prevReviewIds.filter(rid => rid !== approval.id),
+                  ...(typeof metadata?.routeReviewId === 'string' && metadata.routeReviewId !== approval.id && !prevReviewIds.includes(metadata.routeReviewId) ? [metadata.routeReviewId] : []),
+                  approval.id,
+                ].slice(-50),
               }) },
             ]);
           } catch (error) {
