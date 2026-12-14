@@ -4,6 +4,7 @@ import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import { MotionConfig } from 'motion/react';
 import { pageForPath } from './pages/pagePath';
+import { prefetchMapIndices } from './utils/indexCache';
 import './index.css';
 import './workspace.css';
 
@@ -12,7 +13,11 @@ const pages = {
   game: lazy(() => import('./pages/GamePage')),
   admin: lazy(() => import('./pages/AdminView')),
 };
-const Page = pages[pageForPath(window.location.pathname)];
+const pageKey = pageForPath(window.location.pathname);
+if (pageKey === 'map') {
+  prefetchMapIndices(import.meta.env.BASE_URL);
+}
+const Page = pages[pageKey];
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

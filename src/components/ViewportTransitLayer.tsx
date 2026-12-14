@@ -3,6 +3,7 @@ import { createTransitDetails } from '../utils/transitDetails';
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import { groupTransitPlatforms } from '../utils/transitPlatforms';
 import { TransitTileCache } from '../utils/transitTileCache';
+import { fetchVersionedIndexJson } from '../utils/indexCache';
 import { transitTileTransport } from '../utils/transitTileTransport';
 import { isLineOperating, isRangeOperating, parseOperatingRange, type OperatingRange } from '../utils/timeline';
 import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS, transitStrokeWidth } from '../utils/cityOverview';
@@ -53,11 +54,7 @@ export function ViewportTransitLayer({ map, enabled, selection, ...style }: Opti
     const controller = new AbortController();
     let cleanup: (() => void) | undefined;
     async function readIndex(file: string) {
-      const response = await fetch(`${import.meta.env.BASE_URL}city-data/v1/${file}`, {
-        signal: controller.signal, cache: 'no-cache', redirect: 'error',
-      });
-      if (!response.ok) throw Error('Transit index unavailable');
-      return response.json();
+      return fetchVersionedIndexJson<any>(import.meta.env.BASE_URL, file, { signal: controller.signal });
     }
 
     let loadingIndex = false;

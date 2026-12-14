@@ -33,19 +33,72 @@ if (typeof window !== 'undefined') {
   window._AMapSecurityConfig = { securityJsCode: SECURITY_CODE };
 }
 
+const MAP_CONFIG_SESSION_KEY = 'busline_amap_web_key_v1';
+const MAP_CONFIG_TTL_MS = 10 * 60 * 1000;
+
+let mapConfigTask: Promise<string | null> | undefined;
+
+function readCachedWebKey(): string | null {
+  try {
+    const raw = window.sessionStorage.getItem(MAP_CONFIG_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { key?: string; at?: number };
+    if (typeof parsed?.key === 'string' && /^[a-z0-9]{32}$/i.test(parsed.key) && typeof parsed.at === 'number' && Date.now() - parsed.at < MAP_CONFIG_TTL_MS) {
+      return parsed.key;
+    }
+  } catch {
+    // Ignore sessionStorage errors in private browsing
+  }
+  return null;
+}
+
+function writeCachedWebKey(key: string): void {
+  try {
+    window.sessionStorage.setItem(MAP_CONFIG_SESSION_KEY, JSON.stringify({ key, at: Date.now() }));
+  } catch {
+    // Ignore sessionStorage write errors
+  }
+}
+
+function fetchActiveWebKey(signal?: AbortSignal): Promise<string | null> {
+  if (!mapConfigTask) {
+    mapConfigTask = fetch('/route-editor/map/config', { signal, cache: 'no-store' })
+      .then(response => (response.ok ? response.json() : null))
+      .then(config => {
+        if (typeof config?.key === 'string' && /^[a-z0-9]{32}$/i.test(config.key)) {
+          writeCachedWebKey(config.key);
+          return config.key as string;
+        }
+        return null;
+      })
+      .catch(() => null)
+      .finally(() => { mapConfigTask = undefined; });
+  }
+  return mapConfigTask;
+}
+
+export function prefetchMapConfig(): void {
+  if (typeof window === 'undefined' || import.meta.env.VITE_TOKYO_SAME_ORIGIN_ACCOUNT !== 'true') return;
+  void fetchActiveWebKey();
+}
+
 export async function mapKeyForPage(signal: AbortSignal) {
   if (import.meta.env.VITE_TOKYO_SAME_ORIGIN_ACCOUNT !== 'true') return AMAP_KEY;
-  try {
-    const response = await fetch('/route-editor/map/config', { signal, cache: 'no-store' });
-    const config = response.ok ? await response.json() : null;
-    if (signal.aborted || typeof config?.key !== 'string' || !/^[a-z0-9]{32}$/i.test(config.key)) return AMAP_KEY;
+  const cached = readCachedWebKey();
+  if (cached) {
     window._AMapSecurityConfig = {
       serviceHost: window.location.origin + '/route-editor/map/_AMapService',
     };
-    return config.key;
-  } catch {
-    return AMAP_KEY;
+    // Silently refresh in background so admin key switches propagate on next reload.
+    void fetchActiveWebKey();
+    return cached;
   }
+  const key = await fetchActiveWebKey(signal);
+  if (signal.aborted || !key) return AMAP_KEY;
+  window._AMapSecurityConfig = {
+    serviceHost: window.location.origin + '/route-editor/map/_AMapService',
+  };
+  return key;
 }
 
 const translations: Record<string, string> = {

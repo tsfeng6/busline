@@ -3,6 +3,7 @@ import type {PublishedCity} from './localTransit';
 import {cityDataCache} from './spatialLoader';
 import type {CityDataset} from './cityDataset';
 import {loadSharedCityForGame} from './sharedCityClient';
+import {fetchVersionedIndexJson} from './indexCache';
 type PublishedOverview = {cities: PublishedCity[]; schemaVersion?: number; tiles?: OverviewTileIndex};
 let catalogTask:Promise<PublishedOverview>|undefined;
 let catalogAt=0,revision='';
@@ -13,12 +14,13 @@ export function loadPublishedOverview(refresh=false):Promise<PublishedOverview>{
    const controller = new AbortController();
    const timer = setTimeout(() => controller.abort(), 30000);
    try {
-    const response=await globalThis.fetch(`${import.meta.env.BASE_URL}city-data/v1/${file}?v=local-games-v1`,
-     {cache:'no-cache',redirect:'error',signal:controller.signal});
-    if(!response.ok)throw Error('暂时无法读取已收录城市，请稍后重试。');
-    const value=await response.json();
+    const value = await fetchVersionedIndexJson<{ cities?: unknown[]; schemaVersion?: number; tiles?: OverviewTileIndex }>(
+     import.meta.env.BASE_URL,
+     file,
+     { query: '?v=local-games-v1', signal: controller.signal, forceRefresh: refresh },
+    );
     if(!Array.isArray(value.cities))throw Error('城市目录格式无效。');
-    return value;
+    return { ...value, cities: value.cities };
    } finally { clearTimeout(timer); }
   };
   const data=await read('overview-map.json').catch(()=>read('overview.json'));
