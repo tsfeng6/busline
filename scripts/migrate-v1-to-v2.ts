@@ -19,7 +19,7 @@ import {
   verifyMigrationParity,
   writeCityV2Brotli,
 } from './city-v2-migrate-lib';
-import { publishTokyoData } from './tokyo-city-data';
+import { git, publishTokyoData } from './tokyo-city-data';
 
 function parseArgs(argv: string[]) {
   let input = '';
@@ -95,7 +95,8 @@ async function optionalJson(path: string) {
 
 async function main() {
   const { input, output, tokyoRoot, cityFilter, dryRun, pruneV1, publish, force, quality } = parseArgs(process.argv.slice(2));
-  const sourceCitiesDir = tokyoRoot ? join(tokyoRoot, 'source', 'city-data', 'v1') : input;
+  const repoDir = tokyoRoot ? join(tokyoRoot, 'snapshots') : '';
+  const sourceCitiesDir = tokyoRoot ? join(repoDir, 'city-data', 'v1') : input;
   const entries = await readdir(sourceCitiesDir, { withFileTypes: true });
   let totalCities = 0;
   let skippedV2 = 0;
@@ -164,7 +165,7 @@ async function main() {
 
       await mkdir(join(cityDir, 'v2'), { recursive: true });
       for (const file of files) {
-        await writeFile(join(tokyoRoot, 'source', file.path), file.content);
+        await writeFile(join(repoDir, file.path), file.content);
       }
       await writeFile(join(cityDir, 'latest.json'), JSON.stringify(latestManifest), 'utf-8');
 
@@ -212,10 +213,18 @@ async function main() {
     console.log(`总磁盘体积: v1=${(totalV1Bytes / 1024 / 1024).toFixed(2)} MB -> v2.br=${(totalV2Bytes / 1024 / 1024).toFixed(2)} MB (${((totalV2Bytes / totalV1Bytes) * 100).toFixed(1)}%)`);
   }
 
-  if (tokyoRoot && publish && !dryRun) {
-    console.log('\n正在重新发布静态数据与瓦片...');
-    await publishTokyoData(tokyoRoot);
-    console.log('发布完成！');
+  if (tokyoRoot && !dryRun && (totalCities > 0 || pruneV1)) {
+    git(repoDir, 'add', '-A', '--', 'city-data/v1');
+    const status = git(repoDir, 'status', '--porcelain', '--', 'city-data/v1');
+    if (status) {
+      git(repoDir, '-c', 'user.name=Busline', '-c', 'user.email=busline@localhost', 'commit', '-m',
+        pruneV1 ? `chore(data-v2): prune legacy v1 bvpk/parts (${totalCities} migrated)` : `feat(data-v2): migrate ${totalCities} cities to city-v2-br`);
+    }
+    if (publish) {
+      console.log('\n正在重新发布静态数据与瓦片...');
+      await publishTokyoData(tokyoRoot);
+      console.log('发布完成！');
+    }
   }
 }
 
