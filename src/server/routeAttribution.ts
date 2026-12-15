@@ -59,7 +59,7 @@ export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBase
   ) WITHOUT ROWID`);
   const override = db.prepare('SELECT through FROM route_amap_attribution_overrides WHERE city=? AND line_id=?');
   const profile = contributorProfiles(env);
-  const amap = { type: 'amap' } as const;
+  const mapBase = { type: 'map_base' } as const;
   function lookup(city: string, id: string, name: string, signature: string, uniqueName: boolean) {
     let contributor: { author: string; name: string } | undefined;
     for (const row of submissions.iterate(city, name)) {
@@ -79,12 +79,12 @@ export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBase
     return !lookup(catalog.city, entry.id, entry.name, JSON.stringify(entry.hashes), catalog.byName.get(key)?.length === 1);
   }
   const source = async (city: string, id: string, name: string): Promise<RouteDataSource> => {
-    if (!hasSubmission.get(city, name)) return amap;
+    if (!hasSubmission.get(city, name)) return mapBase;
     const catalog = await baseline.get(city, { needHashes: false });
     const current = await baseline.publishedDirection(catalog, id, name);
-    if (!current?.line) return amap;
+    if (!current?.line) return mapBase;
     const contributor = lookup(city, current.line.id, current.line.name, JSON.stringify(fingerprints(current.line)), current.uniqueName);
-    if (!contributor) return amap;
+    if (!contributor) return mapBase;
     const publicProfile = await profile(contributor.author);
     return { type: 'contributor', name: publicProfile.name || contributor.name, avatarUrl: publicProfile.avatarUrl };
   };

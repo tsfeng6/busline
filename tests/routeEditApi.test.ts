@@ -721,14 +721,14 @@ test('public attribution identifies the latest contributor to the currently publ
     add(profileId, 20, edited);
     add(older, 30, edited, 'pending');
     add(older, 40, { ...edited, stime: '06:20' });
-    assert.deepEqual(await source(opposite), { type: 'amap' });
+    assert.deepEqual(await source(opposite), { type: 'map_base' });
     const credit = { type: 'contributor', name: '当前昵称', avatarUrl: '/account-gateway/storage/v1/object/public/game-avatars/' + profileId + '/avatar.webp' };
     assert.deepEqual(await source(edited), credit);
     assert.deepEqual(await source(edited), credit);
     assert.equal(profileCalls, 1);
     db.prepare("INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,'上海','replace','revision','published',50,50)")
       .run(randomUUID(), older);
-    assert.deepEqual(await source(edited), { type: 'amap' });
+    assert.deepEqual(await source(edited), { type: 'map_base' });
   } finally {
     server.close();
     await once(server,'close');

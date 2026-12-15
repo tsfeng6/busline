@@ -85,7 +85,7 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
       };
     };
     const main = overlay(result.line, result.target, city);
-    const fromCollected = (await routeAttribution(city, result.line.id, result.line.name)).type === 'amap';
+    const fromCollected = (await routeAttribution(city, result.line.id, result.line.name)).type === 'map_base';
     const siblings = result.siblings.map(sibling => ({
       ...sibling,
       ...overlay(sibling.line, sibling.target, sibling.city ? cityKey(sibling.city) : city),

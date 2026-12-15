@@ -15,7 +15,7 @@ export type RouteDirection = {
   busCategory?: BusCategory; stopMode?: StopMode;
 };
 
-export type RouteDataSource = { type: 'amap' } | { type: 'contributor'; name: string; avatarUrl?: string };
+export type RouteDataSource = { type: 'map_base' } | { type: 'contributor'; name: string; avatarUrl?: string };
 
 export type RouteEditUser = { id: string; nickname: string; reviewerCities: string[]; canManage: boolean; adminUnlocked: boolean };
 export type EditOrder = { id: string; city: string; mode: string; state: string; count?: number; updated: number; decision?: string; reviewerName?: string; authorName?: string; publicationError?: string };

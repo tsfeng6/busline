@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Map, UserRound } from 'lucide-react';
 import { routeEditRequest, type RouteDataSource } from '../utils/routeEditClient';
 
-const amap = { type: 'amap' } as const;
+const mapBase = { type: 'map_base' } as const;
 
 function ContributorAvatar({ avatarUrl }: { avatarUrl?: string }) {
   const [failed, setFailed] = useState(false);
@@ -25,11 +25,13 @@ export function RouteSourceBadge({ city, id, name, lookup, legacyCreator }: {
   }, [city, id, name, lookup, legacyCreator]);
 
   const displayed: RouteDataSource | undefined = legacyCreator
-    ? { type: 'contributor', name: legacyCreator } : lookup ? source : amap;
+    ? { type: 'contributor', name: legacyCreator } : lookup ? source : mapBase;
   if (!displayed) return null;
 
+  const isMapBase = displayed.type === 'map_base' || (displayed as { type: string }).type === 'amap';
+
   return <p className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-m3-secondary">
-    {displayed.type === 'amap' ? <>
+    {isMapBase ? <>
       <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-m3-primary-container text-m3-primary">
         <Map size={14} aria-hidden="true" />
       </span>
