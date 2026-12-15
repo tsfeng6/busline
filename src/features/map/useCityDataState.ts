@@ -378,7 +378,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
   function syncStopMarkersToMap(map: AMapMap, _AMap: AMapNamespace) {
     if (!markerGroupRef.current || isMinigameActiveRef.current) return;
 
-    if (isDrawingModeRef?.current || !showStations || (map.getZoom() < CITY_DETAIL_ZOOM && !activeBusLine)) {
+    if (isDrawingModeRef?.current || (!showStations && !activeBusLine) || (map.getZoom() < CITY_DETAIL_ZOOM && !activeBusLine)) {
       syncLazyMarkers(markerGroupRef.current, []);
       return;
     }

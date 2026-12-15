@@ -232,7 +232,7 @@ export function useBoxSelection(options: UseBoxSelectionOptions) {
             radius: TRANSIT_STOP_RADIUS,
             fillColor: originalColor,
           });
-          if (o.setZIndex) o.setZIndex(30);
+          if (o.setZIndex) o.setZIndex(60);
         }
       }
     });
