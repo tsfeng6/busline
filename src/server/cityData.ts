@@ -1,5 +1,6 @@
 import { cityContentHash, cityContentBytes } from '../../scripts/city-storage-files';
 import { packCitySnapshot, readNodeCityBvpkPart } from '../../scripts/city-bvpk-files';
+import { readNodeCityV2Br } from './nodeCityV2';
 import { CITY_BVPK_FORMAT, cityBvpkManifest, resolveCityStorage } from '../utils/cityBvpk';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { cityDataKey, cityDatasetExpiresAt, normalizeCityDataset, usableCityDataset, type CityDataset, type CitySnapshotMeta } from '../utils/cityDataset';
@@ -73,7 +74,8 @@ export async function planCitySnapshot(data: PreparedSnapshot, read: (path: stri
   const history: CitySnapshotMeta[] = Array.isArray(records) ? records : [];
   const oldManifest = cityBvpkManifest(oldFile);
   const old = oldFile ? await resolveCityStorage(oldFile, name => read(`${prefix}/${name}`),
-    descriptor => readNodeCityBvpkPart(descriptor, name => partBytes(`${prefix}/${name}`))) : null;
+    descriptor => readNodeCityBvpkPart(descriptor, name => partBytes(`${prefix}/${name}`)),
+    { readV2Br: manifest => readNodeCityV2Br(manifest, name => partBytes(`${prefix}/${name}`)) }) : null;
   const oldTime = old?.capturedAt;
   const oldHash = old ? cityContentHash({ ...normalizeCityDataset(old), capturedAt: '' }) : '';
   const skip = (unchanged: boolean, id?: string): SnapshotPlan =>
@@ -125,7 +127,11 @@ export class GithubCityStore {
     return resolveCityStorage(value, part => this.file(`${prefix}/${part}`, ref), descriptor =>
       readNodeCityBvpkPart(descriptor, part => this.api(
         `/contents/${encodePath(`${prefix}/${part}`)}?ref=${encodeURIComponent(ref)}`, 'GET', undefined, 'bytes',
-      )));
+      )), {
+        readV2Br: manifest => readNodeCityV2Br(manifest, part => this.api(
+          `/contents/${encodePath(`${prefix}/${part}`)}?ref=${encodeURIComponent(ref)}`, 'GET', undefined, 'bytes',
+        )),
+      });
   }
   async latest(city: string): Promise<CityDataset | null> {
     const result = await this.file(`${routePath(city)}/latest.json`);

@@ -390,6 +390,23 @@ export function resolveStopType(
   return { stopType, ...(timedNote ? { timedNote } : {}) };
 }
 
+/** Verify checksum, Brotli-decompress, and validate a `city-v2-br` payload. */
+export async function readCityV2BrPayload(
+  manifest: CityV2BrManifest,
+  readBytes: (path: string) => Promise<Uint8Array>,
+  decompress: (data: Uint8Array) => Uint8Array | Promise<Uint8Array>,
+  digest: (data: Uint8Array) => string | Promise<string>,
+): Promise<CityDatasetV2> {
+  if (!isCityV2BrManifest(manifest)) throw new Error('v2 Brotli 清单无效。');
+  const bytes = await readBytes(manifest.file);
+  if (bytes.byteLength !== manifest.bytes || await digest(bytes) !== manifest.sha256) {
+    throw new Error('v2 Brotli 分片校验失败。');
+  }
+  const raw = await decompress(bytes);
+  const textContent = new TextDecoder().decode(raw);
+  return normalizeCityDatasetV2(JSON.parse(textContent));
+}
+
 /** Project a v2 city dataset into the legacy v1 BusLine/CityDataset shape for gradual reader migration and parity checks. */
 export function v2ToLegacyCityDataset(data: CityDatasetV2): CityDataset {
   const stationById = new Map(data.stations.map(s => [s.stationId, s]));
@@ -410,10 +427,13 @@ export function v2ToLegacyCityDataset(data: CityDatasetV2): CityDataset {
             stopLines.set(platform.platformId, set);
           }
           set.add(route.name);
+          const resolved = resolveStopType(station, platform, ref);
           return {
             id: platform.platformId,
             name: station.name,
             location: { lng: platform.location[0], lat: platform.location[1] },
+            ...(resolved.stopType !== 'standard' ? { stopType: resolved.stopType } : {}),
+            ...(resolved.timedNote ? { timedNote: resolved.timedNote } : {}),
           };
         })
         .filter((s): s is NonNullable<typeof s> => s !== null);
@@ -457,11 +477,14 @@ export function v2ToLegacyCityDataset(data: CityDatasetV2): CityDataset {
     const station = stationById.get(platform.stationId);
     if (!station) continue;
     const names = stopLines.get(platform.platformId);
+    const resolved = resolveStopType(station, platform);
     stops.push({
       id: platform.platformId,
       name: station.name,
       address: names ? [...names].join('；') : '',
       location: { lng: platform.location[0], lat: platform.location[1] },
+      ...(resolved.stopType !== 'standard' ? { stopType: resolved.stopType } : {}),
+      ...(resolved.timedNote ? { timedNote: resolved.timedNote } : {}),
     });
   }
 

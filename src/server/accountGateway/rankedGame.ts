@@ -1,6 +1,7 @@
 import { brotliDecompressSync } from 'node:zlib';
 import { createHash, randomInt } from 'node:crypto';
 import { CITY_BVPK_BLOCK_LIMIT, cityBvpkPartPath, readCityBvpkPart, resolveCityStorage } from '../../utils/cityBvpk';
+import { readNodeCityV2Br } from '../nodeCityV2';
 import { cityDataKey, normalizeCityDataset } from '../../utils/cityDataset';
 import { normalizeQuizCatalog, validCityOverview } from '../../utils/cityOverview';
 import type { PublishedCity } from '../../utils/localTransit';
@@ -50,7 +51,10 @@ export async function createRankedQuestion(
         } finally { await reader.cancel(); }
         return buffer.subarray(0, size);
       }, async bytes => brotliDecompressSync(bytes, { maxOutputLength: CITY_BVPK_BLOCK_LIMIT }),
-      async bytes => createHash('sha256').update(bytes).digest('hex')), { partConcurrency: 3 }));
+      async bytes => createHash('sha256').update(bytes).digest('hex')), {
+        partConcurrency: 3,
+        readV2Br: m => readNodeCityV2Br(m, async file => new Uint8Array(await (await read(folder + file)).arrayBuffer())),
+      }));
   };
   if (local) {
     const catalog = normalizeQuizCatalog(index.cities);

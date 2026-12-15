@@ -12,6 +12,7 @@ import { CITY_BVPK_FORMAT, cityBvpkManifest, cityBvpkPartPath, resolveCityStorag
 import { readCityImport } from '../src/utils/cityFileImport';
 import type { ImportCrs } from '../src/utils/cityImportFormats';
 import { openNodeBvpk, packCitySnapshot, readNodeCityBvpkPart, verifyNodeCityBvpkPart } from './city-bvpk-files';
+import { readNodeCityV2Br } from '../src/server/nodeCityV2';
 import { appliedContributions, contributionPath, publishedDirectionIds, recordedContributions, reviewerContributionEvents, signContributionSnapshot, verifyContributionFile, type AppliedContribution, type SignedContributionManifest } from './city-contributions';
 import { commitTokyoSnapshot, git, optionalRead, publishTokyoData } from './tokyo-city-data';
 
@@ -250,7 +251,13 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
                 const bytes = await optionalRead(join(repo, prefix, name));
                 if (!bytes) throw Error('City BVPK part is missing');
                 return bytes;
-              }));
+              }), {
+                readV2Br: m => readNodeCityV2Br(m, async file => {
+                  const bytes = await optionalRead(join(repo, prefix, file));
+                  if (!bytes) throw Error('City V2 Brotli file is missing');
+                  return bytes;
+                }),
+              });
             const items = db.prepare(`SELECT CASE WHEN r.target IS NOT NULL THEN 'modified' ELSE i.kind END AS kind,
               coalesce(r.before,i.before) AS before,i.line,i.item_id AS itemId FROM edit_items i
               LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
@@ -463,7 +470,13 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
                 const bytes = await optionalRead(join(repo, prefix, name));
                 if (!bytes) throw Error('City BVPK part is missing');
                 return bytes;
-              }));
+              }), {
+                readV2Br: m => readNodeCityV2Br(m, async file => {
+                  const bytes = await optionalRead(join(repo, prefix, file));
+                  if (!bytes) throw Error('City V2 Brotli file is missing');
+                  return bytes;
+                }),
+              });
             const items = db.prepare(`SELECT CASE WHEN r.target IS NOT NULL THEN 'modified' ELSE i.kind END AS kind,
               coalesce(r.before,i.before) AS before,i.line,i.item_id AS itemId FROM edit_items i
               LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];

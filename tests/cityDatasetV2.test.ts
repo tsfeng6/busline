@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { brotliDecompressSync } from 'node:zlib';
+import { resolveCityStorage } from '../src/utils/cityBvpk';
+import { readCityJSON } from '../src/utils/sharedCityRead';
+import { readNodeCityV2Br } from '../src/server/nodeCityV2';
+import { RouteEditBaseline } from '../src/server/routeEditBaseline';
 import {
   isBuslineId,
   isDirectionId,
@@ -213,5 +218,59 @@ test('Brotli v2 storage round-trip and checksum verification', async () => {
     assert.equal(loaded.manifest.sha256, manifest.sha256);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('resolveCityStorage, readCityJSON, and RouteEditBaseline natively read city-v2-br with stop types', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'busline-v2-readers-'));
+  const releaseDir = join(root, 'release-1');
+  const cityDir = join(releaseDir, 'city-data', 'v1', '北京');
+  try {
+    const v2 = migrateCityV1ToV2(sampleV1City());
+    const tamStation = v2.stations.find(s => s.name === '天安门西' && s.platformIds.length === 2)!;
+    tamStation.stopType = 'timed';
+    tamStation.timedNote = '仅早高峰停靠';
+    const manifest = await writeCityV2Brotli(cityDir, v2, { quality: 6, manifestName: 'latest.json' });
+    await symlink('release-1', join(root, 'current'));
+
+    // 1. Server resolveCityStorage + readNodeCityV2Br
+    const resolved = await resolveCityStorage(
+      manifest,
+      async () => { throw new Error('unexpected json part read'); },
+      async () => { throw new Error('unexpected bvpk read'); },
+      { readV2Br: m => readNodeCityV2Br(m, rel => readFile(join(cityDir, rel))) },
+    );
+    assert.equal(resolved.lines.length, 3);
+    const timedStop = resolved.lines[0].via_stops?.find((s: any) => s.name === '天安门西');
+    assert.equal(timedStop?.stopType, 'timed');
+    assert.equal(timedStop?.timedNote, '仅早高峰停靠');
+
+    // 2. Browser readCityJSON transport
+    const browserData = await readCityJSON(
+      '/city-data/v1/%E5%8C%97%E4%BA%AC/latest.json',
+      (async (input: string | URL | Request) => {
+        const path = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
+        if (path.endsWith('/latest.json')) {
+          return new Response(JSON.stringify(manifest), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        const rel = path.slice(path.indexOf('/v2/') + 1);
+        const bytes = await readFile(join(cityDir, rel));
+        return new Response(bytes, { status: 200 });
+      }) as typeof fetch,
+      {
+        expectedSnapshotId: manifest.snapshotId,
+        decompress: bytes => new Uint8Array(brotliDecompressSync(bytes)),
+      },
+    );
+    assert.equal(browserData.lines.length, 3);
+    assert.equal(browserData.lines[0].via_stops?.[1]?.stopType, 'timed');
+
+    // 3. Server RouteEditBaseline
+    const baseline = new RouteEditBaseline(root);
+    const catalog = await baseline.get('北京');
+    assert.equal(catalog.revision, manifest.snapshotId);
+    assert.equal(catalog.byTarget.size, 3);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

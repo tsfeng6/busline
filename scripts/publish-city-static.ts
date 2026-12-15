@@ -14,6 +14,8 @@ import {cityOverviewPNG} from './city-overview-png';
 import { cityThumbnail, overviewTileLocation, validTileIndex, type CityOverview } from '../src/utils/cityOverview';
 import { contributionPath, visitContributionChain, type SignedContributionManifest } from './city-contributions';
 import { cityBvpkManifest, cityBvpkPartPath, resolveCityStorage } from '../src/utils/cityBvpk';
+import { isCityV2BrManifest } from '../src/utils/cityDatasetV2';
+import { readNodeCityV2Br } from '../src/server/nodeCityV2';
 import { readNodeCityBvpkPart, verifyNodeCityBvpkPart } from './city-bvpk-files';
 import { TransitTilePublisher } from './transit-tiles';
 import { TRANSIT_TILE_BASE, transitPackLocation, type TransitTileIndex } from '../src/utils/transitTiles';
@@ -289,6 +291,19 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       await copy(path, content);
       return parsed;
     }
+    if (isCityV2BrManifest(parsed)) {
+      if (id && parsed.snapshotId !== id) throw Error(`V2-BR snapshot identity mismatch: ${path}`);
+      if (cityDataKey(parsed.city) !== prefix.split('/').at(-1)) throw Error(`V2-BR city mismatch: ${path}`);
+      const filePath = `${prefix}/${parsed.file}`;
+      const bytes = sourceBytes(filePath);
+      if (bytes.byteLength !== parsed.bytes || createHash('sha256').update(bytes).digest('hex') !== parsed.sha256) {
+        throw Error(`V2-BR checksum mismatch: ${filePath}`);
+      }
+      await copy(filePath, bytes);
+      await copyContributionReceipt(prefix, content);
+      await copy(path, content);
+      return parsed;
+    }
     if (parsed?.storage !== undefined && !isCityParts(parsed)) throw Error(`Unknown city storage: ${path}`);
     // Repack sizeable legacy single files only in the static build; the
     // repository/history remains untouched.  Identical latest/history content
@@ -322,7 +337,8 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   };
   const readLatest = (active: unknown, prefix: string) =>
     resolveCityStorage(active, async part => JSON.parse(source(`${prefix}/${part}`)),
-      descriptor => readNodeCityBvpkPart(descriptor, async part => sourceBytes(`${prefix}/${part}`)));
+      descriptor => readNodeCityBvpkPart(descriptor, async part => sourceBytes(`${prefix}/${part}`)),
+      { readV2Br: m => readNodeCityV2Br(m, async file => sourceBytes(`${prefix}/${file}`)) });
   for (const file of files) {
     const match = /^city-data\/v1\/([^/]+)\/latest\.json$/.exec(file);
     if (!match) continue;

@@ -1,6 +1,7 @@
 import { normalizeServiceCalendar } from './routeServiceCalendar';
 import { normalizeRouteDepartures } from './routeDepartures';
 import { normalizeBusCategory, normalizeStopMode } from './routeTags';
+import { normalizeStopType, normalizeTimedNote, type StopType } from './cityDatasetV2';
 import type { BusLine } from '../types';
 
 export const CITY_DATA_SCHEMA = 1;
@@ -12,7 +13,7 @@ export interface CityDataset {
   retrievalComplete: boolean;
   coverage: 'observed';
   filtered: boolean;
-  stops: { id: string; name: string; address: string; location: { lng: number; lat: number } }[];
+  stops: { id: string; name: string; address: string; location: { lng: number; lat: number }; stopType?: StopType; timedNote?: string }[];
   lines: BusLine[];
 }
 export interface CitySnapshotMeta {
@@ -66,7 +67,18 @@ export function normalizeCityDataset(input: any): CityDataset {
   for (const stop of input.stops) {
     const loc = location(stop.location);
     const name = text(stop.name);
-    if (name) stops.set(`${name}:${loc.lng},${loc.lat}`, { id: text(stop.id), name, address: text(stop.address, 12000), location: loc });
+    const stopType = normalizeStopType(stop.stopType);
+    const timedNote = normalizeTimedNote(stop.timedNote);
+    if (name) {
+      stops.set(`${name}:${loc.lng},${loc.lat}`, {
+        id: text(stop.id),
+        name,
+        address: text(stop.address, 12000),
+        location: loc,
+        ...(stopType && stopType !== 'standard' ? { stopType } : {}),
+        ...(timedNote ? { timedNote } : {}),
+      });
+    }
   }
   const lines = new Map<string, BusLine>();
   for (const line of input.lines) {
@@ -87,7 +99,17 @@ export function normalizeCityDataset(input: any): CityDataset {
       id: text(line.id), name, city: input.city, stops: [],
       path: line.path.every((p: any) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90)
         ? line.path : line.path.map((point: any) => { const p = location(point); return [p.lng, p.lat]; }),
-      via_stops: (Array.isArray(line.via_stops) ? line.via_stops : []).slice(0, 5000).map((stop: any) => ({ id: text(stop.id), name: text(stop.name), location: location(stop.location) })),
+      via_stops: (Array.isArray(line.via_stops) ? line.via_stops : []).slice(0, 5000).map((stop: any) => {
+        const stopType = normalizeStopType(stop.stopType);
+        const timedNote = normalizeTimedNote(stop.timedNote);
+        return {
+          id: text(stop.id),
+          name: text(stop.name),
+          location: location(stop.location),
+          ...(stopType && stopType !== 'standard' ? { stopType } : {}),
+          ...(timedNote ? { timedNote } : {}),
+        };
+      }),
       ...(routeNote ? { routeNote } : {}),
       ...(busCategory ? { busCategory } : {}),
       ...(stopMode ? { stopMode } : {}),

@@ -55,14 +55,18 @@ function dirBytes(path: string): number {
   return total;
 }
 
-function manifestRefs(manifest: any): { bvpk: Set<string>; partDirs: Set<string> } {
+function manifestRefs(manifest: any): { bvpk: Set<string>; v2Files: Set<string>; partDirs: Set<string> } {
   const bvpk = new Set<string>();
+  const v2Files = new Set<string>();
   const partDirs = new Set<string>();
-  if (!manifest || typeof manifest !== 'object') return { bvpk, partDirs };
+  if (!manifest || typeof manifest !== 'object') return { bvpk, v2Files, partDirs };
   if (manifest.storage === 'city-bvpk1' && Array.isArray(manifest.parts)) {
     for (const part of manifest.parts) {
       if (typeof part?.sha256 === 'string' && /^[a-f0-9]{64}$/.test(part.sha256)) bvpk.add(part.sha256);
     }
+  }
+  if (manifest.storage === 'city-v2-br' && typeof manifest.file === 'string' && /^v2\/[a-f0-9]{64}\.json\.br$/.test(manifest.file)) {
+    v2Files.add(manifest.file.slice(3));
   }
   if (Array.isArray(manifest.parts)) {
     for (const part of manifest.parts) {
@@ -72,7 +76,7 @@ function manifestRefs(manifest: any): { bvpk: Set<string>; partDirs: Set<string>
       }
     }
   }
-  return { bvpk, partDirs };
+  return { bvpk, v2Files, partDirs };
 }
 
 function estimateManifestBytes(cityDir: string, manifestPath: string): number {
@@ -82,6 +86,9 @@ function estimateManifestBytes(cityDir: string, manifestPath: string): number {
   const refs = manifestRefs(manifest);
   for (const sha of refs.bvpk) {
     try { bytes += statSync(join(cityDir, 'bvpk', `${sha}.bvpk`)).size; } catch { /* ignore */ }
+  }
+  for (const file of refs.v2Files) {
+    try { bytes += statSync(join(cityDir, 'v2', file)).size; } catch { /* ignore */ }
   }
   for (const dir of refs.partDirs) {
     bytes += dirBytes(join(cityDir, 'parts', dir));

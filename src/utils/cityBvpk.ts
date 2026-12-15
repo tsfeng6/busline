@@ -1,5 +1,6 @@
 import type { BusLine } from '../types';
 import type { CityDataset } from './cityDataset';
+import { isCityV2BrManifest, normalizeCityDatasetV2, v2ToLegacyCityDataset, type CityV2BrManifest } from './cityDatasetV2';
 import { CITY_FILE_BYTES, isCityParts, resolveCityParts } from './cityStorage';
 import { decodeRoute, indexCityGeometry, parseBvpkHeader } from './bvpGeometryDecoder';
 
@@ -85,8 +86,23 @@ export async function resolveCityStorage(
   value: any,
   readJSON: (path: string) => Promise<any>,
   readBvpk: (part: CityBvpkPart) => Promise<CityPart>,
-  { partConcurrency = 1, onPart }: { partConcurrency?: number; onPart?: (completed: number, total: number) => void } = {},
+  { partConcurrency = 1, onPart, readV2Br }: {
+    partConcurrency?: number;
+    onPart?: (completed: number, total: number) => void;
+    readV2Br?: (manifest: CityV2BrManifest) => Promise<CityDataset>;
+  } = {},
 ) {
+  if (isCityV2BrManifest(value)) {
+    if (!readV2Br) throw Error('不支持的 v2 Brotli 城市数据读取方式。');
+    const data = await readV2Br(value);
+    onPart?.(1, 1);
+    return data;
+  }
+  if (value?.schemaVersion === 2 && Array.isArray(value?.routes)) {
+    const data = v2ToLegacyCityDataset(normalizeCityDatasetV2(value));
+    onPart?.(1, 1);
+    return data;
+  }
   const manifest = cityBvpkManifest(value);
   if (!manifest) {
     if (value?.storage !== undefined && !isCityParts(value)) throw Error('不支持的城市数据格式。');

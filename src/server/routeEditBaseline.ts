@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { readFile, readlink, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readNodeCityBvpkPart } from '../../scripts/city-bvpk-files';
+import { isCityV2BrManifest } from '../utils/cityDatasetV2';
+import { readNodeCityV2Br } from './nodeCityV2';
 import { cityBvpkManifest } from '../utils/cityBvpk';
 import { cityDataKey, normalizeCityDataset } from '../utils/cityDataset';
 import { decodeCityPart, isCityParts, validateCityPart } from '../utils/cityStorage';
@@ -197,8 +199,10 @@ export class RouteEditBaseline {
       active = { city, lines: [] };
     }
     const manifest = cityBvpkManifest(active);
+    const v2Br = isCityV2BrManifest(active) ? active : undefined;
     const legacy = isCityParts(active) ? active : undefined;
     const readPart = (part: number) => this.cachedReadPart(baseKey, part, async () => {
+      if (v2Br) return readNodeCityV2Br(v2Br, name => readFile(join(path, name)));
       if (manifest) return readNodeCityBvpkPart(manifest.parts[part], name => readFile(join(path, name)));
       if (legacy) return decodeCityPart(await read(validateCityPart(legacy.parts[part])));
       return active as { lines: BusLine[] };
@@ -226,7 +230,7 @@ export class RouteEditBaseline {
         byTarget.set(entry.target, entry);
       });
     }
-    return { city, revision: manifest?.snapshotId ?? hash(active), hasHashes: needHashes, byId, byName, byTarget, byBaseName, readPart };
+    return { city, revision: v2Br?.snapshotId ?? manifest?.snapshotId ?? hash(active), hasHashes: needHashes, byId, byName, byTarget, byBaseName, readPart };
   }
 
   findReturnedTarget(catalog: Catalog, target: string, before: string): string | undefined {
