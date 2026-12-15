@@ -4,9 +4,10 @@ import type { Request, Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { BusLine } from '../../types';
 import { reviewerContributionVersion } from '../../utils/contributionAgreement';
 import { routeFamilyIdentity } from '../../utils/lineIdentity';
-import { compareLine, lineHash, type RouteDelta } from '../routeEditBaseline';
+import { compareLine, fingerprints, lineHash, type RouteDelta } from '../routeEditBaseline';
 import {
   canReviewCity,
   cityKey,
@@ -92,14 +93,31 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
     }
     draftOf(req, user);
     if (readRole(user.id).suspended) throw fail(403, '该账号已暂停线路编辑。');
+    const newDirectionKey = (line: BusLine) => {
+      const fp = fingerprints(line);
+      const via = line.via_stops ?? [];
+      const start = nameKey(line.start_stop || via[0]?.name || '');
+      const end = nameKey(line.end_stop || via.at(-1)?.name || '');
+      if (start && end && start !== end) {
+        return `${fp.name}\0${start}\0${end}`;
+      }
+      return `${fp.name}\0${fp.stops}\0${fp.geometry}`;
+    };
     const write = db.prepare(`INSERT INTO edit_items(order_id,item_id,target,name,kind,fields,before,reason,line) VALUES(?,?,?,?,?,?,?,?,?)
       ON CONFLICT(order_id,item_id) DO UPDATE SET target=excluded.target,name=excluded.name,kind=excluded.kind,
       fields=excluded.fields,before=excluded.before,reason=excluded.reason,line=excluded.line`);
     db.exec('BEGIN IMMEDIATE');
     try {
       const newNames = new Map(
-        db.prepare("SELECT name,item_id FROM edit_items WHERE order_id=? AND kind='new'").all(order.id)
-          .map(row => [nameKey(String(row.name)), row.item_id]),
+        db.prepare("SELECT name,line,item_id FROM edit_items WHERE order_id=? AND kind='new'").all(order.id)
+          .map(row => {
+            try {
+              const parsed = JSON.parse(String(row.line)) as BusLine;
+              return [newDirectionKey(parsed), row.item_id] as const;
+            } catch {
+              return [nameKey(String(row.name)), row.item_id] as const;
+            }
+          }),
       );
       const updated = items.map(input => {
         const item = input?.id;
@@ -168,7 +186,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
           }
         }
         if (delta.kind === 'new') {
-          const key = nameKey(line.name);
+          const key = newDirectionKey(line);
           if (newNames.has(key) && newNames.get(key) !== item) throw fail(409, '同一方向不能重复提交。');
           newNames.set(key, item);
         }
