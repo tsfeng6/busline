@@ -167,27 +167,29 @@ export function merge(base: CityDataset | null, approval: Approval, items: Chang
     ...surviving.filter(line => line.communityAdded),
     ...additions.filter(line => line.communityAdded),
   ];
-  const stops = new Map((base?.stops ?? []).map(stop => [stopKey(stop), stop]));
-  const updatedStops = new Map<string, { stop: CityDataset['stops'][number]; lines: Set<string> }>();
+  const baseStops = new Map((base?.stops ?? []).map(stop => [stopKey(stop), stop]));
+  const liveStops = new Map<string, { stop: CityDataset['stops'][number]; lines: Set<string> }>();
   for (const line of merged) {
     for (const stop of line.via_stops ?? []) {
       const id = stopKey(stop);
-      if (!affectedStops.has(id)) continue;
-      const entry = updatedStops.get(id) ?? { stop: stops.get(id) ?? stop, lines: new Set<string>() };
+      const existing = baseStops.get(id);
+      const entry = liveStops.get(id) ?? {
+        stop: existing ?? { id: stop.id ?? '', name: stop.name, address: '', location: stop.location },
+        lines: new Set<string>(),
+      };
       entry.lines.add(line.name);
-      updatedStops.set(id, entry);
+      liveStops.set(id, entry);
     }
   }
-  for (const id of affectedStops) {
-    const entry = updatedStops.get(id);
-    if (entry) stops.set(id, { ...entry.stop, address: [...entry.lines].join('；') });
-    else stops.delete(id);
-  }
+  const stops = [...liveStops.values()].map(({ stop, lines: lineNames }) => ({
+    ...stop,
+    address: [...lineNames].join('；'),
+  }));
   const capturedAt = new Date(Math.max(approval.capturedAt, Date.parse(base?.capturedAt ?? '') || 0)).toISOString();
   return {
     schemaVersion: 1, city: base?.city ?? approval.city, scope: 'city', coverage: 'observed',
     retrievalComplete: base?.retrievalComplete ?? false, filtered: false, capturedAt,
-    lines: merged, stops: [...stops.values()],
+    lines: merged, stops,
   };
 }
 

@@ -93,12 +93,21 @@ export class TransitTilePublisher {
   add(data: CityDataset, onTile?: (key: string, bytes: string) => void) {
     const stops = new Map<string, { id: string; name: string; lng: number; lat: number; address: string; lines: Set<string>; terminal: boolean }>();
     const stopKey = (name: string, lng: number, lat: number) => `${name}\0${lng},${lat}`;
+    const stopIdByKey = new Map<string, string>();
     for (const stop of data.stops ?? []) {
       const { lng, lat } = stop.location;
-      const address = stop.address ?? '';
       if (!stop.name || !Number.isFinite(lng) || !Number.isFinite(lat)) continue;
-      stops.set(stopKey(stop.name, lng, lat), { id: stop.id ?? '', name: stop.name, lng, lat, address,
-        lines: new Set(address.split(/[;；]/).map(name => name.trim()).filter(Boolean)), terminal: /终点站|总站/.test(stop.name) });
+      if (stop.id) stopIdByKey.set(stopKey(stop.name, lng, lat), stop.id);
+    }
+    const hasLines = (data.lines ?? []).some(line => Boolean(line?.name));
+    if (!hasLines) {
+      for (const stop of data.stops ?? []) {
+        const { lng, lat } = stop.location;
+        const address = stop.address ?? '';
+        if (!stop.name || !Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+        stops.set(stopKey(stop.name, lng, lat), { id: stop.id ?? '', name: stop.name, lng, lat, address,
+          lines: new Set(address.split(/[;；]/).map(name => name.trim()).filter(Boolean)), terminal: /终点站|总站/.test(stop.name) });
+      }
     }
     for (const line of data.lines ?? []) {
       if (!line.name) continue;
@@ -107,7 +116,15 @@ export class TransitTilePublisher {
         const { id, name, location: { lng, lat } } = via[i];
         if (!name || !Number.isFinite(lng) || !Number.isFinite(lat)) continue;
         const key = stopKey(name, lng, lat);
-        const stop = stops.get(key) ?? { id: id ?? '', name, lng, lat, address: '', lines: new Set<string>(), terminal: false };
+        const stop = stops.get(key) ?? {
+          id: id || stopIdByKey.get(key) || '',
+          name,
+          lng,
+          lat,
+          address: '',
+          lines: new Set<string>(),
+          terminal: /终点站|总站/.test(name),
+        };
         stop.lines.add(line.name);
         stop.terminal ||= i === 0 || i === via.length - 1;
         stops.set(key, stop);

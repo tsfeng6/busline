@@ -335,7 +335,7 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
           }
         }
         visibleStops = [...stops.values()];
-        const groups = !editorPage ? groupTransitPlatforms(visibleStops) : visibleStops.map(stop => [stop]);
+        const groups = groupTransitPlatforms(visibleStops);
         visiblePlatforms = groups.map(members => ({
           ...members[0], members, terminal: members.some(stop => stop.terminal),
           lines: [...new Set(members.flatMap(stop => stop.lines))],
