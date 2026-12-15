@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { BusLine } from '../src/types';
 import type { CityBvpkManifest } from '../src/utils/cityBvpk';
+import type { CityV2BrManifest } from '../src/utils/cityDatasetV2';
 import { cityDataKey } from '../src/utils/cityDataset';
 import { lineHash } from '../src/server/routeEditBaseline';
 
@@ -11,7 +12,7 @@ const sha256 = (value: string | Uint8Array) => createHash('sha256').update(value
 const license = 'Contributors retain the rights they hold. Publication on Busline does not grant a reuse or redistribution license. Upstream terms may also apply.';
 
 type LedgerReference = { path: string; sha256: string };
-export type SignedContributionManifest = CityBvpkManifest & {
+export type SignedContributionManifest = (CityBvpkManifest | CityV2BrManifest) & {
   contributions: LedgerReference & { publicKey: string; signature: string };
 };
 type Event = {
@@ -64,9 +65,11 @@ export function contributionPath({ path, sha256: digest }: LedgerReference) {
   return path;
 }
 
+const manifestCity = (manifest: CityBvpkManifest | CityV2BrManifest) => ('header' in manifest ? manifest.header.city : manifest.city);
+
 export function verifyContributionFile(manifest: SignedContributionManifest, content: Buffer) {
   const { publicKey, signature } = manifest.contributions;
-  const ledger = decodeLedger(manifest.contributions, manifest.header.city, content);
+  const ledger = decodeLedger(manifest.contributions, manifestCity(manifest), content);
   const key = createPublicKey({ key: Buffer.from(publicKey, 'base64'), type: 'spki', format: 'der' });
   if (key.asymmetricKeyType !== 'ed25519' || !verify(null, signingPayload(manifest), key, Buffer.from(signature, 'base64'))) {
     throw Error('贡献清单签名无效。');
@@ -94,7 +97,7 @@ export async function visitContributionChain(manifest: SignedContributionManifes
     seen.add(path);
     const bytes = await visit(reference);
     if (!bytes) return;
-    const ledger: { previous?: LedgerReference } = head ? verifyContributionFile(manifest, bytes) : decodeLedger(reference, manifest.header.city, bytes);
+    const ledger: { previous?: LedgerReference } = head ? verifyContributionFile(manifest, bytes) : decodeLedger(reference, manifestCity(manifest), bytes);
     reference = ledger.previous;
     head = false;
   }
@@ -190,14 +193,15 @@ export function appliedContributions(db: DatabaseSync, orderId: string, applied:
   });
 }
 
-export function signContributionSnapshot(root: string, manifest: CityBvpkManifest, events: Event[], previous?: LedgerReference) {
+export function signContributionSnapshot(root: string, manifest: CityBvpkManifest | CityV2BrManifest, events: Event[], previous?: LedgerReference) {
   const prior = previous && { path: previous.path, sha256: previous.sha256 };
   if (prior) contributionPath(prior);
   const distinct = [...new Map(events.map(event => [event.id, {
     ...event, firstRecordedIn: event.firstRecordedIn ?? manifest.snapshotId,
   }])).values()];
+  const city = 'header' in manifest ? manifest.header.city : manifest.city;
   const content = prior && !distinct.length ? undefined : Buffer.from(JSON.stringify({
-    schemaVersion: 1, city: manifest.header.city, license: prior ? undefined : license,
+    schemaVersion: 1, city, license: prior ? undefined : license,
     previous: prior, events: distinct,
   }));
   const digest = content ? sha256(content) : prior!.sha256;

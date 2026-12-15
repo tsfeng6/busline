@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { brotliCompressSync, brotliDecompressSync, constants as zlibConstants } from 'node:zlib';
 import {
   buslineIdFromDigest,
+  isDirectionId,
   type BuslineIdPrefix,
   type DirectionId,
   type PlatformId,
@@ -15,6 +16,8 @@ import {
   CITY_V2_BR_STORAGE,
   isCityV2BrManifest,
   normalizeCityDatasetV2,
+  normalizeStopType,
+  normalizeTimedNote,
   type CityDatasetV2,
   type CityV2BrManifest,
   type DirectionRoleV2,
@@ -208,7 +211,14 @@ export function migrateCityV1ToV2(v1: CityDataset): CityDatasetV2 {
         const nk = stopNameKey(cleanName) || cleanName;
         const pid = platformIdByKey.get(`${nk}\0${coordKey(stop.location.lng, stop.location.lat)}`);
         if (!pid) continue;
-        stopRefs.push({ seq: stopRefs.length + 1, platformId: pid });
+        const stopType = normalizeStopType(stop.stopType);
+        const timedNote = normalizeTimedNote(stop.timedNote);
+        stopRefs.push({
+          seq: stopRefs.length + 1,
+          platformId: pid,
+          ...(stopType && stopType !== 'standard' ? { stopType } : {}),
+          ...(timedNote ? { timedNote } : {}),
+        });
       }
 
       const firstStopName = line.via_stops?.[0]?.name?.trim() || line.start_stop?.trim() || '';
@@ -225,15 +235,20 @@ export function migrateCityV1ToV2(v1: CityDataset): CityDatasetV2 {
       const pathStart = line.path[0] ? coordKey(line.path[0][0], line.path[0][1]) : '';
       const pathEnd = line.path.at(-1) ? coordKey(line.path.at(-1)![0], line.path.at(-1)![1]) : '';
       const dirSeedBase = `dir:${cityKey}:${familyKey}:${line.id || idx}:${firstStopName}->${lastStopName}:${pathStart}:${pathEnd}:${line.path.length}`;
-      let dirSuffix = 0;
       let directionId: DirectionId;
-      for (;;) {
-        directionId = deterministicBuslineId('BLD', dirSuffix ? `${dirSeedBase}#${dirSuffix}` : dirSeedBase);
-        if (!usedDirectionIds.has(directionId)) {
-          usedDirectionIds.add(directionId);
-          break;
+      if (isDirectionId(line.id) && !usedDirectionIds.has(line.id)) {
+        directionId = line.id;
+        usedDirectionIds.add(directionId);
+      } else {
+        let dirSuffix = 0;
+        for (;;) {
+          directionId = deterministicBuslineId('BLD', dirSuffix ? `${dirSeedBase}#${dirSuffix}` : dirSeedBase);
+          if (!usedDirectionIds.has(directionId)) {
+            usedDirectionIds.add(directionId);
+            break;
+          }
+          dirSuffix++;
         }
-        dirSuffix++;
       }
 
       let schedule: DirectionScheduleV2 | undefined;
@@ -368,6 +383,58 @@ export function verifyMigrationParity(v1: CityDataset, v2: CityDatasetV2): Migra
     stations: v2.stations.length,
     platforms: v2.platforms.length,
     v1Lines: v1.lines.length,
+  };
+}
+
+export function packCityV2Snapshot(
+  dataset: CityDataset,
+  prefix: string,
+  snapshotId: string,
+  quality = 6,
+): { files: { path: string; content: Buffer }[]; manifest: CityV2BrManifest; directionIdByLegacyId: Map<string, DirectionId> } {
+  const v2 = migrateCityV1ToV2(dataset);
+  const directionIdByLegacyId = new Map<string, DirectionId>();
+  for (const route of v2.routes) {
+    for (const dir of route.directions) {
+      for (const legacyId of dir.legacyIds ?? []) {
+        directionIdByLegacyId.set(legacyId, dir.directionId);
+      }
+    }
+  }
+  const raw = Buffer.from(JSON.stringify(v2), 'utf-8');
+  const compressed = brotliCompressSync(raw, {
+    params: {
+      [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+      [zlibConstants.BROTLI_PARAM_QUALITY]: quality,
+      [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.byteLength,
+    },
+  });
+  const sha256 = createHash('sha256').update(compressed).digest('hex');
+  const file = `v2/${sha256}.json.br`;
+  const directions = v2.routes.reduce((sum, route) => sum + route.directions.length, 0);
+  const manifest: CityV2BrManifest = {
+    storage: CITY_V2_BR_STORAGE,
+    schemaVersion: 2,
+    snapshotId,
+    city: v2.city,
+    capturedAt: v2.capturedAt,
+    retrievalComplete: v2.retrievalComplete,
+    filtered: v2.filtered,
+    stats: {
+      routes: v2.routes.length,
+      directions,
+      stations: v2.stations.length,
+      platforms: v2.platforms.length,
+    },
+    file,
+    sha256,
+    bytes: compressed.byteLength,
+    rawBytes: raw.byteLength,
+  };
+  return {
+    files: [{ path: `${prefix}/${file}`, content: compressed }],
+    manifest,
+    directionIdByLegacyId,
   };
 }
 

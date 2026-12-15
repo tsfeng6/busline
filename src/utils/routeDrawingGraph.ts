@@ -1,4 +1,5 @@
 import type { BusLine } from '../types';
+import { normalizeStopType, normalizeTimedNote, type StopType } from './cityDatasetV2';
 import { stopNameKey } from './stopIdentity';
 
 export type LatLngPoint = { lng: number; lat: number };
@@ -9,6 +10,8 @@ export type DrawnNode = {
   lat: number;
   name: string;
   isStop: boolean;
+  stopType?: StopType;
+  timedNote?: string;
   stationLocation?: LatLngPoint;
   wasMovedStop?: true;
   roadSuggested?: boolean;
@@ -126,7 +129,13 @@ export function graphFromBusLine(line: BusLine): DrawingGraph {
     }
 
     const id = `${String(stop.id || 'stop')}:${i}`;
-    const node: DrawnNode = { id, lng, lat, name: stop.name, isStop: true };
+    const stopType = normalizeStopType(stop.stopType);
+    const timedNote = normalizeTimedNote(stop.timedNote);
+    const node: DrawnNode = {
+      id, lng, lat, name: stop.name, isStop: true,
+      ...(stopType && stopType !== 'standard' ? { stopType } : {}),
+      ...(timedNote ? { timedNote } : {}),
+    };
     const prevNode = nodes[nodes.length - 1];
     nodes.push(node);
     if (prevNode) {
@@ -397,7 +406,12 @@ export function serializeDrawingGraph(
     validPath = polyline.slice(Math.min(first, last), Math.max(first, last) + 1);
   }
   if (againstReference) validPath.reverse();
-  const stops = stopNodes.map(node => ({ name: node.name, location: node.stationLocation ?? { lng: node.lng, lat: node.lat } }));
+  const stops = stopNodes.map(node => ({
+    name: node.name,
+    location: node.stationLocation ?? { lng: node.lng, lat: node.lat },
+    ...(node.stopType && node.stopType !== 'standard' ? { stopType: node.stopType } : {}),
+    ...(node.timedNote ? { timedNote: node.timedNote } : {}),
+  }));
   return { polyline: validPath, stops };
 }
 
@@ -435,7 +449,7 @@ export function drawingTerminalTailEdges(nodes: readonly DrawnNode[], edges: rea
 export function clearStopAtNode(graph: DrawingGraph, nodeId: string): DrawingGraph {
   const idx = graph.nodes.findIndex(n => n.id === nodeId);
   if (idx === -1 || !graph.nodes[idx].isStop) return graph;
-  const nodes = graph.nodes.map((n, i) => (i === idx ? { ...n, isStop: false, name: '', stationLocation: undefined } : n));
+  const nodes = graph.nodes.map((n, i) => (i === idx ? { ...n, isStop: false, name: '', stopType: undefined, timedNote: undefined, stationLocation: undefined } : n));
   return { ...graph, nodes };
 }
 
@@ -588,7 +602,11 @@ function pointOnDrawingEdge(edge: DrawnEdge, position: DrawingEdgePosition) {
   };
 }
 
-export function insertStopOnDrawingEdge(graph: DrawingGraph, position: DrawingEdgePosition, stop: { id: string; name: string }): DrawingGraph {
+export function insertStopOnDrawingEdge(
+  graph: DrawingGraph,
+  position: DrawingEdgePosition,
+  stop: { id: string; name: string; stopType?: StopType; timedNote?: string },
+): DrawingGraph {
   const edge = graph.edges.find(candidate => candidate.id === position.edgeId);
   const point = edge && pointOnDrawingEdge(edge, position);
   if (!edge || !point) return graph;
@@ -599,7 +617,14 @@ export function insertStopOnDrawingEdge(graph: DrawingGraph, position: DrawingEd
   if (endpoint) {
     return endpoint.isStop ? graph : {
       ...graph,
-      nodes: graph.nodes.map(node => node.id === endpoint.id ? { ...node, name: stop.name, isStop: true, wasMovedStop: undefined } : node),
+      nodes: graph.nodes.map(node => node.id === endpoint.id ? {
+        ...node,
+        name: stop.name,
+        isStop: true,
+        stopType: stop.stopType,
+        timedNote: stop.timedNote,
+        wasMovedStop: undefined,
+      } : node),
     };
   }
 
@@ -680,7 +705,12 @@ export function moveStopOnDrawingEdge(graph: DrawingGraph, sourceId: string, des
   }
   if (!destination.position || (destination.point.lng === source.lng && destination.point.lat === source.lat &&
     !destination.stationLocation)) return;
-  const inserted = insertStopOnDrawingEdge(retired, destination.position, { id: newId, name: source.name });
+  const inserted = insertStopOnDrawingEdge(retired, destination.position, {
+    id: newId,
+    name: source.name,
+    stopType: source.stopType,
+    timedNote: source.timedNote,
+  });
   if (inserted === retired) return;
   const selected = inserted.nodes.find(node => node.isStop && (node.id === newId ||
     cleared.nodes.some(previous => previous.id === node.id && !previous.isStop)));

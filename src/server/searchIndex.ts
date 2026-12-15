@@ -4,6 +4,8 @@ import { readFile, readlink, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readNodeCityBvpkPart } from '../../scripts/city-bvpk-files';
 import { cityBvpkManifest } from '../utils/cityBvpk';
+import { isCityV2BrManifest } from '../utils/cityDatasetV2';
+import { readNodeCityV2Br } from './nodeCityV2';
 import { cityDataKey } from '../utils/cityDataset';
 import { decodeCityPart, isCityParts, validateCityPart } from '../utils/cityStorage';
 import { routeFamilyIdentity, lineBaseIdentity } from '../utils/lineIdentity';
@@ -244,13 +246,15 @@ export async function syncSearchIndex(root: string, options?: { force?: boolean;
       liveKeys.add(cKey);
 
       const manifest = cityBvpkManifest(active);
+      const v2Br = isCityV2BrManifest(active) ? active : undefined;
       const legacy = isCityParts(active) ? active : undefined;
-      const snapshotId = manifest?.snapshotId || `${Math.trunc(st.mtimeMs)}:${st.size}`;
+      const snapshotId = v2Br?.snapshotId || manifest?.snapshotId || `${Math.trunc(st.mtimeMs)}:${st.size}`;
 
       if (!options?.force && existingRows.get(cKey) === snapshotId) continue;
 
       const partCount = manifest?.parts.length ?? legacy?.parts.length ?? 1;
       const readPart = async (part: number): Promise<{ lines: BusLine[] }> => {
+        if (v2Br) return readNodeCityV2Br(v2Br, name => readFile(join(cityDir, name)));
         if (manifest) return readNodeCityBvpkPart(manifest.parts[part], name => readFile(join(cityDir, name)));
         if (legacy) return decodeCityPart(JSON.parse(await readFile(join(cityDir, validateCityPart(legacy.parts[part])), 'utf8')));
         return active as { lines: BusLine[] };

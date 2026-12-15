@@ -8,6 +8,8 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { reorganizeTokyoData, seedTokyoData } from '../scripts/tokyo-city-data';
 import { normalizeCityDataset } from '../src/utils/cityDataset';
+import { readNodeCityV2Br } from '../src/server/nodeCityV2';
+import { isDirectionId } from '../src/utils/buslineIds';
 import { publishCityImportBatch, uploadCitySnapshot, type StagedCityUpload } from '../src/utils/cityUploadClient';
 
 function dataset(city: string, longitude: number) {
@@ -173,13 +175,15 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     await drainRoutePublications(root);
     const manifest = JSON.parse(await readFile(join(live, 'latest.json'), 'utf8'));
     const city = await resolveCityStorage(manifest, async name => JSON.parse(await readFile(join(live, name), 'utf8')),
-      part => readNodeCityBvpkPart(part, name => readFile(join(live, name))));
+      part => readNodeCityBvpkPart(part, name => readFile(join(live, name))),
+      { readV2Br: m => readNodeCityV2Br(m, name => readFile(join(live, name))) });
     assert.equal(city.lines.length, 2);
-    city.lines.sort((a: { id: string }, b: { id: string }) => Number(a.id === "new-route") - Number(b.id === "new-route"));
+    city.lines.sort((a: { name: string }, b: { name: string }) => Number(a.name === '11路') - Number(b.name === '11路'));
     const redrawnId = city.lines[0].id;
-    assert.ok(redrawnId && redrawnId !== 'line');
+    const newRouteId = city.lines[1].id;
+    assert.ok(isDirectionId(redrawnId));
+    assert.ok(isDirectionId(newRouteId));
     assert.equal(city.lines[0].communityAdded, true);
-    assert.equal(city.lines[1].id, 'new-route');
     assert.ok(['06:30','06:45'].includes(city.lines[0].stime ?? ''));
     assert.equal(city.lines[1].communityAdded, true);
     const fixed = { mode: 'fixed', plans: [
@@ -192,7 +196,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.equal(city.lines[1].etime, undefined);
     const { result: departureDirections } = await api('/search/directions?city=广州&name=11路');
     assert.equal(departureDirections.directions[0].fixedSchedule, true);
-    const { result: departureDetails } = await api('/search/line?city=广州&id=new-route&name=11路');
+    const { result: departureDetails } = await api(`/search/line?city=广州&id=${encodeURIComponent(newRouteId)}&name=11路`);
     assert.equal(departureDirections.directions[0].datedSchedule, true);
     assert.deepEqual(departureDetails.line.serviceCalendar, fixed);
 
@@ -209,7 +213,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     };
     const events = await readEvents(manifest);
     assert.deepEqual(events.map(event => [event.directionId, event.operation]).sort(), [
-      [redrawnId, 'new'], [redrawnId, 'new'], ['new-route', 'new'],
+      [redrawnId, 'new'], [redrawnId, 'new'], [newRouteId, 'new'],
     ].sort());
     assert.equal(new Set(events.map(event => event.id)).size, 3);
     assert.ok(events.every(event => event.contributor === 'author' && event.source === 'operator'
@@ -217,7 +221,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.ok(!ledgerBytes.includes(ids.author) && !ledgerBytes.includes('Private evidence reference'));
     assert.throws(() => verifyContributionFile(manifest, Buffer.concat([ledgerBytes, Buffer.from(' ')])), /摘要/);
     assert.throws(() => verifyContributionFile({
-      ...manifest, header: { ...manifest.header, expiresAt: '' },
+      ...manifest, snapshotId: 'tampered',
     }, ledgerBytes), /签名/);
     assert.equal(await backfillContributionSnapshots(root), 0, 'an already signed snapshot stays immutable');
 
@@ -243,11 +247,12 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     await drainRoutePublications(root);
     const readCity = async () => resolveCityStorage(JSON.parse(await readFile(join(live, 'latest.json'), 'utf8')),
       async name => JSON.parse(await readFile(join(live, name), 'utf8')),
-      part => readNodeCityBvpkPart(part, name => readFile(join(live, name))));
+      part => readNodeCityBvpkPart(part, name => readFile(join(live, name))),
+      { readV2Br: m => readNodeCityV2Br(m, name => readFile(join(live, name))) });
     const overwritten = await readCity();
     const beforeFailedPublish = structuredClone(overwritten.lines);
-    overwritten.lines.sort((a: { id: string }, b: { id: string }) => Number(a.id === "new-route") - Number(b.id === "new-route"));
-    assert.deepEqual(overwritten.lines.map((line: { name: string }) => line.name), ['1路(甲--新站)', '11路']);
+    overwritten.lines.sort((a: { id: string }, b: { id: string }) => Number(a.id === newRouteId) - Number(b.id === newRouteId));
+    assert.deepEqual(overwritten.lines.map((line: { name: string }) => line.name), ['1路', '11路']);
     assert.equal(overwritten.lines[0].id, redrawnId);
     assert.deepEqual(overwritten.lines[0].serviceCalendar, frequency);
     assert.equal(overwritten.lines[0].stime, undefined);
@@ -288,7 +293,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     await drainRoutePublications(root, undefined, undefined, (phase, cities) => phases.push(phase + ':' + cities.join(',')));
     assert.deepEqual(phases, ['preparing:广州', 'publishing:广州']);
     const refreshed = await readCity();
-    assert.deepEqual(refreshed.lines.map((line: { name: string }) => line.name), ['88路(甲--乙)']);
+    assert.deepEqual(refreshed.lines.map((line: { name: string }) => line.name), ['88路']);
     assert.equal((await stat(join(root, 'current/city-data/v1', unchangedTile))).ino, previousTile.ino);
     assert.equal((await stat(join(previousData, unchangedTile))).ino, previousTile.ino);
     assert.equal((await api('/orders/' + replacementId, undefined, 'owner')).result.order.state, 'published');

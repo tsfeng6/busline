@@ -12,7 +12,9 @@ import { CITY_BVPK_FORMAT, cityBvpkManifest, cityBvpkPartPath, resolveCityStorag
 import { readCityImport } from '../src/utils/cityFileImport';
 import type { ImportCrs } from '../src/utils/cityImportFormats';
 import { openNodeBvpk, packCitySnapshot, readNodeCityBvpkPart, verifyNodeCityBvpkPart } from './city-bvpk-files';
+import { CITY_V2_BR_STORAGE, isCityV2BrManifest } from '../src/utils/cityDatasetV2';
 import { readNodeCityV2Br } from '../src/server/nodeCityV2';
+import { packCityV2Snapshot } from './city-v2-migrate-lib';
 import { appliedContributions, contributionPath, publishedDirectionIds, recordedContributions, reviewerContributionEvents, signContributionSnapshot, verifyContributionFile, type AppliedContribution, type SignedContributionManifest } from './city-contributions';
 import { commitTokyoSnapshot, git, optionalRead, publishTokyoData } from './tokyo-city-data';
 
@@ -104,7 +106,9 @@ export function merge(base: CityDataset | null, approval: Approval, items: Chang
     if (item.kind === 'new') {
       if (collectedBase) {
         // Only retire the exact published direction reviewed with this proposal.
-        const matches = (byFingerprint.get(collectedBase.hash) ?? []).filter(i => lines[i].id === collectedBase.id);
+        const fpMatches = byFingerprint.get(collectedBase.hash) ?? [];
+        const idMatches = fpMatches.filter(i => lines[i].id === collectedBase.id);
+        const matches = idMatches.length === 1 ? idMatches : fpMatches.length === 1 ? fpMatches : idMatches;
         const index = matches[0];
         if (matches.length !== 1 || changed.has(index) || deleted.has(index))
           throw new MergeConflict('采集线路已变化，请重新核实走向。');
@@ -283,19 +287,23 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
             }
           }
           const id = `${dataset.capturedAt.replace(/[:.]/g, '-')}-${hash(approval.id).slice(0,12)}`;
-          const { files, manifest } = await packCitySnapshot(dataset, prefix, id);
+          const { files, manifest, directionIdByLegacyId } = packCityV2Snapshot(dataset, prefix, id);
           const previous = await read(`${prefix}/contribution-latest.json`)
-            ?? cityBvpkManifest(latest) as SignedContributionManifest | null;
+            ?? (isCityV2BrManifest(latest) ? latest : cityBvpkManifest(latest)) as SignedContributionManifest | null;
           if (previous?.contributions) {
             const ledger = await optionalRead(join(repo, prefix, contributionPath(previous.contributions)));
             if (!ledger) throw Error('找不到上一版本的贡献清单。');
             verifyContributionFile(previous, ledger);
             historical = [];
           }
-          const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, [
+          const contributionEvents = [
             ...historical, ...appliedContributions(db, approval.id, applied),
             ...reviewerContributionEvents(db, approval.id),
-          ], previous?.contributions);
+          ].map(event => ({
+            ...event,
+            directionId: directionIdByLegacyId.get(event.directionId) ?? event.directionId,
+          }));
+          const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, contributionEvents, previous?.contributions);
           try {
             await commitTokyoSnapshot(repo, [
               ...files,
@@ -304,7 +312,7 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
               { path: `${prefix}/contribution-latest.json`, content: JSON.stringify(signed) },
               { path: `${prefix}/latest.json`, content: JSON.stringify(signed) },
               { path: `${prefix}/meta.json`, content: JSON.stringify({
-                schemaVersion: 1, storage: CITY_BVPK_FORMAT, city: dataset.city, capturedAt: dataset.capturedAt,
+                schemaVersion: 2, storage: CITY_V2_BR_STORAGE, city: dataset.city, capturedAt: dataset.capturedAt,
                 expiresAt: cityDatasetExpiresAt(dataset), retrievalComplete: dataset.retrievalComplete,
                 filtered: false, lineDirections: dataset.lines.length, stops: dataset.stops.length,
                 snapshotId: id, routeReviewId: approval.id,
@@ -502,19 +510,23 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
             }
           }
           const id = `${dataset.capturedAt.replace(/[:.]/g, '-')}-${hash(approval.id).slice(0,12)}`;
-          const { files, manifest } = await packCitySnapshot(dataset, prefix, id);
+          const { files, manifest, directionIdByLegacyId } = packCityV2Snapshot(dataset, prefix, id);
           const previous = await read(`${prefix}/contribution-latest.json`)
-            ?? cityBvpkManifest(latest) as SignedContributionManifest | null;
+            ?? (isCityV2BrManifest(latest) ? latest : cityBvpkManifest(latest)) as SignedContributionManifest | null;
           if (previous?.contributions) {
             const ledger = await optionalRead(join(repo, prefix, contributionPath(previous.contributions)));
             if (!ledger) throw Error('找不到上一版本的贡献清单。');
             verifyContributionFile(previous, ledger);
             historical = [];
           }
-          const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, [
+          const contributionEvents = [
             ...historical, ...appliedContributions(db, approval.id, applied),
             ...reviewerContributionEvents(db, approval.id),
-          ], previous?.contributions);
+          ].map(event => ({
+            ...event,
+            directionId: directionIdByLegacyId.get(event.directionId) ?? event.directionId,
+          }));
+          const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, contributionEvents, previous?.contributions);
           try {
             await commitTokyoSnapshot(repo, [
               ...files,
@@ -523,7 +535,7 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
               { path: `${prefix}/contribution-latest.json`, content: JSON.stringify(signed) },
               { path: `${prefix}/latest.json`, content: JSON.stringify(signed) },
               { path: `${prefix}/meta.json`, content: JSON.stringify({
-                schemaVersion: 1, storage: CITY_BVPK_FORMAT, city: dataset.city, capturedAt: dataset.capturedAt,
+                schemaVersion: 2, storage: CITY_V2_BR_STORAGE, city: dataset.city, capturedAt: dataset.capturedAt,
                 expiresAt: cityDatasetExpiresAt(dataset), retrievalComplete: dataset.retrievalComplete,
                 filtered: false, lineDirections: dataset.lines.length, stops: dataset.stops.length,
                 snapshotId: id, routeReviewId: approval.id,

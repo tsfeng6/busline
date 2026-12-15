@@ -255,7 +255,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const copyContributionReceipt = async (prefix: string, content: string) => {
     const signed = JSON.parse(content) as SignedContributionManifest;
     if (!signed.contributions) return;
-    if (!cityBvpkManifest(signed)) throw Error('贡献清单缺少有效的城市快照。');
+    if (!cityBvpkManifest(signed) && !isCityV2BrManifest(signed)) throw Error('贡献清单缺少有效的城市快照。');
     const filesToCopy: { path: string; ledger: Buffer }[] = [];
     let head = true;
     await visitContributionChain(signed, async reference => {

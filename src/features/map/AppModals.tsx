@@ -68,11 +68,17 @@ export function AppModals({
           inserting={Boolean(editor.stationInsertion)}
           namingValue={editor.namingValue}
           setNamingValue={editor.setNamingValue}
+          stopType={editor.namingStopType}
+          setStopType={editor.setNamingStopType}
+          timedNote={editor.namingTimedNote}
+          setTimedNote={editor.setNamingTimedNote}
           handleSaveStopName={editor.handleSaveStopName}
           onCancel={() => {
             editor.setNamingStopIdx(null);
             editor.setStationInsertion(undefined);
             editor.setNamingValue('');
+            editor.setNamingStopType('standard');
+            editor.setNamingTimedNote('');
           }}
         />
       )}

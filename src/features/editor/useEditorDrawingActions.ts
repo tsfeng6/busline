@@ -3,6 +3,7 @@ import type { ViewportTransitSelection } from '../../components/ViewportTransitL
 import { CITY_DETAIL_ZOOM } from '../../utils/cityOverview';
 import { getLatLng } from '../../utils/mapGeometry';
 import { choosePlatform, type PlatformChoice } from '../../utils/reverseDirection';
+import { normalizeStopType, type StopType } from '../../utils/cityDatasetV2';
 import {
   canConnectNodes,
   clearStopAtNode,
@@ -65,6 +66,10 @@ export interface UseEditorDrawingActionsOptions {
   setNamingStopIdx: React.Dispatch<React.SetStateAction<number | null>>;
   namingValue: string;
   setNamingValue: React.Dispatch<React.SetStateAction<string>>;
+  namingStopType: StopType;
+  setNamingStopType: React.Dispatch<React.SetStateAction<StopType>>;
+  namingTimedNote: string;
+  setNamingTimedNote: React.Dispatch<React.SetStateAction<string>>;
   editorSubmitting: boolean;
   showSubmitModal: boolean;
   showSettings: boolean;
@@ -117,6 +122,10 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
     setNamingStopIdx,
     namingValue,
     setNamingValue,
+    namingStopType,
+    setNamingStopType,
+    namingTimedNote,
+    setNamingTimedNote,
     editorSubmitting,
     showSubmitModal,
     showSettings,
@@ -579,9 +588,13 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
     setNamingStopIdx(selectedPointIdx);
     if (pt.isStop && pt.name) {
       setNamingValue(pt.name);
+      setNamingStopType(normalizeStopType(pt.stopType) ?? 'standard');
+      setNamingTimedNote(pt.timedNote ?? '');
     } else {
       const currentStopCount = drawnPointsRef.current.filter(p => p.isStop).length;
       setNamingValue(`站点${currentStopCount + 1}`);
+      setNamingStopType('standard');
+      setNamingTimedNote('');
     }
   };
 
@@ -592,6 +605,10 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
       alert('站点名称不能为空！');
       return;
     }
+    const cleanStopType = namingStopType !== 'standard' ? namingStopType : undefined;
+    const cleanTimedNote = namingStopType === 'timed' && namingTimedNote.trim()
+      ? namingTimedNote.trim().slice(0, 60)
+      : undefined;
 
     if (stationInsertion) {
       const graph = {
@@ -599,7 +616,12 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
         edges: drawnEdges,
         startNodeId: selectedPointIdx === null ? null : drawnPoints[selectedPointIdx]?.id ?? null,
       };
-      const next = insertStopOnDrawingEdge(graph, stationInsertion, { id: crypto.randomUUID(), name: value });
+      const next = insertStopOnDrawingEdge(graph, stationInsertion, {
+        id: crypto.randomUUID(),
+        name: value,
+        stopType: cleanStopType,
+        timedNote: cleanTimedNote,
+      });
       if (next === graph) {
         showDrawingHint('该位置已是站点，或线段已变化。');
       } else {
@@ -613,14 +635,24 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
       }
       setStationInsertion(undefined);
       setNamingValue('');
+      setNamingStopType('standard');
+      setNamingTimedNote('');
       return;
     }
 
     setUndoStack(u => [...u, { points: drawnPoints, edges: drawnEdges, selectedIdx: selectedPointIdx }]);
     setRedoStack([]);
-    setDrawnPoints(prev => prev.map((pt, idx) => (idx === namingStopIdx ? { ...pt, isStop: true, name: value } : pt)));
+    setDrawnPoints(prev => prev.map((pt, idx) => (idx === namingStopIdx ? {
+      ...pt,
+      isStop: true,
+      name: value,
+      stopType: cleanStopType,
+      timedNote: cleanTimedNote,
+    } : pt)));
     setNamingStopIdx(null);
     setNamingValue('');
+    setNamingStopType('standard');
+    setNamingTimedNote('');
   };
 
   const handleClearStopAtIndex = (targetIdx: number) => {

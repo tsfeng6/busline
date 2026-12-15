@@ -5,6 +5,7 @@ import type { TransitSource } from '../../data/transitSource';
 import { isEditPath } from '../../pages/pagePath';
 import type { AMapMap, AMapMarker, AMapOverlay, AMapOverlayGroup } from '../../types/amap';
 import type { BusLine } from '../../types';
+import type { StopType } from '../../utils/cityDatasetV2';
 import type { Contribution } from '../../utils/contributionAgreement';
 import { orientPublishedRoute } from '../../utils/routeDirectionOrder';
 import {
@@ -235,6 +236,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
 
   const [namingStopIdx, setNamingStopIdx] = useState<number | null>(null);
   const [namingValue, setNamingValue] = useState('');
+  const [namingStopType, setNamingStopType] = useState<StopType>('standard');
+  const [namingTimedNote, setNamingTimedNote] = useState('');
 
   const [drawingSubMode, setDrawingSubMode] = useState<DrawingSubMode>('snap');
   const drawingSubModeRef = useRef(drawingSubMode);
@@ -304,6 +307,10 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     setNamingStopIdx,
     namingValue,
     setNamingValue,
+    namingStopType,
+    setNamingStopType,
+    namingTimedNote,
+    setNamingTimedNote,
     editorSubmitting,
     showSubmitModal,
     showSettings,
@@ -1136,6 +1143,10 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     setNamingStopIdx,
     namingValue,
     setNamingValue,
+    namingStopType,
+    setNamingStopType,
+    namingTimedNote,
+    setNamingTimedNote,
     drawingSubMode,
     setDrawingSubMode,
     showExitConfirm,
