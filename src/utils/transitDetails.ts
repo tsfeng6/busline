@@ -1,6 +1,7 @@
 import type { ViewportPlatform } from '../components/ViewportTransitLayer';
 import { fullContestRouteName } from './contestRouteName';
 import { distanceMeters } from './localTransit';
+import { isAutoHailStopName } from './hailStop';
 import { stationGroupRadius, stopNameKey } from './stopIdentity';
 import type { TileRoute, TransitPoint as Point } from './transitTiles';
 
@@ -177,6 +178,7 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
       for (const group of relations) {
         const labelled: Point[] = [];
         for (const platform of group) {
+          if (isAutoHailStopName(platform.name)) continue;
           const [x, y] = pixels.get(platform.key)!;
           if (labelled.some(([u, v]) => Math.hypot(x - u, y - v) < minDistance)) continue;
           if (place(platform.name, x, y + 18, 0, '#2f7a5b', 2.75) ||

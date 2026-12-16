@@ -64,6 +64,27 @@ export const BUS_CATEGORY_DOT_CLASSES: Record<BusCategory, string> = {
   '其他': 'bg-slate-500',
 };
 
+export const BUS_CATEGORY_MAP_STYLES: Record<BusCategory, { color: string; alpha: number }> = {
+  '城市城乡公交': { color: '#346DB3', alpha: 0.72 },
+  '城乡客运班线': { color: '#059669', alpha: 0.76 },
+  '道路客运班线': { color: '#D97706', alpha: 0.80 },
+  '机场巴士': { color: '#7C3AED', alpha: 0.82 },
+  '旅游专线': { color: '#E11D48', alpha: 0.80 },
+  '特定人群班车': { color: '#0891B2', alpha: 0.78 },
+  '其他': { color: '#64748B', alpha: 0.72 },
+};
+
+/** Bottom-to-top stroke order so specialty lines remain visible over dense urban backbones. */
+export const BUS_CATEGORY_DRAW_ORDER: readonly BusCategory[] = [
+  '城市城乡公交',
+  '其他',
+  '城乡客运班线',
+  '特定人群班车',
+  '道路客运班线',
+  '旅游专线',
+  '机场巴士',
+];
+
 export const BUS_CATEGORY_GUIDELINES: Record<BusCategory, string> = {
   '城市城乡公交': '按《城市公共交通分类标准》划分的城市道路公共交通，包括常规公共汽车、快速公共汽车系统、无轨电车，以及按公交化模式运营的城乡公交、镇村公交。',
   '城乡客运班线': '按《道路旅客运输及客运站管理规定》划分的三类、四类客运班线，主要运行于设区的市域或县域内，包括农客、村村通、赶集班等。',

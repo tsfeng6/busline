@@ -30,14 +30,6 @@ export function StopNameDialog({
     <div className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-slate-950/20 backdrop-blur-sm pointer-events-auto">
       <div className={`bg-slate-900 border border-slate-700 p-6 rounded-3xl shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
         <h3 className="text-base font-black tracking-tight text-center">{inserting ? '添加站点' : '编辑站点信息'}</h3>
-        <input
-          type="text"
-          placeholder="输入站点名称"
-          value={namingValue}
-          onChange={e => setNamingValue(e.target.value)}
-          className="px-4 py-3 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-blue-500 text-xs font-bold w-full"
-          autoFocus
-        />
         <div className="flex flex-col gap-2">
           <span className="text-[11px] font-bold opacity-75">站点类型</span>
           <div className="grid grid-cols-3 gap-2">
@@ -63,6 +55,20 @@ export function StopNameDialog({
               );
             })}
           </div>
+          {stopType === 'hail' ? (
+            <p className="rounded-xl border border-teal-500/35 bg-teal-500/10 px-3.5 py-2.5 text-xs text-teal-600 font-medium">
+              招呼站无需填写站名，保存后将自动生成内部编号并隐藏显示。
+            </p>
+          ) : (
+            <input
+              type="text"
+              placeholder="输入站点名称"
+              value={namingValue}
+              onChange={e => setNamingValue(e.target.value)}
+              className="px-4 py-3 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-blue-500 text-xs font-bold w-full"
+              autoFocus
+            />
+          )}
           {stopType === 'timed' && (
             <input
               type="text"

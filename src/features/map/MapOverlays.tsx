@@ -1,5 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { STOP_TYPE_LABELS, normalizeStopType } from '../../utils/cityDatasetV2';
+import { visibleStopName } from '../../utils/hailStop';
 import {
   AlertTriangle,
   BoxSelect,
@@ -233,18 +234,24 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className={`text-xs font-bold leading-snug truncate ${isSelected ? 'text-m3-primary font-black' : 'text-slate-700 group-hover:text-m3-primary'}`}>
-                  {stop.name}
-                </span>
                 {(() => {
                   const st = normalizeStopType(stop.stopType);
-                  if (st === 'timed') {
-                    return <span className="shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">{STOP_TYPE_LABELS.timed}</span>;
-                  }
-                  if (st === 'hail') {
-                    return <span className="shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold bg-teal-100 text-teal-800 border border-teal-200">{STOP_TYPE_LABELS.hail}</span>;
-                  }
-                  return null;
+                  const displayName = visibleStopName(stop.name, st);
+                  return (
+                    <>
+                      {displayName ? (
+                        <span className={`text-xs font-bold leading-snug truncate ${isSelected ? 'text-m3-primary font-black' : 'text-slate-700 group-hover:text-m3-primary'}`}>
+                          {displayName}
+                        </span>
+                      ) : null}
+                      {st === 'timed' && (
+                        <span className="shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">{STOP_TYPE_LABELS.timed}</span>
+                      )}
+                      {st === 'hail' && (
+                        <span className="shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold bg-teal-100 text-teal-800 border border-teal-200">{STOP_TYPE_LABELS.hail}</span>
+                      )}
+                    </>
+                  );
                 })()}
               </div>
               {stop.timedNote ? (

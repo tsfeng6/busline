@@ -1,4 +1,5 @@
 import { CITY_DETAIL_ZOOM, mercatorY } from './cityOverview';
+import type { BusCategory } from './routeTags';
 
 export const TIMELINE_TILE_ZOOM = 10;
 export const TIMELINE_OVERVIEW_ZOOM = 9;
@@ -17,6 +18,7 @@ export type TileRoute = {
   stime?: string;
   etime?: string;
   suspended?: boolean;
+  busCategory?: BusCategory;
   fixedSchedule?: boolean;
   datedSchedule?: boolean;
   paths: Float32Array[];

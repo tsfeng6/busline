@@ -6,6 +6,8 @@ import { TransitTileCache } from '../utils/transitTileCache';
 import { fetchVersionedIndexJson } from '../utils/indexCache';
 import { transitTileTransport } from '../utils/transitTileTransport';
 import { isLineOperating, isRangeOperating, parseOperatingRange, type OperatingRange } from '../utils/timeline';
+import { inferBusCategory } from '../utils/autoRouteTags';
+import { BUS_CATEGORY_DRAW_ORDER, BUS_CATEGORY_MAP_STYLES, type BusCategory } from '../utils/routeTags';
 import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS, transitStrokeWidth } from '../utils/cityOverview';
 import {
   TRANSIT_TILE_EXTENT as EXTENT, tileKey, tileLngLat, tileAncestor, tilesInBounds, transitLevel, timelineTransitLevel, TIMELINE_TILE_ZOOM, TIMELINE_OVERVIEW_ZOOM,
@@ -94,7 +96,7 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
       const cache = new TransitTileCache(transport.load, schedulePaint, (lowMemory ? 12 : 28) * 1024 ** 2, lowMemory ? 3 : 5);
       if (!AMap) return;
       const layer = new AMap.CustomLayer(canvas, { zIndex: 5, zooms: [2, 30] });
-      let routePaths = new WeakMap<TransitTileData, { editorPage: boolean; blocked: Options['blocked']; path: Path2D; suspendedPath: Path2D | null; names: string[] }>();
+      let routePaths = new WeakMap<TransitTileData, { editorPage: boolean; blocked: Options['blocked']; categoryPaths: Partial<Record<BusCategory, Path2D>>; suspendedPath: Path2D | null; names: string[] }>();
       const stopMetadata = new WeakMap<TransitTileData, { blocked: Options['blocked']; stops: Map<TileStop, ViewportStop | null> }>();
       let timelinePaths = new WeakMap<TransitTileData, { blocked: Options['blocked']; groups: Map<string, { range: OperatingRange; path: Path2D; directions: Set<string> }> }>();
       let timelineCities = index.timelineCities;
@@ -270,7 +272,8 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
           } else {
             let geometry = routePaths.get(data);
             if (!geometry || geometry.editorPage !== editorPage || geometry.blocked !== settings.blocked) {
-              const path = new Path2D(), names: string[] = [];
+              const categoryPaths: Partial<Record<BusCategory, Path2D>> = {};
+              const names: string[] = [];
               let suspendedPath: Path2D | null = null;
               for (const route of data.routes) {
                 if (settings.blocked(route.name)) continue;
@@ -280,18 +283,34 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
                   if (!suspendedPath) suspendedPath = new Path2D();
                   appendRoutePath(suspendedPath, points);
                 } else {
-                  appendRoutePath(path, points);
+                  const category: BusCategory = route.busCategory ?? inferBusCategory(route.name) ?? '城市城乡公交';
+                  let bucket = categoryPaths[category];
+                  if (!bucket) {
+                    bucket = new Path2D();
+                    categoryPaths[category] = bucket;
+                  }
+                  appendRoutePath(bucket, points);
                 }
               }
-              geometry = { editorPage, path, suspendedPath, names, blocked: settings.blocked };
+              geometry = { editorPage, categoryPaths, suspendedPath, names, blocked: settings.blocked };
               routePaths.set(data, geometry);
             }
+            const alphaScale = settings.subdued ? 0.28 : 1;
             if (geometry.suspendedPath) {
+              context.globalAlpha = 0.50 * alphaScale;
               context.strokeStyle = '#94a3b8';
               context.stroke(geometry.suspendedPath);
-              context.strokeStyle = '#346DB3';
             }
-            context.stroke(geometry.path);
+            for (const category of BUS_CATEGORY_DRAW_ORDER) {
+              const bucket = geometry.categoryPaths[category];
+              if (!bucket) continue;
+              const style = BUS_CATEGORY_MAP_STYLES[category];
+              context.globalAlpha = style.alpha * alphaScale;
+              context.strokeStyle = style.color;
+              context.stroke(bucket);
+            }
+            context.globalAlpha = settings.subdued ? .24 : .93;
+            context.strokeStyle = '#346DB3';
           }
           context.restore();
           if (timelineMinute !== undefined || settings.stationMode === 'none') continue;
