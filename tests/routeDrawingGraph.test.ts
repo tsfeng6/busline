@@ -31,7 +31,12 @@ function sampleGraph(): DrawingGraph {
 }
 
 test('drawingRouteEndpoints returns the first and last named stop in route order', () => {
-  assert.deepEqual(drawingRouteEndpoints(sampleGraph()), { start: '站点1', end: '站点3' });
+  assert.deepEqual(drawingRouteEndpoints(sampleGraph()), {
+    start: '站点1',
+    end: '站点3',
+    startLocation: { lng: 116.1, lat: 39.9 },
+    endLocation: { lng: 116.3, lat: 39.9 },
+  });
 });
 
 test('clearStopAtNode clears stop metadata while keeping node and both incident edges intact', () => {
