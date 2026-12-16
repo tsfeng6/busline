@@ -1,7 +1,9 @@
 import { cityContentHash, cityContentBytes } from '../../scripts/city-storage-files';
-import { packCitySnapshot, readNodeCityBvpkPart } from '../../scripts/city-bvpk-files';
+import { readNodeCityBvpkPart } from '../../scripts/city-bvpk-files';
+import { migrateCityV1ToV2, packCityV2Snapshot } from '../../scripts/city-v2-migrate-lib';
 import { readNodeCityV2Br } from './nodeCityV2';
-import { CITY_BVPK_FORMAT, cityBvpkManifest, resolveCityStorage } from '../utils/cityBvpk';
+import { cityBvpkManifest, resolveCityStorage } from '../utils/cityBvpk';
+import { CITY_V2_BR_STORAGE, isCityV2BrManifest } from '../utils/cityDatasetV2';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { cityDataKey, cityDatasetExpiresAt, normalizeCityDataset, usableCityDataset, type CityDataset, type CitySnapshotMeta } from '../utils/cityDataset';
 
@@ -38,10 +40,36 @@ type PreparedSnapshot = {
   lineDirections: number;
   stops: number;
   retrievalComplete: boolean;
-  packed: () => Promise<Awaited<ReturnType<typeof packCitySnapshot>>>;
+  packed: () => Promise<ReturnType<typeof packCityV2Snapshot>>;
 };
 type SnapshotFile = { path: string; content: string | Buffer };
 type SnapshotPlan = { result: PublishedSnapshot; files: SnapshotFile[] };
+
+function v2ContentHash(data: CityDataset): string {
+  const v2 = migrateCityV1ToV2({ ...data, capturedAt: '2026-01-01T00:00:00.000Z' });
+  const canonical = {
+    city: v2.city,
+    retrievalComplete: v2.retrievalComplete,
+    filtered: v2.filtered,
+    stations: v2.stations.map(s => ({ name: s.name, stopType: s.stopType, timedNote: s.timedNote })),
+    platforms: v2.platforms.map(p => ({ location: p.location, stopType: p.stopType, timedNote: p.timedNote })),
+    routes: v2.routes.map(r => ({
+      name: r.name,
+      busCategory: r.busCategory,
+      stopMode: r.stopMode,
+      routeNote: r.routeNote,
+      directions: r.directions.map(d => ({
+        role: d.role,
+        path: d.path,
+        stopRefs: d.stopRefs.length,
+        schedule: d.schedule,
+        suspended: d.suspended,
+        source: d.source,
+      })),
+    })),
+  };
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
 
 export function prepareCitySnapshot(input: unknown): PreparedSnapshot {
   let data: CityDataset;
@@ -50,14 +78,14 @@ export function prepareCitySnapshot(input: unknown): PreparedSnapshot {
   if (data.filtered) throw apiError(400, '开启线路过滤时不能发布全市共享快照。');
   const capturedAt = Date.parse(data.capturedAt);
   if (capturedAt > Date.now() + 300000 || capturedAt < Date.now() - 86400000) throw apiError(400, '请提交最近完成的城市检索。');
-  const hash = cityContentHash(data);
-  const id = `${data.capturedAt.replace(/[:.]/g, '-')}-${hash.slice(0, 12)}`;
   const prefix = routePath(data.city);
+  const hash = v2ContentHash(data);
+  const id = `${data.capturedAt.replace(/[:.]/g, '-')}-${hash.slice(0, 12)}`;
   let source: CityDataset | undefined = data;
-  let packed: Promise<Awaited<ReturnType<typeof packCitySnapshot>>> | undefined;
+  let packed: Promise<ReturnType<typeof packCityV2Snapshot>> | undefined;
   const pack = () => {
     if (source) {
-      packed = packCitySnapshot(source, prefix, id);
+      packed = Promise.resolve(packCityV2Snapshot(source, prefix, id, 6));
       source = undefined;
     }
     return packed!;
@@ -72,15 +100,15 @@ export async function planCitySnapshot(data: PreparedSnapshot, read: (path: stri
     read(`${prefix}/latest.json`), read(`${prefix}/history.json`),
   ]);
   const history: CitySnapshotMeta[] = Array.isArray(records) ? records : [];
-  const oldManifest = cityBvpkManifest(oldFile);
+  const oldManifestId = isCityV2BrManifest(oldFile) ? oldFile.snapshotId : cityBvpkManifest(oldFile)?.snapshotId;
   const old = oldFile ? await resolveCityStorage(oldFile, name => read(`${prefix}/${name}`),
     descriptor => readNodeCityBvpkPart(descriptor, name => partBytes(`${prefix}/${name}`)),
     { readV2Br: manifest => readNodeCityV2Br(manifest, name => partBytes(`${prefix}/${name}`)) }) : null;
   const oldTime = old?.capturedAt;
-  const oldHash = old ? cityContentHash({ ...normalizeCityDataset(old), capturedAt: '' }) : '';
+  const oldHash = old ? v2ContentHash(normalizeCityDataset(old)) : '';
   const skip = (unchanged: boolean, id?: string): SnapshotPlan =>
     ({ result: { saved: false, promoted: false, unchanged, id }, files: [] });
-  if (hash === oldHash && Date.parse(data.capturedAt) <= Date.parse(oldTime || '')) return skip(true, oldManifest?.snapshotId);
+  if (hash === oldHash && Date.parse(data.capturedAt) <= Date.parse(oldTime || '')) return skip(true, oldManifestId);
   if (history.some(item => item.id === id && item.hash === hash)) return skip(false, id);
   const promoted = !oldTime || Date.parse(data.capturedAt) >= Date.parse(oldTime);
   const meta: CitySnapshotMeta = { id, city: data.city, capturedAt: data.capturedAt, hash,
@@ -96,7 +124,7 @@ export async function planCitySnapshot(data: PreparedSnapshot, read: (path: stri
     { path: `${prefix}/history.json`, content: JSON.stringify(retained) },
     ...(promoted ? [
       { path: `${prefix}/latest.json`, content: pointer },
-      { path: `${prefix}/meta.json`, content: JSON.stringify({ schemaVersion: 1, storage: CITY_BVPK_FORMAT, city: data.city,
+      { path: `${prefix}/meta.json`, content: JSON.stringify({ schemaVersion: 2, storage: CITY_V2_BR_STORAGE, city: data.city,
         capturedAt: data.capturedAt, expiresAt: cityDatasetExpiresAt(data), retrievalComplete: data.retrievalComplete,
         filtered: false, lineDirections: data.lineDirections, stops: data.stops, snapshotId: id }) },
     ] : []),

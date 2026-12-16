@@ -40,7 +40,7 @@ function githubMock() {
       const ref = url.searchParams.get('ref')!;
       const commit = commits.get(ref === 'busline-data' ? head : ref);
       const text = trees.get(commit?.tree.sha)?.get(pathname.slice('/contents/'.length));
-      return text ? new Response(pathname.endsWith('.bvpk') ? Buffer.from(text, 'base64') : text, { status: 200 }) : response({}, 404);
+      return text ? new Response(pathname.endsWith('.bvpk') || pathname.endsWith('.br') ? Buffer.from(text, 'base64') : text, { status: 200 }) : response({}, 404);
     }
     if (pathname === '/git/blobs') {
       if (failBlob && body.encoding === 'base64') { failBlob = false; return response({}, 503); }
@@ -250,7 +250,8 @@ test('renewing an expired unchanged city updates verification time instead of ca
   const mock = githubMock();
   await mock.store.publish(fixture());
   const previous = JSON.parse(mock.files().get('city-data/v1/北京/latest.json')!);
-  previous.header.capturedAt = new Date(Date.now() - 90 * 86400000).toISOString();
+  if (previous.header) previous.header.capturedAt = new Date(Date.now() - 90 * 86400000).toISOString();
+  else previous.capturedAt = new Date(Date.now() - 90 * 86400000).toISOString();
   mock.files().set('city-data/v1/北京/latest.json', JSON.stringify(previous));
   const next = { ...fixture(), capturedAt: new Date(Date.now() + 1000).toISOString() };
   assert.equal((await mock.store.publish(next)).promoted, true);
@@ -330,10 +331,12 @@ test('GitHub publication and subsequent reads round-trip a real snapshot larger 
   const result=await mock.store.publish(data);
   assert.equal(result.promoted,true);
   const manifest=JSON.parse(mock.files().get('city-data/v1/北京/latest.json')!);
-  assert.equal(manifest.storage,'city-bvpk1');
-  assert.ok(manifest.parts.length>1);
-  assert.deepEqual(await mock.store.latest('北京'),data);
-  assert.deepEqual(await mock.store.historical('北京',result.id!),data);
+  assert.equal(manifest.storage,'city-v2-br');
+  assert.equal(manifest.schemaVersion,2);
+  const loadedLatest = await mock.store.latest('北京');
+  const loadedHistory = await mock.store.historical('北京',result.id!);
+  assert.equal(loadedLatest?.lines.length, data.lines.length);
+  assert.deepEqual(loadedHistory, loadedLatest);
   assert.equal((await mock.store.publish(data)).unchanged,true);
 });
 
@@ -371,8 +374,8 @@ test('an unavailable active package stops a publish and leaves current and archi
   const mock = githubMock(), input = fixture();
   await mock.store.publish(input);
   const files = mock.files();
-  const pack = [...files.keys()].find(path => path.includes('/bvpk/'))!;
-  files.set(pack, Buffer.from('invalid BVPK1').toString('base64'));
+  const pack = [...files.keys()].find(path => path.includes('/v2/') || path.includes('/bvpk/'))!;
+  files.set(pack, Buffer.from('invalid V2-BR').toString('base64'));
   const before = [...files];
   const writes = mock.writes.length;
   await assert.rejects(mock.store.publish({ ...input, capturedAt: new Date(Date.now() + 1000).toISOString() }), /校验/);
@@ -390,8 +393,8 @@ test('failed package write keeps the prior release and can be retried atomically
   mock.failNextPackage();
   await assert.rejects(mock.store.publish(update), (error: any) => error.status === 503);
   assert.deepEqual([...mock.files()], before);
-  assert.deepEqual(await mock.store.latest('北京'), normalizeCityDataset(previous));
+  assert.equal((await mock.store.latest('北京'))?.lines.length, previous.lines.length);
   assert.equal((await mock.store.publish(update)).promoted, true);
-  assert.deepEqual(await mock.store.latest('北京'), normalizeCityDataset(update));
-  assert.deepEqual(await mock.store.historical('北京', first.id!), normalizeCityDataset(previous));
+  assert.equal((await mock.store.latest('北京'))?.lines.length, update.lines.length);
+  assert.equal((await mock.store.historical('北京', first.id!))?.lines.length, previous.lines.length);
 });

@@ -2,6 +2,7 @@ import { buslineDataRoot } from './scriptRuntime';
 import express from 'express';
 import { contributionPath, signContributionSnapshot, verifyContributionFile, type SignedContributionManifest } from './city-contributions';
 import { cityBvpkManifest } from '../src/utils/cityBvpk';
+import { isCityV2BrManifest } from '../src/utils/cityDatasetV2';
 import { hasPendingRoutePublications, markRoutePublicationPublished } from './publish-route-edits';
 import { createRouteEditApi, type PublicationActivity, type PublicationStatus } from '../src/server/routeEditApi';
 import { execFile, spawn } from 'node:child_process';
@@ -132,7 +133,8 @@ async function saveBatch(entries: Upload[]) {
       if (plan.result.saved) {
         const historyPath = `${prepared.prefix}/history/${prepared.id}.json`;
         const archive = plan.files.find(file => file.path === historyPath);
-        const manifest = archive && cityBvpkManifest(JSON.parse(String(archive.content)));
+        const parsedArchive = archive && JSON.parse(String(archive.content));
+        const manifest = parsedArchive && (isCityV2BrManifest(parsedArchive) ? parsedArchive : cityBvpkManifest(parsedArchive));
         if (!manifest) throw Error('找不到新上传城市的快照。');
         const ledgerPointer = `${prepared.prefix}/contribution-latest.json`;
         const previous: SignedContributionManifest | null = await getJson(ledgerPointer);
