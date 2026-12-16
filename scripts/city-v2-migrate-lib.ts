@@ -251,6 +251,12 @@ export function migrateCityV1ToV2(v1: CityDataset): CityDatasetV2 {
         }
       }
 
+      const extractedTimes = (!line.stime || !line.etime) && line.scheduleDescription
+        ? line.scheduleDescription.match(/(\d{1,2}:\d{2})\s*[-–—~至到]\s*(\d{1,2}:\d{2})/)
+        : null;
+      const stime = line.stime || extractedTimes?.[1] || '';
+      const etime = line.etime || extractedTimes?.[2] || '';
+
       let schedule: DirectionScheduleV2 | undefined;
       if (line.serviceCalendar) {
         schedule = {
@@ -262,11 +268,10 @@ export function migrateCityV1ToV2(v1: CityDataset): CityDatasetV2 {
           departures: line.departures,
           ...(line.scheduleDataVersion !== undefined ? { dataVersion: line.scheduleDataVersion } : {}),
         };
-      } else if (line.stime || line.etime || line.scheduleDescription || line.scheduleDataVersion !== undefined) {
+      } else if (stime || etime || line.scheduleDataVersion !== undefined) {
         schedule = {
-          ...(line.stime ? { stime: line.stime } : {}),
-          ...(line.etime ? { etime: line.etime } : {}),
-          ...(line.scheduleDescription ? { description: line.scheduleDescription } : {}),
+          ...(stime ? { stime } : {}),
+          ...(etime ? { etime } : {}),
           ...(line.scheduleDataVersion !== undefined ? { dataVersion: line.scheduleDataVersion } : {}),
         };
       }
@@ -402,6 +407,11 @@ export function packCityV2Snapshot(
     for (const dir of route.directions) {
       for (const legacyId of dir.legacyIds ?? []) {
         directionIdByLegacyId.set(legacyId, dir.directionId);
+      }
+      delete dir.legacyIds;
+      if (dir.schedule) {
+        delete dir.schedule.description;
+        if (!Object.keys(dir.schedule).length) delete dir.schedule;
       }
     }
   }
