@@ -173,12 +173,12 @@ const snapshotId = /^[\dTZ-]+-[a-f0-9]{12}$/;
 /** Publish latest AND indexed history, including all referenced immutable pieces. No live gateway is needed to read. */
 export async function mirrorCitySnapshots(ref: string, output = 'public', repo = process.cwd(), layersDir?: string, publicationCacheDir?: string,
   { siteLimit = STATIC_SITE_LIMIT, resume = false, inPlace = false }: { siteLimit?: number; resume?: boolean; inPlace?: boolean } = {}) {
-  const git = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: 35 * 1024 * 1024 });
+  const git = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
   const commit = git(['rev-parse', '--verify', ref]).trim();
   const files = new Set(git(['ls-tree', '-r', '-z', '--name-only', commit, '--', 'city-data/v1']).split('\0').filter(Boolean));
   const sourceBytes = (path: string) => {
     if (!files.has(path)) throw Error(`Missing shared city file: ${path}`);
-    return execFileSync('git', ['show', `${commit}:${path}`], { cwd: repo, maxBuffer: 35 * 1024 * 1024 });
+    return execFileSync('git', ['show', `${commit}:${path}`], { cwd: repo, maxBuffer: 128 * 1024 * 1024 });
   };
   const source = (path: string) => sourceBytes(path).toString('utf8');
   let bytes = 0, cities = 0, historySnapshots = 0, reused = 0;
