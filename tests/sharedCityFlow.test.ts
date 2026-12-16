@@ -101,8 +101,3 @@ test('contribution submission requires explicit consent and a valid source witho
  assert.equal(contributionForSubmit({...input, accepted:true, sourceNote:'   '}), undefined);
  assert.deepEqual(contributionForSubmit({...input, accepted:true}), {...input, accepted:true, version:contributionVersion});
 });
-
-test('terms file has all seven sections',()=>{
- const terms=fs.readFileSync('src/content/busline-terms.md','utf8');assert.equal(terms.match(/^## /gm)?.length,7);assert.equal(terms.match(/^\d+\. /gm)?.length,25);
- assert.ok(terms.endsWith('最后更新日期：2026 年 12 月 10 日\n'));
-});

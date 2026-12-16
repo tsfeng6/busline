@@ -15,7 +15,6 @@ import type { useEditorSession } from '../editor/useEditorSession';
 import type { useAccountAndModals } from './useAccountAndModals';
 
 const ContributorProfileDialog = lazy(async () => ({ default: (await import('../../components/ContributorProfileDialog')).ContributorProfileDialog }));
-const TermsDocument = lazy(async () => ({ default: (await import('../../components/TermsDocument')).TermsDocument }));
 const WechatAccountLink = lazy(async () => ({ default: (await import('../../components/WechatAccountLink')).WechatAccountLink }));
 const DrawingNotice = lazy(async () => ({ default: (await import('../editor/DrawingNotice')).DrawingNotice }));
 const EditorScheduleFields = lazy(async () => ({ default: (await import('../editor/EditorScheduleFields')).EditorScheduleFields }));
@@ -489,12 +488,6 @@ export function AppModals({
                 </svg>
               </a>
             </div>
-            <details className="w-full rounded-xl border border-m3-outline-variant/45 px-3 py-2 text-left">
-              <summary className="cursor-pointer text-xs font-bold text-m3-primary">使用条款</summary>
-              <div className="mt-2 max-h-64 overflow-y-auto overscroll-contain">
-                <TermsDocument />
-              </div>
-            </details>
           </div>
         </div>
       </WechatAccountLink>
