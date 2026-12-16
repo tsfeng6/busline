@@ -17,7 +17,7 @@ export async function createRankedQuestion(
 ): Promise<OfflineQuestion> {
   const app = new URL(appOrigin);
   const deadline = Date.now() + 32000;
-  const basePath = app.pathname.replace(/\/$/, '') + '/city-data/v1/';
+  const basePath = app.pathname.replace(/\/$/, '') + '/city-data/v2/';
   const read = async (path: string) => {
     const url = new URL(basePath + path, app.origin);
     if (url.origin !== app.origin || !url.pathname.startsWith(basePath)) throw Error('题库路径无效。');

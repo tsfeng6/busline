@@ -33,7 +33,7 @@ export function nearbyTileRoutes(tiles: { tile: TransitTile; data: TransitTileDa
 
 export async function loadNearbyTransitTiles(position: TransitPoint, signal: AbortSignal) {
   const base = import.meta.env.BASE_URL;
-  const response = await fetch(`${base}city-data/v1/transit.json`, { signal, cache: 'no-cache', redirect: 'error' });
+  const response = await fetch(`${base}city-data/v2/transit.json`, { signal, cache: 'no-cache', redirect: 'error' });
   if (!response.ok) throw Error('Transit index unavailable');
   const index = await response.json();
   if (index.schemaVersion !== 1 || !validTransitTileIndex(index)) throw Error('Invalid transit index');

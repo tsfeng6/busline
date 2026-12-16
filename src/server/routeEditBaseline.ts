@@ -119,7 +119,7 @@ export class RouteEditBaseline {
 
   private async overviewCities(): Promise<OverviewCity[]> {
     const release = await readlink(join(this.root, 'current'));
-    const file = join(this.root, release, 'city-data/v1/overview-map.json');
+    const file = join(this.root, release, 'city-data/v2/overview-map.json');
     const info = await stat(file);
     const key = `${release}:${Math.trunc(info.mtimeMs)}:${info.size}`;
     if (this.overviewCache?.key === key) return this.overviewCache.cities;
@@ -162,7 +162,7 @@ export class RouteEditBaseline {
     const needHashes = options?.needHashes !== false;
     const cityKey = cityDataKey(city);
     const release = await readlink(join(this.root, 'current'));
-    const path = join(this.root, release, 'city-data/v1', cityKey);
+    const path = join(this.root, release, 'city-data/v2', cityKey);
     const latestStat = await stat(join(path, 'latest.json')).catch(() => null);
     const stamp = latestStat ? `${Math.trunc(latestStat.mtimeMs)}:${latestStat.size}` : 'missing';
     const baseKey = `${release}:${cityKey}:${stamp}`;

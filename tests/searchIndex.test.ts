@@ -20,7 +20,7 @@ const makeLine = (overrides: Partial<BusLine> & { id: string; name: string; city
 
 test('NationalSearchService supports city jump, spaceless city+route, cross-city fallback, suspended demotion, and single-line fetch', async () => {
   const root = await mkdtemp(join(tmpdir(), 'busline-search-index-'));
-  const v1 = join(root, 'release', 'city-data', 'v1');
+  const v1 = join(root, 'release', 'city-data', 'v2');
   await mkdir(join(v1, '杭州'), { recursive: true });
   await mkdir(join(v1, '长治'), { recursive: true });
   await mkdir(join(v1, '北京'), { recursive: true });

@@ -103,7 +103,7 @@ function gitRun(repo: string, args: string[]) {
 
 function commitCityDir(repo: string, key: string, message: string) {
   if (!existsSync(join(repo, '.git'))) return;
-  const rel = `city-data/v1/${key}`;
+  const rel = `city-data/v2/${key}`;
   gitRun(repo, ['add', '-A', '--', rel]);
   const status = execFileSync('git', ['-C', repo, 'status', '--porcelain', '--', rel], { encoding: 'utf8' }).trim();
   if (!status) return;
@@ -146,7 +146,7 @@ function gcUnreferencedParts(cityDir: string) {
 }
 
 export function listCitySnapshots(repo: string, query = '', onlyWithHistory = false): CitySnapshotSummary[] {
-  const v1 = join(repo, 'city-data', 'v1');
+  const v1 = join(repo, 'city-data', 'v2');
   if (!existsSync(v1)) return [];
   const q = query.trim().toLowerCase();
   const rows: CitySnapshotSummary[] = [];
@@ -185,7 +185,7 @@ export function listCitySnapshots(repo: string, query = '', onlyWithHistory = fa
 
 export function getCitySnapshotDetail(repo: string, rawCity: string): CitySnapshotDetail | null {
   const key = cityDataKey(rawCity);
-  const cityDir = join(repo, 'city-data', 'v1', key);
+  const cityDir = join(repo, 'city-data', 'v2', key);
   if (!existsSync(cityDir)) return null;
   const meta = readJson<any>(join(cityDir, 'meta.json'));
   const cityName = String(meta?.city || key);
@@ -235,7 +235,7 @@ export function getCitySnapshotDetail(repo: string, rawCity: string): CitySnapsh
 export function restoreCitySnapshot(repo: string, rawCity: string, snapshotId: string) {
   if (!SNAPSHOT_ID_RE.test(snapshotId)) throw Object.assign(Error('快照 ID 格式无效。'), { status: 400 });
   const key = cityDataKey(rawCity);
-  const cityDir = join(repo, 'city-data', 'v1', key);
+  const cityDir = join(repo, 'city-data', 'v2', key);
   if (!existsSync(cityDir)) throw Object.assign(Error('找不到该城市数据。'), { status: 404 });
 
   const metaPath = join(cityDir, 'meta.json');
@@ -296,7 +296,7 @@ export function restoreCitySnapshot(repo: string, rawCity: string, snapshotId: s
 export function deleteCitySnapshot(repo: string, rawCity: string, snapshotId: string) {
   if (!SNAPSHOT_ID_RE.test(snapshotId)) throw Object.assign(Error('快照 ID 格式无效。'), { status: 400 });
   const key = cityDataKey(rawCity);
-  const cityDir = join(repo, 'city-data', 'v1', key);
+  const cityDir = join(repo, 'city-data', 'v2', key);
   if (!existsSync(cityDir)) throw Object.assign(Error('找不到该城市数据。'), { status: 404 });
 
   const meta = readJson<any>(join(cityDir, 'meta.json')) ?? {};
@@ -319,7 +319,7 @@ export function deleteCitySnapshot(repo: string, rawCity: string, snapshotId: st
 
 export function clearCityHistorySnapshots(repo: string, rawCity: string) {
   const key = cityDataKey(rawCity);
-  const cityDir = join(repo, 'city-data', 'v1', key);
+  const cityDir = join(repo, 'city-data', 'v2', key);
   if (!existsSync(cityDir)) throw Object.assign(Error('找不到该城市数据。'), { status: 404 });
 
   const meta = readJson<any>(join(cityDir, 'meta.json')) ?? {};

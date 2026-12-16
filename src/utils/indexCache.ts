@@ -31,7 +31,7 @@ export function getPublicationCommit(baseUrl: string, forceRefresh = false): Pro
   publicationCommitAt = Date.now();
   publicationCommitTask = (async () => {
     try {
-      const res = await globalThis.fetch(`${normalizedBase}city-data/v1/publication.json`, {
+      const res = await globalThis.fetch(`${normalizedBase}city-data/v2/publication.json`, {
         cache: 'no-cache',
         redirect: 'error',
       });
@@ -52,7 +52,7 @@ export async function fetchVersionedIndexJson<T = unknown>(
 ): Promise<T> {
   const normalizedBase = normalizeBaseUrl(baseUrl);
   const { query = '', signal, forceRefresh = false } = options;
-  const url = `${normalizedBase}city-data/v1/${file}${query}`;
+  const url = `${normalizedBase}city-data/v2/${file}${query}`;
   const dedupKey = `${file}:${query}`;
 
   if (!forceRefresh) {

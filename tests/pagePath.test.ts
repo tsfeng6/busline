@@ -9,7 +9,7 @@ test('page selection preserves the existing game, editor and admin URL forms', (
     assert.equal(pageForPath(path), 'map');
     assert.equal(isEditPath(path), true);
   }
-  for (const path of ['/', '/game/archive', '/games', '/edit/archive', '/administer', '/city-data/v1/', '/city-upload/']) {
+  for (const path of ['/', '/game/archive', '/games', '/edit/archive', '/administer', '/city-data/v2/', '/city-upload/']) {
     assert.equal(pageForPath(path), 'map');
     assert.equal(isEditPath(path), false);
   }

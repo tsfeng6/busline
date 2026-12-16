@@ -1,7 +1,7 @@
 import { tileCoordinates, tilesInBounds } from './transitTiles';
 import type { Point } from './localTransit';
 
-export const PLANNER_TILES_BASE = 'city-data/v1/planner-v1';
+export const PLANNER_TILES_BASE = 'city-data/v2/planner-v1';
 export const PLANNER_STOP_ZOOM = 11;
 export const PLANNER_ROUTES_PER_PACK = 64;
 export const MAX_PLANNER_PACK_BYTES = 24 * 1024 * 1024;

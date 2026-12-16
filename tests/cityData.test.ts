@@ -102,8 +102,8 @@ test('publishes latest/history atomically, reads history and deduplicates unchan
   const saved = await mock.store.publish(initial);
   assert.equal(saved.promoted, true);
   const files = mock.files();
-  assert.ok(files.has('city-data/v1/北京/latest.json'));
-  assert.ok(files.has(`city-data/v1/北京/history/${saved.id}.json`));
+  assert.ok(files.has('city-data/v2/北京/latest.json'));
+  assert.ok(files.has(`city-data/v2/北京/history/${saved.id}.json`));
   assert.equal((await mock.store.latest('北京市'))?.lines.length, 10);
   assert.equal((await mock.store.history('北京')).length, 1);
   assert.equal((await mock.store.historical('北京', saved.id!))?.lines.length, 10);
@@ -249,10 +249,10 @@ test('HTTP handler rejects default/wrong credentials and mismatched cities', asy
 test('renewing an expired unchanged city updates verification time instead of causing endless live refreshes', async () => {
   const mock = githubMock();
   await mock.store.publish(fixture());
-  const previous = JSON.parse(mock.files().get('city-data/v1/北京/latest.json')!);
+  const previous = JSON.parse(mock.files().get('city-data/v2/北京/latest.json')!);
   if (previous.header) previous.header.capturedAt = new Date(Date.now() - 90 * 86400000).toISOString();
   else previous.capturedAt = new Date(Date.now() - 90 * 86400000).toISOString();
-  mock.files().set('city-data/v1/北京/latest.json', JSON.stringify(previous));
+  mock.files().set('city-data/v2/北京/latest.json', JSON.stringify(previous));
   const next = { ...fixture(), capturedAt: new Date(Date.now() + 1000).toISOString() };
   assert.equal((await mock.store.publish(next)).promoted, true);
   assert.equal((await mock.store.latest('北京'))?.capturedAt, next.capturedAt);
@@ -310,7 +310,7 @@ test('large city snapshots use lossless compressed files shared by latest and hi
   const { resolveCityParts, isCityParts } = await import('../src/utils/cityStorage');
   const data = normalizeCityDataset(fixture(40));
   data.lines[0].path[0] = [116.123456789123, 39.987654321098];
-  const id = '2026-11-16T00-00-00-000Z-abcdef123456', prefix = 'city-data/v1/北京';
+  const id = '2026-11-16T00-00-00-000Z-abcdef123456', prefix = 'city-data/v2/北京';
   const files = new Map([...cityStorageFiles(data, prefix, id, true, 2048)].map(file => [file.path, JSON.parse(file.content)]));
   const manifest = files.get(`${prefix}/latest.json`);
   assert.ok(isCityParts(manifest));
@@ -330,7 +330,7 @@ test('GitHub publication and subsequent reads round-trip a real snapshot larger 
   assert.ok(Buffer.byteLength(JSON.stringify(data))>8*1024*1024);
   const result=await mock.store.publish(data);
   assert.equal(result.promoted,true);
-  const manifest=JSON.parse(mock.files().get('city-data/v1/北京/latest.json')!);
+  const manifest=JSON.parse(mock.files().get('city-data/v2/北京/latest.json')!);
   assert.equal(manifest.storage,'city-v2-br');
   assert.equal(manifest.schemaVersion,2);
   const loadedLatest = await mock.store.latest('北京');
@@ -345,7 +345,7 @@ test('history audit leaves an older active snapshot, newer archives and all file
   const {join}=await import('node:path');const {tmpdir}=await import('node:os');
   const {cityStorageFiles}=await import('../scripts/city-storage-files');
   const {retainCityHistory}=await import('../scripts/retain-city-history');
-  const root=await mkdtemp(join(tmpdir(),'busline-retain-')),prefix='city-data/v1/北京';
+  const root=await mkdtemp(join(tmpdir(),'busline-retain-')),prefix='city-data/v2/北京';
   try{
     const records:any[]=[];
     for(let i=0;i<8;i++){
@@ -374,7 +374,7 @@ test('an unavailable active package stops a publish and leaves current and archi
   const mock = githubMock(), input = fixture();
   await mock.store.publish(input);
   const files = mock.files();
-  const pack = [...files.keys()].find(path => path.includes('/v2/') || path.includes('/bvpk/'))!;
+  const pack = [...files.keys()].find(path => path.endsWith('.json.br') || path.includes('/bvpk/'))!;
   files.set(pack, Buffer.from('invalid V2-BR').toString('base64'));
   const before = [...files];
   const writes = mock.writes.length;

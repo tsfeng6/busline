@@ -224,7 +224,7 @@ test('Brotli v2 storage round-trip and checksum verification', async () => {
 test('resolveCityStorage, readCityJSON, and RouteEditBaseline natively read city-v2-br with stop types', async () => {
   const root = await mkdtemp(join(tmpdir(), 'busline-v2-readers-'));
   const releaseDir = join(root, 'release-1');
-  const cityDir = join(releaseDir, 'city-data', 'v1', '北京');
+  const cityDir = join(releaseDir, 'city-data', 'v2', '北京');
   try {
     const v2 = migrateCityV1ToV2(sampleV1City());
     const tamStation = v2.stations.find(s => s.name === '天安门西' && s.platformIds.length === 2)!;
@@ -247,13 +247,13 @@ test('resolveCityStorage, readCityJSON, and RouteEditBaseline natively read city
 
     // 2. Browser readCityJSON transport
     const browserData = await readCityJSON(
-      '/city-data/v1/%E5%8C%97%E4%BA%AC/latest.json',
+      '/city-data/v2/%E5%8C%97%E4%BA%AC/latest.json',
       (async (input: string | URL | Request) => {
         const path = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
         if (path.endsWith('/latest.json')) {
           return new Response(JSON.stringify(manifest), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
-        const rel = path.slice(path.indexOf('/v2/') + 1);
+        const rel = path.slice(path.lastIndexOf('/v2/') + 1);
         const bytes = await readFile(join(cityDir, rel));
         return new Response(bytes, { status: 200 });
       }) as typeof fetch,

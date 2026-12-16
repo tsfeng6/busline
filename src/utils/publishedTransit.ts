@@ -23,7 +23,7 @@ export function loadPublishedOverview(refresh=false):Promise<PublishedOverview>{
      );
     } else {
      const base = !import.meta.env.BASE_URL || import.meta.env.BASE_URL === './' ? '/' : import.meta.env.BASE_URL;
-     const response = await globalThis.fetch(`${base}city-data/v1/${file}?v=local-games-v1`,
+     const response = await globalThis.fetch(`${base}city-data/v2/${file}?v=local-games-v1`,
       { cache: 'no-cache', redirect: 'error', signal: controller.signal });
      if (!response.ok) throw Error('暂时无法读取已收录城市，请稍后重试。');
      value = await response.json();

@@ -51,7 +51,7 @@ for (const example of cases) {
     assert.equal(dataset.stops[0].name, stop);
     assert.ok(dataset.lines.every(line => line.city === city));
 
-    const prefix = 'city-data/v1/test', id = '2026-11-22T00-00-00-000Z-abcdef123456';
+    const prefix = 'city-data/v2/test', id = '2026-11-22T00-00-00-000Z-abcdef123456';
     const legacy = new Map([...cityStorageFiles(dataset, prefix, id, true, 450)].map(file => [file.path, file.content]));
     const binary = await packCitySnapshot(dataset, prefix, id, 450);
     const formats = [

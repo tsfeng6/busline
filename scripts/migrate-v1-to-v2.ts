@@ -98,7 +98,7 @@ async function optionalJson(path: string) {
 async function main() {
   const { input, output, tokyoRoot, cityFilter, dryRun, pruneV1, publish, force, quality, limit } = parseArgs(process.argv.slice(2));
   const repoDir = tokyoRoot ? join(tokyoRoot, 'snapshots') : '';
-  const sourceCitiesDir = tokyoRoot ? join(repoDir, 'city-data', 'v1') : input;
+  const sourceCitiesDir = tokyoRoot ? join(repoDir, 'city-data', 'v2') : input;
   const entries = await readdir(sourceCitiesDir, { withFileTypes: true });
   let totalCities = 0;
   let skippedV2 = 0;
@@ -149,7 +149,7 @@ async function main() {
     }
 
     if (tokyoRoot) {
-      const prefix = `city-data/v1/${entry.name}`;
+      const prefix = `city-data/v2/${entry.name}`;
       const snapshotId = `${v1.capturedAt.replace(/[:.]/g, '-')}-${createHash('sha256').update(`v2:${entry.name}:${v1.capturedAt}`).digest('hex').slice(0, 12)}`;
       const { files, manifest } = packCityV2Snapshot(v1, prefix, snapshotId, quality);
       const previous = (await optionalJson(join(cityDir, 'contribution-latest.json')))
@@ -217,8 +217,8 @@ async function main() {
   }
 
   if (tokyoRoot && !dryRun && (totalCities > 0 || pruneV1)) {
-    git(repoDir, 'add', '-A', '--', 'city-data/v1');
-    const status = git(repoDir, 'status', '--porcelain', '--', 'city-data/v1');
+    git(repoDir, 'add', '-A', '--', 'city-data/v2');
+    const status = git(repoDir, 'status', '--porcelain', '--', 'city-data/v2');
     if (status) {
       git(repoDir, '-c', 'user.name=Busline', '-c', 'user.email=busline@localhost', 'commit', '-m',
         pruneV1 ? `chore(data-v2): prune legacy v1 bvpk/parts (${totalCities} migrated)` : `feat(data-v2): migrate ${totalCities} cities to city-v2-br`);

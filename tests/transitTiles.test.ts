@@ -122,7 +122,7 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
     const stop = [116.2, 39.5];
     const cities = ['北京', '保定', '廊坊'];
     for (const [i, name] of cities.entries()) {
-      const prefix = 'city-data/v1/' + name;
+      const prefix = 'city-data/v2/' + name;
       const data = normalizeCityDataset({
         schemaVersion: 1, scope: 'city', coverage: 'observed', city: name + '市', capturedAt: '2026-11-22T00:00:00Z',
         filtered: false, retrievalComplete: true,
@@ -157,7 +157,7 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
       assert.deepEqual(first[2].map(([,, station]: [number, number, string]) => station), ['边界站', '下一站']);
       assert.equal(!!first[3], name === '北京');
     }
-    const index = JSON.parse(readFileSync(join(out, 'city-data/v1/transit.json'), 'utf8'));
+    const index = JSON.parse(readFileSync(join(out, 'city-data/v2/transit.json'), 'utf8'));
     assert.ok(validTransitTileIndex(index));
     assert.equal(index.revision, git('rev-parse', 'HEAD'));
     assert.deepEqual(index.timelineCities?.map(city => city.hours), cities.map(() => [['05:30', '22:00', 1]]));
@@ -165,7 +165,7 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
       const [tile] = tilesInBounds([stop[0], stop[1], stop[0], stop[1]], z);
       const group = transitPackLocation(tile);
       assert.ok(transitTileIndexed(index)(tile));
-      const pack = readFileSync(join(out, 'city-data/v1', index.base, group.key + '-' + index.groups[group.key][1] + '.pack'));
+      const pack = readFileSync(join(out, 'city-data/v2', index.base, group.key + '-' + index.groups[group.key][1] + '.pack'));
       const tileBytes = transitPackTile(pack, group.slot, group.slots);
       const stream = new Blob([new Uint8Array(tileBytes)]).stream();
       const decoded = await decodeTransitTile(stream.pipeThrough(new DecompressionStream('gzip')), new AbortController().signal);
@@ -179,7 +179,7 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
     }
     // Change only Baoding.  Its border tile must be rebuilt from all three
     // city contributions instead of replacing Beijing and Langfang records.
-    const baodingPath = join(root, 'city-data/v1/保定/latest.json');
+    const baodingPath = join(root, 'city-data/v2/保定/latest.json');
     const baoding = JSON.parse(readFileSync(baodingPath, 'utf8'));
     baoding.lines[0].name = '2路';
     baoding.lines[0].stime = '06:00';
@@ -195,10 +195,10 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
     assert.equal(nextPlanning.cities['廊坊'], planning.cities['廊坊']);
     assert.notEqual(nextPlanning.cities['保定'], planning.cities['保定']);
     assert.deepEqual(nextPlanning.tiles[plannerStopTile([stop[0], stop[1]])].sort(), [...cities].sort());
-    const nextIndex = JSON.parse(readFileSync(join(out, 'city-data/v1/transit.json'), 'utf8'));
+    const nextIndex = JSON.parse(readFileSync(join(out, 'city-data/v2/transit.json'), 'utf8'));
     const [tile] = tilesInBounds([stop[0], stop[1], stop[0], stop[1]], 13);
     const group = transitPackLocation(tile);
-    const pack = readFileSync(join(out, 'city-data/v1', nextIndex.base, group.key + '-' + nextIndex.groups[group.key][1] + '.pack'));
+    const pack = readFileSync(join(out, 'city-data/v2', nextIndex.base, group.key + '-' + nextIndex.groups[group.key][1] + '.pack'));
     const bytes = transitPackTile(pack, group.slot, group.slots);
     const decoded = await decodeTransitTile(new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new DecompressionStream('gzip')), new AbortController().signal);
     assert.deepEqual(decoded.routes.map(route => route.city).sort(), cities.map(name => name + '市').sort());

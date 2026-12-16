@@ -6,7 +6,7 @@ test('fetchVersionedIndexJson deduplicates concurrent reads and falls back clean
   let fetches = 0;
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     fetches++;
-    assert.equal(url, '/city-data/v1/transit-map.json');
+    assert.equal(url, '/city-data/v2/transit-map.json');
     await new Promise(resolve => setTimeout(resolve, 10));
     return new Response(JSON.stringify({ schemaVersion: 1, groups: {} }), {
       status: 200,

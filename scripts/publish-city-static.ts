@@ -97,9 +97,9 @@ async function cloneTreeHardlink(from: string, to: string): Promise<void> {
 
 /** Copy a previous successful publication via hardlinks before replacing changed files. */
 async function restorePublication(cacheDir: string, output: string): Promise<boolean> {
-  const from = join(cacheDir, 'static', 'city-data', 'v1');
+  const from = join(cacheDir, 'static', 'city-data', 'v2');
   if (!existsSync(join(from, 'transit.json')) || !existsSync(join(from, 'overview.json'))) return false;
-  const target = join(output, 'city-data', 'v1');
+  const target = join(output, 'city-data', 'v2');
   const staging = target + '.restore';
   await fastRemove(staging);
   try {
@@ -114,7 +114,7 @@ async function restorePublication(cacheDir: string, output: string): Promise<boo
 
 async function savePublication(cacheDir: string, output: string,
   incremental?: { written: ReadonlySet<string>; removed: ReadonlySet<string> }): Promise<void> {
-  const target = join(cacheDir, 'static', 'city-data', 'v1');
+  const target = join(cacheDir, 'static', 'city-data', 'v2');
   if (incremental && existsSync(target)) {
     for (const rel of incremental.removed) {
       await rm(join(cacheDir, 'static', rel), { recursive: true, force: true });
@@ -132,7 +132,7 @@ async function savePublication(cacheDir: string, output: string,
   const staging = `${target}.next`;
   await fastRemove(staging);
   await mkdir(dirname(staging), { recursive: true });
-  await cloneTreeHardlink(join(output, 'city-data', 'v1'), staging);
+  await cloneTreeHardlink(join(output, 'city-data', 'v2'), staging);
   await fastRemove(target);
   await rename(staging, target);
 }
@@ -175,7 +175,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   { siteLimit = STATIC_SITE_LIMIT, resume = false, inPlace = false }: { siteLimit?: number; resume?: boolean; inPlace?: boolean } = {}) {
   const git = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
   const commit = git(['rev-parse', '--verify', ref]).trim();
-  const files = new Set(git(['ls-tree', '-r', '-z', '--name-only', commit, '--', 'city-data/v1']).split('\0').filter(Boolean));
+  const files = new Set(git(['ls-tree', '-r', '-z', '--name-only', commit, '--', 'city-data/v2']).split('\0').filter(Boolean));
   const sourceBytes = (path: string) => {
     if (!files.has(path)) throw Error(`Missing shared city file: ${path}`);
     return execFileSync('git', ['show', `${commit}:${path}`], { cwd: repo, maxBuffer: 128 * 1024 * 1024 });
@@ -195,13 +195,13 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   const resumeFile = join(checkpoints, 'publication.json');
   // A failed activation may already have moved city-data into a candidate release.
   // Resume city checkpoints only when their working tree is still available.
-  const initial = resume && existsSync(join(output, 'city-data', 'v1'))
+  const initial = resume && existsSync(join(output, 'city-data', 'v2'))
     ? await readJson<{ commit: string; rasterVersion: number; restored: boolean }>(resumeFile) : undefined;
   if (initial && (initial.commit !== commit || initial.rasterVersion !== CITY_OVERVIEW_RASTER_VERSION)) {
     throw Error('City checkpoints belong to a different publication');
   }
   const restored = initial?.restored ?? (inPlace
-    ? (existsSync(join(output, 'city-data', 'v1', 'transit.json')) && existsSync(join(output, 'city-data', 'v1', 'overview.json')))
+    ? (existsSync(join(output, 'city-data', 'v2', 'transit.json')) && existsSync(join(output, 'city-data', 'v2', 'overview.json')))
     : (publicationCacheDir ? await restorePublication(publicationCacheDir, output) : false));
   if (resume && !initial) {
     await mkdir(checkpoints, { recursive: true });
@@ -340,11 +340,11 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       descriptor => readNodeCityBvpkPart(descriptor, async part => sourceBytes(`${prefix}/${part}`)),
       { readV2Br: m => readNodeCityV2Br(m, async file => sourceBytes(`${prefix}/${file}`)) });
   for (const file of files) {
-    const match = /^city-data\/v1\/([^/]+)\/latest\.json$/.exec(file);
+    const match = /^city-data\/v2\/([^/]+)\/latest\.json$/.exec(file);
     if (!match) continue;
     const city = match[1];
     if (cityDataKey(city) !== city) throw Error('Invalid shared city path');
-    const prefix = `city-data/v1/${city}`;
+    const prefix = `city-data/v2/${city}`;
     const metaPath = `${prefix}/meta.json`, historyPath = `${prefix}/history.json`;
     let currentId: string | undefined;
     if (files.has(metaPath)) {
@@ -423,7 +423,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       const geometryHash = publicationCacheDir ? createHash('sha256') : undefined;
       if (geometryHash) for (const line of latest.lines) geometryHash.update(JSON.stringify(line.path ?? [])).update(line.suspended ? ':s\n' : '\n');
       const geometryDigest = geometryHash?.digest('hex');
-      const thumbnailPath = `city-data/v1/thumbnails/${city}-geo-v4.png`;
+      const thumbnailPath = `city-data/v2/thumbnails/${city}-geo-v4.png`;
       const reuseGeometry = Boolean(restored && geometryDigest && previous?.geometryDigest === geometryDigest &&
         cached?.id === previous.fingerprint && existsSync(join(output, thumbnailPath)));
       const cityTiles=new CityOverviewTiles({cacheDirectory:join(tileCache,city),maxResidentTiles:64});
@@ -481,7 +481,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
       }
       await rm(join(tileCache,city),{recursive:true,force:true});
     }
-    await removeOutput(`city-data/v1/thumbnails/${city}-geo-v3.png`);
+    await removeOutput(`city-data/v2/thumbnails/${city}-geo-v3.png`);
     if (files.has(historyPath)) {
       const text = source(historyPath), records = JSON.parse(text);
       if (!unchanged) await copy(historyPath, text);
@@ -512,9 +512,9 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   // in the next publication.  Its former shared tiles are rebuilt below.
   for (const city of Object.keys(previousCities)) if (!contributions.has(city)) {
     changed.add(city);
-    await removeOutput(`city-data/v1/${city}`, true);
+    await removeOutput(`city-data/v2/${city}`, true);
     await removeOutput(`${PLANNER_TILES_BASE}/${city}`, true);
-    for (const version of ['v3', 'v4']) await removeOutput(`city-data/v1/thumbnails/${city}-geo-${version}.png`);
+    for (const version of ['v3', 'v4']) await removeOutput(`city-data/v2/thumbnails/${city}-geo-${version}.png`);
   }
   const tileBase='tiles/xyz-v1';
   const effectiveLayers=new Map(cachedLayers); for(const [city,layer] of newLayers)effectiveLayers.set(city,layer);
@@ -557,11 +557,11 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     mergedOverviewLayers++;
   }
   if (mergedLowZoomOnly) console.log(`Merged ${mergedOverviewLayers} city layers (${mergedLowZoomOnly} low-zoom fast path)`);
-  const rasterPrefix = `city-data/v1/${tileBase}`;
+  const rasterPrefix = `city-data/v2/${tileBase}`;
   const fingerprintTile = (content: Uint8Array) => createHash('sha256').update(content).digest('hex');
   const rasterDigests = new Map<string, string>();
   const previousStaticRoot = inPlace ? output : (publicationCacheDir ? join(publicationCacheDir, 'static') : '');
-  const cachedOverview = restored && previousStaticRoot ? await readJson<{tiles?: unknown}>(join(previousStaticRoot, 'city-data/v1/overview-map.json')) : undefined;
+  const cachedOverview = restored && previousStaticRoot ? await readJson<{tiles?: unknown}>(join(previousStaticRoot, 'city-data/v2/overview-map.json')) : undefined;
   const previousGroups = validTileIndex(cachedOverview?.tiles) ? cachedOverview.tiles.groups : undefined;
   for (const file of tiles.files(rasterPrefix)) {
     const key = file.path.slice(rasterPrefix.length + 1, -4);
@@ -569,7 +569,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     await copy(file.path, file.content);
   }
 
-  const cachedTransit=restored&&previousStaticRoot?await readJson<TransitTileIndex>(join(previousStaticRoot,'city-data/v1/transit.json')):undefined;
+  const cachedTransit=restored&&previousStaticRoot?await readJson<TransitTileIndex>(join(previousStaticRoot,'city-data/v2/transit.json')):undefined;
   const allGroups=new Set<string>(); for(const contribution of contributions.values())for(const group of contribution.groups)allGroups.add(group);
   const affectedGroups=new Set<string>();
   for (const city of changed) {
@@ -579,7 +579,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   if(!cachedTransit?.groups)for(const group of allGroups)affectedGroups.add(group);
   const groups: TransitTileIndex['groups'] = {...(cachedTransit?.groups||{})};
   for(const group of affectedGroups){
-    const old=groups[group]; if(old)await removeOutput(`city-data/v1/${TRANSIT_TILE_BASE}/${group}-${old[1]}.pack`);
+    const old=groups[group]; if(old)await removeOutput(`city-data/v2/${TRANSIT_TILE_BASE}/${group}-${old[1]}.pack`);
     delete groups[group];
   }
   if(publicationCacheDir) for(const [city,contribution] of contributions){
@@ -615,10 +615,10 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     return hours?.length ? [{ city, center, hours }] : [];
   });
   const transitIndex = { schemaVersion: 1, base: TRANSIT_TILE_BASE, revision: commit, groups };
-  await copy('city-data/v1/transit-map.json', JSON.stringify(transitIndex));
-  await copy('city-data/v1/transit-timeline.json', JSON.stringify({ schemaVersion: 1, timelineCities }));
+  await copy('city-data/v2/transit-map.json', JSON.stringify(transitIndex));
+  await copy('city-data/v2/transit-timeline.json', JSON.stringify({ schemaVersion: 1, timelineCities }));
   // Keep the combined index for clients loaded before the map index was split.
-  await copy('city-data/v1/transit.json', JSON.stringify({ ...transitIndex, timelineCities }));
+  await copy('city-data/v2/transit.json', JSON.stringify({ ...transitIndex, timelineCities }));
   const locateRaster = (key: string) => {
     const [z,x,y] = key.split('/').map(Number);
     return overviewTileLocation(z,x,y);
@@ -649,11 +649,11 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
   }
   const overviewRevision = createHash('sha1').update(`${commit}:raster:${CITY_OVERVIEW_RASTER_VERSION}`).digest('hex');
   const overviewTileMetadata = {base:tileBase,pixelRatio:TILE_PIXEL_RATIO,revision:overviewRevision,minZoom:TILE_MIN_ZOOM,maxZoom:TILE_MAX_ZOOM};
-  await copy('city-data/v1/overview-map.json',JSON.stringify({schemaVersion:3,cities:overviews,tiles:{...overviewTileMetadata,groups:compactGroups}}));
-  await copy('city-data/v1/overview.json',JSON.stringify({schemaVersion:3,cities:overviews,tiles:{...overviewTileMetadata,keys:overviewKeys}}));
+  await copy('city-data/v2/overview-map.json',JSON.stringify({schemaVersion:3,cities:overviews,tiles:{...overviewTileMetadata,groups:compactGroups}}));
+  await copy('city-data/v2/overview.json',JSON.stringify({schemaVersion:3,cities:overviews,tiles:{...overviewTileMetadata,keys:overviewKeys}}));
   const plannerDirectory = join(output, PLANNER_TILES_BASE);
   const staticBytes = Number.isFinite(siteLimit)
-    ? readdirSync(join(output, 'city-data/v1'), { withFileTypes: true, recursive: true })
+    ? readdirSync(join(output, 'city-data/v2'), { withFileTypes: true, recursive: true })
       .reduce((total, entry) => total + (entry.isFile() ? statSync(join(entry.parentPath, entry.name)).size : 0), 0)
     : 0;
   if (staticBytes > siteLimit) {
@@ -661,7 +661,7 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
     console.warn('Static planning tiles exceed the publication budget; retaining city-based routing.');
     await removeOutput(PLANNER_TILES_BASE, true);
   } else bytes += newPlannerBytes;
-  const publicationFile = 'city-data/v1/publication.json';
+  const publicationFile = 'city-data/v2/publication.json';
   await writeAtomic(join(output, publicationFile), JSON.stringify({ commit, cities, historySnapshots, bytes, publishedAt: new Date().toISOString() }));
   writtenPaths.add(publicationFile);
   for (const { rel, recursive } of deferredRemovals) {

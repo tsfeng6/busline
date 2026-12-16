@@ -17,7 +17,7 @@ export function TimeGameSetup({ city, start }: { city: string; start: (city: str
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/city-data/v1/transit-timeline.json', { signal: controller.signal }).then(async response => {
+    fetch('/city-data/v2/transit-timeline.json', { signal: controller.signal }).then(async response => {
       const { timelineCities } = await response.json();
       if (!response.ok || !validTimelineCities(timelineCities)) throw Error();
       const names = timelineCities.filter(supportsTimeGame).map(item => item.city).sort((a, b) => a.localeCompare(b, 'zh-CN'));

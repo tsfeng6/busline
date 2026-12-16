@@ -210,7 +210,7 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
     for (const approval of list) {
       const cities = [approval.city];
       onProgress?.('preparing', cities);
-      const prefix = `city-data/v1/${cityDataKey(approval.city)}`;
+      const prefix = `city-data/v2/${cityDataKey(approval.city)}`;
       const read = async (path: string) => JSON.parse((await optionalRead(join(repo, path)))?.toString() ?? 'null');
       try {
         const metadata = await read(`${prefix}/meta.json`);
@@ -433,7 +433,7 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
     for (const approval of list) {
       const cities = [approval.city];
       onProgress?.('preparing', cities);
-      const prefix = `city-data/v1/${cityDataKey(approval.city)}`;
+      const prefix = `city-data/v2/${cityDataKey(approval.city)}`;
       const read = async (path: string) => JSON.parse((await optionalRead(join(repo, path)))?.toString() ?? 'null');
       try {
         const metadata = await read(`${prefix}/meta.json`);
@@ -591,7 +591,7 @@ export async function backfillContributionSnapshots(root: string, repo = join(ro
       .all() as { city: string }[];
     const files: { path: string; content: Buffer | string }[] = [];
     for (const { city } of cities) {
-      const prefix = `city-data/v1/${cityDataKey(city)}`;
+      const prefix = `city-data/v2/${cityDataKey(city)}`;
       const ids = publishedDirectionIds(db, city);
       const read = async (path: string) => JSON.parse((await optionalRead(join(repo, prefix, path)))?.toString() ?? 'null');
       const history = await read('history.json');

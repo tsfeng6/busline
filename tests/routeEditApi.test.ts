@@ -74,7 +74,7 @@ test('the editor accepts a session verified by the existing Busline gateway', as
 
 test('editing requires login, and review requires both role and matching city permissions', async t => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-api-'));
-  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  const city = join(root, 'release', 'city-data', 'v2', '上海');
   await mkdir(city, { recursive: true });
   await symlink('release', join(root, 'current'));
   await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine] }));
@@ -521,7 +521,7 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await request('reviewer', `/orders/${own}/review`, 'POST', { decision: 'approved' })).status, 403);
     assert.equal((await request('owner', '/orders/review', 'POST', { ids: [own] })).status, 200);
 
-    const beijing = join(root, 'release', 'city-data', 'v1', '北京');
+    const beijing = join(root, 'release', 'city-data', 'v2', '北京');
     await mkdir(beijing, { recursive: true });
     await writeFile(join(beijing, 'latest.json'), JSON.stringify({
       city: '北京市', lines: [{ ...baseLine, city: '北京市' }],
@@ -554,7 +554,7 @@ test('editing requires login, and review requires both role and matching city pe
 
 test('batch updates ignore already-suspended routes even when incoming bundle changes them', async () => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-suspended-batch-'));
-  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  const city = join(root, 'release', 'city-data', 'v2', '上海');
   await mkdir(city, { recursive: true });
   await symlink('release', join(root, 'current'));
   const suspendedLine: BusLine = { ...baseLine, id: 'suspended-route-1', name: '停运1路(甲--乙)', suspended: true };
@@ -612,7 +612,7 @@ test('batch updates ignore already-suspended routes even when incoming bundle ch
 
 test('public attribution identifies the latest contributor to the currently published direction', async t => {
   const root = await mkdtemp(join(tmpdir(), 'route-attribution-api-'));
-  const directory = join(root, 'release', 'city-data', 'v1', '上海');
+  const directory = join(root, 'release', 'city-data', 'v2', '上海');
   await mkdir(directory, { recursive: true });
   await symlink('release', join(root, 'current'));
   const edited = { ...baseLine, stime: '06:10' };
@@ -673,7 +673,7 @@ test('public attribution identifies the latest contributor to the currently publ
 
 test('pending route edits share an edit pool and later submissions supersede older pending ones', async t => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-pool-'));
-  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  const city = join(root, 'release', 'city-data', 'v2', '上海');
   await mkdir(city, { recursive: true });
   await symlink('release', join(root, 'current'));
   await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine] }));
@@ -811,7 +811,7 @@ test('pending route edits share an edit pool and later submissions supersede old
 
 test('mixed drafts submit after an unrelated city update using their line base', async () => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-mixed-revision-'));
-  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  const city = join(root, 'release', 'city-data', 'v2', '上海');
   await mkdir(city, { recursive: true });
   await symlink('release', join(root, 'current'));
   const other: BusLine = { ...baseLine, id: 'test-route-2', name: '2路(甲--乙)' };
@@ -862,7 +862,7 @@ test('mixed drafts submit after an unrelated city update using their line base',
 
 test('mixed drafts reject a line changed after the item was written', async () => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-mixed-line-change-'));
-  const city = join(root, 'release', 'city-data', 'v1', '上海');
+  const city = join(root, 'release', 'city-data', 'v2', '上海');
   await mkdir(city, { recursive: true });
   await symlink('release', join(root, 'current'));
   const other: BusLine = { ...baseLine, id: 'test-route-2', name: '2路(甲--乙)' };
@@ -1035,7 +1035,7 @@ test('reviewer contribution events require explicit consent', async () => {
 test('a route family lists all its directions and resolves their stops with or without the search index', async t => {
   const root = await mkdtemp(join(tmpdir(), 'route-directions-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const data = join(root, 'release', 'city-data', 'v1', '上海');
+  const data = join(root, 'release', 'city-data', 'v2', '上海');
   const reverse = { ...baseLine, id: 'reverse', name: '1路(乙--甲)' };
   const variant = { ...baseLine, id: 'variant', name: '1路(区间)(甲--乙)' };
   await mkdir(data, { recursive: true });
@@ -1073,7 +1073,7 @@ test('a route family lists all its directions and resolves their stops with or w
 
 test('station renames select all nearby directions across cities and submit atomically', async () => {
   const root = await mkdtemp(join(tmpdir(), 'station-rename-api-'));
-  const data = join(root, 'release', 'city-data', 'v1');
+  const data = join(root, 'release', 'city-data', 'v2');
   const nearby = [121.4, 31.2];
   const originalStop = { id: 's1', name: '市四中', location: { lng: nearby[0], lat: nearby[1] } };
   const via = [originalStop, ...baseLine.via_stops!];

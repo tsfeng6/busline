@@ -124,7 +124,7 @@ export async function finishPlannerTilePlan(
     if (ride.geometry) {
       const [digest, bytes, sequence] = ride.geometry;
       if (!/^[a-f0-9]{64}$/.test(digest) || !Number.isInteger(bytes) || bytes < 15 || bytes > CITY_BVPK_BLOCK_LIMIT) throw Error('规划轨迹索引无效。');
-      const path = `city-data/v1/${encodeURIComponent(ride.city)}/bvpk/${digest}.bvpk`;
+      const path = `city-data/v2/${encodeURIComponent(ride.city)}/bvpk/${digest}.bvpk`;
       let task = packs.get(path);
       if (task) packs.delete(path);
       else {

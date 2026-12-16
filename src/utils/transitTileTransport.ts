@@ -32,7 +32,7 @@ export function transitTileTransport(index: TransitTileIndex, base: string, { me
         const pack = transitPackLocation({ z, x, y });
         const descriptor = index.groups[pack.key];
         if (!descriptor) { settle(); return; }
-        const url = new URL(`${base}city-data/v1/${index.base}/${pack.key}-${descriptor[1]}.pack`, document.baseURI);
+        const url = new URL(`${base}city-data/v2/${index.base}/${pack.key}-${descriptor[1]}.pack`, document.baseURI);
         worker.postMessage({ id, url: url.href, slot: pack.slot, slots: pack.slots, roadTile: mergeRoadStrokes ? { z, x, y } : undefined });
       });
     },

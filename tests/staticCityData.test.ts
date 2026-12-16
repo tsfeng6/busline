@@ -8,8 +8,8 @@ import {mirrorCitySnapshots} from '../scripts/publish-city-static';
 import {readCityJSON,sharedCityStaticURL} from '../src/utils/sharedCityRead';
 
 test('all city reads are same-origin and do not contact an upload gateway on failure',async()=>{
-  assert.equal(sharedCityStaticURL('北京市'),'/city-data/v1/%E5%8C%97%E4%BA%AC/latest.json');
-  assert.equal(sharedCityStaticURL('北京','history','','/busline/'),'/busline/city-data/v1/%E5%8C%97%E4%BA%AC/history.json');
+  assert.equal(sharedCityStaticURL('北京市'),'/city-data/v2/%E5%8C%97%E4%BA%AC/latest.json');
+  assert.equal(sharedCityStaticURL('北京','history','','/busline/'),'/busline/city-data/v2/%E5%8C%97%E4%BA%AC/history.json');
   assert.throws(()=>sharedCityStaticURL('北京','','','https://worker.example'),/同源/);
   assert.throws(()=>sharedCityStaticURL('北京','../secret'),/版本/);
   const calls:string[]=[];
@@ -28,11 +28,11 @@ test('all city reads are same-origin and do not contact an upload gateway on fai
 });
 test('transient static read failures retry the same file and stay distinct from missing data',async()=>{
   let count=0;
-  assert.deepEqual(await readCityJSON('/city-data/v1/北京/latest.json',async()=>{
+  assert.deepEqual(await readCityJSON('/city-data/v2/北京/latest.json',async()=>{
     if(++count===1)throw Error('temporary network failure');return Response.json({ok:true});
   }),{ok:true});
   assert.equal(count,2);
-  await assert.rejects(()=>readCityJSON('/city-data/v1/北京/latest.json',async()=>{throw Error('offline');}),(e:any)=>e.status===503);
+  await assert.rejects(()=>readCityJSON('/city-data/v2/北京/latest.json',async()=>{throw Error('offline');}),(e:any)=>e.status===503);
 });
 test('a bounded mobile read retries and reports a network failure instead of waiting indefinitely', async () => {
   let attempts = 0;
@@ -40,7 +40,7 @@ test('a bounded mobile read retries and reports a network failure instead of wai
     attempts++;
     init?.signal?.addEventListener('abort', () => reject(Object.assign(Error('aborted'), { name: 'AbortError' })), { once: true });
   });
-  await assert.rejects(() => readCityJSON('/city-data/v1/北京/latest.json', stalled, { timeoutMs: 5 }), (error: any) => error.status === 503);
+  await assert.rejects(() => readCityJSON('/city-data/v2/北京/latest.json', stalled, { timeoutMs: 5 }), (error: any) => error.status === 503);
   assert.equal(attempts, 2);
 });
 test('static publication pins a data commit and copies latest/index files without huge historical snapshots or source files',async()=>{
@@ -48,15 +48,15 @@ test('static publication pins a data commit and copies latest/index files withou
   try{
     const git=(...args:string[])=>execFileSync('git',args,{cwd:dir,stdio:'pipe'});
     git('init');git('config','user.email','test@example.invalid');git('config','user.name','Test');
-    mkdirSync(join(dir,'city-data/v1/北京/history'),{recursive:true});
-    for(const name of ['latest','meta','history'])writeFileSync(join(dir,`city-data/v1/北京/${name}.json`),JSON.stringify({name,city:'北京市'}));
-    writeFileSync(join(dir,'city-data/v1/北京/history/old.json'),'{}');
+    mkdirSync(join(dir,'city-data/v2/北京/history'),{recursive:true});
+    for(const name of ['latest','meta','history'])writeFileSync(join(dir,`city-data/v2/北京/${name}.json`),JSON.stringify({name,city:'北京市'}));
+    writeFileSync(join(dir,'city-data/v2/北京/history/old.json'),'{}');
     writeFileSync(join(dir,'private-source.txt'),'must not be published');git('add','.');git('commit','-m','test');
     const output=join(dir,'out');const result=await mirrorCitySnapshots('HEAD',output,dir);
     assert.equal(result.cities,1);assert.ok(result.bytes>0);
-    assert.equal(JSON.parse(readFileSync(join(output,'city-data/v1/北京/latest.json'),'utf8')).city,'北京市');
+    assert.equal(JSON.parse(readFileSync(join(output,'city-data/v2/北京/latest.json'),'utf8')).city,'北京市');
     assert.equal(existsSync(join(output,'private-source.txt')),false);
-    assert.equal(existsSync(join(output,'city-data/v1/北京/history/old.json')),false);
+    assert.equal(existsSync(join(output,'city-data/v2/北京/history/old.json')),false);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -68,7 +68,7 @@ test('static latest and indexed history resolve compressed parts without any gat
   try{
     const git=(...args:string[])=>execFileSync('git',args,{cwd:dir,stdio:'pipe'});
     git('init');git('config','user.email','test@example.invalid');git('config','user.name','Test');
-    const prefix='city-data/v1/北京',id='2026-11-16T00-00-00-000Z-abcdef123456';
+    const prefix='city-data/v2/北京',id='2026-11-16T00-00-00-000Z-abcdef123456';
     const data=normalizeCityDataset({schemaVersion:1,city:'北京市',scope:'city',coverage:'observed',filtered:false,retrievalComplete:true,capturedAt:'2026-11-16T00:00:00.000Z',
       stops:[{id:'s',name:'车站',location:[116.123456789,39.987654321]}],
       lines:Array.from({length:6},(_,r)=>({id:'l'+r,name:r+'路',path:Array.from({length:50000},(_,i)=>[116+Math.sin(i+r)*.01,39+Math.cos(i+r)*.01])}))});
@@ -126,7 +126,7 @@ test('static mixed-format publication serves validated BVPK1, keeps legacy histo
   try {
     const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
     git('init'); git('config', 'user.email', 'test@example.invalid'); git('config', 'user.name', 'Test');
-    const prefix = 'city-data/v1/北京';
+    const prefix = 'city-data/v2/北京';
     const id = '2026-11-16T00-00-00-000Z-abcdef123456', oldId = '2026-11-15T00-00-00-000Z-bcdef1234567';
     const data = normalizeCityDataset({
       schemaVersion: 1, city: '北京市', scope: 'city', coverage: 'observed', filtered: false, retrievalComplete: true,
@@ -185,7 +185,7 @@ test('static mixed-format publication serves validated BVPK1, keeps legacy histo
     git('add', files[0].path); git('commit', '-m', 'corrupt data');
     const bad = join(dir, 'bad');
     await assert.rejects(mirrorCitySnapshots('HEAD', bad, dir), /校验/);
-    assert.equal(existsSync(join(bad, 'city-data/v1/publication.json')), false);
+    assert.equal(existsSync(join(bad, 'city-data/v2/publication.json')), false);
 
     // Explicit operator rollback selects the old version and removes the corrupt entry from the public index only.
     put(prefix + '/latest.json', JSON.stringify(old));

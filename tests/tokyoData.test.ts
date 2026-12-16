@@ -25,8 +25,8 @@ test('migrates published data and batch uploads update the independent source an
   const dir = await mkdtemp(join(tmpdir(), 'busline-tokyo-test-'));
   const source = join(dir, 'frontend');
   const root = join(dir, 'data');
-  const old = join(source, 'city-data', 'v1');
-  const live = join(root, 'current', 'city-data', 'v1');
+  const old = join(source, 'city-data', 'v2');
+  const live = join(root, 'current', 'city-data', 'v2');
   const readJson = async (path: string) => JSON.parse(await readFile(path, 'utf8'));
   let child: ReturnType<typeof spawn> | undefined;
   try {
@@ -122,7 +122,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     const last = { id: 'z', name: '乙站', location: { lng: 113.01, lat: 23.01 }, address: '1路' };
     original.lines[0].via_stops = [original.stops[0], last];
     original.stops.push(last);
-    const initial = join(source, 'city-data', 'v1');
+    const initial = join(source, 'city-data', 'v2');
     await mkdir(join(initial, '广州'), { recursive: true });
     await writeFile(join(initial, '广州', 'latest.json'), JSON.stringify(original));
     await writeFile(join(initial, 'publication.json'), JSON.stringify({ cities: 1, commit: 'initial' }));
@@ -169,7 +169,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     // The later edit supersedes the earlier pending one; only the latest pending edit needs review.
     await api('/orders/review', { ids: [conflict, added] }, 'owner');
     await assert.rejects(drainRoutePublications(root, undefined, async () => { throw Error('Publishing interrupted'); }), /Publishing interrupted/);
-    const live = join(root, 'current', 'city-data', 'v1', '广州');
+    const live = join(root, 'current', 'city-data', 'v2', '广州');
     assert.deepEqual(JSON.parse(await readFile(join(live, 'latest.json'), 'utf8')), JSON.parse(JSON.stringify(original)));
     await drainRoutePublications(root);
     await drainRoutePublications(root);
@@ -278,7 +278,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.equal(replacement.status, 202);
     const replacementId = (await replacement.json()).id;
     const previous = await readlink(join(root, 'current'));
-    const previousData = join(root, previous, 'city-data/v1');
+    const previousData = join(root, previous, 'city-data/v2');
     const overview = JSON.parse(await readFile(join(previousData, 'overview.json'), 'utf8'));
     const unchangedTile = join('tiles/xyz-v1', overview.tiles.keys[0] + '.png');
     const previousTile = await stat(join(previousData, unchangedTile));
@@ -294,7 +294,7 @@ test('approved directions publish once through the Tokyo BVPK pipeline and retry
     assert.deepEqual(phases, ['preparing:广州', 'publishing:广州']);
     const refreshed = await readCity();
     assert.deepEqual(refreshed.lines.map((line: { name: string }) => line.name), ['88路']);
-    assert.equal((await stat(join(root, 'current/city-data/v1', unchangedTile))).ino, previousTile.ino);
+    assert.equal((await stat(join(root, 'current/city-data/v2', unchangedTile))).ino, previousTile.ino);
     assert.equal((await stat(join(previousData, unchangedTile))).ino, previousTile.ino);
     assert.equal((await api('/orders/' + replacementId, undefined, 'owner')).result.order.state, 'published');
 

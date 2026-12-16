@@ -258,7 +258,7 @@ test('published game catalog reads only same-origin static data and refreshes ca
  const city={city:snapshot.city,center,bounds:[115,38,117,40],thumbnail:'thumbnails/北京-geo-v3.png',lineDirections:3,capturedAt:snapshot.capturedAt,countySeats:savedCountySeats(snapshot)};
  const cityDataCache=new CityDataCache(async()=>{throw Error('Game reads use the bounded loader');});
  const require=(name:string)=>name==='./cityOverview'?{normalizeQuizCatalog}:name==='./localTransit'?{provinceForCity}:name==='./sharedCityClient'?{loadSharedCityForGame:async(city:string)=>{assert.equal(city,snapshot.city);downloads++;return snapshot;}}:{cityDataCache};
- const globalThis={fetch:async(url:string)=>{assert.ok(url.startsWith('/city-data/v1/overview-map.json'));assert.ok(!url.includes('amap'));reads++;return {ok:true,json:async()=>({cities:[city],tiles:{revision}})};}};
+ const globalThis={fetch:async(url:string)=>{assert.ok(url.startsWith('/city-data/v2/overview-map.json'));assert.ok(!url.includes('amap'));reads++;return {ok:true,json:async()=>({cities:[city],tiles:{revision}})};}};
  Function('exports','require','globalThis','AbortSignal',code)(exports,require,globalThis,AbortSignal);
  const [catalog,overview]=await Promise.all([exports.loadPublishedCities(),exports.loadPublishedOverview()]);assert.equal(overview.cities,catalog);assert.equal(catalog[0].province,'北京市');assert.equal(catalog[0].countySeats[0].source,'government-stop');
  await exports.loadPublishedCities();assert.equal(reads,1);

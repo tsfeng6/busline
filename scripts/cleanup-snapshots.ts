@@ -11,7 +11,7 @@ if (!existsSync(join(repo, '.git'))) {
   process.exit(0);
 }
 
-const base = join(repo, 'city-data', 'v1');
+const base = join(repo, 'city-data', 'v2');
 let cleared = 0, failed = 0, removed = 0;
 for (const entry of readdirSync(base, { withFileTypes: true })) {
   if (!entry.isDirectory() || !existsSync(join(base, entry.name, 'history'))) continue;

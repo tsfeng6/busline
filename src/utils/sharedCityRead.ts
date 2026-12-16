@@ -8,7 +8,7 @@ export function sharedCityStaticURL(city: string, suffix = '', version = '', bas
   if (suffix && suffix !== 'history' && !/^history\/[\dTZ-]+-[a-f0-9]{12}$/.test(suffix)) throw Error('快照版本无效。');
   if ((base !== './' && base !== '' && !base.startsWith('/')) || base.startsWith('//') || /[?#\\]/.test(base)) throw Error('共享数据必须使用网站同源路径。');
   const root = base === './' || base === '' ? '.' : base.replace(/\/$/, '');
-  const path = `${root}/city-data/v1/${encodeURIComponent(cityDataKey(city))}/${suffix ? suffix + '.json' : 'latest.json'}`;
+  const path = `${root}/city-data/v2/${encodeURIComponent(cityDataKey(city))}/${suffix ? suffix + '.json' : 'latest.json'}`;
   return version ? `${path}?v=${encodeURIComponent(version)}` : path;
 }
 

@@ -34,7 +34,7 @@ async function fixture() {
   const index: PlannerIndex = { version: 1, cities: {}, tiles: {} };
   for (const data of hosts) {
     const key = data.city;
-    const snapshot = await packCitySnapshot(data, 'city-data/v1/' + key, 'fixture');
+    const snapshot = await packCitySnapshot(data, 'city-data/v2/' + key, 'fixture');
     for (const file of snapshot.files) files.set(file.path, file.content);
     const planner = await publishPlannerCity(key, key + '/fixture', data, snapshot.manifest,
       async (path, content) => { files.set(path, content); });

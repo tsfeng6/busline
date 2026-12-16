@@ -236,7 +236,7 @@ export class TransitTilePublisher {
       const digest = createHash('sha256').update(content).digest('hex').slice(0, 16);
       yield {
         key: group, descriptor: [mask.toString(16).padStart(Math.max(1, slots / 4), '0'), digest] as [string, string],
-        path: `city-data/v1/${TRANSIT_TILE_BASE}/${group}-${digest}.pack`, content,
+        path: `city-data/v2/${TRANSIT_TILE_BASE}/${group}-${digest}.pack`, content,
       };
     }
   }

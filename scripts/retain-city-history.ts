@@ -7,7 +7,7 @@ import { readNodeCityBvpkPart } from './city-bvpk-files';
 
 /** Read-only audit of active snapshots and the indexed archive. */
 export async function retainCityHistory(root: string) {
-  const base = join(root, 'city-data/v1');
+  const base = join(root, 'city-data/v2');
   let cities = 0, snapshots = 0;
   for (const entry of await readdir(base, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;

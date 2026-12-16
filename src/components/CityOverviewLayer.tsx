@@ -65,7 +65,7 @@ export const CityOverviewLayer = memo(function CityOverviewLayer({ map, enabled,
         getTileUrl(x: number, y: number, z: number) {
           const key = `${z}/${x}/${y}`;
           const digest = version(z, x, y);
-          return digest === undefined ? EMPTY_TILE : `${import.meta.env.BASE_URL}city-data/v1/${index.base}/${key}.png?v=${digest}&q=hd2`;
+          return digest === undefined ? EMPTY_TILE : `${import.meta.env.BASE_URL}city-data/v2/${index.base}/${key}.png?v=${digest}&q=hd2`;
         },
         tileSize: 256,
         zooms: [2, 30],

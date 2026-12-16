@@ -13,7 +13,7 @@ const config = (): Config => ({ repo: process.env.CITY_DATA_GITHUB_REPO || 'tsfe
   branch: process.env.CITY_DATA_GITHUB_BRANCH || 'busline-data', token: process.env.CITY_DATA_GITHUB_TOKEN || '',
   enabled: process.env.CITY_DATA_ENABLED === 'true' });
 const apiError = (status: number, message: string) => Object.assign(new Error(message), { status });
-const routePath = (city: string) => `city-data/v1/${cityDataKey(city)}`;
+const routePath = (city: string) => `city-data/v2/${cityDataKey(city)}`;
 const encodePath = (value: string) => value.split('/').map(encodeURIComponent).join('/');
 
 /** Run `fn` over `items` with bounded concurrency, preserving result order. */

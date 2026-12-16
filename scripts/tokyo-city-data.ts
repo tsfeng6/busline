@@ -7,7 +7,7 @@ import { mirrorCitySnapshots } from './publish-city-static';
 import { validateProvinceOverrides, writeCityProvinceIndex } from './city-province-index';
 import { syncSearchIndex } from '../src/server/searchIndex';
 
-const dataPath = 'city-data/v1';
+const dataPath = 'city-data/v2';
 export const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
 const commit = (repo: string, message: string) =>
   git(repo, '-c', 'user.name=Busline', '-c', 'user.email=busline@localhost', 'commit', '-m', message);

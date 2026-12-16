@@ -14,7 +14,7 @@ import {
 test('city snapshot list, restore, delete and clear with unreferenced part GC', () => {
   const repo = mkdtempSync(join(tmpdir(), 'city-snapshots-test-'));
   try {
-    const cityDir = join(repo, 'city-data', 'v1', '嘉兴');
+    const cityDir = join(repo, 'city-data', 'v2', '嘉兴');
     mkdirSync(join(cityDir, 'history'), { recursive: true });
     mkdirSync(join(cityDir, 'bvpk'), { recursive: true });
     mkdirSync(join(cityDir, 'parts', '2026-11-17-old'), { recursive: true });

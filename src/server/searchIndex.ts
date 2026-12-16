@@ -166,7 +166,7 @@ export function initSearchDb(dbPath: string): DatabaseSync {
 }
 
 /**
- * Incrementally syncs `<root>/search-index.sqlite` against `<root>/current/city-data/v1/`.
+ * Incrementally syncs `<root>/search-index.sqlite` against `<root>/current/city-data/v2/`.
  * Only cities whose `snapshotId` (or `latest.json` mtime/size) changed are re-indexed.
  */
 export async function syncSearchIndex(root: string, options?: { force?: boolean; log?: (msg: string) => void }): Promise<{
@@ -180,7 +180,7 @@ export async function syncSearchIndex(root: string, options?: { force?: boolean;
     let releaseDir: string;
     try {
       const target = await readlink(join(root, 'current'));
-      releaseDir = join(root, target, 'city-data', 'v1');
+      releaseDir = join(root, target, 'city-data', 'v2');
     } catch {
       return { totalCities: 0, updatedCities: 0, removedCities: 0 };
     }
@@ -772,7 +772,7 @@ export class NationalSearchService {
     const { part, part_index } = row as { city_key: string; part: number; part_index: number };
     try {
       const target = await readlink(join(this.root, 'current'));
-      const cityDir = join(this.root, target, 'city-data', 'v1', cKey);
+      const cityDir = join(this.root, target, 'city-data', 'v2', cKey);
       const active = JSON.parse(await readFile(join(cityDir, 'latest.json'), 'utf8'));
       const manifest = cityBvpkManifest(active);
       const legacy = isCityParts(active) ? active : undefined;

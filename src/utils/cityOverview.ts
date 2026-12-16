@@ -90,7 +90,7 @@ export function overviewTileLookup(index: OverviewTileIndex) {
 }
 
 export function cityThumbnailURL(base: string, city: {thumbnail?: string; capturedAt: string}) {
-  return `${base}city-data/v1/${city.thumbnail}?v=${encodeURIComponent(city.capturedAt)}`;
+  return `${base}city-data/v2/${city.thumbnail}?v=${encodeURIComponent(city.capturedAt)}`;
 }
 
 export function validTileIndex(value:any):value is OverviewTileIndex {

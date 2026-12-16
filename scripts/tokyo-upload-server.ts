@@ -233,7 +233,7 @@ git(repo, 'rev-parse', 'HEAD');
 // The worktree belongs to this service. Recover a write interrupted before
 // commit; the committed snapshots and the public data switch are untouched.
 git(repo, 'reset', '--hard', 'HEAD');
-git(repo, 'clean', '-fd', '--', 'city-data/v1');
+git(repo, 'clean', '-fd', '--', 'city-data/v2');
 await mkdir(queue, { recursive: true, mode: 0o700 });
 await mkdir(storage, { recursive: true, mode: 0o700 });
 
