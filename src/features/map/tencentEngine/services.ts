@@ -200,28 +200,9 @@ export class TencentDistrictSearch {
 }
 
 export class TencentPlaceSearch {
-  private city: string;
-  constructor(options?: Record<string, unknown>) {
-    this.city = typeof options?.city === 'string' ? options.city : '';
-  }
-  search(keyword: string, cb: (status: string, result: unknown) => void) {
-    const params = new URLSearchParams({ keyword });
-    if (this.city) params.set('region', this.city);
-    void fetch(`${TENCENT_API_BASE}/search?${params.toString()}`, { cache: 'no-store' })
-      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((data: any) => {
-        if (data?.status !== 0) throw new Error(data?.message || '地点搜索失败');
-        const pois = (Array.isArray(data?.data) ? data.data : []).map((poi: any) => ({
-          id: poi.id || poi.title,
-          name: poi.title || '',
-          address: poi.address || '',
-          location: poi.location
-            ? new QqLngLat(Number(poi.location.lng), Number(poi.location.lat))
-            : new QqLngLat(0, 0),
-        }));
-        cb(pois.length ? 'complete' : 'no_data', { poiList: { pois } });
-      })
-      .catch(err => cb('error', err instanceof Error ? err.message : '地点搜索失败'));
+  constructor(_options?: Record<string, unknown>) {}
+  search(_keyword: string, cb: (status: string, result: unknown) => void) {
+    cb('no_data', { poiList: { pois: [] } });
   }
 }
 

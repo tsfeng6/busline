@@ -5,10 +5,44 @@ import { fail } from './auth';
 import type { RouteEditContext } from './context';
 
 export function mountMapConfigRoutes(router: Router, ctx: RouteEditContext) {
-  const { root, env } = ctx;
+  const { root, env, origin } = ctx;
 
   const tencentKey = () => (env.TENCENT_MAP_KEY || env.VITE_TENCENT_MAP_KEY || '').trim();
   const tencentSk = () => (env.TENCENT_MAP_SK || '').trim();
+  const tencentCache = new Map<string, { body: string; expiresAt: number }>();
+  const tencentRateMap = new Map<string, { count: number; resetAt: number }>();
+
+  function guardTencentProxy(req: import('express').Request, maxPerMinute = 60) {
+    const referrer = req.get('Referer') || '';
+    if (req.get('Sec-Fetch-Site') !== 'same-origin' && !referrer.startsWith(origin + '/')) {
+      throw fail(403, '禁止跨站调用地图代理接口。');
+    }
+    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim() || 'unknown';
+    const now = Date.now();
+    const bucket = tencentRateMap.get(ip);
+    if (!bucket || now >= bucket.resetAt) {
+      tencentRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+      if (tencentRateMap.size > 2000) tencentRateMap.clear();
+    } else {
+      bucket.count += 1;
+      if (bucket.count > maxPerMinute) throw fail(429, '地图服务请求过于频繁，请稍后再试。');
+    }
+  }
+
+  function readCache(key: string): string | null {
+    const entry = tencentCache.get(key);
+    if (!entry) return null;
+    if (Date.now() >= entry.expiresAt) {
+      tencentCache.delete(key);
+      return null;
+    }
+    return entry.body;
+  }
+
+  function writeCache(key: string, body: string, ttlMs = 24 * 60 * 60 * 1000) {
+    if (tencentCache.size >= 2000) tencentCache.delete(tencentCache.keys().next().value!);
+    tencentCache.set(key, { body, expiresAt: Date.now() + ttlMs });
+  }
 
   function buildTencentWsUrl(apiPath: string, params: Record<string, string>) {
     const key = tencentKey();
@@ -46,6 +80,7 @@ export function mountMapConfigRoutes(router: Router, ctx: RouteEditContext) {
   router.get('/map/tencent/driving', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
+      guardTencentProxy(req, 90);
       const from = typeof req.query.from === 'string' ? req.query.from.trim() : '';
       const to = typeof req.query.to === 'string' ? req.query.to.trim() : '';
       const waypoints = typeof req.query.waypoints === 'string' ? req.query.waypoints.trim() : '';
@@ -75,6 +110,7 @@ export function mountMapConfigRoutes(router: Router, ctx: RouteEditContext) {
   router.get('/map/tencent/walking', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
+      guardTencentProxy(req, 60);
       const from = typeof req.query.from === 'string' ? req.query.from.trim() : '';
       const to = typeof req.query.to === 'string' ? req.query.to.trim() : '';
       if (!from || !to) throw fail(400, '缺少起终点坐标。');
@@ -99,12 +135,21 @@ export function mountMapConfigRoutes(router: Router, ctx: RouteEditContext) {
   router.get('/map/tencent/geocoder', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
+      guardTencentProxy(req, 30);
       const location = typeof req.query.location === 'string' ? req.query.location.trim() : '';
       if (!location) throw fail(400, '缺少坐标参数。');
+      const cacheKey = `geo:${location.split(',').map(n => Number(n).toFixed(4)).join(',')}`;
+      const cached = readCache(cacheKey);
+      if (cached) {
+        res.type('application/json').send(cached);
+        return;
+      }
       const upstream = buildTencentWsUrl('/ws/geocoder/v1/', { location, get_poi: '0' });
       const response = await fetch(upstream, { signal: AbortSignal.timeout(8000) });
       if (!response.ok) throw fail(502, '腾讯地图逆地理编码服务暂时不可用。');
-      res.type('application/json').send(await response.text());
+      const body = await response.text();
+      writeCache(cacheKey, body);
+      res.type('application/json').send(body);
     } catch (error) {
       next(error);
     }
@@ -113,28 +158,21 @@ export function mountMapConfigRoutes(router: Router, ctx: RouteEditContext) {
   router.get('/map/tencent/district', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
+      guardTencentProxy(req, 30);
       const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim() : '';
       if (!keyword) throw fail(400, '缺少行政区关键词。');
+      const cacheKey = `dist:${keyword}`;
+      const cached = readCache(cacheKey);
+      if (cached) {
+        res.type('application/json').send(cached);
+        return;
+      }
       const upstream = buildTencentWsUrl('/ws/district/v1/search', { keyword, get_polygon: '2' });
       const response = await fetch(upstream, { signal: AbortSignal.timeout(8000) });
       if (!response.ok) throw fail(502, '腾讯地图行政区划服务暂时不可用。');
-      res.type('application/json').send(await response.text());
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.get('/map/tencent/search', async (req, res, next) => {
-    try {
-      res.set('Cache-Control', 'no-store');
-      const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim() : '';
-      const region = typeof req.query.region === 'string' ? req.query.region.trim() : '';
-      if (!keyword) throw fail(400, '缺少搜索关键词。');
-      const boundary = region ? `region(${region},0)` : 'region(全国,0)';
-      const upstream = buildTencentWsUrl('/ws/place/v1/search', { keyword, boundary, page_size: '15' });
-      const response = await fetch(upstream, { signal: AbortSignal.timeout(8000) });
-      if (!response.ok) throw fail(502, '腾讯地图地点搜索服务暂时不可用。');
-      res.type('application/json').send(await response.text());
+      const body = await response.text();
+      writeCache(cacheKey, body);
+      res.type('application/json').send(body);
     } catch (error) {
       next(error);
     }
