@@ -34,7 +34,7 @@ import type { useEditorSession } from '../editor/useEditorSession';
 import { ActiveRouteCard } from './ActiveRouteCard';
 import { AppModals } from './AppModals';
 import { HomeSearchBar } from './HomeSearchBar';
-import { cocomapServices, t } from './mapConfig';
+import { t } from './mapConfig';
 import { MapControls } from './MapControls';
 import { MapSelectionCard } from './MapSelectionCard';
 import { StationCoverageCard } from './StationCoverageCard';
@@ -335,7 +335,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           {routeSel.showBusPlanner && (
             <BusPlanner
               mapSelection={routeSel.plannerMapSelection}
-              searchServices={cocomapServices}
+              searchServices={null}
               onDetailSelection={routeSel.setPlannerMapSelection}
               onDiscard={routeSel.clearBusPlan}
               onClose={() => { routeSel.setShowBusPlanner(false); routeSel.clearBusPlan(); }}

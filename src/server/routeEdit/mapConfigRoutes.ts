@@ -164,42 +164,6 @@ export function mountMapConfigRoutes(router: Router, ctx: RouteEditContext) {
     }
   });
 
-  router.use('/map/_AMapService', async (req, res, next) => {
-    try {
-      res.set('Cache-Control', 'no-store');
-      if (req.method !== 'GET' || !mapPaths.has(req.path)) throw fail(404, '地图服务接口不存在。');
-      const referrer = req.get('Referer');
-      if (req.get('Sec-Fetch-Site') !== 'same-origin' && (!referrer || !referrer.startsWith(origin + '/'))) {
-        throw fail(403, '地图服务来源无效。');
-      }
-      const active = amapKeys.active('web');
-      const params = new URL(req.originalUrl, origin).searchParams;
-      if (!active || params.get('key') !== active.apiKey) throw fail(403, '地图配置已更新，请刷新页面。');
-      const upstream = new URL(
-        req.path,
-        req.path === '/v4/map/styles' ? 'https://webapi.amap.com' : 'https://restapi.amap.com',
-      );
-      upstream.search = params.toString();
-      upstream.searchParams.set('jscode', active.securityCode);
-      let response: globalThis.Response;
-      try {
-        response = await fetch(upstream, {
-          headers: { Referer: origin + '/' },
-          redirect: 'error',
-          signal: AbortSignal.timeout(8000),
-        });
-      } catch {
-        throw fail(502, '高德地图服务暂时不可用。');
-      }
-      if (!response.ok) throw fail(502, '高德地图服务暂时不可用。');
-      const contentType = response.headers.get('Content-Type');
-      if (contentType) res.set('Content-Type', contentType);
-      res.send(await response.text());
-    } catch (error) {
-      next(error);
-    }
-  });
-
   router.get('/internal/amap-service-key', (req, res) => {
     res.set('Cache-Control', 'no-store');
     const secret = env.CITY_UPDATE_AMAP_CONFIG_SECRET || '';

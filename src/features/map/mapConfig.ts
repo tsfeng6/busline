@@ -1,7 +1,5 @@
 import type { GameViewProps } from '../../types/gameView';
-import { createCocomapSearchServices, readCocomapKey } from '../../utils/cocomap';
 import { gameAccountEnabled } from '../../utils/gameAccount';
-import { gatewayBase } from '../../utils/sharedCityClient';
 
 const ENV_TENCENT_KEY = (import.meta.env.VITE_TENCENT_MAP_KEY || '').trim();
 
@@ -9,14 +7,7 @@ export const ADMIN_GATEWAY_URL = (
   import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || ''
 ).replace(/\/$/, '');
 
-const cocomapGateway = gatewayBase || ADMIN_GATEWAY_URL;
-const getSavedCocomapKey = () => {
-  try { return readCocomapKey(typeof window === 'undefined' ? undefined : window.localStorage); }
-  catch { return ''; }
-};
-const savedCocomapKey = getSavedCocomapKey();
-export const cocomapServices = savedCocomapKey ? createCocomapSearchServices(cocomapGateway, savedCocomapKey) : null;
-export const amapSearch = (AMap: any) => cocomapServices ?? AMap;
+export const amapSearch = (AMap: any) => AMap;
 
 const TENCENT_CONFIG_STORAGE_KEY = 'busline_tencent_map_key_v1';
 const TENCENT_CONFIG_TTL_MS = 24 * 60 * 60 * 1000;

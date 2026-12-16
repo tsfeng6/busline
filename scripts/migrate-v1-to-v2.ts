@@ -31,6 +31,7 @@ function parseArgs(argv: string[]) {
   let publish = false;
   let force = false;
   let quality = 11;
+  let limit = Infinity;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--input') input = argv[++i] ?? '';
@@ -42,14 +43,15 @@ function parseArgs(argv: string[]) {
     else if (arg === '--publish') publish = true;
     else if (arg === '--force') force = true;
     else if (arg === '--quality') quality = Number(argv[++i] ?? 11);
+    else if (arg === '--limit') limit = Number(argv[++i] ?? Infinity);
   }
   if (!tokyoRoot && (!input || (!output && !dryRun))) {
     console.error('用法:');
     console.error('  离线转换: node --import tsx scripts/migrate-v1-to-v2.ts --input <v1目录> --output <v2目录> [--city 城市名] [--dry-run] [--quality 11]');
-    console.error('  东京原地迁移: node --import tsx scripts/migrate-v1-to-v2.ts --tokyo-root /var/lib/busline-data [--city 城市名] [--dry-run] [--prune-v1] [--publish] [--quality 9]');
+    console.error('  东京原地迁移: node --import tsx scripts/migrate-v1-to-v2.ts --tokyo-root /srv/busline-data [--city 城市名] [--dry-run] [--prune-v1] [--publish] [--quality 8] [--limit 40]');
     process.exit(1);
   }
-  return { input, output, tokyoRoot, cityFilter, dryRun, pruneV1, publish, force, quality };
+  return { input, output, tokyoRoot, cityFilter, dryRun, pruneV1, publish, force, quality, limit };
 }
 
 async function readCitySource(cityDir: string): Promise<{ data: CityDataset; latest: any; v1Bytes: number }> {
@@ -94,7 +96,7 @@ async function optionalJson(path: string) {
 }
 
 async function main() {
-  const { input, output, tokyoRoot, cityFilter, dryRun, pruneV1, publish, force, quality } = parseArgs(process.argv.slice(2));
+  const { input, output, tokyoRoot, cityFilter, dryRun, pruneV1, publish, force, quality, limit } = parseArgs(process.argv.slice(2));
   const repoDir = tokyoRoot ? join(tokyoRoot, 'snapshots') : '';
   const sourceCitiesDir = tokyoRoot ? join(repoDir, 'city-data', 'v1') : input;
   const entries = await readdir(sourceCitiesDir, { withFileTypes: true });
@@ -108,6 +110,7 @@ async function main() {
   let totalV2Bytes = 0;
 
   for (const entry of entries) {
+    if (totalCities >= limit) break;
     if (!entry.isDirectory()) continue;
     if (cityFilter && entry.name !== cityFilter) continue;
     const cityDir = join(sourceCitiesDir, entry.name);

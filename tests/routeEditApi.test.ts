@@ -138,29 +138,6 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal((await activate('service', savedWeb.id)).status, 404);
     assert.equal((await activate('web', savedWeb.id)).status, 200);
     assert.deepEqual(await request('', '/map/config').then(r => r.json()), { key: webKey });
-    const fetchLocal = globalThis.fetch;
-    const mock = t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input));
-      if (url.hostname !== 'restapi.amap.com') return fetchLocal(input, init);
-      assert.equal(url.pathname, '/v3/geocode/regeo');
-      assert.equal(url.searchParams.get('key'), webKey);
-      assert.deepEqual(url.searchParams.getAll('jscode'), [securityCode]);
-      assert.equal(init?.redirect, 'error');
-      return Response.json({ status: '1' });
-    });
-    try {
-      const service = `http://127.0.0.1:${ip.port}/route-editor/map/_AMapService`;
-      const headers = { Referer: origin + '/' };
-      assert.equal((await fetchLocal(service + '/v3/geocode/regeo?key=' + webKey)).status, 403);
-      assert.equal((await fetchLocal(service + '/v3/unlisted?key=' + webKey, { headers })).status, 404);
-      assert.equal((await fetchLocal(service + '/v3/geocode/regeo?key=' + serviceKey, { headers })).status, 403);
-      const forwarded = await fetchLocal(service + '/v3/geocode/regeo?jscode=wrong&key=' + webKey, { headers });
-      assert.equal(forwarded.status, 200);
-      assert.deepEqual(await forwarded.json(), { status: '1' });
-    } finally {
-      mock.mock.restore();
-    }
-
     assert.equal((await request('owner', settingsPath + '/' + savedWeb.id, 'DELETE')).status, 409);
     assert.equal((await request('', '/internal/amap-service-key')).status, 401);
     const configEnv = { CITY_UPDATE_AMAP_CONFIG_URL: origin + '/route-editor/internal/amap-service-key',

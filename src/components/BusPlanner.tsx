@@ -1,4 +1,3 @@
-import type { createCocomapSearchServices } from '../utils/cocomap';
 import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { X, ArrowDownUp, Copy, Plus, Loader2, Footprints, Bus, Search, ChevronUp, ChevronDown } from 'lucide-react';
@@ -15,7 +14,7 @@ import type { BusLine } from '../types';
 interface Props {
   onClose: () => void;
   hidden?: boolean;
-  searchServices?: ReturnType<typeof createCocomapSearchServices> | null;
+  searchServices?: any;
   disabled: boolean;
   showDetails: boolean;
   currentCity: string;

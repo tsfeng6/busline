@@ -8,7 +8,6 @@ import {
   MAX_CITY_BYTES,
   MAX_PARALLEL_CITY_UPLOADS,
 } from '../../utils/cityTransfer';
-import { COCOMAP_API_PATHS, isCocomapKey } from '../../utils/cocomap';
 import { readBeijingPilot } from './beijingRealtime';
 import {
   bodyBytes,
@@ -80,49 +79,6 @@ export async function handleProxyRoutes(ctx: ProxyAndImportContext): Promise<Res
     return json(
       await readBeijingPilot(route, env.BEIJING_REALTIME_FEED_URL, env.BEIJING_REALTIME_FEED_TOKEN ?? '', transport),
     );
-  }
-
-  if (path === '/amap/cocomap') {
-    if (request.method !== 'POST') return json({ info: 'COCOMAP_INVALID_REQUEST' }, 405);
-    if (!allowed.includes(origin)) return json({ info: 'COCOMAP_FORBIDDEN' }, 403);
-    const key = (request.headers.get('Authorization') ?? '').match(/^Bearer (.+)$/i)?.[1] ?? '';
-    if (!isCocomapKey(key)) return json({ info: 'COCOMAP_INVALID_KEY' }, 401);
-    const input = await jsonBody(request, 4096);
-    const endpoint = COCOMAP_API_PATHS.find(candidate => candidate === input?.path);
-    if (!endpoint || !input.params || typeof input.params !== 'object' || Array.isArray(input.params)) {
-      return json({ info: 'COCOMAP_INVALID_REQUEST' }, 400);
-    }
-    if (
-      env.DISABLE_ONLINE_TRANSIT_SEARCH === 'true'
-      && endpoint !== '/v3/geocode/regeo'
-      && endpoint !== '/v3/direction/walking'
-    ) {
-      return json({ info: 'COCOMAP_FORBIDDEN' }, 403);
-    }
-    const upstream = new URL(endpoint, 'https://map.culture09.xyz');
-    for (const [name, value] of Object.entries(input.params)) {
-      if (!allowedCocomapParams.has(name) || typeof value !== 'string' || value.length > 1024) {
-        return json({ info: 'COCOMAP_INVALID_REQUEST' }, 400);
-      }
-      upstream.searchParams.set(name, value);
-    }
-    try {
-      const response = await transport(upstream, {
-        redirect: 'error',
-        signal: AbortSignal.timeout(7000),
-        headers: { Authorization: 'Bearer ' + key.trim(), 'X-Cocomap-Provider': 'amap' },
-      });
-      if (response.status === 401 || response.status === 403) return json({ info: 'COCOMAP_INVALID_KEY' }, 401);
-      if (response.status === 402) return json({ info: 'COCOMAP_OVER_LIMIT' }, 429);
-      if (response.status === 429) return json({ info: 'COCOMAP_QPS' }, 429);
-      const result = await response.json();
-      if (response.ok && result?.ok === true && typeof result.data === 'object' && result.data !== null) {
-        return json(result.data);
-      }
-    } catch {
-      // Avoid reporting transport errors that could contain request details.
-    }
-    return json({ info: 'COCOMAP_UNAVAILABLE' }, 502);
   }
 
   if (path === '/admin/verify') {
