@@ -181,6 +181,9 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
           const dw = br.x - tl.x;
           const dh = br.y - tl.y;
           if (Number.isFinite(dw) && Number.isFinite(dh) && dw > 1 && dh > 1) {
+            // If panning exposes area outside the cached vector snapshot, reveal the underlying overview tiles immediately.
+            const coversViewport = tl.x <= 2 && tl.y <= 2 && br.x >= width - 2 && br.y >= height - 2;
+            if (!coversViewport) settings.onDetailReady(false);
             context.globalAlpha = 1;
             context.drawImage(snapshotCanvas, tl.x, tl.y, dw, dh);
             return;

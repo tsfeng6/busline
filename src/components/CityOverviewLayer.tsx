@@ -19,11 +19,9 @@ export const CityOverviewLayer = memo(function CityOverviewLayer({ map, enabled,
     if (!layer) return;
     const hideForDetail = detailReady && (map?.getZoom?.() ?? 0) >= CITY_DETAIL_ZOOM;
     if (!hideForDetail) {
-      const wasHidden = opacity.current === 0;
       opacity.current = target;
       layer.show?.();
       layer.setOpacity(opacity.current);
-      if (wasHidden) layer.reload?.();
       return;
     }
     const from = opacity.current;
@@ -50,7 +48,6 @@ export const CityOverviewLayer = memo(function CityOverviewLayer({ map, enabled,
         opacity.current = overviewOpacity.current;
         layer.show?.();
         layer.setOpacity(opacity.current);
-        layer.reload?.();
       }
     };
     map.on?.('zoomend', syncZoomVisibility);
