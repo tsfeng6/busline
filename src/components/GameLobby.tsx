@@ -112,7 +112,7 @@ function GameOptions(props: LobbyProps & { competitive: boolean }) {
       <span className={`contest-multiplier contest-multiplier-${tier}`}><strong>积分倍率 {rules.multiplier}×</strong></span>
     </div>
     {local && <p className="text-xs text-slate-600">
-      {mode === 'accessibility' ? '默认只显示经过目标站的公交线路' : '默认显示高德底图'}
+      {mode === 'accessibility' ? '默认只显示经过目标站的公交线路' : '默认显示地图底图'}
       {' · 每局 7 次提示 · 每题 '}{defaults.timeLimit / 60}{' 分钟 · 选择题'}
     </p>}
     {totalTime !== null && <p className="text-xs text-slate-600">整局限时 {totalTime / 60} 分钟</p>}

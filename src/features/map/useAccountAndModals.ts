@@ -40,42 +40,6 @@ export function useAccountAndModals({ adminGatewayUrl, setLoading }: UseAccountA
     }
   }, [apiErrorNotification]);
 
-  useEffect(() => {
-    const handleWindowError = (e: ErrorEvent) => {
-      const msg = String(e.message || '').toUpperCase();
-      if (
-        msg.includes('INVALID_USER_KEY')
-        || msg.includes('USERKEY_PLAT_NOMATCH')
-        || msg.includes('INVALID_USER_SCODE')
-        || msg.includes('KEY_NOT_EXIST')
-      ) {
-        setApiErrorNotification('地图服务配置异常，请稍后重试。');
-      } else if (msg.includes('DAILY_QUERY_OVER_LIMIT') || msg.includes('OVER_LIMIT')) {
-        setApiErrorNotification('公共高德 API 配额不足，请稍后再试；已有共享线路仍可查看。');
-      }
-    };
-
-    const handleUnhandledRejection = (e: PromiseRejectionEvent) => {
-      const reason = String(e.reason?.message || e.reason || '').toUpperCase();
-      if (
-        reason.includes('INVALID_USER_KEY')
-        || reason.includes('USERKEY_PLAT_NOMATCH')
-        || reason.includes('INVALID_USER_SCODE')
-        || reason.includes('KEY_NOT_EXIST')
-        || (reason.includes('AMAP') && (reason.includes('FAIL') || reason.includes('ERROR')))
-      ) {
-        setApiErrorNotification('公共高德服务暂时不可用，请稍后重试。');
-      }
-    };
-
-    window.addEventListener('error', handleWindowError);
-    window.addEventListener('unhandledrejection', handleUnhandledRejection);
-    return () => {
-      window.removeEventListener('error', handleWindowError);
-      window.removeEventListener('unhandledrejection', handleUnhandledRejection);
-    };
-  }, []);
-
   const [footerClickCount, setFooterClickCount] = useState(0);
   const [lastFooterClickTime, setLastFooterClickTime] = useState(0);
 

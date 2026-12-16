@@ -214,7 +214,7 @@ function appendSegment(target: Point[], segment: readonly LatLngPoint[]) {
   }
 }
 
-const FATAL_AMAP_ERRORS = /DAILY_QUERY_OVER_LIMIT|INVALID_USER_KEY|USERKEY_PLAT_NOMATCH|INSUFFICIENT_PRIVILEGES|INVALID_USER_SCODE|USER_DAILY_QUERY_OVER_LIMIT/i;
+const FATAL_ROUTING_ERRORS = /QUOTA|OVER_LIMIT|FORBIDDEN|UNAUTHORIZED|配额|权限/i;
 
 class FatalRoadError extends Error {}
 
@@ -239,8 +239,8 @@ async function searchWithRetry(
     } catch (err) {
       if (signal.aborted) throw signal.reason ?? Error('Aborted');
       lastError = err instanceof Error ? err.message : String(err);
-      if (FATAL_AMAP_ERRORS.test(lastError)) {
-        throw new FatalRoadError(`高德 Key 配额或权限异常（${lastError}），如开启了自定义 Key 请关闭后刷新页面。`);
+      if (FATAL_ROUTING_ERRORS.test(lastError)) {
+        throw new FatalRoadError(`地图路径规划服务配额或权限异常（${lastError}），请稍后重试。`);
       }
     }
     if (attempt < retries) {
