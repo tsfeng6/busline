@@ -589,7 +589,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
             ref={containerRef}
             data-moving-station={editor.isMovingStation}
             className={`w-full h-full bg-white shadow-inner ${editorPage ? 'overflow-hidden rounded-2xl' : ''}`}
-            id="amap-container"
+            id="busline-map-container"
           />
           {editorPage && !reviewing && editor.editorPick && containerRef.current && (
             <Suspense fallback={null}>

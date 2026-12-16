@@ -245,7 +245,7 @@
 
 
 .editor-stop-hold-target { touch-action: none; -webkit-touch-callout: none; user-select: none; }
-#amap-container[data-moving-station="true"] { cursor: crosshair; }
+#busline-map-container[data-moving-station="true"] { cursor: crosshair; }
 .editor-station-hold-progress { animation: editor-station-hold 520ms linear both; }
 @keyframes editor-station-hold { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) {

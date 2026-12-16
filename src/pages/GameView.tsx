@@ -24,7 +24,7 @@ export default function GameView({
 }: GameViewProps) {
   const [timeCity, setTimeCity] = useState('');
   return <div className="relative h-dvh w-full overflow-hidden bg-m3-surface-container-low">
-    <div ref={containerRef} aria-hidden={(gameState === 'menu' && !timeCity) || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="amap-container" />
+    <div ref={containerRef} aria-hidden={(gameState === 'menu' && !timeCity) || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="busline-map-container" />
     {isAnswering && gameDrawing && amapGameDrawing !== gameDrawing && <RankedGameDrawing key={gameQuestionNum} drawing={gameDrawing} />}
     {gameState === 'menu' && (timeCity
       ? <TimeGame city={timeCity} map={mapInstance} exit={() => setTimeCity('')} />

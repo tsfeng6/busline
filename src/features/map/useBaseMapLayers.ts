@@ -58,7 +58,7 @@ export function useBaseMapLayers({
         safeSetMap(roadNetLayer, null);
         if (layers[0]) layers[0].setOpacity(0);
         mapInstance.setFeatures([]);
-        mapInstance.setMapStyle('amap://styles/whitesmoke');
+        mapInstance.setMapStyle('busline-muted');
       } else if (useSatelliteMap) {
         // Satellite mode: show satellite and roadnet layers
         if (layers[0]) layers[0].setOpacity(0);
@@ -72,7 +72,7 @@ export function useBaseMapLayers({
         if (layers[0]) layers[0].setOpacity(1);
         const hideMapLabels = gamePage && gameState === 'playing' && gameMode !== 'accessibility';
         mapInstance.setFeatures(hideMapLabels ? ['bg', 'road', 'building'] : ['bg', 'point', 'road', 'building']);
-        mapInstance.setMapStyle('amap://styles/light');
+        mapInstance.setMapStyle('busline-light');
       }
     } catch (e) {
       // Ignore errors if map is being destroyed

@@ -73,7 +73,7 @@ export function useMapLifecycle({
         center: initialCenter,
         zoom,
         viewMode: '2D',
-        mapStyle: 'amap://styles/light',
+        mapStyle: 'busline-light',
         features: ['bg', 'point', 'road', 'building'],
         lang: 'zh_cn'
       });

@@ -1216,7 +1216,7 @@ export class QqMap extends EventEmitter implements AMapMap {
     });
 
     this.overlayRoot = document.createElement('div');
-    // Must sit above Tencent Map GL's internal z-index (~1000) while staying isolated inside #amap-container.
+    // Must sit above Tencent Map GL's internal z-index (~1000) while staying isolated inside #busline-map-container.
     this.overlayRoot.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:2000;overflow:hidden;';
     el.appendChild(this.overlayRoot);
 
