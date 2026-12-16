@@ -23,7 +23,7 @@ import { cityStorageFiles } from './city-storage-files';
 import { publishPlannerCity, type PlannerCityContribution } from './planner-tiles';
 import { PLANNER_TILES_BASE, type PlannerIndex } from '../src/utils/plannerTileData';
 
-const CITY_OVERVIEW_RASTER_VERSION = 6;
+const CITY_OVERVIEW_RASTER_VERSION = 7;
 // GitHub Pages has a 1 GiB site limit.  The source branch intentionally keeps
 // readable JSON, but the static mirror must split and gzip sizeable legacy
 // snapshots or latest/history copies exhaust that limit before deployment.
