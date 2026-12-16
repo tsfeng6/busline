@@ -136,14 +136,37 @@ export function AppModals({
             <div className="flex flex-col gap-3">
               <div className="flex items-center gap-3 w-full">
                 <div className="flex-1 min-w-0 flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400">城市</label>
-                  <input
-                    type="text"
-                    value={editor.submitCity}
-                    readOnly={editorPage && Boolean(editor.editorTarget?.target)}
-                    onChange={e => editor.setSubmitCity(e.target.value)}
-                    className="px-3 py-2 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none text-xs font-bold w-full"
-                  />
+                  <div className="flex items-center gap-2">
+                    <label className="text-[10px] font-bold text-slate-400">所属城市</label>
+                    {editor.editorDisplayCities.length >= 2 && (
+                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-600">
+                        跨市线路
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    aria-label="所属城市"
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold w-full flex flex-wrap items-center gap-1.5 select-none ${
+                      editorPage
+                        ? 'bg-[#f3efe4] border-[#dfd9c8] text-[#162743]'
+                        : 'bg-slate-800/70 border-slate-700 text-slate-200'
+                    }`}
+                  >
+                    {editor.editorDisplayCities.length >= 2 ? (
+                      <>
+                        <span>{editor.editorDisplayCities[0]}</span>
+                        <span className="opacity-50">↔</span>
+                        <span>{editor.editorDisplayCities[1]}</span>
+                      </>
+                    ) : (
+                      <span>{editor.editorDisplayCities[0] || editor.submitCity || '待根据始末站自动识别'}</span>
+                    )}
+                  </div>
+                  {editor.editorDisplayCities.length >= 2 && (
+                    <p className="text-[11px] text-slate-400">
+                      按始末站点自动识别，审核发布后将同步加入两个城市。
+                    </p>
+                  )}
                 </div>
               </div>
 

@@ -497,10 +497,18 @@ export function swapDrawingStopNames(nodes: DrawnNode[], firstId: string, second
 export function drawingRouteEndpoints(
   graph: Pick<DrawingGraph, 'nodes' | 'edges'>, reference: readonly DrawnNode[] = [],
 ) {
-  const stops = orderDrawingStopIndices(graph.nodes, graph.edges, reference)
+  const ordered = orderDrawingStopIndices(graph.nodes, graph.edges, reference)
     .map(index => graph.nodes[index])
-    .filter(node => node?.isStop && node.name?.trim());
-  return { start: stops[0]?.name.trim(), end: stops.at(-1)?.name.trim() };
+    .filter((node): node is DrawnNode => Boolean(node));
+  const stops = ordered.filter(node => node.isStop && node.name?.trim());
+  const firstStop = stops[0] ?? ordered[0];
+  const lastStop = stops.at(-1) ?? ordered.at(-1);
+  return {
+    start: stops[0]?.name.trim(),
+    end: stops.at(-1)?.name.trim(),
+    startLocation: firstStop ? { lng: firstStop.lng, lat: firstStop.lat } : undefined,
+    endLocation: lastStop ? { lng: lastStop.lng, lat: lastStop.lat } : undefined,
+  };
 }
 
 export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[], reference: readonly DrawnNode[] = []): number[] {

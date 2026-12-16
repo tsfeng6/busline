@@ -6,6 +6,8 @@ import { isEditPath } from '../../pages/pagePath';
 import type { AMapMap, AMapMarker, AMapOverlay, AMapOverlayGroup } from '../../types/amap';
 import type { BusLine } from '../../types';
 import type { StopType } from '../../utils/cityDatasetV2';
+import { deduplicateCities, resolveRouteEndpointCities } from '../../utils/crossCity';
+import { loadMapCityBoundaries, type CityBoundary } from '../../utils/mapCityBoundaries';
 import type { Contribution } from '../../utils/contributionAgreement';
 import { orientPublishedRoute } from '../../utils/routeDirectionOrder';
 import {
@@ -511,13 +513,52 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     submitLineName,
   );
 
+  const [mapBoundaries, setMapBoundaries] = useState<CityBoundary[]>([]);
+  useEffect(() => {
+    if (!editorPage) return;
+    let active = true;
+    loadMapCityBoundaries().then(list => {
+      if (active) setMapBoundaries(list);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [editorPage]);
+
   const editorRouteEndpoints = useMemo(() => {
     if (editorPage && isDrawingMode && drawnPoints.length) {
       return drawingRouteEndpoints({ nodes: drawnPoints, edges: drawnEdges }, editorTarget?.originalPoints ?? []);
     }
     const via = editorTarget?.line.via_stops ?? [];
-    return { start: via[0]?.name?.trim(), end: via.at(-1)?.name?.trim() };
+    const path = editorTarget?.line.path ?? [];
+    const startLoc = via[0]?.location ?? (path[0] ? { lng: path[0][0], lat: path[0][1] } : undefined);
+    const endLoc = via.at(-1)?.location ?? (path.at(-1) ? { lng: path.at(-1)![0], lat: path.at(-1)![1] } : undefined);
+    return {
+      start: via[0]?.name?.trim(),
+      end: via.at(-1)?.name?.trim(),
+      startLocation: startLoc,
+      endLocation: endLoc,
+    };
   }, [editorPage, isDrawingMode, drawnPoints, drawnEdges, editorTarget]);
+
+  const editorDisplayCities = useMemo(() => {
+    const fallback = submitCity.trim() || editorTarget?.line.city || editQuery.get('city') || currentCity;
+    const detected = resolveRouteEndpointCities(
+      { start: editorRouteEndpoints.startLocation, end: editorRouteEndpoints.endLocation },
+      mapBoundaries,
+      fallback,
+    );
+    if (editorTarget?.target && submitCity.trim()) {
+      return deduplicateCities([submitCity.trim(), ...detected]);
+    }
+    return detected;
+  }, [editorRouteEndpoints.startLocation, editorRouteEndpoints.endLocation, mapBoundaries, submitCity, editorTarget, editQuery, currentCity]);
+
+  useEffect(() => {
+    if (!editorPage || !isDrawingMode || editorTarget?.target) return;
+    const primary = editorDisplayCities[0];
+    if (primary && primary !== submitCity) {
+      setSubmitCity(primary);
+    }
+  }, [editorPage, isDrawingMode, editorTarget?.target, editorDisplayCities, submitCity, setSubmitCity]);
 
   const workspaceSnapshot = (): EditorDraft | undefined => {
     const entry = isDrawingMode ? editorTarget?.draft : undefined;
@@ -798,7 +839,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       return;
     }
     if (!submitLineName.trim()) { alert('请填写线路名称。'); return; }
-    if (!submitCity.trim() || submitCity.trim() === '全国') { alert('请填写线路所在城市。'); return; }
+    if (!submitCity.trim() || submitCity.trim() === '全国') { alert('暂未识别到线路所属城市，请先在地图上标出始末站点。'); return; }
     const sameDirection = (draft: EditorDraft) => {
       const endpoints = draft.workspace?.graph
         ? drawingRouteEndpoints(draft.workspace.graph)
@@ -1174,6 +1215,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     reversePending,
     pendingPlatforms,
     editorRouteEndpoints,
+    editorDisplayCities,
     activeWorkspace,
     workspaceRows,
     workspaceSteps,

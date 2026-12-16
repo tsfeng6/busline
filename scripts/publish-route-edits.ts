@@ -13,6 +13,9 @@ import { readCityImport } from '../src/utils/cityFileImport';
 import type { ImportCrs } from '../src/utils/cityImportFormats';
 import { openNodeBvpk, packCitySnapshot, readNodeCityBvpkPart, verifyNodeCityBvpkPart } from './city-bvpk-files';
 import { CITY_V2_BR_STORAGE, isCityV2BrManifest } from '../src/utils/cityDatasetV2';
+import { resolveLineEndpointCities } from '../src/utils/crossCity';
+import type { CityBoundary } from '../src/utils/mapCityBoundaries';
+import { loadNodeCityBoundaries } from '../src/server/nodeCityBoundaries';
 import { readNodeCityV2BrFast } from '../src/server/nodeCityV2';
 import { packCityV2Snapshot } from './city-v2-migrate-lib';
 import { appliedContributions, contributionPath, publishedDirectionIds, recordedContributions, reviewerContributionEvents, signContributionSnapshot, verifyContributionFile, type AppliedContribution, type SignedContributionManifest } from './city-contributions';
@@ -198,6 +201,210 @@ export function merge(base: CityDataset | null, approval: Approval, items: Chang
   };
 }
 
+export function mergeCrossCityMirror(
+  base: CityDataset | null,
+  targetCity: string,
+  approval: Approval,
+  items: Change[],
+): { dataset: CityDataset; changed: boolean } {
+  const lines = [...(base?.lines ?? [])];
+  const byFingerprint = new Map<string, number[]>();
+  const byId = new Map<string, number[]>();
+  const byRouteKey = new Map<string, number[]>();
+  lines.forEach((line, index) => {
+    const fp = hash(fingerprints(line));
+    byFingerprint.set(fp, [...(byFingerprint.get(fp) ?? []), index]);
+    byId.set(line.id, [...(byId.get(line.id) ?? []), index]);
+    const rk = routeKey(line);
+    byRouteKey.set(rk, [...(byRouteKey.get(rk) ?? []), index]);
+  });
+
+  const changed = new Set<number>();
+  const deleted = new Set<number>();
+  const additions: BusLine[] = [];
+  let didChange = false;
+
+  const findExisting = (line: BusLine, beforeHash?: string | null, collectedHash?: string | null): number | undefined => {
+    for (const candidateHash of [beforeHash, collectedHash]) {
+      if (!candidateHash) continue;
+      const matches = byFingerprint.get(candidateHash);
+      if (matches?.length === 1 && !changed.has(matches[0]) && !deleted.has(matches[0])) return matches[0];
+    }
+    const idMatches = byId.get(line.id);
+    if (idMatches?.length === 1 && !changed.has(idMatches[0]) && !deleted.has(idMatches[0])) return idMatches[0];
+    const rkMatches = byRouteKey.get(routeKey(line));
+    if (rkMatches?.length === 1 && !changed.has(rkMatches[0]) && !deleted.has(rkMatches[0])) return rkMatches[0];
+    return undefined;
+  };
+
+  for (const item of items) {
+    const { collectedBase, ...line } = JSON.parse(item.line) as CollectedReplacement;
+    const via = line.via_stops ?? [];
+    const updated: BusLine = {
+      ...line,
+      city: base?.city ?? targetCity,
+      start_stop: via[0]?.name,
+      end_stop: via.at(-1)?.name,
+    };
+    const index = findExisting(line, item.before, collectedBase?.hash);
+    if (item.kind === 'deleted') {
+      if (index !== undefined) {
+        deleted.add(index);
+        didChange = true;
+      }
+    } else if (item.kind === 'new') {
+      if (index !== undefined) {
+        changed.add(index);
+        const previous = lines[index];
+        lines[index] = { ...updated, id: previous.id, communityAdded: true };
+      } else {
+        additions.push({ ...updated, communityAdded: Boolean(collectedBase) || approval.mode !== 'batch' });
+      }
+      didChange = true;
+    } else {
+      if (index !== undefined) {
+        changed.add(index);
+        const previous = lines[index];
+        if (approval.mode === 'batch' && previous.suspended) continue;
+        lines[index] = { ...updated, id: previous.id, communityAdded: previous.communityAdded };
+      } else {
+        additions.push({ ...updated, communityAdded: true });
+      }
+      didChange = true;
+    }
+  }
+
+  const surviving = lines.filter((_, index) => !deleted.has(index));
+  const merged = [
+    ...surviving.filter(line => !line.communityAdded),
+    ...additions.filter(line => !line.communityAdded),
+    ...surviving.filter(line => line.communityAdded),
+    ...additions.filter(line => line.communityAdded),
+  ];
+  const baseStops = new Map((base?.stops ?? []).map(stop => [stopKey(stop), stop]));
+  const liveStops = new Map<string, { stop: CityDataset['stops'][number]; lines: Set<string> }>();
+  for (const line of merged) {
+    for (const stop of line.via_stops ?? []) {
+      const id = stopKey(stop);
+      const existing = baseStops.get(id);
+      const entry = liveStops.get(id) ?? {
+        stop: existing ?? { id: stop.id ?? '', name: stop.name, address: '', location: stop.location },
+        lines: new Set<string>(),
+      };
+      entry.lines.add(line.name);
+      liveStops.set(id, entry);
+    }
+  }
+  const stops = [...liveStops.values()].map(({ stop, lines: lineNames }) => ({
+    ...stop,
+    address: [...lineNames].join('；'),
+  }));
+  const capturedAt = new Date(Math.max(approval.capturedAt, Date.parse(base?.capturedAt ?? '') || 0)).toISOString();
+  return {
+    changed: didChange,
+    dataset: {
+      schemaVersion: 1, city: base?.city ?? targetCity, scope: 'city', coverage: 'observed',
+      retrievalComplete: base?.retrievalComplete ?? false, filtered: false, capturedAt,
+      lines: merged, stops,
+    },
+  };
+}
+
+async function syncCrossCityMirrors(
+  root: string,
+  repo: string,
+  approval: Approval,
+  items: Change[],
+  boundaries: CityBoundary[],
+): Promise<string[]> {
+  if (!boundaries.length || !items.length || approval.mode === 'replace') return [];
+  const primaryKey = cityDataKey(approval.city);
+  const mirrors = new Map<string, { cityName: string; items: Change[] }>();
+  for (const item of items) {
+    let parsed: BusLine;
+    try {
+      parsed = JSON.parse(item.line) as BusLine;
+    } catch {
+      continue;
+    }
+    const endpointCities = resolveLineEndpointCities(parsed, boundaries);
+    for (const cityName of endpointCities) {
+      const cKey = cityDataKey(cityName);
+      if (!cKey || cKey === primaryKey) continue;
+      const bucket = mirrors.get(cKey) ?? { cityName, items: [] };
+      bucket.items.push(item);
+      mirrors.set(cKey, bucket);
+    }
+  }
+  if (!mirrors.size) return [];
+
+  const read = async (path: string) => JSON.parse((await optionalRead(join(repo, path)))?.toString() ?? 'null');
+  const mirroredCities: string[] = [];
+
+  for (const [extraKey, { cityName, items: mirrorItems }] of mirrors) {
+    const extraPrefix = `city-data/v2/${extraKey}`;
+    const extraLatest = await read(`${extraPrefix}/latest.json`);
+    if (!extraLatest) continue;
+    const extraMeta = await read(`${extraPrefix}/meta.json`);
+    const prevReviewIds: string[] = Array.isArray(extraMeta?.routeReviewIds)
+      ? extraMeta.routeReviewIds.filter((v: unknown): v is string => typeof v === 'string')
+      : [];
+    if (extraMeta?.routeReviewId === approval.id || prevReviewIds.includes(approval.id)) continue;
+
+    const extraBase = await resolveCityStorage(extraLatest, name => read(`${extraPrefix}/${name}`),
+      part => readNodeCityBvpkPart(part, async name => {
+        const bytes = await optionalRead(join(repo, extraPrefix, name));
+        if (!bytes) throw Error('City BVPK part is missing');
+        return bytes;
+      }), {
+        readV2Br: m => readNodeCityV2BrFast(m, async file => {
+          const bytes = await optionalRead(join(repo, extraPrefix, file));
+          if (!bytes) throw Error('City V2 Brotli file is missing');
+          return bytes;
+        }),
+      });
+    const { dataset: extraDataset, changed } = mergeCrossCityMirror(extraBase, extraBase?.city ?? cityName, approval, mirrorItems);
+    if (!changed) continue;
+
+    const id = `${extraDataset.capturedAt.replace(/[:.]/g, '-')}-${hash(`${approval.id}:${extraKey}`).slice(0, 12)}`;
+    const { files, manifest } = packCityV2Snapshot(extraDataset, extraPrefix, id);
+    const previous = await read(`${extraPrefix}/contribution-latest.json`)
+      ?? (isCityV2BrManifest(extraLatest) ? extraLatest : cityBvpkManifest(extraLatest)) as SignedContributionManifest | null;
+    if (previous?.contributions) {
+      const ledger = await optionalRead(join(repo, extraPrefix, contributionPath(previous.contributions)));
+      if (!ledger) throw Error('找不到跨市目标城市的上一版本贡献清单。');
+      verifyContributionFile(previous, ledger);
+    }
+    const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, [], previous?.contributions);
+    try {
+      await commitTokyoSnapshot(repo, [
+        ...files,
+        ...(content ? [{ path: `${extraPrefix}/${signed.contributions.path}`, content }] : []),
+        { path: `${extraPrefix}/${receiptPath}`, content: JSON.stringify(signed) },
+        { path: `${extraPrefix}/contribution-latest.json`, content: JSON.stringify(signed) },
+        { path: `${extraPrefix}/latest.json`, content: JSON.stringify(signed) },
+        { path: `${extraPrefix}/meta.json`, content: JSON.stringify({
+          schemaVersion: 2, storage: CITY_V2_BR_STORAGE, city: extraDataset.city, capturedAt: extraDataset.capturedAt,
+          expiresAt: cityDatasetExpiresAt(extraDataset), retrievalComplete: extraDataset.retrievalComplete,
+          filtered: false, lineDirections: extraDataset.lines.length, stops: extraDataset.stops.length,
+          snapshotId: id, routeReviewId: approval.id,
+          routeReviewIds: [
+            ...prevReviewIds.filter(rid => rid !== approval.id),
+            ...(typeof extraMeta?.routeReviewId === 'string' && extraMeta.routeReviewId !== approval.id && !prevReviewIds.includes(extraMeta.routeReviewId) ? [extraMeta.routeReviewId] : []),
+            approval.id,
+          ].slice(-50),
+        }) },
+      ]);
+      mirroredCities.push(extraDataset.city);
+    } catch (error) {
+      git(repo, 'reset', '--hard', 'HEAD');
+      git(repo, 'clean', '-fd', '--', extraPrefix);
+      throw error;
+    }
+  }
+  return mirroredCities;
+}
+
 /** Called by the same worker that writes administrative uploads. New approvals are queued in the approval transaction. */
 export async function drainRoutePublications(root: string, repo = join(root, 'snapshots'), publish = publishTokyoData,
   onProgress?: (phase: PublicationActivity['phase'], cities: string[]) => void) {
@@ -207,6 +414,7 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
     const list = db.prepare(`SELECT o.id,o.city,o.mode,o.revision,d.publish_requested AS capturedAt FROM edit_orders o
       JOIN edit_submission_details d ON d.order_id=o.id
       WHERE o.state='approved' AND d.publish_requested IS NOT NULL ORDER BY d.publish_requested,o.id LIMIT 25`).all() as Approval[];
+    const boundaries = loadNodeCityBoundaries();
     for (const approval of list) {
       const cities = [approval.city];
       onProgress?.('preparing', cities);
@@ -215,6 +423,7 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
       try {
         const metadata = await read(`${prefix}/meta.json`);
         const purgedRouteKeys = new Set<string>();
+        let orderItems: Change[] = [];
         const prevReviewIds: string[] = Array.isArray(metadata?.routeReviewIds)
           ? metadata.routeReviewIds.filter((v: unknown): v is string => typeof v === 'string')
           : [];
@@ -265,6 +474,7 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
             const items = db.prepare(`SELECT CASE WHEN r.target IS NOT NULL THEN 'modified' ELSE i.kind END AS kind,
               coalesce(r.before,i.before) AS before,i.line,i.item_id AS itemId FROM edit_items i
               LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
+            orderItems = items;
             if (!items.length) throw new MergeConflict('没有可发布的线路。');
             if (base && !latest?.contributions) {
               historical = recordedContributions(db, approval.city, base.lines, Date.parse(base.capturedAt));
@@ -327,6 +537,17 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
             git(repo, 'reset', '--hard', 'HEAD');
             git(repo, 'clean', '-fd', '--', prefix);
             throw error;
+          }
+        }
+        if (approval.mode !== 'replace') {
+          if (!orderItems.length) {
+            orderItems = db.prepare(`SELECT CASE WHEN r.target IS NOT NULL THEN 'modified' ELSE i.kind END AS kind,
+              coalesce(r.before,i.before) AS before,i.line,i.item_id AS itemId FROM edit_items i
+              LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
+          }
+          const mirrored = await syncCrossCityMirrors(root, repo, approval, orderItems, boundaries);
+          for (const extra of mirrored) {
+            if (!cities.includes(extra)) cities.push(extra);
           }
         }
         onProgress?.('publishing', cities);
@@ -430,6 +651,7 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
     const list = db.prepare(`SELECT o.id,o.city,o.mode,o.revision,d.publish_requested AS capturedAt FROM edit_orders o
       JOIN edit_submission_details d ON d.order_id=o.id
       WHERE o.state='approved' AND d.publish_requested IS NOT NULL ORDER BY d.publish_requested,o.id LIMIT 25`).all() as Approval[];
+    const boundaries = loadNodeCityBoundaries();
     for (const approval of list) {
       const cities = [approval.city];
       onProgress?.('preparing', cities);
@@ -438,6 +660,7 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
       try {
         const metadata = await read(`${prefix}/meta.json`);
         const purgedRouteKeys = new Set<string>();
+        let orderItems: Change[] = [];
         const prevReviewIds: string[] = Array.isArray(metadata?.routeReviewIds)
           ? metadata.routeReviewIds.filter((v: unknown): v is string => typeof v === 'string')
           : [];
@@ -488,6 +711,7 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
             const items = db.prepare(`SELECT CASE WHEN r.target IS NOT NULL THEN 'modified' ELSE i.kind END AS kind,
               coalesce(r.before,i.before) AS before,i.line,i.item_id AS itemId FROM edit_items i
               LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
+            orderItems = items;
             if (!items.length) throw new MergeConflict('没有可发布的线路。');
             if (base && !latest?.contributions) {
               historical = recordedContributions(db, approval.city, base.lines, Date.parse(base.capturedAt));
@@ -550,6 +774,17 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
             git(repo, 'reset', '--hard', 'HEAD');
             git(repo, 'clean', '-fd', '--', prefix);
             throw error;
+          }
+        }
+        if (approval.mode !== 'replace') {
+          if (!orderItems.length) {
+            orderItems = db.prepare(`SELECT CASE WHEN r.target IS NOT NULL THEN 'modified' ELSE i.kind END AS kind,
+              coalesce(r.before,i.before) AS before,i.line,i.item_id AS itemId FROM edit_items i
+              LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
+          }
+          const mirrored = await syncCrossCityMirrors(root, repo, approval, orderItems, boundaries);
+          for (const extra of mirrored) {
+            if (!cities.includes(extra)) cities.push(extra);
           }
         }
         if (purgedRouteKeys.size) {

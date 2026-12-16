@@ -3,7 +3,7 @@ import { decodeDeltaE6, decodeVarintDelta } from './geometryEncoding';
 import type { Point } from './localTransit';
 
 type EncodedCity = [name: string, center: Point, polygons: string[][]];
-type CityBoundary = { name: string; center: Point; polygons: PolygonRing[][] };
+export type CityBoundary = { name: string; center: Point; polygons: PolygonRing[][] };
 
 export function decodeMapCityBoundaries(entries: EncodedCity[]): CityBoundary[] {
   return entries.map(([name, center, polygons]) => ({
