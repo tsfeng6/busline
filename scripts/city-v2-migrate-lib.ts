@@ -335,22 +335,26 @@ export function verifyMigrationParity(v1: CityDataset, v2: CityDatasetV2): Migra
     throw new Error(`迁移对账失败（${v1.city}）：v1 方向数 ${v1.lines.length} != v2 方向数 ${flatDirs.length}`);
   }
 
-  // Match each v1 line by exact path + stop count signature
-  const dirSignature = (path: [number, number][], stopCount: number) => {
+  // Match each v1 line by exact path + stop count + stop names signature
+  const dirSignature = (path: [number, number][], stopNames: string[]) => {
     const first = path[0];
     const last = path.at(-1)!;
-    return `${path.length}:${coordKey(first[0], first[1])}:${coordKey(last[0], last[1])}:${stopCount}`;
+    const namesHash = createHash('sha256').update(stopNames.join('\0')).digest('hex').slice(0, 12);
+    return `${path.length}:${coordKey(first[0], first[1])}:${coordKey(last[0], last[1])}:${stopNames.length}:${namesHash}`;
   };
 
   const buckets = new Map<string, DirectionV2[]>();
   for (const dir of flatDirs) {
+    const stopNames: string[] = [];
     for (const ref of dir.stopRefs) {
       const platform = platformById.get(ref.platformId);
-      if (!platform || !stationById.has(platform.stationId)) {
+      const station = platform ? stationById.get(platform.stationId) : undefined;
+      if (!platform || !station) {
         throw new Error(`迁移对账失败（${v1.city}）：方向 ${dir.directionId} 存在悬空站台引用 ${ref.platformId}`);
       }
+      stopNames.push(stopNameKey(station.name));
     }
-    const sig = dirSignature(dir.path, dir.stopRefs.length);
+    const sig = dirSignature(dir.path, stopNames);
     const list = buckets.get(sig) ?? [];
     list.push(dir);
     buckets.set(sig, list);
@@ -358,7 +362,7 @@ export function verifyMigrationParity(v1: CityDataset, v2: CityDatasetV2): Migra
 
   for (const line of v1.lines) {
     const validStops = (line.via_stops ?? []).filter(s => s?.name?.trim() && Number.isFinite(s?.location?.lng) && Number.isFinite(s?.location?.lat));
-    const sig = dirSignature(line.path, validStops.length);
+    const sig = dirSignature(line.path, validStops.map(s => stopNameKey(s.name)));
     const list = buckets.get(sig);
     if (!list?.length) {
       throw new Error(`迁移对账失败（${v1.city}）：v1 线路「${line.name}」(${line.id}) 未在 v2 中找到完全匹配的方向`);
