@@ -4,7 +4,7 @@ import { readFile, readlink, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readNodeCityBvpkPart } from '../../scripts/city-bvpk-files';
 import { isCityV2BrManifest } from '../utils/cityDatasetV2';
-import { readNodeCityV2Br } from './nodeCityV2';
+import { readNodeCityV2BrFast } from './nodeCityV2';
 import { cityBvpkManifest } from '../utils/cityBvpk';
 import { cityDataKey, normalizeCityDataset } from '../utils/cityDataset';
 import { decodeCityPart, isCityParts, validateCityPart } from '../utils/cityStorage';
@@ -202,7 +202,7 @@ export class RouteEditBaseline {
     const v2Br = isCityV2BrManifest(active) ? active : undefined;
     const legacy = isCityParts(active) ? active : undefined;
     const readPart = (part: number) => this.cachedReadPart(baseKey, part, async () => {
-      if (v2Br) return readNodeCityV2Br(v2Br, name => readFile(join(path, name)));
+      if (v2Br) return readNodeCityV2BrFast(v2Br, name => readFile(join(path, name)));
       if (manifest) return readNodeCityBvpkPart(manifest.parts[part], name => readFile(join(path, name)));
       if (legacy) return decodeCityPart(await read(validateCityPart(legacy.parts[part])));
       return active as { lines: BusLine[] };

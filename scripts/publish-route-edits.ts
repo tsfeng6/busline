@@ -13,7 +13,7 @@ import { readCityImport } from '../src/utils/cityFileImport';
 import type { ImportCrs } from '../src/utils/cityImportFormats';
 import { openNodeBvpk, packCitySnapshot, readNodeCityBvpkPart, verifyNodeCityBvpkPart } from './city-bvpk-files';
 import { CITY_V2_BR_STORAGE, isCityV2BrManifest } from '../src/utils/cityDatasetV2';
-import { readNodeCityV2Br } from '../src/server/nodeCityV2';
+import { readNodeCityV2BrFast } from '../src/server/nodeCityV2';
 import { packCityV2Snapshot } from './city-v2-migrate-lib';
 import { appliedContributions, contributionPath, publishedDirectionIds, recordedContributions, reviewerContributionEvents, signContributionSnapshot, verifyContributionFile, type AppliedContribution, type SignedContributionManifest } from './city-contributions';
 import { commitTokyoSnapshot, git, optionalRead, publishTokyoData } from './tokyo-city-data';
@@ -256,7 +256,7 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
                 if (!bytes) throw Error('City BVPK part is missing');
                 return bytes;
               }), {
-                readV2Br: m => readNodeCityV2Br(m, async file => {
+                readV2Br: m => readNodeCityV2BrFast(m, async file => {
                   const bytes = await optionalRead(join(repo, prefix, file));
                   if (!bytes) throw Error('City V2 Brotli file is missing');
                   return bytes;
@@ -479,7 +479,7 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
                 if (!bytes) throw Error('City BVPK part is missing');
                 return bytes;
               }), {
-                readV2Br: m => readNodeCityV2Br(m, async file => {
+                readV2Br: m => readNodeCityV2BrFast(m, async file => {
                   const bytes = await optionalRead(join(repo, prefix, file));
                   if (!bytes) throw Error('City V2 Brotli file is missing');
                   return bytes;
