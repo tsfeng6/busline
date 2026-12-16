@@ -1,6 +1,4 @@
 import {mercatorY, overviewStrokeWidth} from '../src/utils/cityOverview';
-import { inferBusCategory } from '../src/utils/autoRouteTags';
-import { BUS_CATEGORY_DRAW_ORDER, type BusCategory } from '../src/utils/routeTags';
 import {cityOverviewPNG} from './city-overview-png';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {createGzip,createGunzip,gzipSync,gunzipSync} from 'node:zlib';
@@ -66,35 +64,22 @@ export class CityOverviewTiles{
   if(pixels.length!==RASTER_SIZE*RASTER_SIZE)throw Error('Invalid tile working file');
   tile={pixels,dirty:!existed};this.tiles.set(key,tile);this.tileKeys.add(key);return tile;
  }
- private paint(z:number,x:number,y:number,alpha:number,suspended=false,catIdx=1){
+ private paint(z:number,x:number,y:number,alpha:number,suspended=false){
   if(alpha<=0)return;
   const tx=Math.floor(x/RASTER_SIZE),ty=Math.floor(y/RASTER_SIZE);
   if(tx<0||ty<0||tx>=2**z||ty>=2**z)return;
   const key=suspended?`s/${z}/${tx}/${ty}`:`${z}/${tx}/${ty}`;
   const tile=this.pixels(key),pixels=tile.pixels;
   const index=(((y%RASTER_SIZE)+RASTER_SIZE)%RASTER_SIZE)*RASTER_SIZE+((x%RASTER_SIZE)+RASTER_SIZE)%RASTER_SIZE;
-  if(suspended){
-   if(alpha>pixels[index]){pixels[index]=alpha;tile.dirty=true;}
-   return;
-  }
-  const a5=Math.max(1,Math.min(31,Math.round((alpha/255)*31)));
-  const cur=pixels[index],curCat=cur>>5,curA5=cur&31;
-  if(catIdx>curCat){
-   // Avoid faint anti-alias fringes of specialty lines punching holes in solid backbone strokes
-   if(curCat>0&&a5<10&&curA5>=16)return;
-   pixels[index]=(catIdx<<5)|a5;tile.dirty=true;
-  }else if(catIdx===curCat&&a5>curA5){
-   pixels[index]=(catIdx<<5)|a5;tile.dirty=true;
-  }
+  // Repeated routes cannot darken or thicken the same edge.
+  if(alpha>pixels[index]){pixels[index]=alpha;tile.dirty=true;}
  }
- add(data:{lines?:{name?:string;path:[number,number][];suspended?:boolean;busCategory?:BusCategory}[]}){
+ add(data:{lines?:{path:[number,number][];suspended?:boolean}[]}){
   for(let z=TILE_MIN_ZOOM;z<=TILE_MAX_ZOOM;z++){
    const radius=overviewStrokeWidth(z)*TILE_PIXEL_RATIO/2;
    const support=Math.ceil(radius+.5);
    for(const line of data.lines||[]){
    const suspended=line.suspended===true;
-   const category:BusCategory=line.busCategory??inferBusCategory(line.name)??'城市城乡公交';
-   const catIdx=Math.max(1,BUS_CATEGORY_DRAW_ORDER.indexOf(category)+1);
    let prev:[number,number]|null=null;
    for(const point of line.path||[]){
     if(!point.every(Number.isFinite)||Math.abs(point[0])>180||Math.abs(point[1])>85){prev=null;continue;}
@@ -110,7 +95,7 @@ export class CityOverviewTiles{
      const primary=Math.round(steep?y:x),secondary=steep?x:y,base=Math.floor(secondary);
      for(let offset=-support;offset<=support;offset++){
       const side=base+offset,alpha=Math.round(Math.max(0,Math.min(1,radius+.5-Math.abs(side-secondary)))*255);
-      this.paint(z,steep?side:primary,steep?primary:side,alpha,suspended,catIdx);
+      this.paint(z,steep?side:primary,steep?primary:side,alpha,suspended);
      }
     }
     prev=p;
@@ -132,23 +117,7 @@ export class CityOverviewTiles{
  rawPixels(key:string){return this.tiles.get(key)?.pixels??this.readPixels(key);}
  private mergeTile(key:string,source:Uint8Array){
   const entry=this.pixels(key),target=entry.pixels;let changed=false;
-  const isSuspended=key.startsWith('s/');
-  for(let i=0;i<source.length;i++){
-   const s=source[i];
-   if(!s)continue;
-   const t=target[i];
-   if(isSuspended){
-    if(s>t){target[i]=s;changed=true;}
-    continue;
-   }
-   const sCat=s>>5,sA=s&31,tCat=t>>5,tA=t&31;
-   if(sCat>tCat){
-    if(tCat>0&&sA<10&&tA>=16)continue;
-    target[i]=s;changed=true;
-   }else if(sCat===tCat&&sA>tA){
-    target[i]=s;changed=true;
-   }
-  }
+  for(let i=0;i<source.length;i++)if(source[i]>target[i]){target[i]=source[i];changed=true;}
   if(changed)entry.dirty=true;
  }
  /** Max-merge another (disk-backed) layer into this instance, tile by tile. */
