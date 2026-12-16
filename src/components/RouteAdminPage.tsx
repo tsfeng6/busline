@@ -1,5 +1,4 @@
 import { AdminCityCleanup } from './AdminCityCleanup';
-import { AdminAmapKeys } from './AdminAmapKeys';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Archive, ArrowRight, ArrowUpRight, Bell, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Globe, History, LayoutDashboard, LockKeyhole, Megaphone, MessageSquare, RefreshCw, Route, Search, ShieldCheck, SlidersHorizontal, Star, Trash2, UserRound, Upload, Users, X } from 'lucide-react';
 import { routeEditRequest, type RouteEditUser } from '../utils/routeEditClient';
@@ -24,10 +23,10 @@ type Listing = {
   summary: { total: number; reviewers: number; suspended: number; pending: number; waitingPublication: number };
 };
 function currentSection() {
-  const match = /^\/admin\/(users|orders|history|applications|city-cleanup|city-replacement|visits|snapshots|ratings|feedback|amap-keys|announcements|notification-templates)(?:\/|$)/.exec(window.location.pathname);
+  const match = /^\/admin\/(users|orders|history|applications|city-cleanup|city-replacement|visits|snapshots|ratings|feedback|announcements|notification-templates)(?:\/|$)/.exec(window.location.pathname);
   return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
 }
-const sectionTitles: Record<string, string> = { overview: '概览', visits: '访问记录', ratings: '评分与评论', feedback: '意见反馈', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-cleanup': '线路清理', 'city-replacement': '整城覆盖', snapshots: '历史快照', 'amap-keys': '高德 Key', announcements: '全局公告', 'notification-templates': '通知模板' };
+const sectionTitles: Record<string, string> = { overview: '概览', visits: '访问记录', ratings: '评分与评论', feedback: '意见反馈', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-cleanup': '线路清理', 'city-replacement': '整城覆盖', snapshots: '历史快照', announcements: '全局公告', 'notification-templates': '通知模板' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
 
 type ReviewerApplication = { id: string; nickname: string; city: string; email: string; reason: string };
@@ -333,7 +332,6 @@ export function RouteAdminPage() {
           <a className={navClass(section === 'visits')} aria-current={section === 'visits' ? 'page' : undefined} href="/admin/visits/"><Globe size={17}/>访问记录</a>
           <a className={navClass(section === 'ratings')} aria-current={section === 'ratings' ? 'page' : undefined} href="/admin/ratings/"><Star size={17}/>评分与评论</a>
           <a className={navClass(section === 'feedback')} aria-current={section === 'feedback' ? 'page' : undefined} href="/admin/feedback/"><MessageSquare size={17}/>意见反馈</a>
-          <a className={navClass(section === 'amap-keys')} aria-current={section === 'amap-keys' ? 'page' : undefined} href="/admin/amap-keys/"><LockKeyhole size={17}/>高德 Key</a>
           <a className={navClass(section === 'users')} aria-current={section === 'users' ? 'page' : undefined} href="/admin/users/"><Users size={17}/>用户管理</a>
           <a className={navClass(section === 'announcements')} aria-current={section === 'announcements' ? 'page' : undefined}
             href="/admin/announcements/"><Megaphone size={17}/>全局公告</a>
@@ -380,7 +378,6 @@ export function RouteAdminPage() {
               <a href="/admin/history/" className={button}>查看变更记录 <ArrowRight size={15}/></a>
             </section>
           </>}
-          {section === 'amap-keys' && <AdminAmapKeys revision={revision}/>}
           {section === 'visits' && <AdminVisitLogs revision={revision}/>}
           {section === 'ratings' && <AdminRatingsAndComments revision={revision}/>}
           {section === 'feedback' && <AdminFeedback revision={revision}/>}

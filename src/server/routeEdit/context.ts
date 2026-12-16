@@ -7,7 +7,6 @@ import { DatabaseSync } from 'node:sqlite';
 import type { BusLine } from '../../types';
 import { lineBaseIdentity } from '../../utils/lineIdentity';
 import { createAccountNotifications } from '../accountNotifications';
-import { AmapKeyStore } from '../amapKeyStore';
 import { createContentModerator } from '../contentModeration';
 import { createRouteAttribution } from '../routeAttribution';
 import { RouteEditBaseline, lineHash, normalizeProposedRoute } from '../routeEditBaseline';
@@ -256,7 +255,6 @@ export function createRouteEditContext(options: RouteEditContextOptions) {
 
   const notifications = createAccountNotifications(db);
   const routeAttribution = createRouteAttribution(db, baseline, env);
-  const amapKeys = new AmapKeyStore(db);
   const findBannedWord = createContentModerator(env);
 
   const one = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as Row | undefined;
@@ -565,7 +563,6 @@ export function createRouteEditContext(options: RouteEditContextOptions) {
     publicContributorId,
     notifications,
     routeAttribution,
-    amapKeys,
     one,
     isBanned,
     poolFor,

@@ -1,35 +1,11 @@
 import type { Router } from 'express';
-import { createHash, createHmac } from 'node:crypto';
-import { amapKeyFormat, isAmapKeyKind } from '../amapKeyStore';
+import { createHash } from 'node:crypto';
 import { ServerBusPlanner } from '../serverBusPlanner';
-import { fail, idPattern, secureEqual } from './auth';
+import { fail } from './auth';
 import type { RouteEditContext } from './context';
 
-// The SDK sends the public Web key. Only the server supplies its security code.
-const mapPaths = new Set([
-  '/v3/geocode/regeo',
-  '/v3/geocode/geo',
-  '/v3/config/district',
-  '/v3/direction/driving',
-  '/v3/direction/walking',
-  '/v5/direction/driving',
-  '/v5/direction/walking',
-  '/v3/place/text',
-  '/v3/place/around',
-  '/v3/place/polygon',
-  '/v3/place/detail',
-  '/v3/assistant/inputtips',
-  '/v3/bus/linename',
-  '/v3/bus/stopname',
-  '/v4/map/styles',
-]);
-
 export function mountMapConfigRoutes(router: Router, ctx: RouteEditContext) {
-  const { root, env, origin, amapKeys, isManager, route } = ctx;
-
-  router.get('/map/config', (_req, res) => {
-    res.set('Cache-Control', 'no-store').json({ key: amapKeys.active('web')?.apiKey ?? null });
-  });
+  const { root, env } = ctx;
 
   const tencentKey = () => (env.TENCENT_MAP_KEY || env.VITE_TENCENT_MAP_KEY || '').trim();
   const tencentSk = () => (env.TENCENT_MAP_SK || '').trim();
@@ -163,64 +139,6 @@ export function mountMapConfigRoutes(router: Router, ctx: RouteEditContext) {
       next(error);
     }
   });
-
-  router.get('/internal/amap-service-key', (req, res) => {
-    res.set('Cache-Control', 'no-store');
-    const secret = env.CITY_UPDATE_AMAP_CONFIG_SECRET || '';
-    const timestamp = req.get('X-Busline-Timestamp') ?? '';
-    const signature = req.get('X-City-Signature') ?? '';
-    if (
-      secret.length < 32
-      || !/^\d{13}$/.test(timestamp)
-      || Math.abs(Date.now() - Number(timestamp)) > 60_000
-      || !secureEqual(signature, createHmac('sha256', secret).update('amap-service-key:' + timestamp).digest('hex'))
-    ) {
-      res.status(401).json({ error: '采集任务认证失败。' });
-      return;
-    }
-    res.json({ key: amapKeys.active('service')?.apiKey ?? null });
-  });
-
-  router.get('/admin/amap-keys', route((req, res, user) => {
-    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
-    res.json({ keys: amapKeys.list() });
-  }));
-
-  router.post('/admin/amap-keys', route((req, res, user) => {
-    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
-    const { kind, label, key, securityCode } = req.body ?? {};
-    if (
-      !isAmapKeyKind(kind)
-      || typeof label !== 'string'
-      || !label.trim()
-      || label.trim().length > 50
-      || typeof key !== 'string'
-      || !amapKeyFormat.test(key.trim())
-      || (kind === 'web' && (typeof securityCode !== 'string' || !amapKeyFormat.test(securityCode.trim())))
-    ) {
-      throw fail(400, '请检查名称、Key 和 Web 端安全密钥格式。');
-    }
-    if (!amapKeys.add(kind, label.trim(), key.trim(), kind === 'web' ? securityCode.trim() : '')) {
-      throw fail(409, '此类型下已添加这个 Key。');
-    }
-    res.status(201).json({ keys: amapKeys.list() });
-  }));
-
-  router.put('/admin/amap-keys/active', route((req, res, user) => {
-    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
-    const { kind, id } = req.body ?? {};
-    if (!isAmapKeyKind(kind) || (id !== null && (typeof id !== 'string' || !idPattern.test(id)))) {
-      throw fail(400, '请选择要切换的 Key。');
-    }
-    if (!amapKeys.activate(kind, id)) throw fail(404, '此类型下找不到该 Key。');
-    res.json({ keys: amapKeys.list() });
-  }));
-
-  router.delete('/admin/amap-keys/:id', route((req, res, user) => {
-    if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
-    if (!amapKeys.remove(String(req.params.id))) throw fail(409, '请先切换到其他 Key，再移除当前 Key。');
-    res.json({ keys: amapKeys.list() });
-  }));
 
   const serverPlanner = new ServerBusPlanner(root);
   const plannerRateMap = new Map<string, { count: number; resetAt: number }>();
