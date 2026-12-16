@@ -1,4 +1,4 @@
-import { CITY_BVPK_BLOCK_LIMIT } from './cityBvpk';
+const BROTLI_DECOMPRESS_LIMIT = 256 * 1024 * 1024;
 
 let initializing: Promise<typeof import('brotli-dec-wasm/web')> | undefined;
 
@@ -16,24 +16,24 @@ function loadBrotli() {
   return initializing;
 }
 
-/** Bundled and loaded only for BVPK1, including on browsers without native Brotli streams. */
-export async function decodeBrowserBrotli(input: Uint8Array) {
+/** Bundled and loaded for Brotli city snapshots (v2 single-file and legacy BVPK1). */
+export async function decodeBrowserBrotli(input: Uint8Array, maxBytes = BROTLI_DECOMPRESS_LIMIT) {
   const brotli = await loadBrotli();
   const stream = new brotli.DecompressStream();
   const chunks: Uint8Array[] = [];
   let consumed = 0, size = 0;
   try {
     for (;;) {
-      const result = stream.decompress(input.subarray(consumed), 64 * 1024);
+      const result = stream.decompress(input.subarray(consumed), 256 * 1024);
       try {
         const chunk = result.buf;
         consumed += result.input_offset;
         size += chunk.byteLength;
-        if (size > CITY_BVPK_BLOCK_LIMIT) throw Error('BVPK1: 解压分片过大。');
+        if (size > maxBytes) throw Error('Brotli 解压数据过大。');
         chunks.push(chunk);
         if (result.code === brotli.BrotliStreamResultCode.ResultSuccess && consumed === input.length) break;
         if (result.code !== brotli.BrotliStreamResultCode.NeedsMoreOutput || !chunk.byteLength) {
-          throw Error('BVPK1: Brotli 数据不完整。');
+          throw Error('Brotli 数据不完整。');
         }
       } finally { result.free(); }
     }
