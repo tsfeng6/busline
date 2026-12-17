@@ -2,7 +2,7 @@ import { TimeGameSetup } from '../features/game/TimeGame';
 import { ArrowLeft, ArrowUpRight, Gamepad2, History, Trophy } from 'lucide-react';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
-import { contestRegions, contestRules, testChallenge, contestTagGroups, contests, DEFAULT_LINE_MIN_KM, gameNames } from '../utils/contestRules';
+import { isCombinedArea, contestRegions, contestRules, testChallenge, contestTagGroups, contests, DEFAULT_LINE_MIN_KM, gameNames } from '../utils/contestRules';
 import { getContestLeaderboard, type LeaderboardEntry } from '../utils/gameAccount';
 import { getContestTotalTime } from '../utils/gameTimer';
 import { hasContestDistricts } from '../utils/contestQuestions';
@@ -80,13 +80,15 @@ function GameOptions(props: LobbyProps & { competitive: boolean }) {
   const { competitive } = props;
   const mode = competitive ? props.contest.game : props.mode;
   const scope = competitive ? props.contest.scope : props.countyProvince;
-  const tagGroups = contestTagGroups(mode);
-  const rules = contestRules(mode, props.tags);
+  const combined = !competitive && isCombinedArea(props.city);
+  const tagGroups = contestTagGroups(mode).filter(group => !combined || !group.tags.some(tag => tag.id === 'all-city'));
+  const rules = contestRules(mode, combined ? props.tags.filter(id => id !== 'all-city') : props.tags);
   const local = mode !== 'city' && mode !== 'county';
   const defaults = contestRules(mode, []);
   const totalTime = getContestTotalTime(mode, competitive);
   const city = competitive ? props.contest.scope : props.city;
-  const area = rules.includeSuburbs ? `${city}全域（含郊区）` : ({
+  const area = combined ? city + '全域' : rules.includeSuburbs ? `${city}全域（含郊区）` : ({
+    永州市: '永州市区（冷水滩、零陵）',
     北京市: '北京市区（东城、西城、海淀、朝阳、丰台、石景山）',
     上海市: '上海市区（黄浦、静安、徐汇、长宁、普陀、虹口、杨浦）',
   } as Record<string, string>)[city] ?? `${city.replace(/市$/, '')}市区`;
@@ -131,7 +133,7 @@ function GameOptions(props: LobbyProps & { competitive: boolean }) {
         </select></label>
       </div>
       {props.city && !hasContestDistricts(props.city) && !rules.includeSuburbs &&
-        <p className="text-xs text-slate-600">市区范围按已收录站点密集区估算。</p>}
+        <p className="text-xs text-slate-600">{combined ? '该数据集包含多个地区，按全域出题。' : '市区按行政中心和区划划定，勾选“加入郊区”可选全域。'}</p>}
     </>}
     <div className="grid gap-3">
       {tagGroups.map(group => <fieldset key={group.label} className="min-w-0">

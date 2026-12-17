@@ -1,7 +1,7 @@
 import type { BusLine } from '../types';
 import type { CityDataset } from './cityDataset';
 import { DEFAULT_LINE_MIN_KM, type ContestRules } from './contestRules';
-import { distanceMeters, radiusRing, regularGameRoute, routeName, type CountySeat, type Point } from './localTransit';
+import { distanceMeters, regularGameRoute, routeName, type CountySeat, type Point } from './localTransit';
 import { isRailRoute } from './lineIdentity';
 import { fullContestRouteName, isRouteEndpointAnnotation, routeAnnotations } from './contestRouteName';
 import { createOfflineQuestion, shuffle, type OfflineQuestion } from './offlineGame';
@@ -74,24 +74,6 @@ export function createNetworkContestQuestion(
   return { ...question, isFillIn: rules.fill, options: rules.fill ? [] : question.options };
 }
 
-export function estimateUrbanDistrict(data: CityDataset): Polygon[] {
-  type Cell = { count: number; lng: number; lat: number };
-  const cells = new Map<string, Cell>();
-  for (const { location } of data.stops) {
-    if (!Number.isFinite(location?.lng) || !Number.isFinite(location?.lat)) continue;
-    const { lng, lat } = location;
-    const key = Math.floor(lng / 0.04) + ':' + Math.floor(lat / 0.04);
-    const cell = cells.get(key) ?? { count: 0, lng: 0, lat: 0 };
-    cell.count++;
-    cell.lng += lng;
-    cell.lat += lat;
-    cells.set(key, cell);
-  }
-  const center = [...cells.values()].reduce<Cell | undefined>(
-    (best, cell) => !best || cell.count > best.count ? cell : best, undefined);
-  return center ? [[radiusRing([center.lng / center.count, center.lat / center.count], 12000)]] : [];
-}
-
 export function createLocalContestQuestion(
   mode: 'line' | 'station' | 'accessibility', data: CityDataset, rules: ContestRules, polygons: Polygon[], previous: string, random = Math.random,
 ): OfflineQuestion {
@@ -161,7 +143,7 @@ export function createLocalContestQuestion(
     new Set(station.routes.map(route => routeName(route.line.name))).size >= rules.minStationRoutes);
   const ordered = shuffle(candidates, random);
   for (const picked of [...ordered.filter(station => station.name !== previous), ...ordered.filter(station => station.name === previous)]) {
-    const names = rules.fill ? [] : rules.nearby ? all
+    const names = rules.fill ? [] : rules.nearby ? scoped
       .map(station => ({ name: station.name, distance: distanceMeters(station.lngLat, picked.lngLat) }))
       .filter(station => station.distance >= 700)
       .sort((a, b) => a.distance - b.distance).map(station => station.name)

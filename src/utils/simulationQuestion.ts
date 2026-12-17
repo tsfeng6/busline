@@ -1,8 +1,9 @@
 import type { CityDataset } from './cityDataset';
 import {
-  createCityContestQuestion, createLocalContestQuestion, createNetworkContestQuestion, estimateUrbanDistrict, hasContestDistricts, contestDistrictPolygons,
+  createCityContestQuestion, createLocalContestQuestion, createNetworkContestQuestion,
 } from './contestQuestions';
-import type { ContestRules } from './contestRules';
+import { gameUrbanArea } from './gameUrbanArea';
+import { isCombinedArea, type ContestRules } from './contestRules';
 import type { PublishedCity } from './localTransit';
 import { shuffle, type GameMode, type OfflineQuestion } from './offlineGame';
 
@@ -62,9 +63,8 @@ export async function createSimulationQuestion(
   if (!catalog.some(item => item.city === city)) throw Error('请选择网站已有线路图的城市。');
   const data = await loadCity(city);
   signal.throwIfAborted();
-  const polygons = hasContestDistricts(city)
-    ? contestDistrictPolygons(city)
-    : estimateUrbanDistrict(data);
+  if (isCombinedArea(city)) rules = { ...rules, includeSuburbs: true };
+  const polygons = rules.includeSuburbs ? [] : await gameUrbanArea(city);
   signal.throwIfAborted();
-  return { ...createLocalContestQuestion(mode, data, rules, polygons, previous, random), sourceRevision: data.capturedAt + ':bus-scope-v9' };
+  return { ...createLocalContestQuestion(mode, data, rules, polygons, previous, random), sourceRevision: data.capturedAt + ':bus-scope-v10' };
 }

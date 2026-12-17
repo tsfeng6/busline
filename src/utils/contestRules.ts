@@ -6,6 +6,7 @@ export const gameNames = {
 } satisfies Record<GameMode, string>;
 
 
+export const isCombinedArea = (city: string) => ['台湾数据1', '台湾数据2', '海南诸县'].includes(city);
 export const DEFAULT_LINE_MIN_KM = 8;
 
 export const contests = [

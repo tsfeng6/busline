@@ -20,7 +20,7 @@ import { isGameAnswerCorrect } from '../../utils/gameAnswers';
 import { getGameHint, isGameHintComplete } from '../../utils/gameHint';
 import { getContestTotalTime } from '../../utils/gameTimer';
 import { gameAccountEnabled, submitContestResult, type GameAccount } from '../../utils/gameAccount';
-import { testChallenge, contests, contestTagGroups, contestRules, contestPrompts, type ContestRules } from '../../utils/contestRules';
+import { isCombinedArea, testChallenge, contests, contestTagGroups, contestRules, contestPrompts, type ContestRules } from '../../utils/contestRules';
 import { loadPublishedCities, loadGameCity, loadGameCityImage } from '../../utils/publishedTransit';
 
 let loadedDrawContestQuestion: typeof import('../../utils/contestDrawing').drawContestQuestion | undefined;
@@ -292,7 +292,8 @@ export function useGameSession({
   ) => {
     if (competitive && testChallenge.status === 'ended') return;
     if (contestResultLocked || gameLoading || (gameState === 'playing' && isMinigameActiveRef.current)) return;
-    const tags = competitive ? contestTags : simulationTags;
+    const tags = competitive ? contestTags : isCombinedArea(city)
+      ? simulationTags.filter(id => id !== 'all-city') : simulationTags;
     const rules = contestRules(mode, tags);
     const activeProv = province ?? (mode === 'county' ? gameCountyProvince : gameProvince);
     if (competitive && (!gameAccountEnabled || !gameAccount || !gameAccessToken)) {
