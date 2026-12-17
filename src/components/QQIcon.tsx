@@ -6,7 +6,7 @@ function QQIcon({ className }: { className?: string }) {
   );
 }
 
-export function QQGroupLink({ className, onClick }: { className: string; onClick?: () => void }) {
+export function QQGroupLink({ className, onClick, label }: { label?: string; className: string; onClick?: () => void }) {
   return (
     <a
       href="https://qm.qq.com/q/4GVcQSFR1C"
@@ -17,7 +17,7 @@ export function QQGroupLink({ className, onClick }: { className: string; onClick
       className={className}
       onClick={onClick}
     >
-      <QQIcon className="w-5 h-5" />
+      <QQIcon className="w-5 h-5" />{label}
     </a>
   );
 }

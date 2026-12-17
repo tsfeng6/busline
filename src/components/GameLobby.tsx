@@ -1,3 +1,4 @@
+import { MaintenanceNotice, useMaintenance } from './MaintenanceGate';
 import { TimeGameSetup } from '../features/game/TimeGame';
 import { ArrowLeft, ArrowUpRight, Gamepad2, History, Trophy } from 'lucide-react';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
@@ -177,6 +178,8 @@ function GameOptions(props: LobbyProps & { competitive: boolean }) {
 
 export function GameLobby(props: LobbyProps) {
   const [timeMode, setTimeMode] = useState(false);
+  const { closed } = useMaintenance();
+  const feature = timeMode ? 'time' : props.mode;
 
   const [boards, setBoards] = useState<Record<string, Board>>({});
   const [refresh, setRefresh] = useState(0);
@@ -305,7 +308,7 @@ export function GameLobby(props: LobbyProps) {
             <History size={16} />复盘上局
           </button>}
         </section>
-        {timeMode && props.onTimeGame ? <TimeGameSetup city={props.city} start={props.onTimeGame} /> : <GameOptions {...props} competitive={false} />}
+        {closed.includes(feature) ? <MaintenanceNotice feature={feature}/> : timeMode && props.onTimeGame ? <TimeGameSetup city={props.city} start={props.onTimeGame} /> : <GameOptions {...props} competitive={false} />}
       </div>}
 
     </div>

@@ -1,3 +1,4 @@
+import { useMaintenance } from '../../components/MaintenanceGate';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { useRouteDirections } from '../../components/useRouteDirections';
 import type { ViewportTransitSelection } from '../../components/ViewportTransitLayer';
@@ -322,7 +323,9 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   });
   cancelStationMoveRef.current = drawingActions.cancelStationMove;
 
+  const { blocked } = useMaintenance();
   const enterEditor = useCallback((href = '/edit/') => {
+    if (blocked('edit')) return;
     const url = new URL(href, window.location.origin);
     clearMapCardsForEditor();
     setReviewComparison(null);
@@ -331,7 +334,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     window.history.pushState(null, '', url.pathname + url.search);
     setEditorSearch(url.search);
     setEditorPage(true);
-  }, [clearMapCardsForEditor]);
+  }, [clearMapCardsForEditor, blocked]);
 
   const exitEditor = useCallback(() => {
     setReviewComparison(null);

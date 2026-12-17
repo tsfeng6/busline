@@ -113,6 +113,16 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(opened.status, 200);
     adminCookie = opened.headers.get('set-cookie')!.split(';')[0];
     assert.match(opened.headers.get('set-cookie')!, /HttpOnly/);
+    const flag = { feature: 'edit', closed: true };
+    assert.equal((await request('reviewer', '/admin/maintenance', 'POST', flag)).status, 403);
+    assert.equal((await request('owner', '/admin/maintenance', 'POST', { ...flag, feature: 'admin' })).status, 400);
+    assert.equal((await request('owner', '/admin/maintenance', 'POST', flag)).status, 200);
+    assert.deepEqual(await request('', '/maintenance').then(r => r.json()), { closed: ['edit'], bypass: false });
+    assert.deepEqual(await request('owner', '/maintenance').then(r => r.json()), { closed: ['edit'], bypass: true });
+    assert.equal((await request('author', '/orders', 'POST', {})).status, 503);
+    assert.notEqual((await request('owner', '/orders/unknown/submit', 'POST', {})).status, 503);
+    assert.equal((await request('owner', '/admin/maintenance', 'POST', { ...flag, closed: false })).status, 200);
+    assert.deepEqual(await request('', '/maintenance').then(r => r.json()), { closed: [], bypass: false });
     assert.equal((await request('reviewer', '/admin/server-status')).status, 403);
     assert.deepEqual(await request('owner', '/admin/server-status').then(response => response.json()),
       { phase: 'publishing', cities: ['石家庄'], startedAt: 123, queued: 0 });

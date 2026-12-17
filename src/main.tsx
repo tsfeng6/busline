@@ -1,9 +1,10 @@
+import { MaintenanceGate } from './components/MaintenanceGate';
 import { UpdateNotice } from './components/UpdateNotice';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import { MotionConfig } from 'motion/react';
-import { pageForPath } from './pages/pagePath';
+import { isEditPath, pageForPath } from './pages/pagePath';
 import { prefetchMapIndices } from './utils/indexCache';
 import './index.css';
 import './workspace.css';
@@ -25,7 +26,10 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       {import.meta.env.PROD && <UpdateNotice />}
       <ErrorBoundary name="巴士线路图">
         <Suspense fallback={null}>
-          <Page />
+          {pageKey === 'admin' ? <Page /> :
+            <MaintenanceGate initialPage={isEditPath(window.location.pathname) ? 'edit' : pageKey}>
+              <Page />
+            </MaintenanceGate>}
         </Suspense>
       </ErrorBoundary>
     </MotionConfig>

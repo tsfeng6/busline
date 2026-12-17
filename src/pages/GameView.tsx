@@ -1,3 +1,4 @@
+import { useMaintenance } from '../components/MaintenanceGate';
 import { useState } from 'react';
 import { TimeGame } from '../features/game/TimeGame';
 import { ChevronLeft, ChevronRight, History, Loader2, Map as MapIcon, MapPin, Pause, Play, Route, Shield, Sparkles, Trophy, X } from 'lucide-react';
@@ -22,6 +23,7 @@ export default function GameView({
   setReviewShowBasemap, reviewShowBasemap, setReviewShowStops, reviewShowStops, gameAccount, gameAccessToken,
   gameAuthLoading, gameDataError, showSettings, setShowSettings, setGameAccount, setGameAccessToken, setGameAuthLoading,
 }: GameViewProps) {
+  const { blocked } = useMaintenance();
   const [timeCity, setTimeCity] = useState('');
   return <div className="relative h-dvh w-full overflow-hidden bg-m3-surface-container-low">
     <div ref={containerRef} aria-hidden={(gameState === 'menu' && !timeCity) || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="busline-map-container" />
@@ -334,7 +336,7 @@ export default function GameView({
                     )}
                     <button
                       type="button"
-                      onClick={lobby.onStart}
+                      onClick={() => !blocked(lobby.mode) && lobby.onStart()}
                       disabled={contestResultLocked}
                       className="flex-1 py-3 rounded-2xl bg-m3-primary text-m3-on-primary font-black text-xs shadow-md enabled:hover:opacity-95 transition-all disabled:opacity-45"
                     >

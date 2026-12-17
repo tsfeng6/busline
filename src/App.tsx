@@ -1,3 +1,4 @@
+import { useMaintenance } from './components/MaintenanceGate';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ViewportRoute, ViewportTransitSelection } from './components/ViewportTransitLayer';
 import { routeEditorGateway } from './data/routeEditorGateway';
@@ -52,6 +53,8 @@ export default function App({
   const gamePage = Boolean(GameView);
 
   const [editorPage, setEditorPage] = useState(() => isEditPath(window.location.pathname));
+  const { setPage } = useMaintenance();
+  useEffect(() => setPage(gamePage ? 'game' : editorPage ? 'edit' : 'map'), [gamePage, editorPage, setPage]);
   const editorPageRef = useRef(editorPage);
   const [editorTab, setEditorTab] = useState<EditorTab>(() =>
     new URLSearchParams(window.location.search).get('mode') === 'review' ? 'review' : 'draw',

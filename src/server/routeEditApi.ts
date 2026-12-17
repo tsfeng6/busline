@@ -1,3 +1,4 @@
+import { mountMaintenance } from './routeEdit/maintenance';
 import express, { type Request, type Response } from 'express';
 import {
   authenticate,
@@ -40,6 +41,7 @@ export function createRouteEditApi(
     triggerSnapshotPublish,
   });
 
+  mountMaintenance(router, ctx);
   mountMapConfigRoutes(router, ctx);
   mountNotificationRoutes(router, ctx);
   mountCommunityRoutes(router, ctx);

@@ -1,3 +1,4 @@
+import { useMaintenance } from '../../components/MaintenanceGate';
 import React, { Suspense, lazy } from 'react';
 import { STOP_TYPE_LABELS, normalizeStopType } from '../../utils/cityDatasetV2';
 import { visibleStopName } from '../../utils/hailStop';
@@ -125,6 +126,7 @@ export interface MapOverlaysProps {
 }
 
 export function MapOverlays({ layout, session, refs, features, account }: MapOverlaysProps) {
+  const { blocked } = useMaintenance();
   const {
     mapInstance,
     mapRef,
@@ -379,6 +381,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
               showMinigameModal={showMinigameModal}
               showBusPlanner={routeSel.showBusPlanner}
               onTogglePlanner={() => {
+                if (!routeSel.showBusPlanner && blocked('planner')) return;
                 routeSel.setShowBusPlanner(!routeSel.showBusPlanner);
                 if (routeSel.showBusPlanner) routeSel.clearBusPlan();
               }}
@@ -420,7 +423,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
 
       <AnimatePresence>
         {!editorPage && !gamePage && !explore.exploreCity && !isDrawingMode && !routeSel.showBusPlanner && !showMinigameModal && !isAnswering && !activeBusLine && routeSel.viewportDetailReady && explore.matchedExploreCity && (
-          <CityExplorePill city={explore.matchedExploreCity} onEnter={() => enterExplore(explore.matchedExploreCity!)} />
+          <CityExplorePill city={explore.matchedExploreCity} onEnter={() => !blocked('explore') && enterExplore(explore.matchedExploreCity!)} />
         )}
       </AnimatePresence>
 
