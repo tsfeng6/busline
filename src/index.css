@@ -61,12 +61,21 @@
 }
 
 @theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --radius-xl: .625rem;
+  --radius-2xl: .875rem;
+  --radius-3xl: 1.125rem;
+  --shadow-md: 0 2px 4px rgb(23 41 65 / 6%), 0 4px 12px rgb(23 41 65 / 7%);
+  --shadow-lg: 0 2px 5px rgb(23 41 65 / 6%), 0 8px 24px rgb(23 41 65 / 10%);
+  --shadow-xl: 0 3px 8px rgb(23 41 65 / 6%), 0 14px 36px rgb(23 41 65 / 13%);
+  --shadow-2xl: 0 4px 12px rgb(23 41 65 / 8%), 0 18px 52px rgb(23 41 65 / 17%);
+
   --color-m3-primary: #346DB3;
   --color-m3-on-primary: #FFFFFF;
   --color-m3-primary-container: #DCEAFF;
   --color-m3-on-primary-container: #193B69;
 
-  --color-m3-secondary: #506785;
+  --color-m3-secondary: #50647D;
   --color-m3-on-secondary: #FFFFFF;
   --color-m3-secondary-container: #E3ECF9;
   --color-m3-on-secondary-container: #233D60;
@@ -81,19 +90,19 @@
   --color-m3-error-container: #F8DFDF;
   --color-m3-on-error-container: #471D1D;
 
-  --color-m3-background: #F9F7E9;
-  --color-m3-on-surface: #162743;
-  --color-m3-surface: #FFFDF3;
-  --color-m3-surface-dim: #EDE7D4;
+  --color-m3-background: #F4F6F9;
+  --color-m3-on-surface: #172941;
+  --color-m3-surface: #FFFFFF;
+  --color-m3-surface-dim: #DCE2EB;
   --color-m3-surface-bright: #FFFFFF;
   --color-m3-surface-container-lowest: #FFFFFF;
-  --color-m3-surface-container-low: #F9F7E9;
-  --color-m3-surface-container: #F4EFDE;
-  --color-m3-surface-container-high: #F0EAD6;
-  --color-m3-surface-container-highest: #E9E2CD;
+  --color-m3-surface-container-low: #F4F6F9;
+  --color-m3-surface-container: #EDF1F6;
+  --color-m3-surface-container-high: #E6EBF2;
+  --color-m3-surface-container-highest: #DDE4EE;
 
   --color-m3-outline: #747889;
-  --color-m3-outline-variant: #DDD9CB;
+  --color-m3-outline-variant: #D6DEE9;
 
   --color-morandi-50: #F3F7FF;
   --color-morandi-100: #E8F1FE;
@@ -114,7 +123,12 @@
     overflow: hidden;
     background-color: var(--color-m3-background);
     color: var(--color-m3-on-surface);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: var(--font-sans);
+  }
+
+  :where(button, a[href], [role="button"]):focus-visible {
+    outline: 2px solid var(--color-m3-primary);
+    outline-offset: 2px;
   }
 }
 
