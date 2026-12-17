@@ -7,6 +7,9 @@ import type { RouteEditContext } from './context';
 export function mountChallenges(router: Router, { db, route, isManager }: RouteEditContext) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS province_challenges (id TEXT PRIMARY KEY, config TEXT NOT NULL, deleted INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS province_best_details (
+      challenge TEXT, player TEXT, settings TEXT, correct INTEGER, multiplier REAL, achieved INTEGER,
+      PRIMARY KEY(challenge,player));
     CREATE TABLE IF NOT EXISTS province_runs (player TEXT PRIMARY KEY, token TEXT, challenge TEXT, settings TEXT, started INTEGER);
     CREATE TABLE IF NOT EXISTS province_scores (challenge TEXT, player TEXT, score REAL, achieved INTEGER, PRIMARY KEY(challenge,player));
   `);
@@ -56,10 +59,13 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
     if (!isManager(req,user) && db.prepare('SELECT feature FROM maintenance_flags').all()
       .some(r => r.feature === 'game' || challenge.modes.some(m => m === r.feature))) throw fail(503,'挑战项目正在维护。');
     const {tags, excluded} = req.body;
+    const multiplier = challengeMultiplier(challenge, {tags,excluded});
+    if (req.body.expectedMultiplier !== undefined && req.body.expectedMultiplier !== multiplier)
+      throw fail(409,'计分规则已更新，请刷新后重新选择。');
     const token = randomUUID();
     db.prepare('INSERT OR REPLACE INTO province_runs VALUES(?,?,?,?,?)')
-      .run(user.id,token,challenge.id,JSON.stringify({tags,excluded}),Date.now());
-    res.json({challenge,token,tags,excluded});
+      .run(user.id,token,challenge.id,JSON.stringify({tags,excluded,multiplier}),Date.now());
+    res.json({challenge,token,tags,excluded,multiplier});
   }));
   router.post('/challenges/:id/finish',route((req,res,user) => {
     const challenge = find(String(req.params.id));
@@ -71,11 +77,23 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
     if (!Number.isSafeInteger(correct) || correct < 0 || correct > elapsedMs/450+1)
       throw fail(400,'答题记录无效。');
     const run: Run = { ...JSON.parse(String(row.settings)), challenge, token };
-    const score = rounded(correct * challengeMultiplier(challenge, run));
-    if (correct) db.prepare(`INSERT INTO province_scores VALUES(?,?,?,?) ON CONFLICT(challenge,player)
-      DO UPDATE SET score=excluded.score, achieved=excluded.achieved WHERE excluded.score>province_scores.score`)
-      .run(challenge.id,user.id,score,Date.now());
-    db.prepare('DELETE FROM province_runs WHERE player=?').run(user.id);
+    // Older in-progress games have no saved multiplier.
+    const multiplier = run.multiplier ?? challengeMultiplier(challenge, run);
+    const score = rounded(correct * multiplier);
+    const achieved = Date.now();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const best = correct && db.prepare(`INSERT INTO province_scores VALUES(?,?,?,?) ON CONFLICT(challenge,player)
+        DO UPDATE SET score=excluded.score, achieved=excluded.achieved WHERE excluded.score>province_scores.score`)
+        .run(challenge.id,user.id,score,achieved);
+      if (best && best.changes) db.prepare('INSERT OR REPLACE INTO province_best_details VALUES(?,?,?,?,?,?)')
+        .run(challenge.id,user.id,row.settings,correct,multiplier,achieved);
+      db.prepare('DELETE FROM province_runs WHERE player=?').run(user.id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
     res.json({score});
   }));
 }

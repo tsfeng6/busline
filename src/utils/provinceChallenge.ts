@@ -1,4 +1,5 @@
-import { contestRules, gameNames, MAX_MULTIPLIER } from './contestRules';
+import { contestRules, gameNames } from './contestRules';
+import { MAX_MULTIPLIER } from './scoreLimit';
 import { PROVINCE_CITIES } from '../data/provinceCities';
 
 export const CHALLENGE_TOTAL_TIME_SECONDS = 30 * 60;
@@ -9,7 +10,7 @@ export type Challenge = {
   start: number; end: number; ended: boolean;
 };
 export type Settings = { tags: string[]; excluded: string[] };
-export type Run = Settings & { challenge: Challenge; token: string };
+export type Run = Settings & { challenge: Challenge; token: string; multiplier?: number };
 export const names = (c: Challenge) => c.modes.map(mode => gameNames[mode]).join(' · ');
 export const phase = (c: Challenge, now = Date.now()) =>
   c.ended || now >= c.end ? '已结束' : now < c.start ? '未开始' : '进行中';

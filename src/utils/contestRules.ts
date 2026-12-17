@@ -1,3 +1,4 @@
+import { MAX_MULTIPLIER } from './scoreLimit';
 import type { GameMode } from './offlineGame';
 
 export const gameNames = {
@@ -31,7 +32,7 @@ export const testChallenge = {
   id: 'busline-test', title: '巴士猜线测试挑战赛', status: 'ended', regions: contestRegions,
 } as const;
 
-export const MAX_MULTIPLIER = 50;
+export { MAX_MULTIPLIER } from './scoreLimit';
 
 export const contestPrompts = {
   line: '请根据公交线网猜线路。', station: '请根据地图上标记的位置猜公交站。', accessibility: '请根据经过目标站的线路猜公交站。',

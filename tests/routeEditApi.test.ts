@@ -132,9 +132,11 @@ test('editing requires login, and review requires both role and matching city pe
       assert.equal((await (await manage('rename',id,{name:'湖南赛'})).json()).challenges[0].name,'湖南赛');
       const play = (part:string,body:unknown) => request('author','/challenges/'+id+'/'+part,'POST',body);
       const settings = {tags:['expand'],excluded:[]};
-      const {token} = await (await play('start',settings)).json();
+      assert.equal((await play('start',{...settings,expectedMultiplier:6})).status,409);
+      const {token,multiplier} = await (await play('start',{...settings,expectedMultiplier:2})).json();
+      assert.equal(multiplier,2);
       assert.ok(token);
-      assert.equal((await (await play('finish',{token,correct:1})).json()).score,2);
+      assert.equal((await (await play('finish',{token,correct:1,multiplier:6})).json()).score,2);
       assert.equal((await play('finish',{token,correct:1})).status,409);
       assert.equal((await manage('end',id)).status,200);
       assert.equal((await play('start',settings)).status,409);

@@ -96,7 +96,8 @@ function ChallengeSetup({
     setBusy(true);
     setError('');
     try {
-      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: settings });
+      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: { ...settings, expectedMultiplier: totalMultiplier } });
+      if (run.multiplier !== totalMultiplier) throw Error('计分规则已更新，请刷新后重新选择。');
       onStart(run);
     } catch (e) {
       setError((e as Error).message);

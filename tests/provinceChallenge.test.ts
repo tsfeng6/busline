@@ -95,3 +95,11 @@ test('cleanCountySeatName removes 区委区/市委市/县委县 and invalid 1-ch
   assert.equal(cleanCountySeatName('九原区', '包头市'), '九原区');
   assert.equal(cleanCountySeatName('海淀区', '北京市'), '海淀区');
 });
+
+test('Beijing leaderboard uses the same 24x as playing all 46 questions', () => {
+  const beijing: Challenge = {...challenge, province:'北京市', provinces:['北京市'], modes:['line','station','accessibility']};
+  const config = {tags:['expand','no-base','no-stops','hints-0','nearby'],excluded:[]};
+  assert.ok(validSettings(beijing,config));
+  assert.equal(46*challengeMultiplier(beijing,config),1104);
+  for(const mode of beijing.modes) assert.equal(challengeRules(mode,config,beijing).multiplier,24);
+});
