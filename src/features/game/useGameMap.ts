@@ -247,6 +247,20 @@ export function useGameMap({
           });
           markerGroupRef.current.addOverlays(netStopMarkers);
         }
+        if (item.mode === 'county' && item.countyWindow?.center && markerGroupRef.current) {
+          const gov = new AMap.CircleMarker({
+            center: item.countyWindow.center,
+            radius: 9,
+            fillColor: '#dc2626',
+            fillOpacity: 1,
+            strokeColor: '#ffffff',
+            strokeWeight: 2.5,
+            zIndex: 96,
+          });
+          gov.on('mouseover', () => setReviewHoveredStop(`县级政府：${item.targetCity}`));
+          gov.on('click', () => setReviewHoveredStop(`县级政府：${item.targetCity}`));
+          markerGroupRef.current.addOverlay(gov);
+        }
         mapInstance.setFitView([netOverlay], false, [48, 170, 36, 36]);
       } else if (item.fallbackCenter) {
         mapInstance.setZoomAndCenter(13, item.fallbackCenter);

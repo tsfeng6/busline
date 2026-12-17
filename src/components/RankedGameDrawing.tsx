@@ -24,6 +24,14 @@ export function RankedGameDrawing({ drawing }: { drawing: RankedPuzzle['drawing'
         <circle key={`${index}-last`} cx={last[0]} cy={last[1]} r="5" fill="#ef4444" stroke="white" />,
       ])}
       {drawing.target && <circle cx={drawing.target[0]} cy={drawing.target[1]} r="9" fill="#ef4444" stroke="white" strokeWidth="2" />}
+      {drawing.county && (
+        <g aria-label="县级政府位置">
+          <circle cx="500" cy="500" r="14" fill="#ef4444" fillOpacity="0.18" />
+          <circle cx="500" cy="500" r="7.5" fill="#dc2626" stroke="#ffffff" strokeWidth="2.5" />
+          <rect x="466" y="514" width="68" height="24" rx="12" fill="#ffffff" fillOpacity="0.92" stroke="#fca5a5" strokeWidth="1.5" />
+          <text x="500" y="530.5" textAnchor="middle" fontSize="13" fontWeight="700" fill="#b91c1c">县政府</text>
+        </g>
+      )}
     </svg>
   </div>;
 }

@@ -1,6 +1,6 @@
 import type { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { challengeRules, phase, rounded, roundMode, validChallenge, validSettings, type Challenge, type Run } from '../../utils/provinceChallenge';
+import { challengeMultiplier, challengeProvinces, phase, rounded, validChallenge, validSettings, type Challenge, type Run } from '../../utils/provinceChallenge';
 import { fail } from './auth';
 import type { RouteEditContext } from './context';
 
@@ -23,8 +23,9 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
     const { action, id, config } = req.body ?? {};
     if (action === 'create') {
       if (!validChallenge(config) || config.end <= Date.now()) throw fail(400,'请检查名称、时间、地区和游戏模式。');
-      const { name, type, province, modes, start, end } = config;
-      const next = { id: randomUUID(), name: name.trim(), type, province, modes, start, end, ended: false };
+      const provinces = challengeProvinces(config);
+      const { name, type, modes, start, end } = config;
+      const next: Challenge = { id: randomUUID(), name: name.trim(), type, province: provinces[0], provinces, modes, start, end, ended: false };
       db.prepare('INSERT INTO province_challenges(id,config) VALUES(?,?)').run(next.id,JSON.stringify(next));
     } else {
       if (typeof id !== 'string') throw fail(400,'请选择挑战。');
@@ -68,14 +69,11 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
     if (!Number.isSafeInteger(correct) || correct < 0 || correct > (Date.now()-Number(row.started))/450+1)
       throw fail(400,'答题记录无效。');
     const run: Run = { ...JSON.parse(String(row.settings)), challenge, token };
-    const points = challenge.modes.map(m => challengeRules(m,run).multiplier);
-    const n = points.length;
-    let score = Math.floor(correct/n)*points.reduce((a,b) => a+b,0);
-    for (let i = correct-correct%n; i < correct; i++) score += challengeRules(roundMode(run,i),run).multiplier;
+    const score = rounded(correct * challengeMultiplier(challenge, run));
     if (correct) db.prepare(`INSERT INTO province_scores VALUES(?,?,?,?) ON CONFLICT(challenge,player)
       DO UPDATE SET score=excluded.score, achieved=excluded.achieved WHERE excluded.score>province_scores.score`)
-      .run(challenge.id,user.id,rounded(score),Date.now());
+      .run(challenge.id,user.id,score,Date.now());
     db.prepare('DELETE FROM province_runs WHERE player=?').run(user.id);
-    res.json({score:rounded(score)});
+    res.json({score});
   }));
 }

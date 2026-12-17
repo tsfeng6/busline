@@ -27,7 +27,7 @@ export async function createSimulationQuestion(
     JSON.stringify(catalog.map(item => [item.city, item.capturedAt, item.countySeats.map(seat => seat.name)])), 0,
   )().toString(36);
   if (mode === 'county') {
-    const seats = catalog.filter(item => item.province === province).flatMap(item => item.countySeats);
+    const seats = (province ? catalog.filter(item => item.province === province) : catalog).flatMap(item => item.countySeats);
     const available = seats.filter(seat => seat.name !== previous);
     const names = seats.map(seat => seat.name);
     for (const seat of shuffle(available.length ? available : seats, random)) {

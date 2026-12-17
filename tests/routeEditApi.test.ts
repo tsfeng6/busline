@@ -134,7 +134,7 @@ test('editing requires login, and review requires both role and matching city pe
       const settings = {tags:['expand'],excluded:[]};
       const {token} = await (await play('start',settings)).json();
       assert.ok(token);
-      assert.equal((await (await play('finish',{token,correct:1})).json()).score,1);
+      assert.equal((await (await play('finish',{token,correct:1})).json()).score,2);
       assert.equal((await play('finish',{token,correct:1})).status,409);
       assert.equal((await manage('end',id)).status,200);
       assert.equal((await play('start',settings)).status,409);

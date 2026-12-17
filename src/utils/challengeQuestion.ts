@@ -1,13 +1,14 @@
 import { shuffle } from './offlineGame';
 import type { PublishedCity } from './localTransit';
-import { cityLabel, type Run, type Mode } from './provinceChallenge';
+import { challengeProvinces, cityLabel, type Run, type Mode } from './provinceChallenge';
 import type { OfflineQuestion } from './offlineGame';
 
 export async function challengeQuestion(
   run: Run, mode: Mode, catalog: PublishedCity[], signal: AbortSignal,
   draw: (city: string, pool: PublishedCity[]) => Promise<OfflineQuestion>,
 ) {
-  const pool = catalog.filter(c => c.province === run.challenge.province && !run.excluded.includes(cityLabel(c.city)));
+  const provinces = challengeProvinces(run.challenge);
+  const pool = catalog.filter(c => provinces.includes(c.province) && !run.excluded.includes(cityLabel(c.city)));
   if (!pool.length) throw Error('没有可用城市，请调整排除范围。');
   if (mode === 'county') return draw('',pool);
   for (const row of shuffle(pool)) {

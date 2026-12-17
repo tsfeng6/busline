@@ -1,4 +1,4 @@
-import { provinceForCity, type PublishedCity } from './localTransit';
+import { cleanCountySeatName, provinceForCity, type PublishedCity } from './localTransit';
 export const TRANSIT_STOP_RADIUS = 5.5;
 export const CITY_DETAIL_ZOOM = 13;
 const DEFAULT_DETAIL_STROKE_PX = 3.75;
@@ -111,6 +111,14 @@ export function validTileIndex(value:any):value is OverviewTileIndex {
 export function normalizeQuizCatalog(input: unknown[]): PublishedCity[] {
  return input.filter(validCityOverview).map(city=>({...city,
   province:city.province||provinceForCity(city.city),
-  countySeats:(Array.isArray(city.countySeats)?city.countySeats:[]).filter(seat=>typeof seat.name==='string'&&seat.source==='government-stop'&&Array.isArray(seat.center)&&seat.center.length===2&&seat.center.every(Number.isFinite)).map(seat=>({...seat,city:city.city})),
+  countySeats: [...new Map(
+    (Array.isArray(city.countySeats) ? city.countySeats : [])
+      .filter(seat => typeof seat.name === 'string' && seat.source === 'government-stop' && Array.isArray(seat.center) && seat.center.length === 2 && seat.center.every(Number.isFinite))
+      .map(seat => {
+        const cleaned = cleanCountySeatName(seat.name, city.city);
+        return cleaned ? [cleaned, { ...seat, name: cleaned, city: city.city }] as const : null;
+      })
+      .filter((entry): entry is readonly [string, NonNullable<CityOverview['countySeats']>[number]] => Boolean(entry)),
+  ).values()],
  }));
 }

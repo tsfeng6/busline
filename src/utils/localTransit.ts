@@ -20,15 +20,41 @@ export function eligibleGameLines(lines:BusLine[],difficulty:string){
  for(const line of lines)if(line.path?.length>1&&regularGameRoute(line.name)&&!found.has(routeName(line.name)))found.set(routeName(line.name),line);
  return [...found.values()];
 }
+const INVALID_COUNTY_NAME_RE = /^(?:地区|新区|自治县|自治旗|自治区|自治州|市辖区|行政区|(?:老|旧|原|新)?(?:县|区|旗|市))$/;
+const HISTORICAL_COUNTY_RE = /^(?:老县|老区|老市|原市|原县|原区)$|老县$|旧[\u4e00-\u9fff]+市$/;
+
+export function cleanCountySeatName(rawName: string, city: string): string | null {
+  let name = String(rawName ?? '').trim();
+  if (!name) return null;
+  // Clean "湖滨区委区" / "川汇区区委区" -> "湖滨区" / "川汇区", and reject bare "区委区" / "市委市" / "县委县" / "旗委旗"
+  name = name.replace(/([县区旗市])?\1?委[县区旗市]$/, '$1');
+  const province = provinceForCity(city);
+  if (province && name.startsWith(province) && name.length > province.length + 1) {
+    name = name.slice(province.length);
+  }
+  const prefix = canonical(city);
+  if (prefix && name.startsWith(prefix) && canonical(name) !== prefix) {
+    const rest = name.slice(prefix.length).replace(/^市/, '');
+    if (rest.length >= 2) name = rest;
+  }
+  if (
+    name.length < 2
+    || /开发区|高新区|经开区|工业园|产业园/.test(name)
+    || INVALID_COUNTY_NAME_RE.test(name)
+    || HISTORICAL_COUNTY_RE.test(name)
+    || provinceForCity(name)
+  ) {
+    return null;
+  }
+  return name;
+}
+
 export function savedCountySeats(data:CityDataset):CountySeat[]{
  const seats=new Map<string,CountySeat>();
  for(const stop of [...data.stops,...data.lines.flatMap(line=>line.via_stops||[])]){
-  let name=stop.name.match(/([\u4e00-\u9fff]{1,12}(?:县|区|旗|市))(?:人民)?政府/)?.[1];
-  const province=provinceForCity(data.city);
-  if(province&&name?.startsWith(province)&&name!==province)name=name.slice(province.length);
-  const prefix=canonical(data.city);
-  if(name?.startsWith(prefix)&&canonical(name)!==prefix)name=name.slice(prefix.length).replace(/^市/,'');
-  if(!name||/开发区|高新区|经开区|工业园|产业园/.test(name)||/^(地区|新区|自治县|自治旗|自治区|自治州|市辖区|行政区)$/.test(name)||provinceForCity(name))continue; // Named prefecture governments are not county seats.
+  const raw=stop.name.match(/([\u4e00-\u9fff]{1,12}(?:县|区|旗|市))(?:人民)?政府/)?.[1];
+  const name=raw?cleanCountySeatName(raw,data.city):null;
+  if(!name)continue;
   if(!seats.has(name))seats.set(name,{name,city:data.city,center:[stop.location.lng,stop.location.lat],source:'government-stop'});
  }
  return [...seats.values()];

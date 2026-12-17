@@ -1,4 +1,4 @@
-import { challengeRules, groups, roundMode, rounded, type Run, type Mode } from '../../utils/provinceChallenge';
+import { challengeCities, challengeExclusionFactor, challengeProvinceLabel, challengeRules, groups, roundMode, rounded, type Run, type Mode } from '../../utils/provinceChallenge';
 import { challengeQuestion } from '../../utils/challengeQuestion';
 import { routeEditRequest } from '../../utils/routeEditClient';
 import { useGameCatalog } from './useGameCatalog';
@@ -299,7 +299,7 @@ export function useGameSession({
     if (contestResultLocked || gameLoading || (gameState === 'playing' && isMinigameActiveRef.current)) return;
     const tags = run ? run.tags : isCombinedArea(city)
       ? simulationTags.filter(id => id !== 'all-city') : simulationTags;
-    const rules = run ? challengeRules(roundMode(run,0),run) : contestRules(mode, tags);
+    const rules = run ? challengeRules(roundMode(run,0),run,run.challenge) : contestRules(mode, tags);
     const activeProv = province ?? (mode === 'county' ? gameCountyProvince : gameProvince);
     if (competitive && (!gameAccountEnabled || !gameAccount || !gameAccessToken)) {
       openSignIn();
@@ -310,7 +310,7 @@ export function useGameSession({
       catalog: !gameCatalogLoading && !gameCatalogError && gameCatalog.length ? gameCatalog : undefined,
     };
     activeContestRef.current = run ? {
-      run, scope: run.challenge.province, correctCount: 0, submitting: false, saved: false,
+      run, scope: challengeProvinceLabel(run.challenge), correctCount: 0, submitting: false, saved: false,
     } : null;
     setGameDataError('');
     setGameHint(null);
@@ -340,7 +340,11 @@ export function useGameSession({
     setGameElapsedMs(0);
     setPlayedContestTags(run ? [
       ...groups.flatMap(g => g.tags).filter(tag => tags.includes(tag.id)),
-      ...run.excluded.map(city => ({ id: city, label: '排除'+city, factor: 0.95 })),
+      ...(run.excluded.length ? [{
+        id: 'excluded-cities',
+        label: `排除 ${run.excluded.length} 城`,
+        factor: challengeExclusionFactor(run.excluded.length, challengeCities(run.challenge).length),
+      }] : []),
     ] : contestTagGroups(mode).flatMap(group => group.tags.filter(tag => tags.includes(tag.id))));
     setGameScore(0);
     setGameHints({ remaining: rules.hintLimit, usedOnQuestion: 0 });
@@ -365,7 +369,7 @@ export function useGameSession({
     if (run) {
       mode = roundMode(run,qNum-1);
       setGameMode(mode);
-      gameRulesRef.current = challengeRules(mode,run);
+      gameRulesRef.current = challengeRules(mode,run,run.challenge);
       setMapMode(gameRulesRef.current.showBasemap ? 'normal' : 'blank');
     }
     const rules = gameRulesRef.current;
@@ -392,7 +396,7 @@ export function useGameSession({
       const catalog = runData.catalog ?? await loadPublishedCities();
       controller.signal.throwIfAborted();
       runData.catalog = catalog;
-      const province = run?.challenge.province ?? (mode === 'county' ? contest?.scope ?? provinceOverride ?? gameCountyProvince : gameProvince);
+      const province = run ? '' : (mode === 'county' ? contest?.scope ?? provinceOverride ?? gameCountyProvince : gameProvince);
       const draw = (target: string, pool: PublishedCity[]) => createSimulationQuestion(mode, target, province, rules, prevAnswer ?? '', pool,
         async targetCity => {
           // Large snapshots can exceed the shared map cache budget. Keep only

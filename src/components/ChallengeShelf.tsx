@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Trophy } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { gameNames, testChallenge } from '../utils/contestRules';
-import { availableGroups, cityLabel, challengeRules, dateText, municipality, names, phase, rounded,
+import { availableGroups, challengeCities, challengeExclusionFactor, challengeMultiplier, challengeProvinceLabel, challengeProvinces, cityLabel, dateText, names, phase, rounded,
   type Challenge, type Run, type Settings } from '../utils/provinceChallenge';
 import { routeEditRequest } from '../utils/routeEditClient';
 import type { PublishedCity } from '../utils/localTransit';
@@ -30,9 +30,14 @@ function ChallengeSetup({ item, open, catalog, onStart, loggedIn, login }: Omit<
   const [failed,setFailed] = useState(false);
   const {closed} = useMaintenance();
   const blocked = item.modes.find(m => closed.includes(m));
-  const cities = [...new Set(catalog.filter(row=>row.province===item.province).map(row=>cityLabel(row.city)))];
+  const provinces = challengeProvinces(item);
+  const provinceText = challengeProvinceLabel(item);
+  const allCities = challengeCities(item);
+  const cities = [...new Set(catalog.filter(row=>provinces.includes(row.province)).map(row=>cityLabel(row.city)))];
+  const exclusionFactor = challengeExclusionFactor(settings.excluded.length, allCities.length);
+  const totalMultiplier = challengeMultiplier(item, settings, allCities.length);
   const missingCounty = item.modes.includes('county') && new Set(catalog
-    .filter(row=>row.province===item.province && !settings.excluded.includes(cityLabel(row.city)))
+    .filter(row=>provinces.includes(row.province) && !settings.excluded.includes(cityLabel(row.city)))
     .flatMap(row=>row.countySeats.map(seat=>seat.name))).size<2;
   useEffect(()=>{
     const controller = new AbortController();
@@ -53,11 +58,13 @@ function ChallengeSetup({ item, open, catalog, onStart, loggedIn, login }: Omit<
   return <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
     <section className="space-y-5 rounded-3xl border border-slate-200 bg-m3-surface p-5 sm:p-7">
       <div><h2 className="break-all text-xl font-black text-m3-primary">{item.name}</h2>
-        <p className="mt-1 text-sm text-slate-600">{item.province} · {dateText(item.start)} — {dateText(item.end)}（北京时间）</p></div>
-      <div className="flex flex-wrap gap-2">{item.modes.map(m=><span key={m} className="rounded-lg bg-m3-primary-container px-3 py-2 text-sm font-bold text-m3-primary">
-        {gameNames[m]} · {rounded(challengeRules(m,settings).multiplier)}×</span>)}</div>
+        <p className="mt-1 text-sm text-slate-600">{provinceText} · {dateText(item.start)} — {dateText(item.end)}（北京时间）</p></div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-lg bg-m3-primary px-3 py-2 text-sm font-black text-white">当前倍率 · {rounded(totalMultiplier)}×</span>
+        {item.modes.map(m=><span key={m} className="rounded-lg bg-m3-primary-container px-3 py-2 text-sm font-bold text-m3-primary">{gameNames[m]}</span>)}
+      </div>
       {open && (blocked ? <MaintenanceNotice feature={blocked}/> : <>
-        <p className="text-sm text-slate-600">每题 5 分钟 · 答错或超时结束 · 每题仅计算适用标签</p>
+        <p className="text-sm text-slate-600">每题 5 分钟 · 答错或超时结束 · 统一按当前倍率计分（默认 1×）</p>
         {availableGroups(item).map(group=><fieldset key={group.label}>
           <legend className="mb-2 text-sm font-bold">{group.label}</legend>
           <div className="flex flex-wrap gap-2">{group.tags.map(t=>{
@@ -71,8 +78,8 @@ function ChallengeSetup({ item, open, catalog, onStart, loggedIn, login }: Omit<
             </button>;
           })}</div>
         </fieldset>)}
-        {!municipality(item.province) && cities.length>1 && <fieldset>
-          <legend className="mb-2 text-sm font-bold">排除城市 · 每座 0.95× <span className="font-normal text-slate-500">剩余 {cities.length-settings.excluded.length} 城</span></legend>
+        {allCities.length>1 && cities.length>1 && <fieldset>
+          <legend className="mb-2 text-sm font-bold">排除城市 · 按数量均分（最高 0.5×，当前 {rounded(exclusionFactor)}×） <span className="font-normal text-slate-500">剩余 {cities.length-settings.excluded.length} 城</span></legend>
           <div className="flex flex-wrap gap-2">{cities.map(city=>{
             const off=settings.excluded.includes(city);
             return <button key={city} type="button" aria-pressed={off} className={chip(off)+(off?' line-through':'')}
@@ -142,7 +149,7 @@ export function ChallengeShelf(props: Props) {
           return <button type="button" key={c?.id??testChallenge.id} onClick={()=>select(c?.id??testChallenge.id)}
             className={'group flex min-h-96 w-[min(82vw,20rem)] shrink-0 snap-start flex-col overflow-hidden rounded-[28px] border text-left shadow-sm transition hover:shadow-lg '+(open?'border-blue-700 bg-m3-primary text-white':'border-slate-200 bg-m3-surface text-slate-800')}>
             <span className="flex w-full items-center justify-between px-6 pt-6 text-xs font-bold">
-              {c?c.province+' · 省级综合挑战赛':'巴士猜线 · 历史归档'}
+              {c?challengeProvinceLabel(c)+' · 省级综合挑战赛':'巴士猜线 · 历史归档'}
               <span className={'rounded-full px-2.5 py-1 '+(open?'bg-white text-blue-800':status==='已结束'?'bg-slate-200 text-slate-600':'bg-blue-100 text-blue-800')}>{status}</span>
             </span>
             <span className="mt-6 break-all px-6 text-2xl font-black">{c?.name??testChallenge.title}</span>
