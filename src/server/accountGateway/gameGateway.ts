@@ -776,7 +776,8 @@ export async function handleGameGateway(
         : { number, ...prepared });
     }
     const question = issued.question;
-    const promptText = contestPrompts[current.game as GameName];
+    const promptText = ('promptText' in question && typeof question.promptText === 'string' && question.promptText)
+      || contestPrompts[current.game as GameName];
     const { correctAnswer, isFillIn } = unlock(question, issued.number);
     const sealed = sealAnswer(
       {

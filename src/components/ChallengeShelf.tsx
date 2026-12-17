@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Clock, SlidersHorizontal, Trophy } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { gameNames, testChallenge } from '../utils/contestRules';
 import {
   availableGroups,
@@ -387,6 +387,156 @@ function ChallengeSetup({
   );
 }
 
+type BoardEntry = { name: string; score: number };
+
+function useChallengeBoard(id?: string) {
+  const [board, setBoard] = useState<BoardEntry[]>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!id) {
+      setBoard(undefined);
+      setFailed(false);
+      return;
+    }
+    const controller = new AbortController();
+    setBoard(undefined);
+    setFailed(false);
+    routeEditRequest<{ entries: BoardEntry[] }>(`/challenges/${id}/board`, undefined, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setBoard(result.entries); })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [id]);
+  return { board, failed };
+}
+
+function ChallengeCard({
+  item, id, open, status, provinces, catalog, reducedMotion, onSelect,
+}: {
+  item: Challenge | null;
+  id: string;
+  open: boolean;
+  status: string;
+  provinces: string[];
+  catalog: PublishedCity[];
+  reducedMotion: boolean;
+  onSelect: () => void;
+}) {
+  const { board, failed } = useChallengeBoard(item?.id);
+  const entries = board?.slice(0, 10) ?? [];
+  return (
+    <motion.button
+      type="button"
+      layoutId={reducedMotion ? undefined : `challenge-card-${id}`}
+      transition={SPRING}
+      whileHover={reducedMotion ? undefined : { y: -4 }}
+      whileTap={reducedMotion ? undefined : { scale: 0.985 }}
+      onClick={onSelect}
+      className={`group flex h-[35rem] w-[min(88vw,22rem)] shrink-0 snap-start flex-col overflow-hidden rounded-[28px] border text-left transition-shadow ${
+        open
+          ? 'border-[#23528f] bg-gradient-to-b from-[#2f66ad] to-[#23508c] text-white shadow-[0_18px_40px_-20px_rgba(35,80,140,0.65)] hover:shadow-[0_24px_48px_-18px_rgba(35,80,140,0.75)]'
+          : 'border-[#dfd8c8] bg-[#faf7f0] text-[#162743] shadow-xs hover:border-[#2b5fa3]/50 hover:shadow-md'
+      }`}
+    >
+      <span className="flex w-full items-center justify-between gap-2 px-6 pt-6 text-xs font-bold">
+        <span className={`truncate ${open ? 'text-blue-100' : 'text-slate-500'}`}>
+          {item ? challengeProvinceLabel(item) : '历史归档'}
+        </span>
+        <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+          open
+            ? 'bg-white text-[#23508c]'
+            : status === '已结束'
+              ? 'bg-[#e9e3d5] text-slate-600'
+              : 'bg-blue-100 text-blue-800'
+        }`}>
+          {status}
+        </span>
+      </span>
+
+      <span className="mt-3 line-clamp-2 break-words px-6 text-2xl font-black leading-tight tracking-tight">
+        {item?.name ?? testChallenge.title}
+      </span>
+
+      <motion.span
+        layoutId={reducedMotion ? undefined : `challenge-map-${id}`}
+        transition={SPRING}
+        className="flex w-full items-center justify-center px-5 pb-4 pt-2"
+      >
+        <ChallengeRegionMap
+          provinces={provinces}
+          catalog={catalog}
+          variant="card"
+          open={open}
+          compact
+          archive={!item}
+        />
+      </motion.span>
+
+      <span className={`relative -mt-4 mx-3 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border px-3 pb-1 pt-2 backdrop-blur-md ${
+        open
+          ? 'border-white/15 bg-[#173b6c]/55 text-white shadow-[0_18px_30px_-24px_rgba(0,0,0,0.55)]'
+          : 'border-[#e3dccb] bg-[#f4efe3]/95 text-[#162743]'
+      }`}>
+        <span className={`flex items-center justify-between pb-1 text-[10px] font-bold ${open ? 'text-blue-100/85' : 'text-slate-500'}`}>
+          <span>排行榜前十</span>
+          <span>{item ? (board ? `${entries.length} 人` : failed ? '读取失败' : '读取中') : '历史归档'}</span>
+        </span>
+        <span className="min-h-0 flex-1 overflow-y-auto pr-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {item ? (
+            entries.length ? entries.map((entry, index) => (
+              <span key={`${entry.name}-${index}`} className={`flex h-[1.2rem] items-center gap-2 border-b text-[11px] tabular-nums last:border-0 ${
+                open ? 'border-white/8' : 'border-[#e8e1d2]'
+              }`}>
+                <span className={`w-4 shrink-0 text-center text-[10px] font-black ${
+                  index === 0
+                    ? open ? 'text-amber-200' : 'text-amber-700'
+                    : index === 1
+                      ? open ? 'text-slate-200' : 'text-slate-500'
+                      : index === 2
+                        ? open ? 'text-orange-200' : 'text-orange-700'
+                        : open ? 'text-white/45' : 'text-slate-400'
+                }`}>
+                  {index + 1}
+                </span>
+                <span className={`min-w-0 flex-1 truncate font-semibold ${open ? 'text-white/95' : 'text-[#162743]'}`}>
+                  {entry.name}
+                </span>
+                <strong className={`shrink-0 font-black ${open ? 'text-white' : 'text-[#2b5fa3]'}`}>
+                  {entry.score}
+                </strong>
+              </span>
+            )) : (
+              <span className={`flex h-full items-center justify-center px-3 text-center text-[11px] font-semibold ${
+                open ? 'text-blue-100/70' : 'text-slate-500'
+              }`}>
+                {failed ? '榜单读取失败' : board ? '暂无成绩，等你来开局' : '正在读取榜单…'}
+              </span>
+            )
+          ) : (
+            <span className={`flex h-full items-center justify-center px-3 text-center text-[11px] font-semibold ${
+              open ? 'text-blue-100/70' : 'text-slate-500'
+            }`}>
+              进入查看历史榜单
+            </span>
+          )}
+        </span>
+      </span>
+
+      <span className="flex w-full items-center justify-between gap-2 border-t border-current/12 px-6 py-4 text-xs font-bold">
+        <span className={open ? 'text-blue-100' : 'text-slate-500'}>
+          {item
+            ? open
+              ? `${shortDate(item.end)} 截止`
+              : status === '未开始'
+                ? `${shortDate(item.start)} 开始`
+                : '查看排行榜'
+            : '查看榜单'}
+        </span>
+        <ArrowUpRight size={17} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+      </span>
+    </motion.button>
+  );
+}
+
 export function ChallengeShelf(props: Props) {
   const [selected, select] = useState(props.archive ? (testChallenge.id as string) : '');
   const [items, setItems] = useState<Challenge[]>([]);
@@ -394,6 +544,11 @@ export function ChallengeShelf(props: Props) {
   const [clock, setClock] = useState(Date.now);
   const rail = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
+
+  useLayoutEffect(() => {
+    if (selected) return;
+    if (rail.current) rail.current.scrollLeft = 0;
+  }, [selected, props.archive]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -493,66 +648,17 @@ export function ChallengeShelf(props: Props) {
                 const open = status === '进行中';
                 const provinces = c ? challengeProvinces(c) : [];
                 return (
-                  <motion.button
-                    type="button"
+                  <ChallengeCard
                     key={id}
-                    layoutId={reducedMotion ? undefined : `challenge-card-${id}`}
-                    transition={SPRING}
-                    whileHover={reducedMotion ? undefined : { y: -4 }}
-                    whileTap={reducedMotion ? undefined : { scale: 0.985 }}
-                    onClick={() => select(id)}
-                    className={`group flex min-h-[24rem] w-[min(82vw,19.5rem)] shrink-0 snap-start flex-col overflow-hidden rounded-[28px] border text-left transition-shadow ${
-                      open
-                        ? 'border-[#23528f] bg-gradient-to-b from-[#2f66ad] to-[#23508c] text-white shadow-[0_18px_40px_-20px_rgba(35,80,140,0.65)] hover:shadow-[0_24px_48px_-18px_rgba(35,80,140,0.75)]'
-                        : 'border-[#dfd8c8] bg-[#faf7f0] text-[#162743] shadow-xs hover:border-[#2b5fa3]/50 hover:shadow-md'
-                    }`}
-                  >
-                    <span className="flex w-full items-center justify-between gap-2 px-6 pt-6 text-xs font-bold">
-                      <span className={`truncate ${open ? 'text-blue-100' : 'text-slate-500'}`}>
-                        {c ? challengeProvinceLabel(c) : '历史归档'}
-                      </span>
-                      <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        open
-                          ? 'bg-white text-[#23508c]'
-                          : status === '已结束'
-                            ? 'bg-[#e9e3d5] text-slate-600'
-                            : 'bg-blue-100 text-blue-800'
-                      }`}>
-                        {status}
-                      </span>
-                    </span>
-
-                    <span className="mt-4 break-all px-6 text-2xl font-black tracking-tight">
-                      {c?.name ?? testChallenge.title}
-                    </span>
-
-                    <motion.span
-                      layoutId={reducedMotion ? undefined : `challenge-map-${id}`}
-                      transition={SPRING}
-                      className="my-auto flex w-full items-center justify-center px-5 py-4"
-                    >
-                      <ChallengeRegionMap
-                        provinces={provinces}
-                        catalog={props.catalog}
-                        variant="card"
-                        open={open}
-                        archive={!c}
-                      />
-                    </motion.span>
-
-                    <span className="flex w-full items-center justify-between gap-2 border-t border-current/12 px-6 py-4 text-xs font-bold">
-                      <span className={open ? 'text-blue-100' : 'text-slate-500'}>
-                        {c
-                          ? open
-                            ? `${shortDate(c.end)} 截止`
-                            : status === '未开始'
-                              ? `${shortDate(c.start)} 开始`
-                              : '查看排行榜'
-                          : '查看榜单'}
-                      </span>
-                      <ArrowUpRight size={17} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                    </span>
-                  </motion.button>
+                    item={c}
+                    id={id}
+                    open={open}
+                    status={status}
+                    provinces={provinces}
+                    catalog={props.catalog}
+                    reducedMotion={Boolean(reducedMotion)}
+                    onSelect={() => select(id)}
+                  />
                 );
               })}
             </div>
