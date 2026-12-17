@@ -1,6 +1,6 @@
 import type { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { challengeMultiplier, challengeProvinces, phase, rounded, validChallenge, validSettings, type Challenge, type Run } from '../../utils/provinceChallenge';
+import { CHALLENGE_TOTAL_TIME_SECONDS, challengeMultiplier, challengeProvinces, phase, rounded, validChallenge, validSettings, type Challenge, type Run } from '../../utils/provinceChallenge';
 import { fail } from './auth';
 import type { RouteEditContext } from './context';
 
@@ -66,7 +66,9 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
     const {token,correct} = req.body ?? {};
     const row = db.prepare('SELECT * FROM province_runs WHERE player=? AND challenge=?').get(user.id,challenge.id);
     if (!row || token !== row.token || phase(challenge) !== '进行中') throw fail(409,'本局已失效或挑战已结束。');
-    if (!Number.isSafeInteger(correct) || correct < 0 || correct > (Date.now()-Number(row.started))/450+1)
+    const elapsedMs = Date.now() - Number(row.started);
+    if (elapsedMs > (CHALLENGE_TOTAL_TIME_SECONDS + 45) * 1000) throw fail(409, '本局已超过 30 分钟总时长限制。');
+    if (!Number.isSafeInteger(correct) || correct < 0 || correct > elapsedMs/450+1)
       throw fail(400,'答题记录无效。');
     const run: Run = { ...JSON.parse(String(row.settings)), challenge, token };
     const score = rounded(correct * challengeMultiplier(challenge, run));

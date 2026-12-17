@@ -1,4 +1,4 @@
-import { challengeCities, challengeExclusionFactor, challengeProvinceLabel, challengeRules, groups, roundMode, rounded, type Run, type Mode } from '../../utils/provinceChallenge';
+import { CHALLENGE_TOTAL_TIME_SECONDS, challengeCities, challengeExclusionFactor, challengeProvinceLabel, challengeRules, groups, roundMode, rounded, type Run, type Mode } from '../../utils/provinceChallenge';
 import { challengeQuestion } from '../../utils/challengeQuestion';
 import { routeEditRequest } from '../../utils/routeEditClient';
 import { useGameCatalog } from './useGameCatalog';
@@ -327,7 +327,7 @@ export function useGameSession({
     if (!competitive) setGameCity(city);
     const timeLimit = rules.timeLimit;
     contestDeadlineRef.current = null;
-    totalTimeLimitRef.current = run ? null : getContestTotalTime(mode, competitive);
+    totalTimeLimitRef.current = run ? CHALLENGE_TOTAL_TIME_SECONDS : getContestTotalTime(mode, competitive);
     setContestTimeLeft(totalTimeLimitRef.current);
     gameTimeRemainingMsRef.current = competitive && !rules.perQuestion ? null : timeLimit * 1000;
     gameDeadlineRef.current = null;

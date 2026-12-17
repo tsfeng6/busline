@@ -1,6 +1,7 @@
 import { contestRules, gameNames } from './contestRules';
 import { PROVINCE_CITIES } from '../data/provinceCities';
 
+export const CHALLENGE_TOTAL_TIME_SECONDS = 30 * 60;
 export const modes = ['line', 'station', 'accessibility', 'county'] as const;
 export type Mode = typeof modes[number];
 export type Challenge = {
