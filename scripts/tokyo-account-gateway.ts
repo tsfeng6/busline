@@ -120,6 +120,10 @@ export function createTokyoAccountGateway(env: NodeJS.ProcessEnv, storage: strin
         res.status(404).json({ error: '接口不存在。' });
         return;
       }
+      if (req.method === 'POST' && (url.pathname === '/contest-results' || url.pathname.startsWith('/ranked-game-runs'))) {
+        res.status(410).json({ error: '巴士猜线测试挑战赛已结束。' });
+        return;
+      }
       const headers = new Headers();
       for (const [name, value] of Object.entries(req.headers)) {
         if (typeof value === 'string') headers.set(name, value);

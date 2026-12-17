@@ -5,7 +5,7 @@ export const gameNames = {
   city: '看线网猜城市', county: '看线网猜县城',
 } satisfies Record<GameMode, string>;
 
-export const contestSeason = 'S1';
+
 export const DEFAULT_LINE_MIN_KM = 8;
 
 export const contests = [
@@ -25,6 +25,10 @@ export const contestRegions = [
   { id: 'nationwide', title: '全国', contests: ['city'] },
   { id: 'hebei', title: '河北', provinceScope: '河北省', contests: ['county'] },
 ] as const;
+
+export const testChallenge = {
+  id: 'busline-test', title: '巴士猜线测试挑战赛', status: 'ended', regions: contestRegions,
+} as const;
 
 export const contestPrompts = {
   line: '请根据公交线网猜线路。', station: '请根据地图上标记的位置猜公交站。', accessibility: '请根据经过目标站的线路猜公交站。',

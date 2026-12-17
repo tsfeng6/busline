@@ -201,11 +201,11 @@ test('Tokyo blocks ranked play and profile writes for a banned account while kee
   });
   try {
     assert.equal((await request('/game-auth/me')).status, 200);
-    assert.equal((await request('/ranked-game-runs', {})).status, 403);
-    assert.equal((await request('/contest-results', {})).status, 403);
+    assert.equal((await request('/ranked-game-runs', {})).status, 410);
+    assert.equal((await request('/contest-results', {})).status, 410);
     assert.equal((await request('/game-profile', { displayName: '测试昵称' })).status, 403);
     db.prepare('DELETE FROM account_bans WHERE user_id=?').run(user);
-    assert.equal((await request('/ranked-game-runs', { game: 'city' })).status, 201);
+    assert.equal((await request('/ranked-game-runs', { game: 'city' })).status, 410);
   } finally {
     server.close();
     await once(server, 'close');

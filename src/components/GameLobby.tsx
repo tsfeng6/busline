@@ -2,7 +2,7 @@ import { TimeGameSetup } from '../features/game/TimeGame';
 import { ArrowLeft, ArrowUpRight, Gamepad2, History, Trophy } from 'lucide-react';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
-import { contestRegions, contestRules, contestSeason, contestTagGroups, contests, DEFAULT_LINE_MIN_KM, gameNames } from '../utils/contestRules';
+import { contestRegions, contestRules, testChallenge, contestTagGroups, contests, DEFAULT_LINE_MIN_KM, gameNames } from '../utils/contestRules';
 import { getContestLeaderboard, type LeaderboardEntry } from '../utils/gameAccount';
 import { getContestTotalTime } from '../utils/gameTimer';
 import { hasContestDistricts } from '../utils/contestQuestions';
@@ -175,7 +175,7 @@ function GameOptions(props: LobbyProps & { competitive: boolean }) {
 
 export function GameLobby(props: LobbyProps) {
   const [timeMode, setTimeMode] = useState(false);
-  const [showRules, setShowRules] = useState(false);
+
   const [boards, setBoards] = useState<Record<string, Board>>({});
   const [refresh, setRefresh] = useState(0);
   const reduceMotion = useReducedMotion();
@@ -222,7 +222,7 @@ export function GameLobby(props: LobbyProps) {
               key={division} type="button" aria-pressed={props.division === division}
               onClick={() => props.onDivision(division)} className={`workspace-control flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold sm:px-6 sm:text-sm ${props.division === division
                 ? 'bg-m3-primary text-m3-on-primary shadow-[0_2px_8px_-2px_rgba(52,109,179,0.45)]' : 'text-m3-primary hover:bg-m3-primary-container'}`}>
-              {division === 'contest' ? <><Trophy size={15} />竞赛</> : <><Gamepad2 size={15} />模拟</>}
+              {division === 'contest' ? <><Trophy size={15} />挑战</> : <><Gamepad2 size={15} />模拟</>}
             </button>)}
           </div>
         </nav>
@@ -234,13 +234,17 @@ export function GameLobby(props: LobbyProps) {
       </header>
       {competitive ? <>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-black text-m3-primary sm:text-xl">{contestSeason} 赛季</h2>
+          <h2 className="text-lg font-black text-m3-primary sm:text-xl">{testChallenge.title}
+            <span className="ml-2 inline-flex items-center gap-1.5 rounded-full bg-slate-200 px-2.5 py-1 align-middle text-xs font-semibold text-slate-600">
+              <span className="size-1.5 rounded-full bg-slate-500" />已结束
+            </span></h2>
           {region && <button type="button" onClick={() => props.onRegion(null)}
-            className={choice(false) + ' flex items-center gap-1.5'}><ArrowLeft size={16} />返回竞赛大厅</button>}
+            className={choice(false) + ' flex items-center gap-1.5'}><ArrowLeft size={16} />返回挑战</button>}
           {!region && props.reviewCount > 0 && <button type="button" onClick={props.onReview}
             className={choice(false) + ' flex items-center gap-1.5'}><History size={16} />复盘上局</button>}
         </div>
-        <LayoutGroup id={contestSeason}>
+        {!region && <p className="mb-4 text-sm text-slate-600">历史排行榜 · {testChallenge.regions.length} 个分区 · {contests.length} 张榜单</p>}
+        <LayoutGroup id={testChallenge.id}>
           {region ? <motion.article layoutId={reduceMotion ? undefined : `region-${region.id}`}
             key={region.id} className="contest-card grid items-start gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] sm:gap-5 sm:p-6"
             style={{ borderRadius: 24 }}>
@@ -252,7 +256,7 @@ export function GameLobby(props: LobbyProps) {
               <h2 className="text-3xl font-black tracking-tight text-white sm:text-4xl">{region.title}</h2>
               <div className="rounded-2xl bg-m3-surface p-3 text-m3-on-surface">
                 <div className="mb-2 flex items-center justify-between gap-2 px-1">
-                  <h3 className="text-sm font-black">竞赛排行榜</h3>
+                  <h3 className="text-sm font-black">历史排行榜</h3>
                   {props.accountEnabled && <button type="button" onClick={() => setRefresh(value => value + 1)}
                     className="rounded-lg px-2 py-1 text-xs font-bold text-m3-primary hover:bg-m3-primary-container">刷新</button>}
                 </div>
@@ -265,17 +269,9 @@ export function GameLobby(props: LobbyProps) {
                   })}
                 </div>
               </div>
-              {regionContests.length > 1 ? <div role="group" aria-label="竞赛项目" className="grid gap-2 sm:grid-cols-3">
-                {regionContests.map(contest => <button key={contest.id} type="button"
-                  aria-pressed={props.contest.id === contest.id} onClick={() => props.onContest(contest)}
-                  className={`rounded-xl border px-2 py-2.5 text-xs font-bold transition-colors sm:text-sm ${props.contest.id === contest.id
-                    ? 'border-m3-surface bg-m3-surface text-m3-primary'
-                    : 'border-white/40 bg-white/10 text-white hover:bg-white/20'}`}>{gameNames[contest.game]}</button>)}
-              </div> : <h3 className="text-base font-bold text-white">{gameNames[props.contest.game]}</h3>}
-              <GameOptions {...props} competitive />
             </motion.div>
           </motion.article> : <div className="workspace-enter grid gap-4 md:grid-cols-2 sm:gap-5">
-            {contestRegions.map(item => <motion.article key={item.id}
+            {testChallenge.regions.map(item => <motion.article key={item.id}
               layoutId={reduceMotion ? undefined : `region-${item.id}`} style={{ borderRadius: 24 }}
               className="contest-card contest-preview game-region-card group relative grid min-h-48 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3 p-4 sm:min-h-56 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-5 sm:p-5">
               <ContestCardOutline region={item.id} />
@@ -286,7 +282,7 @@ export function GameLobby(props: LobbyProps) {
                 </div>
                 <ArrowUpRight aria-hidden="true" size={24} className="ml-auto mt-auto pt-2 text-white/85 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-white" />
               </div>
-              <button type="button" aria-label={`展开${item.title}竞赛`} onClick={() => showRegion(item)}
+              <button type="button" aria-label={`查看${item.title}历史排行榜`} onClick={() => showRegion(item)}
                 className="absolute inset-0 z-10 rounded-[24px] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-m3-primary" />
             </motion.article>)}
           </div>}
@@ -309,11 +305,7 @@ export function GameLobby(props: LobbyProps) {
         </section>
         {timeMode && props.onTimeGame ? <TimeGameSetup city={props.city} start={props.onTimeGame} /> : <GameOptions {...props} competitive={false} />}
       </div>}
-      {competitive && <footer className="mt-7 space-y-1.5 rounded-2xl border border-m3-outline-variant/50 bg-m3-surface/75 px-4 py-3.5 text-xs leading-6 text-m3-secondary">
-        <p>1. 参与竞赛需要您登录巴士线路图账号。</p>
-        <p>2. 参与竞赛即代表您已知晓 <button type="button" aria-expanded={showRules} onClick={() => setShowRules(value => !value)} className="font-semibold text-m3-primary underline decoration-m3-primary/45 underline-offset-4 transition hover:text-[#285489]">《“巴士猜线”公平游戏条例》</button> 相关内容；若发现违规游戏行为，将取消竞赛资格。</p>
-        {showRules && <p className="mt-2 rounded-xl border border-m3-outline-variant/60 bg-m3-surface-container/70 p-3 text-m3-on-surface">请独立作答。禁止使用脚本自动答题、读取隐藏题目数据或篡改比赛成绩。违反条例的账号将失去竞赛资格。</p>}
-      </footer>}
+
     </div>
   </main>;
 }
