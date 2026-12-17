@@ -39,9 +39,9 @@ function shortcut(label: string, letter: string) {
 }
 
 const editorControl = 'workspace-control rounded-xl bg-m3-surface-container px-3 py-2 text-sm font-bold text-m3-on-surface hover:bg-m3-primary-container disabled:opacity-40';
-const toolGroup = 'inline-flex items-center gap-1 rounded-xl bg-m3-surface-container/75 p-1 border border-m3-outline-variant/50';
+const toolGroup = 'inline-flex items-center gap-1 rounded-xl bg-m3-surface-container-low p-1 border border-m3-outline-variant/70';
 const segBtn = (active: boolean, danger = false) =>
-  `workspace-control inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition disabled:opacity-35 ${
+  `workspace-control inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-35 ${
     active
       ? danger
         ? 'bg-red-600 text-white shadow-sm'
@@ -74,14 +74,14 @@ export function DrawingTools({
         disabled={isEditorDeleted || !edgeCount}
         aria-pressed={!isEditorDeleted && drawingSubMode === 'cut'}
         {...shortcut('切断两站间线路', 'X')}
-        className={`workspace-control inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-35 ${
+        className={`workspace-control inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-35 ${
           !isEditorDeleted && drawingSubMode === 'cut'
             ? 'border-red-600 bg-red-600 text-white shadow-sm'
-            : 'border-m3-outline-variant/50 bg-m3-surface-container/75 text-m3-on-surface hover:bg-red-50 hover:text-red-700'
+            : 'border-m3-outline-variant/70 bg-m3-surface-container-low text-m3-on-surface hover:bg-red-50 hover:text-red-700'
         }`}
       ><Scissors size={14}/><span>切断</span></button>
 
-      <button type="button" className={segBtn(false) + ' min-h-10 whitespace-nowrap rounded-xl border border-m3-outline-variant/50 bg-m3-surface-container/75'}
+      <button type="button" className={segBtn(false) + ' min-h-10 whitespace-nowrap rounded-xl border border-m3-outline-variant/70 bg-m3-surface-container-low'}
         onClick={handleAddStopAtSelected} disabled={isEditorDeleted || editorSubmitting || selectedPointIdx === null}
         aria-label="添加站点" {...shortcut('添加站点', 'P')}>
         <MapPin size={15}/>添加站点
@@ -127,7 +127,7 @@ export function DrawingTools({
             disabled={isEditorDeleted}
             aria-pressed={editorLineStatus === 'suspended'}
             onClick={() => setEditorLineStatus(s => s === 'suspended' ? 'normal' : 'suspended')}
-            className={`workspace-control rounded-lg px-2.5 py-1.5 text-xs font-bold transition disabled:opacity-35 ${
+            className={`workspace-control rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-35 ${
               editorLineStatus === 'suspended'
                 ? 'bg-slate-700 text-white shadow-sm'
                 : 'text-slate-700 hover:bg-slate-200/80'
@@ -137,7 +137,7 @@ export function DrawingTools({
             type="button"
             aria-pressed={isEditorDeleted}
             onClick={() => setEditorLineStatus(s => s === 'deleted' ? (wasSuspended ? 'suspended' : 'normal') : 'deleted')}
-            className={`workspace-control rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+            className={`workspace-control rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
               isEditorDeleted
                 ? 'bg-red-600 text-white shadow-sm'
                 : 'text-red-700 hover:bg-red-100/80'
@@ -147,14 +147,14 @@ export function DrawingTools({
       )}
 
       {/* Group 5: Actions */}
-      <div className="ml-auto inline-flex items-center gap-1.5">
-        <button type="button" className={groupIconBtn + ' bg-m3-surface-container/75 border border-m3-outline-variant/50'} onClick={openNoticeManually} disabled={isEditorDeleted} aria-label="绘制帮助" title="绘制帮助"><Info size={16}/></button>
+      <div className="ml-auto inline-flex flex-wrap items-center justify-end gap-1.5">
+        <button type="button" className={groupIconBtn + ' bg-m3-surface-container-low border border-m3-outline-variant/70'} onClick={openNoticeManually} disabled={isEditorDeleted} aria-label="绘制帮助" title="绘制帮助"><Info size={16}/></button>
         <button type="button" className="workspace-control rounded-xl bg-m3-primary px-3.5 py-2 text-xs font-bold text-m3-on-primary shadow-sm disabled:opacity-40"
           onClick={handleOpenSubmitDialog} disabled={editorSubmitting}>线路信息</button>
         {showExitConfirm ? <>
           <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={onDiscard}>放弃</button>
           <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={() => setShowExitConfirm(false)}>继续</button>
-        </> : <button type="button" className={groupIconBtn + ' bg-m3-surface-container/75 border border-m3-outline-variant/50'} onClick={() => pointCount ? setShowExitConfirm(true) : endEditorDrawing()} aria-label="退出编辑" title="退出编辑"><X size={16}/></button>}
+        </> : <button type="button" className={groupIconBtn + ' bg-m3-surface-container-low border border-m3-outline-variant/70'} onClick={() => pointCount ? setShowExitConfirm(true) : endEditorDrawing()} aria-label="退出编辑" title="退出编辑"><X size={16}/></button>}
       </div>
     </div>
   </>;

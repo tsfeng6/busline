@@ -60,7 +60,7 @@ export function WorkspaceRouteMenu({ name, disabled, onOpen, onCreate, onRemove 
   return <>
     <button ref={button} type="button" disabled={disabled} title="更多操作"
       aria-label={`线路更多操作 · ${name}`} aria-expanded={open}
-      className="workspace-control relative z-20 shrink-0 rounded p-1 text-m3-secondary group-data-[active=true]:text-m3-on-primary"
+      className="workspace-control relative z-20 shrink-0 rounded-lg p-1.5 hover:bg-m3-primary-container text-m3-secondary group-data-[active=true]:text-m3-on-primary-container"
       onClick={() => { if (!open) onOpen(); setOpen(!open); }}><Ellipsis size={16}/></button>
     {open && createPortal(<div ref={panel} role="group" aria-label={`线路操作 · ${name}`}
       className="fixed z-[205] max-h-[calc(100dvh-12px)] min-w-40 overflow-y-auto rounded-xl border border-m3-outline-variant bg-m3-surface p-1 text-m3-on-surface shadow-lg">

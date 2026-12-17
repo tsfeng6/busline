@@ -281,7 +281,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
       </div>
     </aside> : <section className="editor-dock" aria-label="绘制工具">
       <div className="editor-dock-heading">
-        <div className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto sm:shrink-0">
+        <div className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto">
           <span className="editor-dock-icon">{loading ? <Loader2 size={19} className="animate-spin"/> : signedIn ? <PencilLine size={19}/> : <LockKeyhole size={18}/>}</span>
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-bold sm:text-base">{editing ? editorName || '新线路' : familyName || linkedRouteName || '线路绘制'}</h1>
@@ -289,7 +289,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
           </div>
         </div>
         {!signedIn && !loading && <button className={primary + ' shrink-0'} onClick={onSignIn}>登录</button>}
-        {signedIn && <div className="editor-dock-actions">
+        {signedIn && <div className="editor-dock-actions shrink-0">
           {user?.canManage && !editing && <button className={secondary}
             onClick={() => { setImportOpened(true); setDrawer('import'); }}><FileUp size={16}/>批量导入</button>}
           <button className={secondary} onClick={() => { setOpen(undefined); clearItem(); setDrawer('orders'); }}><ClipboardList size={16}/>我的提交</button>
@@ -300,7 +300,9 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
     </section>}
     {tab === 'draw' && <aside id="editor-workspace-panel" style={collapsed ? { display: 'none' } : undefined} aria-label="线路工作区" className="editor-review editor-family-directions editor-review-split workspace-enter flex flex-col">
       <div className="editor-review-heading editor-workspace-heading shrink-0">
-        <h2 className="text-sm font-extrabold">线路工作区</h2>
+        <h2 className="flex items-center gap-2 text-sm font-bold">线路工作区
+          {workspaceSteps.length > 0 && <span className="rounded-lg bg-m3-primary-container px-2 py-0.5 text-xs tabular-nums text-m3-on-primary-container">{workspaceSteps.length}</span>}
+        </h2>
         {signedIn && <div className="grid w-full grid-cols-2 gap-1.5">
           <button type="button" className="workspace-control editor-primary inline-flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-bold disabled:opacity-40"
             onClick={onDraw} disabled={!mapReady || submitting || openingDraft}><PencilLine size={15}/>绘制新线路</button>
@@ -308,18 +310,18 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
         </div>}
         <p className="editor-mobile-drawing-hint w-full text-xs font-medium text-m3-secondary">建议使用电脑进行绘制操作</p>
       </div>
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
+      <div className="editor-draft-list min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
         {signedIn && <>
           {!!workspaceSteps.length && <h3 className="text-xs font-bold text-m3-secondary">提交树</h3>}
-          <ol className="space-y-2 border-l border-m3-outline-variant pl-2">
+          <ol className="space-y-2">
           {workspaceSteps.map((step, index) => {
             const id = step.draft.localId;
-            const moveControls = <div className="relative z-20 flex items-center gap-1 px-1 text-m3-secondary group-data-[active=true]:text-m3-on-primary">
-              <span className="mr-auto text-xs">第 {index + 1} 步</span>
+            const moveControls = <div className="relative z-20 flex items-center gap-1 px-1 text-m3-secondary group-data-[active=true]:text-m3-on-primary-container">
+              <span className="mr-auto rounded-md bg-m3-surface-container px-1.5 py-0.5 text-xs font-semibold tabular-nums group-data-[active=true]:bg-m3-primary group-data-[active=true]:text-white">第 {index + 1} 步</span>
               <button type="button" aria-label={`上移第 ${index + 1} 步`} disabled={submitting || index === 0}
-                className="workspace-control p-1 disabled:opacity-40" onClick={() => onMoveStep(id, -1)}><ArrowUp size={14}/></button>
+                className="workspace-control rounded-md p-1.5 hover:bg-m3-primary-container disabled:opacity-40" onClick={() => onMoveStep(id, -1)}><ArrowUp size={14}/></button>
               <button type="button" aria-label={`下移第 ${index + 1} 步`} disabled={submitting || index === workspaceSteps.length - 1}
-                className="workspace-control p-1 disabled:opacity-40" onClick={() => onMoveStep(id, 1)}><ArrowDown size={14}/></button>
+                className="workspace-control rounded-md p-1.5 hover:bg-m3-primary-container disabled:opacity-40" onClick={() => onMoveStep(id, 1)}><ArrowDown size={14}/></button>
             </div>;
             if (step.type === 'station') {
               const draft = step.draft;
@@ -349,7 +351,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
             const previewId = 'd:' + draft.localId;
             const preview = previews.some(entry => entry.id === previewId);
             return <li key={draft.localId} data-active={active}
-              className="editor-workspace-card group relative rounded-xl border border-m3-outline-variant p-2 transition-colors data-[active=false]:hover:bg-m3-primary/8 data-[active=true]:border-m3-primary data-[active=true]:bg-m3-primary data-[active=true]:text-m3-on-primary">
+              className="editor-workspace-card group relative rounded-xl border border-m3-outline-variant p-2 transition-colors bg-m3-surface data-[active=false]:hover:border-morandi-400 data-[active=true]:border-m3-primary data-[active=true]:bg-morandi-50 data-[active=true]:text-m3-on-primary-container">
               <button type="button" className="workspace-control absolute inset-0 z-10 cursor-pointer rounded-xl text-m3-primary"
                 title={active ? '取消选中，查看线路图' : '切换编辑'}
                 aria-label={`${active ? '取消选中' : '切换编辑'} · ${draft.line.name}`} aria-pressed={active} disabled={!mapReady || submitting || openingDraft}
@@ -357,7 +359,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
               {moveControls}
               <div className="flex items-start justify-between gap-1">
                 <strong className="min-w-0 flex-1 break-words p-1 text-sm">{draft.line.name}</strong>
-                <button type="button" className="workspace-control relative z-20 shrink-0 rounded p-1 text-m3-primary group-data-[active=true]:text-m3-on-primary"
+                <button type="button" className="workspace-control relative z-20 shrink-0 rounded-lg p-1.5 hover:bg-m3-primary-container text-m3-primary group-data-[active=true]:text-m3-on-primary-container"
                   aria-label={`编辑线路信息 · ${draft.line.name}`} title="线路信息与证明材料"
                   disabled={!mapReady || submitting || openingDraft} onClick={() => { removePreview(previewId); onEditInfo(draft); }}><Edit3 size={16}/></button>
                 <WorkspaceRouteMenu name={draft.line.name} disabled={submitting || openingDraft || creatingBranch}
@@ -368,14 +370,14 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
                 <div className="editor-workspace-card-hours w-full">
                   <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription} departures={draft.line.departures} serviceCalendar={draft.line.serviceCalendar} compact/>
                 </div>
-                {(endpoints.start || endpoints.end) && <p className="w-full px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">
+                {(endpoints.start || endpoints.end) && <p className="w-full px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary-container">
                   {endpoints.start || '—'} → {endpoints.end || '—'}
                 </p>}
                 {(draft.line.busCategory || draft.line.stopMode) && (
                   <p className="w-full break-words px-1 text-xs">线路标签：{[draft.line.busCategory, draft.line.stopMode].filter(Boolean).join(' · ')}</p>
                 )}
                 {draft.line.routeNote && <p className="w-full break-words px-1 text-xs">线路备注：{draft.line.routeNote}</p>}
-                {draft.note && <p className="w-full break-words px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">
+                {draft.note && <p className="w-full break-words px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary-container">
                   本地备注：{draft.note}
                 </p>}
                 {draft.line.path.length >= 2 && !draft.workspace?.incomplete && !active &&
@@ -384,14 +386,14 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
                     <Eye size={13}/>{preview ? '取消预览' : '预览'}
                   </button>}
               </div>
-              {active && <p className="px-1 text-xs font-semibold">当前线路 · 点击取消选中</p>}
-              {draft.source && <p className="break-words px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">已被驳回，请重新修改{draft.rejectionReason && ` · ${draft.rejectionReason}`}</p>}
-              {draft.missingTarget ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">原线路方向已无法匹配。</p>
+              {active && <p className="mt-1 px-1 text-xs font-semibold text-m3-primary">当前线路 · 点击取消选中</p>}
+              {draft.source && <p className="break-words px-1 text-xs text-m3-error group-data-[active=true]:text-red-700">已被驳回，请重新修改{draft.rejectionReason && ` · ${draft.rejectionReason}`}</p>}
+              {draft.missingTarget ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-red-700">原线路方向已无法匹配。</p>
                 : issue ? <button type="button" disabled={!mapReady || submitting || openingDraft}
-                    className="workspace-control relative z-20 px-1 py-1 text-left text-xs font-semibold text-amber-800 underline underline-offset-2 group-data-[active=true]:text-m3-on-primary"
+                    className="workspace-control relative z-20 px-1 py-1 text-left text-xs font-semibold text-amber-800 underline underline-offset-2"
                     onClick={() => { removePreview(previewId); onLocateIssue(draft); }}>{issue.message}</button>
-                : draft.action === 'delete' ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-rose-100">申请删除</p>
-                : changed && <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary">{draft.fromCollected && !draft.line.suspended ? '基于采集数据修改 · 待核实走向' : '待提交'}</p>}
+                : draft.action === 'delete' ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-red-700">申请删除</p>
+                : changed && <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary-container">{draft.fromCollected && !draft.line.suspended ? '基于采集数据修改 · 待核实走向' : '待提交'}</p>}
             </li>;
           })}</ol>
           <ul className="space-y-2">
@@ -438,7 +440,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
         {branchNotice && <p role="status" className="editor-feedback">{branchNotice}</p>}
         {submitNotice && <p role="status" className="editor-feedback">{submitNotice}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={primary} disabled={submitting || openingDraft || workspaceBlocked || !readyCount}
+          <button type="button" className={primary + ' w-full'} disabled={submitting || openingDraft || workspaceBlocked || !readyCount}
             onClick={confirmSubmission}>{submitting ? '正在提交…' : '按顺序提交审核'}</button>
           {workspaceBlocked && <p className="text-xs text-m3-secondary">请先处理提交树中标注的问题。</p>}
         </div>
