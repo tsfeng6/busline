@@ -9,7 +9,7 @@ import {
   BUS_CATEGORY_GUIDELINES,
   STOP_MODES,
 } from '../../utils/routeTags';
-import { QQIcon } from '../../components/QQIcon';
+import { QQGroupLink } from '../../components/QQIcon';
 import { compressImageToBase64 } from '../../utils/compressImageToBase64';
 import type { useEditorSession } from '../editor/useEditorSession';
 import type { useAccountAndModals } from './useAccountAndModals';
@@ -20,7 +20,6 @@ const DrawingNotice = lazy(async () => ({ default: (await import('../editor/Draw
 const EditorScheduleFields = lazy(async () => ({ default: (await import('../editor/EditorScheduleFields')).EditorScheduleFields }));
 const StopNameDialog = lazy(async () => ({ default: (await import('../editor/StopNameDialog')).StopNameDialog }));
 const StationRenameDialog = lazy(async () => ({ default: (await import('../review/StationRenameDialog')).StationRenameDialog }));
-const GroupDialog = lazy(async () => ({ default: (await import('./GroupDialog')).GroupDialog }));
 
 export interface AppModalsProps {
   t: (key: string) => string;
@@ -478,14 +477,7 @@ export function AppModals({
               @TsFeng
             </span>
             <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => modals.setShowQQGroup(true)}
-                className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#1EBAFC] text-white hover:bg-[#0FA8E8] transition-all shadow-sm hover:scale-110 active:scale-95 cursor-pointer border border-[#0FA8E8]/25"
-                title="加入 QQ 群"
-              >
-                <QQIcon className="w-5 h-5" />
-              </button>
+              <QQGroupLink className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#1EBAFC] text-white hover:bg-[#0FA8E8] transition-all shadow-sm hover:scale-110 active:scale-95 cursor-pointer border border-[#0FA8E8]/25" />
               <a
                 href="https://space.bilibili.com/24964342"
                 target="_blank"
@@ -514,8 +506,6 @@ export function AppModals({
           </div>
         </div>
       </WechatAccountLink>
-
-      <GroupDialog open={modals.showQQGroup} onClose={() => modals.setShowQQGroup(false)} />
 
       {editor.stationRename && (
         <StationRenameDialog

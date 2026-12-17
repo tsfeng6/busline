@@ -185,7 +185,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
 
   const renderDirectionStops = (line: BusLine & { buslineOnly?: boolean }) => (
     <div className="relative flex flex-col pl-1">
-      <div className="absolute left-[9px] top-3 bottom-3 w-0.5 bg-m3-outline-variant/35" />
+      <div className="absolute left-[9.5px] top-4 bottom-4 w-0.5 bg-m3-primary-container" />
       {(line.via_stops || []).map((stop, idx) => {
         const isSelected = routeSel.selectedStop?.name === stop.name;
         const count = stopCountCacheRef.current.get(`${stop.location.lng},${stop.location.lat}`) || 0;
@@ -194,7 +194,8 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           <button
             type="button"
             key={idx}
-            className="flex items-center gap-3 py-1.5 relative cursor-pointer group rounded-lg text-left hover:bg-m3-primary-container/25 px-1 -mx-1 transition"
+            className="flex items-center min-h-9 gap-3 py-1.5 relative cursor-pointer group rounded-lg text-left hover:bg-m3-surface-container-low px-1 -mx-1 transition-colors aria-current:bg-m3-primary-container/50"
+            aria-current={isSelected ? "location" : undefined}
             onClick={async () => {
               if (!mapRef.current) return;
               routeSel.closeActiveLine();
@@ -240,7 +241,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
                   return (
                     <>
                       {displayName ? (
-                        <span className={`text-xs font-bold leading-snug truncate ${isSelected ? 'text-m3-primary font-black' : 'text-slate-700 group-hover:text-m3-primary'}`}>
+                        <span className={`min-w-0 text-sm font-medium leading-snug break-words ${isSelected ? 'text-m3-primary font-bold' : 'text-slate-700 group-hover:text-m3-primary'}`}>
                           {displayName}
                         </span>
                       ) : null}
@@ -1049,7 +1050,6 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           setMapMode={prefs.setMapMode}
           stationMode={prefs.stationMode}
           setStationMode={prefs.setStationMode}
-          onOpenGroup={() => modals.setShowQQGroup(true)}
           handleLocate={cityData.handleLocate}
         />
       </main>

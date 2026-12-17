@@ -18,7 +18,6 @@ export function useAccountAndModals({ adminGatewayUrl, setLoading }: UseAccountA
   const [isAdminVerified, setIsAdminVerified] = useState(false);
   const [showSettings, setShowSettings] = useState(() => Boolean(getWechatRegistrationToken()));
   const [settingsTab, setSettingsTab] = useState<'profile' | 'about'>('profile');
-  const [showQQGroup, setShowQQGroup] = useState(false);
   const [showAdminLogin, setShowAdminLogin] = useState(false);
   const [adminPassword, setAdminPassword] = useState('');
   const [connectivityToast, setConnectivityToast] = useState<string | null>(null);
@@ -125,8 +124,6 @@ export function useAccountAndModals({ adminGatewayUrl, setLoading }: UseAccountA
     setShowSettings,
     settingsTab,
     setSettingsTab,
-    showQQGroup,
-    setShowQQGroup,
     showAdminLogin,
     setShowAdminLogin,
     adminPassword,

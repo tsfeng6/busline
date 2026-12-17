@@ -85,17 +85,17 @@ export function MapSelectionCard({
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 20 }}
-        className={`fixed bottom-[var(--busline-dock-clearance)] left-4 right-4 md:top-[80px] md:bottom-auto md:left-4 md:right-auto ${topCard === 'stop' ? 'z-[55]' : 'z-[45]'} pointer-events-auto`}
+        className={`fixed bottom-[var(--busline-dock-clearance)] left-3 right-3 md:top-[76px] md:bottom-auto md:left-4 md:right-auto ${topCard === 'stop' ? 'z-[55]' : 'z-[45]'} pointer-events-auto`}
         onPointerDown={() => setTopCard('stop')}
       >
-        <div className="backdrop-blur-xl bg-m3-surface/98 border border-m3-outline-variant/40 p-3.5 md:p-5 rounded-[1.75rem] shadow-xl w-full max-h-[54dvh] md:w-[340px] md:max-h-[calc(100vh-200px)] overflow-hidden flex flex-col relative select-none">
+        <div className="bg-m3-surface border border-m3-outline-variant/70 p-3 rounded-3xl shadow-xl w-full max-h-[54dvh] md:w-[360px] md:max-h-[calc(100dvh-6.5rem)] overflow-hidden flex flex-col relative select-none">
           <button
             aria-label="关闭站点或路段"
             onClick={() => { setOverview(null); closeStopOrSegment(); }}
             type="button"
-            className="absolute top-3 right-3 w-7 h-7 flex items-center justify-center rounded-full bg-m3-surface-container text-m3-outline hover:text-m3-primary hover:bg-m3-primary-container transition-all shadow-xs z-10 select-none"
+            className="absolute top-3 right-3 size-8 flex items-center justify-center rounded-full bg-m3-surface-container text-m3-secondary hover:text-m3-primary hover:bg-m3-primary-container transition-colors z-10 select-none"
           >
-            <X className="w-3.5 h-3.5 text-m3-outline" />
+            <X className="size-4" />
           </button>
 
           {routeEditorEnabled && selectedStop && selectedStop.isBusStop !== false
@@ -108,32 +108,32 @@ export function MapSelectionCard({
                 setStationEditNotice('');
                 setStationRename({ name: selectedStop.name, city: selectedStop.city || currentCity, location });
               }}
-              className="workspace-control absolute right-11 top-3 z-10 grid h-7 w-7 place-items-center rounded-full bg-m3-primary-container text-m3-on-primary-container hover:bg-m3-primary hover:text-white">
+              className="workspace-control absolute right-12 top-3 z-10 grid size-8 place-items-center rounded-full bg-m3-primary-container text-m3-on-primary-container hover:bg-m3-primary hover:text-white">
               <Edit3 size={14} aria-hidden="true" />
             </button>
           )}
 
-          <div className={`mb-2 md:mb-4 ${routeEditorEnabled && selectedStop?.isBusStop !== false && selectedStop ? 'pr-16' : 'pr-8'}`}>
-            <div className="flex items-center gap-2 mb-1">
+          <div className={`mb-3 border-b border-m3-outline-variant/60 pb-3 pl-1 ${routeEditorEnabled && selectedStop?.isBusStop !== false && selectedStop ? 'pr-[4.5rem]' : 'pr-9'}`}>
+            <div className="flex flex-wrap items-center gap-1.5 mb-1 min-h-8">
               {isOverview && <button type="button" aria-label="返回站台线路" title="返回站台线路"
                 onClick={() => setOverview(null)}
-                className="workspace-control grid size-7 shrink-0 place-items-center rounded-full bg-m3-surface-container text-m3-primary">
+                className="workspace-control grid size-8 shrink-0 place-items-center rounded-full bg-m3-surface-container text-m3-primary">
                 <ChevronLeft size={16} aria-hidden="true" />
               </button>}
-              <h3 className="min-w-0 truncate text-base font-black tracking-tight text-slate-800 md:text-xl">
+              <h3 className="min-w-0 break-words text-lg font-bold leading-snug text-m3-on-surface">
                 {canShowOverview && !isOverview ? <button type="button" onClick={() => setOverview(selectionPos)}
                   aria-label={`查看${title}的所有线路`} title="查看此站所有线路"
                   className="workspace-control inline-flex max-w-full items-center gap-1 text-m3-primary hover:underline">
-                  <span className="truncate">{title}</span><ChevronRight size={14} className="shrink-0" aria-hidden="true" />
+                  <span className="text-left break-words">{title}</span><ChevronRight size={14} className="shrink-0" aria-hidden="true" />
                 </button> : title}
               </h3>
               {cardLineGroups.length > 0 && (
-                <div className="shrink-0 rounded-full border border-m3-outline-variant/20 bg-m3-primary-container px-2.5 py-0.5 text-[9.5px] font-extrabold text-m3-on-primary-container">
+                <div className="shrink-0 rounded-full border border-m3-outline-variant/20 bg-m3-primary-container px-2.5 py-0.5 text-[11px] font-extrabold text-m3-on-primary-container">
                   {cardLineGroups.length} {t('lines')}
                 </div>
               )}
               {selectedStop && (selectedStop.terminal || isTerminalStation(selectedStop)) && (
-                <div className="bg-amber-500/15 text-amber-800 border border-amber-500/30 px-2 py-0.5 rounded-full text-[9.5px]/none font-black tracking-wider shrink-0 select-none flex items-center gap-1">
+                <div className="bg-amber-500/15 text-amber-800 border border-amber-500/30 px-2 py-0.5 rounded-full text-[11px]/none font-black tracking-wider shrink-0 select-none flex items-center gap-1">
                   <Flag className="w-2.5 h-2.5 fill-current" />
                   <span>终点站</span>
                 </div>
@@ -143,7 +143,7 @@ export function MapSelectionCard({
               {(selectedStop?.address || selectedSegmentAddress) && (
                 <p
                   title={selectedStop?.address || selectedSegmentAddress || undefined}
-                  className={`text-[9px] md:text-[11px] font-medium text-slate-500 truncate ${selectedStop ? 'max-w-[65%]' : 'max-w-full'}`}
+                  className={`text-xs font-medium text-slate-500 truncate ${selectedStop ? 'max-w-[65%]' : 'max-w-full'}`}
                 >
                   {selectedStop?.address || selectedSegmentAddress}
                 </p>
@@ -171,7 +171,7 @@ export function MapSelectionCard({
                       depth: 0,
                     });
                   }}
-                  className="text-[9.5px] md:text-[11px] font-bold text-m3-primary hover:bg-m3-primary-container hover:text-m3-on-primary-container bg-m3-surface-container-high px-3 py-1 rounded-full border border-m3-outline-variant/30 shadow-xs transition-all shrink-0 cursor-pointer"
+                  className="text-xs font-bold text-m3-primary hover:bg-m3-primary-container hover:text-m3-on-primary-container bg-m3-surface-container-high px-3 py-1 rounded-full border border-m3-outline-variant/30 shadow-xs transition-colors shrink-0 cursor-pointer"
                 >
                   {t('connectivity')}
                 </button>
@@ -185,7 +185,7 @@ export function MapSelectionCard({
           </div>
 
           {stationEditNotice && selectedStop && <p role="status" className="mb-2 text-xs text-m3-primary">{stationEditNotice}</p>}
-          <div ref={scrollRef} key={isOverview ? 'station' : 'selection'} className="custom-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+          <div ref={scrollRef} key={isOverview ? 'station' : 'selection'} className="custom-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
             {sections.map(({ key, selected, heading, groups, framed }) => (
               <section key={key} ref={node => {
                 if (node) sectionRefs.current.set(key, node);
@@ -202,7 +202,7 @@ export function MapSelectionCard({
                 {framed && !groups.length && <p className="px-1 text-xs text-m3-secondary">暂无线路</p>}
                 {groups.map(group => (
                   <section key={group.key} onClick={event => event.stopPropagation()}
-                    className="route-family-group overflow-hidden rounded-2xl border bg-m3-surface shadow-xs">
+                    className="route-family-group overflow-hidden rounded-xl border bg-m3-surface">
                     <button type="button"
                       className="workspace-control flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left route-family-group-heading"
                       onClick={() => {
@@ -215,7 +215,7 @@ export function MapSelectionCard({
                         }));
                         setRouteFamily({ city, name: group.name, local });
                       }}>
-                      <span className="min-w-0 flex-1 truncate text-sm font-extrabold">{group.name}</span>
+                      <span className="min-w-0 flex-1 break-words text-sm font-bold">{group.name}</span>
                       <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-m3-secondary" />
                     </button>
                     <ul className="divide-y divide-m3-outline-variant/35 border-t border-m3-outline-variant/35 px-2">
@@ -235,8 +235,8 @@ export function MapSelectionCard({
                                 sourceCity: route?.city || (selectedStop?.key?.startsWith('tile:') ? selectedStop.city : undefined) });
                             }}>
                             <div className="min-w-0 flex-1">
-                              <p className="break-words text-xs font-bold text-slate-700">{info.start === '-' ? t('noDirection') : `${info.start} → ${info.end}`}</p>
-                              {isUserSub && <p className="mt-0.5 text-[10px] font-bold text-[#9C7A97]">用户添加</p>}
+                              <p className="break-words text-[13px] leading-5 font-medium text-m3-on-surface">{info.start === '-' ? t('noDirection') : `${info.start} → ${info.end}`}</p>
+                              {isUserSub && <p className="mt-0.5 text-[11px] font-semibold text-m3-tertiary">用户添加</p>}
                             </div>
                             <div className="shrink-0"><OperatingHours compact first={schedule?.stime} last={schedule?.etime} description={schedule?.scheduleDescription} fixedSchedule={schedule && 'fixedSchedule' in schedule ? schedule.fixedSchedule : undefined} departures={schedule && 'departures' in schedule ? schedule.departures : undefined}
                               datedSchedule={schedule && 'datedSchedule' in schedule ? schedule.datedSchedule : undefined}

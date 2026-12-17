@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { Layers, MapPin, Navigation } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { QQIcon } from '../../components/QQIcon';
+import { QQGroupLink } from '../../components/QQIcon';
 import type { MapMode, StationDisplayMode } from '../../types/map';
 
 const control = 'flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors';
@@ -16,12 +16,11 @@ interface MapControlsProps {
   setMapMode: (mode: MapMode) => void;
   stationMode: StationDisplayMode;
   setStationMode: (mode: StationDisplayMode) => void;
-  onOpenGroup: () => void;
   handleLocate: () => void;
 }
 
 export const MapControls = memo(function MapControls({
-  visible, hideOnMobile, mapMode, setMapMode, stationMode, setStationMode, onOpenGroup, handleLocate,
+  visible, hideOnMobile, mapMode, setMapMode, stationMode, setStationMode, handleLocate,
 }: MapControlsProps) {
   const [mapOrbMenu, setMapOrbMenu] = useState<'station' | 'basemap' | null>(null);
   const mapOrbRef = useRef<HTMLDivElement>(null);
@@ -38,15 +37,7 @@ export const MapControls = memo(function MapControls({
   return (
     <div ref={mapOrbRef} className={`fixed bottom-[calc(var(--busline-dock-clearance)+1.75rem)] md:bottom-6 right-4 md:right-6 z-30 flex flex-col items-end gap-1 rounded-2xl border border-m3-outline-variant/70 bg-m3-surface p-1 shadow-lg pointer-events-auto ${hideOnMobile ? 'hidden md:flex' : ''}`}>
       {/* QQ 群 */}
-      <button
-        type="button"
-        aria-label="加入 QQ 群"
-        onClick={() => { setMapOrbMenu(null); onOpenGroup(); }}
-        className={`${control} text-[#0788C4] hover:bg-sky-50`}
-        title="加入 QQ 群"
-      >
-        <QQIcon className="w-5 h-5" />
-      </button>
+      <QQGroupLink className={`${control} text-[#0788C4] hover:bg-sky-50`} onClick={() => setMapOrbMenu(null)} />
 
       {/* 底图样式切换 */}
       <div className="relative flex items-center">
