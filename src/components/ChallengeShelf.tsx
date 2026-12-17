@@ -110,10 +110,10 @@ function ChallengeSetup({
     <motion.div
       layoutId={reducedMotion ? undefined : `challenge-card-${item.id}`}
       transition={SPRING}
-      className="overflow-hidden rounded-[30px] border border-[#ddd5c5] bg-[#faf7f0] shadow-[0_24px_60px_-28px_rgba(22,39,67,0.22)]"
+      className="overflow-clip rounded-[30px] bg-[linear-gradient(118deg,#deecfb,#f8fbff_57%,#f4f8fd)] shadow-[0_24px_60px_-28px_rgba(22,39,67,0.22)]"
     >
       {/* Top bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e5decb] bg-white/70 px-5 py-3.5 backdrop-blur-xs sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white/45 px-5 py-3.5 backdrop-blur-xl sm:px-6">
         <div className="flex items-center gap-3 min-w-0">
           {showBack && (
             <motion.button
@@ -121,7 +121,7 @@ function ChallengeSetup({
               whileHover={reducedMotion ? undefined : { x: -2 }}
               whileTap={reducedMotion ? undefined : { scale: 0.96 }}
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#d8d1c2] bg-white px-3.5 py-1.5 text-xs font-bold text-[#162743] transition hover:border-[#2b5fa3] hover:text-[#2b5fa3]"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/70 px-3.5 py-1.5 text-xs font-bold text-[#162743] transition hover:border-[#2b5fa3] hover:text-[#2b5fa3]"
             >
               <ArrowLeft size={14} />
               返回
@@ -138,7 +138,7 @@ function ChallengeSetup({
         </div>
 
         {/* Segmented tab switcher */}
-        <div className="relative inline-flex rounded-full border border-[#dfd8c8] bg-[#f1ecdf] p-1 text-xs font-bold">
+        <div className="relative inline-flex rounded-full bg-[#204f82]/[.07] p-1 text-xs font-bold">
           {([
             ...(open ? [{ id: 'setup' as const, label: '挑战配置', icon: SlidersHorizontal }] : []),
             { id: 'board' as const, label: '排行榜', icon: Trophy },
@@ -174,7 +174,7 @@ function ChallengeSetup({
         <motion.div
           layoutId={reducedMotion ? undefined : `challenge-map-${item.id}`}
           transition={SPRING}
-          className="border-b border-[#e5decb] p-4 sm:p-5 lg:border-b-0 lg:border-r"
+          className="p-3 lg:p-5"
         >
           <ChallengeRegionMap
             provinces={provinces}
@@ -188,7 +188,7 @@ function ChallengeSetup({
         </motion.div>
 
         {/* Right: Configuration & Start CTA / Leaderboard */}
-        <div className="flex flex-col justify-between p-5 sm:p-6">
+        <div className="flex min-w-0 flex-col justify-between bg-white/45 p-5 backdrop-blur-xl sm:p-6">
           <AnimatePresence mode="wait">
             {tab === 'setup' && open ? (
               <motion.div
@@ -197,15 +197,15 @@ function ChallengeSetup({
                 animate={{ opacity: 1, y: 0 }}
                 exit={reducedMotion ? undefined : { opacity: 0, y: -6 }}
                 transition={{ duration: 0.2 }}
-                className="space-y-5"
+                className="space-y-4"
               >
                 {/* Compact header summary */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e3dccb] bg-white px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-1">
                     <p className="text-xs font-semibold text-slate-500">{provinceText} · {shortDate(item.end)} 截止</p>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {item.modes.map(m => (
-                        <span key={m} className="rounded-md bg-[#eef4fc] px-2 py-0.5 text-xs font-bold text-[#2b5fa3]">
+                        <span key={m} className="py-0.5 mr-2 text-xs font-bold text-[#2b5fa3]">
                           {gameNames[m]}
                         </span>
                       ))}
@@ -230,7 +230,7 @@ function ChallengeSetup({
                 ) : (
                   <>
                     <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#efeae0] px-2.5 py-1 font-semibold text-[#162743]">
+                      <span className="inline-flex items-center gap-1 py-1 font-semibold text-[#162743]">
                         <Clock size={12} />
                         每局 30 分钟
                       </span>
@@ -239,9 +239,9 @@ function ChallengeSetup({
                     </div>
 
                     {/* Tag groups */}
-                    <div className="space-y-4">
+                    <div className="grid gap-x-3 gap-y-4 xl:grid-cols-2">
                       {availableGroups(item).map(group => (
-                        <fieldset key={group.label} className="space-y-2">
+                        <fieldset key={group.label} className={group.tags.length > 1 && group.label !== '底图' ? "min-w-0 space-y-2 xl:col-span-2" : "min-w-0 space-y-2"}>
                           <legend className="text-xs font-bold text-[#475569]">{group.label}</legend>
                           <div className="flex flex-wrap gap-2">
                             {group.tags.map(t => {
@@ -257,10 +257,10 @@ function ChallengeSetup({
                                     const tags = settings.tags.filter(id => !group.tags.some(tag => tag.id === id));
                                     set({ ...settings, tags: active ? tags : [...tags, t.id] });
                                   }}
-                                  className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                                  className={`rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
                                     active
-                                      ? 'border-[#2b5fa3] bg-[#2b5fa3] text-white shadow-xs'
-                                      : 'border-[#dfd8c8] bg-white text-[#162743] hover:border-[#2b5fa3]'
+                                      ? 'bg-[#255eaa] text-white shadow-[0_6px_14px_-6px_#255eaa]'
+                                      : 'bg-[#3269a7]/[.07] text-[#162743] hover:bg-[#3269a7]/15'
                                   }`}
                                 >
                                   <span>{t.label}</span>
@@ -281,7 +281,7 @@ function ChallengeSetup({
 
                       {/* City exclusion */}
                       {allCities.length > 1 && cities.length > 1 && (
-                        <fieldset className="space-y-2">
+                        <fieldset className="min-w-0 space-y-2 xl:col-span-2">
                           <legend className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#475569]">
                             <span>排除城市</span>
                             <span className="font-semibold tabular-nums text-[#2b5fa3]">
@@ -302,10 +302,10 @@ function ChallengeSetup({
                                   aria-pressed={off}
                                   disabled={!off && settings.excluded.length === cities.length - 1}
                                   onClick={() => toggleCity(city)}
-                                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
+                                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
                                     off
-                                      ? 'border-[#d6cfc0] bg-[#ece6d8] text-slate-500 line-through'
-                                      : 'border-[#dfd8c8] bg-white text-[#162743] hover:border-[#2b5fa3]'
+                                      ? 'bg-slate-200/50 text-slate-500 line-through'
+                                      : 'bg-[#3269a7]/[.07] text-[#162743] hover:bg-[#3269a7]/15'
                                   }`}
                                 >
                                   {city}
@@ -358,7 +358,7 @@ function ChallengeSetup({
                     {shortDate(item.start)} — {shortDate(item.end)}
                   </span>
                 </div>
-                <div className="divide-y divide-[#e8e1d2] rounded-2xl border border-[#e3dccb] bg-white px-4">
+                <div className="px-1 [&>div:nth-child(odd)]:bg-blue-50/70 [&>div]:rounded-xl [&>div]:px-3">
                   {board?.map((r, i) => (
                     <div key={i} className="flex items-center gap-3 py-3 text-sm tabular-nums">
                       <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-black ${
@@ -370,7 +370,7 @@ function ChallengeSetup({
                         {i + 1}
                       </span>
                       <span className="flex-1 truncate font-semibold text-[#162743]">{r.name}</span>
-                      <strong className="font-black text-[#2b5fa3]">{r.score}</strong>
+                      <strong className="font-black text-[#2b5fa3]">{Math.ceil(r.score)}</strong>
                     </div>
                   ))}
                   {!board?.length && (
@@ -429,13 +429,13 @@ function ChallengeCard({
       type="button"
       layoutId={reducedMotion ? undefined : `challenge-card-${id}`}
       transition={SPRING}
-      whileHover={reducedMotion ? undefined : { y: -4 }}
       whileTap={reducedMotion ? undefined : { scale: 0.985 }}
+      title={item?.name ?? testChallenge.title}
       onClick={onSelect}
-      className={`group flex h-[35rem] w-[min(88vw,22rem)] shrink-0 snap-start flex-col overflow-hidden rounded-[28px] border text-left transition-shadow ${
+      className={`group flex min-h-[30rem] w-[min(82vw,19rem)] shrink-0 snap-start flex-col overflow-hidden rounded-[26px] text-left focus-visible:outline-offset-[-4px] focus-visible:outline-white transition-shadow ${
         open
-          ? 'border-[#23528f] bg-gradient-to-b from-[#2f66ad] to-[#23508c] text-white shadow-[0_18px_40px_-20px_rgba(35,80,140,0.65)] hover:shadow-[0_24px_48px_-18px_rgba(35,80,140,0.75)]'
-          : 'border-[#dfd8c8] bg-[#faf7f0] text-[#162743] shadow-xs hover:border-[#2b5fa3]/50 hover:shadow-md'
+          ? 'bg-[radial-gradient(ellipse_at_80%_30%,#458fc4,transparent_56%),linear-gradient(155deg,#235fb0,#143766_86%)] text-white shadow-[0_14px_28px_-18px_#173d70] hover:shadow-[0_18px_30px_-16px_#173d70]'
+          : 'bg-white/65 text-[#162743] shadow-sm hover:shadow-md'
       }`}
     >
       <span className="flex w-full items-center justify-between gap-2 px-6 pt-6 text-xs font-bold">
@@ -444,23 +444,23 @@ function ChallengeCard({
         </span>
         <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
           open
-            ? 'bg-white text-[#23508c]'
+            ? 'bg-[#143766]/40 text-white backdrop-blur-md before:mr-1.5 before:inline-block before:size-1.5 before:rounded-full before:bg-emerald-200'
             : status === '已结束'
-              ? 'bg-[#e9e3d5] text-slate-600'
+              ? 'bg-slate-200/70 text-slate-600'
               : 'bg-blue-100 text-blue-800'
         }`}>
           {status}
         </span>
       </span>
 
-      <span className="mt-3 line-clamp-2 break-words px-6 text-2xl font-black leading-tight tracking-tight">
+      <span className="mt-3 w-full truncate px-6 text-2xl font-black leading-tight tracking-tight">
         {item?.name ?? testChallenge.title}
       </span>
 
       <motion.span
         layoutId={reducedMotion ? undefined : `challenge-map-${id}`}
         transition={SPRING}
-        className="flex w-full items-center justify-center px-5 pb-4 pt-2"
+        className="flex h-40 w-full shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:p-2"
       >
         <ChallengeRegionMap
           provinces={provinces}
@@ -472,22 +472,16 @@ function ChallengeCard({
         />
       </motion.span>
 
-      <span className={`relative -mt-4 mx-3 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border px-3 pb-1 pt-2 backdrop-blur-md ${
-        open
-          ? 'border-white/15 bg-[#173b6c]/55 text-white shadow-[0_18px_30px_-24px_rgba(0,0,0,0.55)]'
-          : 'border-[#e3dccb] bg-[#f4efe3]/95 text-[#162743]'
-      }`}>
-        <span className={`flex items-center justify-between pb-1 text-[10px] font-bold ${open ? 'text-blue-100/85' : 'text-slate-500'}`}>
-          <span>排行榜前十</span>
+      <span className={`relative flex w-full flex-1 flex-col px-6 pt-4 ${open ? 'bg-gradient-to-b from-transparent to-[#12325b]/20' : ''}`}>
+        <span className={`flex items-center justify-between pb-2 text-xs font-bold ${open ? 'text-blue-100/85' : 'text-slate-500'}`}>
+          <span>前十名</span>
           <span>{item ? (board ? `${entries.length} 人` : failed ? '读取失败' : '读取中') : '历史归档'}</span>
         </span>
-        <span className="min-h-0 flex-1 overflow-y-auto pr-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <span className="block">
           {item ? (
             entries.length ? entries.map((entry, index) => (
-              <span key={`${entry.name}-${index}`} className={`flex h-[1.2rem] items-center gap-2 border-b text-[11px] tabular-nums last:border-0 ${
-                open ? 'border-white/8' : 'border-[#e8e1d2]'
-              }`}>
-                <span className={`w-4 shrink-0 text-center text-[10px] font-black ${
+              <span key={`${entry.name}-${index}`} className="flex h-6 items-center gap-2 text-[13px] tabular-nums">
+                <span className={`w-4 shrink-0 text-center text-xs font-bold ${
                   index === 0
                     ? open ? 'text-amber-200' : 'text-amber-700'
                     : index === 1
@@ -502,7 +496,7 @@ function ChallengeCard({
                   {entry.name}
                 </span>
                 <strong className={`shrink-0 font-black ${open ? 'text-white' : 'text-[#2b5fa3]'}`}>
-                  {entry.score}
+                  {Math.ceil(entry.score)}
                 </strong>
               </span>
             )) : (
@@ -522,7 +516,7 @@ function ChallengeCard({
         </span>
       </span>
 
-      <span className="flex w-full items-center justify-between gap-2 border-t border-current/12 px-6 py-4 text-xs font-bold">
+      <span className="flex w-full items-center justify-between gap-2 px-6 py-5 text-xs font-bold">
         <span className={open ? 'text-blue-100' : 'text-slate-500'}>
           {item
             ? open
@@ -592,7 +586,7 @@ export function ChallengeShelf(props: Props) {
             {!props.archive && (
               <button
                 type="button"
-                className="mb-5 inline-flex items-center gap-2 rounded-full border border-[#d8d1c2] bg-white px-4 py-1.5 text-sm font-bold text-[#162743] transition hover:border-[#2b5fa3] hover:text-[#2b5fa3]"
+                className="mb-5 inline-flex items-center gap-2 rounded-full bg-white/70 px-4 py-1.5 text-sm font-bold text-[#162743] transition hover:border-[#2b5fa3] hover:text-[#2b5fa3]"
                 onClick={() => select('')}
               >
                 <ArrowLeft size={15} />
@@ -623,7 +617,7 @@ export function ChallengeShelf(props: Props) {
               {props.review && (
                 <button
                   type="button"
-                  className="rounded-full border border-[#d8d1c2] bg-white px-3.5 py-1.5 text-xs font-bold text-[#2b5fa3] transition hover:border-[#2b5fa3]"
+                  className="rounded-full bg-white/70 px-3.5 py-1.5 text-xs font-bold text-[#2b5fa3] transition hover:border-[#2b5fa3]"
                   onClick={props.review}
                 >
                   复盘上局
@@ -634,7 +628,7 @@ export function ChallengeShelf(props: Props) {
                   key={d}
                   type="button"
                   aria-label={d < 0 ? '向左浏览' : '向右浏览'}
-                  className="rounded-full border border-[#dfd8c8] bg-white p-2 text-[#162743] transition hover:border-[#2b5fa3] hover:text-[#2b5fa3]"
+                  className="rounded-full bg-white/75 shadow-sm p-2 text-[#162743] transition hover:border-[#2b5fa3] hover:text-[#2b5fa3]"
                   onClick={() => rail.current?.scrollBy({ left: d * ((rail.current.firstElementChild?.clientWidth ?? 300) + 16), behavior: 'smooth' })}
                 >
                   {d < 0 ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
@@ -642,7 +636,7 @@ export function ChallengeShelf(props: Props) {
               ))}
             </div>
 
-            <div ref={rail} className="flex snap-x snap-mandatory gap-5 overflow-x-auto pb-6 pt-1">
+            <div key={items.length ? "loaded" : "archive"} ref={rail} className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-7 pt-1">
               {[...sorted, null].map(c => {
                 const id = c?.id ?? testChallenge.id;
                 const status = c ? phase(c, clock) : '已结束';

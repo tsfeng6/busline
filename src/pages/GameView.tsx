@@ -99,7 +99,7 @@ export default function GameView({
                         {contestTimeLeft !== null && '本题 '}
                         {gameTimeLeft === null ? '不限时' : formatGameTime(gameTimeLeft)}
                       </span>}
-                      <span className="text-xs font-extrabold text-slate-700">得分: <strong className="text-m3-primary">{gameScore}</strong></span>
+                      <span className="text-xs font-extrabold text-slate-700">得分: <strong className="text-m3-primary">{isContest ? Math.ceil(gameScore) : gameScore}</strong></span>
                       {confirmQuitGame ? (
                         <div className="flex items-center gap-1.5">
                           <button
@@ -288,7 +288,7 @@ export default function GameView({
                   <div>
                     <h2 className="text-xl font-black text-slate-900">{gameTimedOut ? '时间到，挑战结束！' : '挑战结束！'}</h2>
                     <p className="text-xs text-slate-500 font-medium mt-1">本次挑战最终得分</p>
-                    <div className="text-4xl font-black text-m3-primary mt-2">{gameScore} <span className="text-sm font-bold text-slate-400">分</span></div>
+                    <div className="text-4xl font-black text-m3-primary mt-2">{isContest ? Math.ceil(gameScore) : gameScore} <span className="text-sm font-bold text-slate-400">分</span></div>
                   </div>
 
                   <dl className="w-full space-y-3 rounded-2xl bg-m3-surface p-4 text-left text-sm">

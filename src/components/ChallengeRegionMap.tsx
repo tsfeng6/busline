@@ -201,13 +201,13 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
     .reduce((sum, c) => sum + c.lineDirections, 0);
 
   return (
-    <div className="relative flex h-full min-h-[340px] flex-col justify-between overflow-hidden rounded-[26px] border border-[#ddd5c5] bg-[#f5f0e4] p-4 sm:min-h-[460px] sm:p-5">
+    <div className="relative flex min-h-[260px] flex-col justify-between overflow-hidden p-2 lg:sticky lg:top-4 lg:h-[min(78vh,680px)] lg:min-h-[420px]">
       {/* Subtle cartographic grid backdrop */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-50"
+        className="pointer-events-none absolute inset-0 opacity-30"
         style={{
-          backgroundImage: 'radial-gradient(#c8bfae 0.85px, transparent 0.85px)',
+          backgroundImage: 'radial-gradient(#7395b9 0.85px, transparent 0.85px)',
           backgroundSize: '18px 18px',
         }}
       />
@@ -222,7 +222,7 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
       <div className="relative z-10 my-auto flex flex-1 items-center justify-center py-2">
         <svg
           viewBox={`0 0 ${mainStage.w} ${mainStage.h}`}
-          className="max-h-[420px] w-full select-none"
+          className="max-h-[280px] lg:max-h-[500px] w-full select-none drop-shadow-[0_12px_20px_rgba(46,85,137,0.12)]"
           role="img"
           aria-label={`${provinces.join('、')}挑战区域与公交线网图`}
         >
@@ -293,7 +293,7 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
       {/* China locator inset map */}
       {chinaInset && (
         <div className="relative z-10 flex items-end">
-          <div className="rounded-2xl border border-[#dfd8c8] bg-white/85 p-2 shadow-xs backdrop-blur-xs">
+          <div className="rounded-2xl bg-white/60 p-2 shadow-sm backdrop-blur-lg">
             <svg viewBox={`0 0 ${chinaInset.w} ${chinaInset.h}`} className="h-[68px] w-[92px]" aria-hidden="true">
               <path d={chinaInset.bgPath} fill="#e2ddd0" stroke="#cbc4b4" strokeWidth={0.45} />
               <path d={chinaInset.hiPath} fill="#2b5fa3" stroke="#162743" strokeWidth={0.75} />
