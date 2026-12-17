@@ -5,7 +5,7 @@ import { TimeGameSetup } from '../features/game/TimeGame';
 import { ArrowLeft, ArrowUpRight, Gamepad2, History, Trophy } from 'lucide-react';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
-import { isCombinedArea, contestRegions, contestRules, testChallenge, contestTagGroups, contests, DEFAULT_LINE_MIN_KM, gameNames } from '../utils/contestRules';
+import { isCombinedArea, contestRegions, contestRules, testChallenge, contestTagGroups, contests, DEFAULT_LINE_MIN_KM, gameNames, MAX_MULTIPLIER } from '../utils/contestRules';
 import { getContestLeaderboard, type LeaderboardEntry } from '../utils/gameAccount';
 import { getContestTotalTime } from '../utils/gameTimer';
 import { hasContestDistricts } from '../utils/contestQuestions';
@@ -108,7 +108,7 @@ function GameOptions(props: LobbyProps & { competitive: boolean }) {
     || (!competitive && local && !props.cities.includes(props.city))
     || (mode === 'county' && !props.countyProvinces.includes(scope));
   const base = defaults.multiplier;
-  const max = tagGroups.reduce((product, group) => product * Math.max(...group.tags.map(tag => tag.factor)), base);
+  const max = Math.min(MAX_MULTIPLIER, tagGroups.reduce((product, group) => product * Math.max(...group.tags.map(tag => tag.factor)), base));
   const fraction = Math.log(rules.multiplier / base) / Math.log(max / base);
   const tier = rules.multiplier === max ? 'rainbow' : fraction >= .72 ? 'purple' : fraction >= .46 ? 'red' : fraction > 0 ? 'yellow' : 'blue';
 

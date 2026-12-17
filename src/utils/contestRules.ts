@@ -31,6 +31,8 @@ export const testChallenge = {
   id: 'busline-test', title: '巴士猜线测试挑战赛', status: 'ended', regions: contestRegions,
 } as const;
 
+export const MAX_MULTIPLIER = 50;
+
 export const contestPrompts = {
   line: '请根据公交线网猜线路。', station: '请根据地图上标记的位置猜公交站。', accessibility: '请根据经过目标站的线路猜公交站。',
   city: '请根据公交线网猜城市。', county: '请根据周边公交线网猜县城。',
@@ -96,7 +98,7 @@ export function contestRules(mode: GameMode, input: unknown) {
   const hints = tags.find(tag => tag.id.startsWith('hints-'));
   return {
     tags: tags.map(tag => tag.id),
-    multiplier: tags.reduce((product, tag) => product * tag.factor, local ? 0.5 : 1),
+    multiplier: Math.min(MAX_MULTIPLIER, tags.reduce((product, tag) => product * tag.factor, local ? 0.5 : 1)),
     perQuestion: local,
     timeLimit: timed ? Number(timed.id.slice(5)) : mode === 'accessibility' ? 600 : local ? 120 : 180,
     hintLimit: hints ? Number(hints.id.slice(6)) : 7,

@@ -1,4 +1,4 @@
-import { contestRules, gameNames } from './contestRules';
+import { contestRules, gameNames, MAX_MULTIPLIER } from './contestRules';
 import { PROVINCE_CITIES } from '../data/provinceCities';
 
 export const CHALLENGE_TOTAL_TIME_SECONDS = 30 * 60;
@@ -97,7 +97,7 @@ export function challengeExclusionFactor(excludedCount: number, totalCities: num
 export function challengeMultiplier(c: Challenge, s: Settings, totalCities = challengeCities(c).length): number {
   const selected = availableGroups(c).flatMap(g => g.tags).filter(t => s.tags.includes(t.id));
   const tagFactor = selected.reduce((v, t) => v * t.factor, 1);
-  return rounded(tagFactor * challengeExclusionFactor(s.excluded.length, totalCities));
+  return Math.min(MAX_MULTIPLIER, rounded(tagFactor * challengeExclusionFactor(s.excluded.length, totalCities)));
 }
 
 export function challengeRules(mode: Mode, s: Settings, c?: Challenge, totalCities?: number) {
@@ -106,7 +106,7 @@ export function challengeRules(mode: Mode, s: Settings, c?: Challenge, totalCiti
   const rules = contestRules(mode, mode === 'county' ? [] : mapped);
   const multiplier = c
     ? challengeMultiplier(c, s, totalCities)
-    : rounded(selected.reduce((v, t) => v * t.factor, 1) * challengeExclusionFactor(s.excluded.length, totalCities ?? (s.excluded.length + 1)));
+    : Math.min(MAX_MULTIPLIER, rounded(selected.reduce((v, t) => v * t.factor, 1) * challengeExclusionFactor(s.excluded.length, totalCities ?? (s.excluded.length + 1))));
   return {
     ...rules,
     timeLimit: 300,
