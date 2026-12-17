@@ -2,6 +2,7 @@ import type { ServiceCalendar } from './utils/routeServiceCalendar';
 import type { BusCategory, StopMode } from './utils/routeTags';
 
 export interface BusLine {
+  v2RouteId?: import("./utils/buslineIds").RouteId;
   id: string;
   name: string;
   path: [number, number][];

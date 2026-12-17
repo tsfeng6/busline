@@ -445,6 +445,7 @@ export function v2ToLegacyCityDataset(data: CityDatasetV2): CityDataset {
 
       lines.push({
         id: dir.directionId,
+        v2RouteId: route.routeId,
         name: route.name,
         city: route.city,
         stops: [],

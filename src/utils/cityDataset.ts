@@ -2,6 +2,7 @@ import { normalizeServiceCalendar } from './routeServiceCalendar';
 import { normalizeRouteDepartures } from './routeDepartures';
 import { normalizeBusCategory, normalizeStopMode } from './routeTags';
 import { normalizeStopType, normalizeTimedNote, type StopType } from './cityDatasetV2';
+import { isRouteId } from './buslineIds';
 import type { BusLine } from '../types';
 
 export const CITY_DATA_SCHEMA = 1;
@@ -96,6 +97,7 @@ export function normalizeCityDataset(input: any): CityDataset {
     const serviceCalendar = normalizeServiceCalendar(line.serviceCalendar);
     if (line.serviceCalendar !== undefined && !serviceCalendar) throw Error('请完整填写分日期运营计划。');
     lines.set(text(line.id) || name, {
+      ...(isRouteId(line.v2RouteId) ? { v2RouteId: line.v2RouteId } : {}),
       id: text(line.id), name, city: input.city, stops: [],
       path: line.path.every((p: any) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90)
         ? line.path : line.path.map((point: any) => { const p = location(point); return [p.lng, p.lat]; }),

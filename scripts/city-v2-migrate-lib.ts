@@ -5,6 +5,7 @@ import { brotliCompressSync, brotliDecompressSync, constants as zlibConstants } 
 import {
   buslineIdFromDigest,
   isDirectionId,
+  isRouteId,
   type BuslineIdPrefix,
   type DirectionId,
   type PlatformId,
@@ -29,7 +30,8 @@ import {
   type StationV2,
 } from '../src/utils/cityDatasetV2';
 import { routeFamilyIdentity } from '../src/utils/lineIdentity';
-import { distanceMeters, routeName } from '../src/utils/localTransit';
+import { fullContestRouteName } from '../src/utils/contestRouteName';
+import { distanceMeters } from '../src/utils/localTransit';
 import { stationGroupRadius, stopNameKey } from '../src/utils/stopIdentity';
 
 export function deterministicBuslineId<P extends BuslineIdPrefix>(prefix: P, seed: string): `${P}_${string}` {
@@ -162,15 +164,23 @@ export function migrateCityV1ToV2(v1: CityDataset): CityDatasetV2 {
   const cityKey = cityDataKey(v1.city);
   const { stations, platforms, platformIdByKey } = buildStationsAndPlatforms(cityKey, v1);
 
-  const grouped = new Map<string, { displayName: string; lines: CityDataset['lines'] }>();
+  const grouped = new Map<string, { originalId?: RouteId; displayName: string; lines: CityDataset['lines'] }>();
+  const priorIds = new Set(v1.lines.map(line => line.v2RouteId));
   for (const line of v1.lines) {
     const familyKey = routeFamilyIdentity(line.name) || line.name.trim().toUpperCase();
-    const existing = grouped.get(familyKey);
+    // A legacy V2 family can share a display name with a regular service.
+    // Retain its migrated identity across incremental repacks of existing directions.
+    const regularId = line.v2RouteId && deterministicBuslineId('BLR', `route:${cityKey}:${familyKey}`);
+    const originalId = isDirectionId(line.id) && isRouteId(line.v2RouteId) && line.v2RouteId.length === 20
+      && regularId && priorIds.has(regularId) && line.v2RouteId !== regularId
+      ? line.v2RouteId : undefined;
+    const groupKey = originalId ? `${familyKey}\0${originalId}` : familyKey;
+    const existing = grouped.get(groupKey);
     if (existing) {
       existing.lines.push(line);
     } else {
-      const displayName = routeName(line.name).trim() || line.name.trim();
-      grouped.set(familyKey, { displayName, lines: [line] });
+      const displayName = fullContestRouteName(line.name) || line.name.trim();
+      grouped.set(groupKey, { originalId, displayName, lines: [line] });
     }
   }
 
@@ -182,7 +192,7 @@ export function migrateCityV1ToV2(v1: CityDataset): CityDatasetV2 {
     let routeSuffix = 0;
     let routeId: RouteId;
     for (;;) {
-      routeId = deterministicBuslineId('BLR', routeSuffix ? `route:${cityKey}:${familyKey}#${routeSuffix}` : `route:${cityKey}:${familyKey}`);
+      routeId = !routeSuffix && group.originalId ? group.originalId : deterministicBuslineId('BLR', routeSuffix ? `route:${cityKey}:${familyKey}#${routeSuffix}` : `route:${cityKey}:${familyKey}`);
       if (!usedRouteIds.has(routeId)) {
         usedRouteIds.add(routeId);
         break;

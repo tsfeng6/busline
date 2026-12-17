@@ -1,3 +1,4 @@
+import { contestLineDataset } from '../../utils/contestLineDataset';
 import { brotliDecompressSync } from 'node:zlib';
 import { createHash, randomInt } from 'node:crypto';
 import { CITY_BVPK_BLOCK_LIMIT, cityBvpkPartPath, readCityBvpkPart, resolveCityStorage } from '../../utils/cityBvpk';
@@ -84,8 +85,9 @@ export async function createRankedQuestion(
       }
       const data = await loadCity(candidate.city);
       if (mode === 'line' || mode === 'station' || mode === 'accessibility') {
+        const poolData = mode === 'line' && rules.range !== 'unlimited' ? await contestLineDataset(data) : data;
         const polygons = contestDistrictPolygons(scope);
-        return createLocalContestQuestion(mode, data, rules, polygons, previous, random);
+        return createLocalContestQuestion(mode, poolData, rules, polygons, previous, random);
       }
       return createNetworkContestQuestion(mode, data, rules,
         mode === 'county' ? seats.map(seat => seat.name) : catalog.map(city => city.city), previous, candidate.seat, random);

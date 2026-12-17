@@ -1,3 +1,4 @@
+import { contestLineDataset } from './contestLineDataset';
 import type { CityDataset } from './cityDataset';
 import {
   createCityContestQuestion, createLocalContestQuestion, createNetworkContestQuestion,
@@ -64,7 +65,8 @@ export async function createSimulationQuestion(
   const data = await loadCity(city);
   signal.throwIfAborted();
   if (isCombinedArea(city)) rules = { ...rules, includeSuburbs: true };
+  const poolData = mode === 'line' && rules.range !== 'unlimited' ? await contestLineDataset(data) : data;
   const polygons = rules.includeSuburbs ? [] : await gameUrbanArea(city);
   signal.throwIfAborted();
-  return { ...createLocalContestQuestion(mode, data, rules, polygons, previous, random), sourceRevision: data.capturedAt + ':bus-scope-v10' };
+  return { ...createLocalContestQuestion(mode, poolData, rules, polygons, previous, random), sourceRevision: data.capturedAt + (mode === 'line' ? ':bus-scope-v11' : ':bus-scope-v10') };
 }

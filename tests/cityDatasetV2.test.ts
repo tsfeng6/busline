@@ -274,3 +274,25 @@ test('resolveCityStorage, readCityJSON, and RouteEditBaseline natively read city
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('preserve service qualifiers and disambiguate previously flattened peak routes in line contests', async () => {
+  const { contestLineDataset } = await import('../src/utils/contestLineDataset');
+  const { normalizeCityDataset } = await import('../src/utils/cityDataset');
+  const city = sampleV1City();
+  const [regular, peak] = city.lines;
+  regular.name = '574路(京原路口东--大灰厂西站)';
+  peak.name = '574路(工作日高峰期间)(南营东站--地铁张郭庄站)';
+  const migrated = migrateCityV1ToV2({ ...city, lines: [peak, regular] });
+  assert.deepEqual(migrated.routes.map(r => r.name).sort(), ['574路', '574路(工作日高峰期间)']);
+  const variant = migrated.routes.find(r => r.name.includes('高峰'))!;
+  variant.name = '574路';
+  const legacy = normalizeCityDataset(v2ToLegacyCityDataset(migrated));
+  const repacked = migrateCityV1ToV2(legacy);
+  assert.deepEqual(repacked.routes.map(r => r.routeId).sort(), migrated.routes.map(r => r.routeId).sort());
+  const filtered = await contestLineDataset(legacy);
+  assert.deepEqual(filtered.lines.map(line => line.id), [
+    migrated.routes.find(r => r !== variant)!.directions[0].directionId]);
+  assert.equal(legacy.lines.length, 2);
+  const community = { ...legacy.lines[0], v2RouteId: newBuslineId('BLR') };
+  assert.equal((await contestLineDataset({ ...legacy, lines: [...legacy.lines, community] })).lines.length, 2);
+});
