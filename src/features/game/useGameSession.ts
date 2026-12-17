@@ -429,7 +429,7 @@ export function useGameSession({
       const budget = gameTimeRemainingMsRef.current;
       setGameTimeLeft(budget === null ? null : Math.ceil(budget / 1000));
       questionShownAtRef.current = shownAt;
-      setGameQuestionData({ options, isFillIn, promptText: contestPrompts[mode] });
+      setGameQuestionData({ options, isFillIn, promptText: question.promptText || contestPrompts[mode] });
     } catch(error:any) {
       if (gameSessionIdRef.current === sessionId) {
         if (contestExpired()) finishGameOnTimeout(true);

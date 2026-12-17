@@ -101,7 +101,11 @@ export function createLocalContestQuestion(
     !isRailRoute(line.name) && (mode !== 'line' || !hasRouteVariant(line.name))))
     .map(line => ({ line, stops: routeStops(line) }));
   const context = (rules.showNetworkContext || mode === 'accessibility') ? drawableLines.map(line => line.path) : undefined;
-  const shared = { targetCity: data.city, promptText: '', showBasemap: rules.showBasemap, showStops: rules.showStops,
+  const shared = { targetCity: data.city,
+    promptText: mode === 'line' ? `请根据线路走向猜出线路名称（${data.city}）。`
+      : mode === 'accessibility' ? `请根据经过目标站的线路猜公交站（${data.city}）。`
+        : `请根据地图上标记的位置猜公交站（${data.city}）。`,
+    showBasemap: rules.showBasemap, showStops: rules.showStops,
     isFillIn: rules.fill, contextPaths: context };
   if (mode === 'line') {
     const pool = entries.filter(entry => {

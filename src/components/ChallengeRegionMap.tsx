@@ -12,6 +12,7 @@ type Props = {
   excluded?: string[];
   variant: 'card' | 'detail';
   open?: boolean;
+  compact?: boolean;
   archive?: boolean;
   onToggleCity?: (city: string) => void;
   canExcludeMore?: boolean;
@@ -72,6 +73,7 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
   excluded = [],
   variant,
   open = false,
+  compact = false,
   archive = false,
   onToggleCity,
   canExcludeMore = true,
@@ -168,7 +170,7 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
     const fill = open ? 'rgba(255,255,255,0.16)' : 'rgba(52,109,179,0.09)';
     const dotFill = open ? '#ffffff' : '#346DB3';
     return (
-      <svg viewBox={`0 0 ${mainStage.w} ${mainStage.h}`} className="h-44 w-full overflow-visible" aria-hidden="true">
+      <svg viewBox={`0 0 ${mainStage.w} ${mainStage.h}`} className={`${compact ? 'h-32' : 'h-44'} w-full overflow-visible`} aria-hidden="true">
         {mainStage.cityShapes.map(shape => (
           <path
             key={shape.name}
@@ -290,14 +292,13 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
 
       {/* China locator inset map */}
       {chinaInset && (
-        <div className="relative z-10 flex items-end justify-between gap-3">
+        <div className="relative z-10 flex items-end">
           <div className="rounded-2xl border border-[#dfd8c8] bg-white/85 p-2 shadow-xs backdrop-blur-xs">
             <svg viewBox={`0 0 ${chinaInset.w} ${chinaInset.h}`} className="h-[68px] w-[92px]" aria-hidden="true">
               <path d={chinaInset.bgPath} fill="#e2ddd0" stroke="#cbc4b4" strokeWidth={0.45} />
               <path d={chinaInset.hiPath} fill="#2b5fa3" stroke="#162743" strokeWidth={0.75} />
             </svg>
           </div>
-          <span className="text-[11px] font-medium text-[#64748b]">实时同步右侧城市范围</span>
         </div>
       )}
     </div>
