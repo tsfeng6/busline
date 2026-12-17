@@ -1,3 +1,4 @@
+import { loadSegmentDirections, segmentKey } from './segmentDirections';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { ViewportRoute, ViewportStop, ViewportTransitSelection } from '../../components/ViewportTransitLayer';
 import type { TransitSource } from '../../data/transitSource';
@@ -168,9 +169,11 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
   } = options;
 
   const selectionAddressVersionRef = useRef(0);
+  const segmentDetails = useRef(new Map<string, BusLine>());
   const [selectedSegmentLines, setSelectedSegmentLines] = useState<string[] | null>(null);
   useEffect(() => {
     if (!selectedSegmentLines) {
+      segmentDetails.current.clear();
       selectedViewportRoutesRef.current = [];
     }
   }, [selectedSegmentLines]);
@@ -489,6 +492,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     }
     const routes = layer.routesAt(point);
     if (!routes.length) return false;
+    segmentDetails.current.clear();
     selectedViewportRoutesRef.current = routes;
     setSelectedStop(null);
     setSelectionPos(point);
@@ -700,14 +704,15 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
 
     const city = item.sourceCity || currentCity;
     const findLineInDataset = (dataset: { lines: BusLine[] } | null | undefined) =>
-      dataset?.lines.find(line => item.routeId && line.id === item.routeId && line.name === item.name)
-      || dataset?.lines.find(line => line.name === item.name)
+      item.routeId?.startsWith('BLD_') ? dataset?.lines.find(line => line.id === item.routeId)
+      : dataset?.lines.find(line => item.routeId && line.id === item.routeId && line.name === item.name)
       || dataset?.lines.find(line => item.routeId && line.id === item.routeId)
+      || dataset?.lines.find(line => line.name === item.name)
       || dataset?.lines.find(line => matchesReturnedLine(item.name, line));
 
     const cached = fetchedLinesCache.current.get(item.name);
     const instantLine = item.lineData
-      || (cached && (!city || city === '全国' || cached.city?.replace(/市$/, '') === city.replace(/市$/, '')) ? cached : undefined)
+      || (cached && (!item.routeId || cached.id === item.routeId) && (!city || city === '全国' || cached.city?.replace(/市$/, '') === city.replace(/市$/, '')) ? cached : undefined)
       || findLineInDataset(transit.peekCity(city));
     if (instantLine) {
       fetchedLinesCache.current.set(instantLine.name, instantLine);
@@ -723,7 +728,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
         if (res.ok) {
           const data = await res.json();
           if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current) return;
-          if (data?.line) {
+          if (data?.line && (!item.routeId?.startsWith('BLD_') || data.line.id === item.routeId)) {
             fetchedLinesCache.current.set(data.line.name, data.line);
             renderBusLine({ ...data.line, buslineOnly: true }, AMap, map);
             return;
@@ -893,6 +898,20 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
   const routeFamilyMapSelection = JSON.stringify([selectedStop?.key, selectedSegmentLines, selectionPos]);
   useEffect(() => { setRouteFamily(undefined); }, [routeFamilyMapSelection]);
 
+  useEffect(() => {
+    if (selectedStop || !selectedSegmentLines) return;
+    const controller = new AbortController();
+    const cache = segmentDetails.current;
+    void loadSegmentDirections(selectedViewportRoutesRef.current, controller.signal,
+      route => cache.get(segmentKey(route)) ?? transit.peekCity(route.city)?.lines.find(line => line.id === route.id),
+      (key, line) => {
+        if (cache.get(key) === line) return;
+        cache.set(key, line);
+        setCacheUpdateTick(value => value + 1);
+      });
+    return () => controller.abort();
+  }, [selectedStop, selectedSegmentLines, transit, selectedViewportRoutesRef, setCacheUpdateTick]);
+
   const cardLineGroups = (() => {
     type Direction = { key: string; line: string; info: ReturnType<typeof parseLineInfo>; route?: ViewportRoute; saved?: BusLine };
     const directions = new Map<string, Direction>();
@@ -907,7 +926,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
         register({ ...saved, city: saved.city || selectedStop.city || currentCity }, saved);
       }
     } else if (selectedSegmentLines) {
-      for (const route of selectedViewportRoutesRef.current) register(route);
+      for (const route of selectedViewportRoutesRef.current) register(route, segmentDetails.current.get(segmentKey(route)));
     }
     const raw: string[] = selectedStop ? selectedStop.lines || [] : selectedSegmentLines || [];
     const entries = [...new Set([...raw, ...byName.keys()])];
@@ -916,8 +935,9 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
       const known = byName.get(line) ?? [{ route: selectedStop?.publishedRoutes?.get(line), saved: selectedStop?.buslineSearchLines?.get(line) }];
       for (const { route, saved } of known) {
         const key = JSON.stringify(route?.id ? [route.city, route.id, line] : [line, info.start, info.end]);
-        const start = saved?.start_stop || saved?.via_stops?.[0]?.name || info.start;
-        const end = saved?.end_stop || saved?.via_stops?.at(-1)?.name || info.end;
+        const fallback = !selectedStop && route?.id ? contestRouteEndpoints(line) ?? { start: '-', end: '-' } : info;
+        const start = saved?.start_stop || saved?.via_stops?.[0]?.name || fallback.start;
+        const end = saved?.end_stop || saved?.via_stops?.at(-1)?.name || fallback.end;
         directions.set(key, { key, line, info: { ...info, start, end }, route, saved });
       }
     }
@@ -947,6 +967,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     const raw = (selectedStop ? selectedStop.lines : selectedSegmentLines) || [];
     if (!raw.length) return;
     for (const line of raw) {
+      if (!selectedStop && selectedViewportRoutesRef.current.some(route => route.name === line && route.id)) continue;
       const info = parseLineInfoRef.current(line);
       if (info.start !== '-' && info.end !== '-') continue;
       const route = selectedStop?.publishedRoutes?.get(line)
@@ -967,7 +988,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
         })
         .catch(() => { /* keep the key to avoid a fetch loop */ });
     }
-  }, [selectedStop, selectedSegmentLines, currentCity]);
+  }, [selectedStop, selectedSegmentLines, currentCity, selectedViewportRoutesRef, fetchedLinesCache, setCacheUpdateTick]);
 
   return {
     isBoxSelectMode,

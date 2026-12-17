@@ -221,7 +221,7 @@ export function MapSelectionCard({
                     <ul className="divide-y divide-m3-outline-variant/35 border-t border-m3-outline-variant/35 px-2">
                       {group.directions.map(({ key, line, info, route, saved }) => {
                         const schedule = (route && (route.stime || route.etime || route.fixedSchedule || route.datedSchedule) ? route : undefined)
-                          || fetchedLinesCache.current.get(line) || route;
+                          || saved || (route?.id ? route : fetchedLinesCache.current.get(line) || route);
                         const isUserSub = saved?.isUserSubmitted || fetchedLinesCache.current.get(line)?.isUserSubmitted
                           || approvedUserLines.some(userLine => userLine.name === line);
                         return <li key={key}>
