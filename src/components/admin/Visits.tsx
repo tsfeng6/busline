@@ -80,8 +80,34 @@ export function AdminVisitorStats({ revision }: { revision: number }) {
   );
 }
 
+type RegionRow = { name: string; ips: number; views: number };
+
+function RegionRanking({ title, rows, total }: { title: string; rows: RegionRow[]; total: number }) {
+  const [expanded, setExpanded] = useState(false);
+  const max = Math.max(1, ...rows.map(row => row.ips));
+  return <section className="min-w-0 rounded-xl border border-[#ece7da] bg-[#fbf9f2] p-4">
+    <div className="mb-3 flex items-center justify-between">
+      <h3 className="text-sm font-bold text-[#162743]">{title}</h3>
+      {rows.length > 5 && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+        className="text-xs font-semibold text-[#346DB3]">{expanded ? '收起' : `查看全部（${rows.length}）`}</button>}
+    </div>
+    <div className="max-h-80 overflow-y-auto text-xs tabular-nums text-[#506785]">
+      <div className="sticky top-0 z-10 flex justify-end gap-3 bg-[#fbf9f2] pb-2">
+        <span>独立 IP</span><span className="w-12 text-right">占比</span><span className="w-14 text-right">访问次数</span>
+      </div>
+      {(expanded ? rows : rows.slice(0, 5)).map(row => <div key={row.name} className="relative mb-1 flex items-center gap-3 py-2">
+        <div aria-hidden className="absolute inset-y-0 rounded bg-[#346DB3]/10" style={{ width: row.ips / max * 100 + '%' }} />
+        <span title={row.name} className="relative flex-1 truncate pl-2 font-medium text-[#162743]">{row.name}</span>
+        <strong className="text-[#346DB3]">{row.ips}</strong>
+        <span className="w-12 text-right">{(row.ips / total * 100).toFixed(1)}%</span>
+        <span className="w-14 pr-1 text-right">{row.views}</span>
+      </div>)}
+    </div>
+  </section>;
+}
+
 type VisitRecord = { id: number; visitedAt: number; ip: string; location: string; path: string };
-type VisitLogResponse = { day: string; total: number; uniqueIps: number; page: number; lastPage: number; records: VisitRecord[] };
+type VisitLogResponse = { day: string; total: number; uniqueIps: number; regions?: { provinces: RegionRow[]; cities: RegionRow[] }; page: number; lastPage: number; records: VisitRecord[] };
 
 export function AdminVisitLogs({ revision }: { revision: number }) {
   const [data, setData] = useState<VisitLogResponse>();
@@ -149,6 +175,13 @@ export function AdminVisitLogs({ revision }: { revision: number }) {
         </form>
       </div>
 
+      {!loading && !error && data?.regions && data.uniqueIps > 0 && <div className="border-b border-[#ece7da] p-4 sm:p-5">
+        <div className="grid items-start gap-3 lg:grid-cols-2">
+          <RegionRanking title="省份分布" rows={data.regions.provinces} total={data.uniqueIps} />
+          <RegionRanking title="城市分布" rows={data.regions.cities} total={data.uniqueIps} />
+        </div>
+        <p className="mt-2 text-xs text-[#506785]">今日{appliedQuery ? '搜索结果' : '全部记录'}按独立 IP 统计，归属地仅供参考，独立 IP 数不等于实际人数。</p>
+      </div>}
       {error && <p role="alert" className="p-4 text-sm text-red-700">{error}</p>}
       {!error && !loading && (!data || !data.records.length) && (
         <p className="p-6 text-center text-sm text-[#6d7f96]">{appliedQuery ? '没有匹配的今日访问记录。' : '今日暂无访问记录。'}</p>

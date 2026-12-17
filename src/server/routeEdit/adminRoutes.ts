@@ -1,3 +1,4 @@
+import { visitRegions } from './visitRegions';
 import express, { type Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -202,7 +203,7 @@ export function mountAdminRoutes(router: Router, ctx: RouteEditContext) {
     const where = q ? 'WHERE day = ? AND (ip LIKE ? OR location LIKE ? OR path LIKE ?)' : 'WHERE day = ?';
     const params = q ? [day, `%${q}%`, `%${q}%`, `%${q}%`] : [day];
     const total = Number(one(`SELECT count(*) AS count FROM site_visit_logs ${where}`, ...params)?.count ?? 0);
-    const uniqueIps = Number(one('SELECT count(DISTINCT ip) AS count FROM site_visit_logs WHERE day = ?', day)?.count ?? 0);
+
     const lastPage = Math.max(1, Math.ceil(total / limit));
     const safePage = Math.min(page, lastPage);
     const rows = db.prepare(
@@ -225,7 +226,11 @@ export function mountAdminRoutes(router: Router, ctx: RouteEditContext) {
         if (!row.location && resolved.has(row.ip)) row.location = resolved.get(row.ip)!;
       }
     }
-    res.json({ day, total, uniqueIps, page: safePage, lastPage, records: rows });
+    const regions = visitRegions(db.prepare(
+      `SELECT max(location) AS location, count(*) AS views FROM site_visit_logs ${where} GROUP BY ip`,
+    ).iterate(...params) as Iterable<{ location: string; views: number }>);
+    const uniqueIps = regions.provinces.reduce((sum, row) => sum + row.ips, 0);
+    res.json({ day, total, uniqueIps, regions, page: safePage, lastPage, records: rows });
   }));
 
   router.get('/admin/ratings', route((req, res, user) => {

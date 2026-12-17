@@ -138,6 +138,11 @@ test('editing requires login, and review requires both role and matching city pe
     assert.equal(pubRecord?.path, '/edit/');
     const filteredVisits = await request('owner', '/admin/visits?q=济南').then(r => r.json());
     assert.equal(filteredVisits.total, 1);
+    assert.equal(filteredVisits.uniqueIps, 1);
+    assert.deepEqual(filteredVisits.regions.cities, [{ name: '山东 · 济南', ips: 1, views: 1 }]);
+    assert.deepEqual(visits.regions.provinces, [
+      { name: '山东', ips: 1, views: 1 }, { name: '未知地区', ips: 1, views: 2 },
+    ]);
     assert.equal(filteredVisits.records[0].ip, '114.114.114.114');
     // Route ratings: 5 stars = 10.0, averages across users & dimensions
     const emptyRating = await request('', '/ratings?city=%E4%B8%8A%E6%B5%B7&route=1%E8%B7%AF(%E7%94%B2--%E4%B9%99)').then(r => r.json());
