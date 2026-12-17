@@ -1,3 +1,5 @@
+import { ChallengeShelf } from './ChallengeShelf';
+import type { Run } from '../utils/provinceChallenge';
 import { MaintenanceNotice, useMaintenance } from './MaintenanceGate';
 import { TimeGameSetup } from '../features/game/TimeGame';
 import { ArrowLeft, ArrowUpRight, Gamepad2, History, Trophy } from 'lucide-react';
@@ -49,6 +51,7 @@ type LobbyProps = {
   accountEnabled: boolean;
   onAccount: () => void;
   onStart: () => void;
+  onChallenge: (run: Run) => void;
   reviewCount: number;
   onReview: () => void;
 };
@@ -237,7 +240,8 @@ export function GameLobby(props: LobbyProps) {
           </button>}
         </div>
       </header>
-      {competitive ? <>
+      {competitive ? <ChallengeShelf loggedIn={!!accountName} catalog={props.catalog} login={props.onAccount}
+        error={props.error} archive={!!region} onStart={props.onChallenge} review={props.reviewCount ? props.onReview : undefined}>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-black text-m3-primary sm:text-xl">{testChallenge.title}
             <span className="ml-2 inline-flex items-center gap-1.5 rounded-full bg-slate-200 px-2.5 py-1 align-middle text-xs font-semibold text-slate-600">
@@ -292,7 +296,7 @@ export function GameLobby(props: LobbyProps) {
             </motion.article>)}
           </div>}
         </LayoutGroup>
-      </> : <div className="workspace-enter grid items-start gap-4 lg:grid-cols-[250px_minmax(0,1fr)]">
+      </ChallengeShelf> : <div className="workspace-enter grid items-start gap-4 lg:grid-cols-[250px_minmax(0,1fr)]">
         <section aria-label="选择项目" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
           {(Object.entries(gameNames) as [GameMode, string][]).map(([game, title]) => <button
             key={game} type="button" onClick={() => { setTimeMode(false); props.onMode(game); }} aria-pressed={!timeMode && props.mode === game}

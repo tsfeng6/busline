@@ -334,14 +334,14 @@ export default function GameView({
                         复盘本局 ({gameHistory.length}题)
                       </button>
                     )}
-                    <button
+                    {!isContest && <button
                       type="button"
                       onClick={() => !blocked(lobby.mode) && lobby.onStart()}
                       disabled={contestResultLocked}
                       className="flex-1 py-3 rounded-2xl bg-m3-primary text-m3-on-primary font-black text-xs shadow-md enabled:hover:opacity-95 transition-all disabled:opacity-45"
                     >
                       再玩一次
-                    </button>
+                    </button>}
                     <button
                       type="button"
                       onClick={returnToMinigameMenu}

@@ -1,3 +1,4 @@
+import { mountChallenges } from './routeEdit/challenges';
 import { mountMaintenance } from './routeEdit/maintenance';
 import express, { type Request, type Response } from 'express';
 import {
@@ -42,6 +43,7 @@ export function createRouteEditApi(
   });
 
   mountMaintenance(router, ctx);
+  mountChallenges(router, ctx);
   mountMapConfigRoutes(router, ctx);
   mountNotificationRoutes(router, ctx);
   mountCommunityRoutes(router, ctx);

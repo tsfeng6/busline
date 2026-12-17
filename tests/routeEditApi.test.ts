@@ -123,6 +123,24 @@ test('editing requires login, and review requires both role and matching city pe
     assert.notEqual((await request('owner', '/orders/unknown/submit', 'POST', {})).status, 503);
     assert.equal((await request('owner', '/admin/maintenance', 'POST', { ...flag, closed: false })).status, 200);
     assert.deepEqual(await request('', '/maintenance').then(r => r.json()), { closed: [], bypass: false });
+    {
+      const config = {name:'湖南',type:'province',province:'湖南省',modes:['line','station'],start:Date.now()-1000,end:Date.now()+3600000};
+      const manage = (action:string,id='',data:unknown=config) => request('owner','/admin/challenges','POST',{action,id,config:data});
+      assert.equal((await request('reviewer','/admin/challenges','POST',{action:'create',config})).status,403);
+      assert.equal((await manage('create','',{...config,modes:['line','city']})).status,400);
+      const {id} = (await (await manage('create')).json()).challenges[0];
+      assert.equal((await (await manage('rename',id,{name:'湖南赛'})).json()).challenges[0].name,'湖南赛');
+      const play = (part:string,body:unknown) => request('author','/challenges/'+id+'/'+part,'POST',body);
+      const settings = {tags:['expand'],excluded:[]};
+      const {token} = await (await play('start',settings)).json();
+      assert.ok(token);
+      assert.equal((await (await play('finish',{token,correct:1})).json()).score,1);
+      assert.equal((await play('finish',{token,correct:1})).status,409);
+      assert.equal((await manage('end',id)).status,200);
+      assert.equal((await play('start',settings)).status,409);
+      assert.equal((await (await request('','/challenges/'+id+'/board')).json()).entries.length,1);
+      assert.equal((await (await manage('delete',id)).json()).challenges.length,0);
+    }
     assert.equal((await request('reviewer', '/admin/server-status')).status, 403);
     assert.deepEqual(await request('owner', '/admin/server-status').then(response => response.json()),
       { phase: 'publishing', cities: ['石家庄'], startedAt: 123, queued: 0 });

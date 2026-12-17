@@ -190,6 +190,7 @@ export function buildGameViewProps(params: {
     accountEnabled: gameAccountEnabled,
     boardRevision: game.contestBoardRevision,
     onAccount: modals.openSignIn,
+    onChallenge: run => game.startMinigame(run.challenge.modes[0], '', run.challenge.province, true, run),
     onStart: launchSelectedGame,
     reviewCount: game.gameHistory.length,
     onReview: game.startMinigameReview,

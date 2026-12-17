@@ -1,7 +1,8 @@
+import { AdminChallenges } from './admin/Challenges';
 import { AdminMaintenance } from './admin/Maintenance';
 import { AdminCityCleanup } from './AdminCityCleanup';
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Archive, ArrowRight, ArrowUpRight, Bell, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Globe, History, LayoutDashboard, LockKeyhole, Megaphone, MessageSquare, RefreshCw, Route, Search, ShieldCheck, SlidersHorizontal, Star, Trash2, UserRound, Upload, Users, X } from 'lucide-react';
+import { Activity, Archive, ArrowRight, ArrowUpRight, Bell, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Globe, History, LayoutDashboard, LockKeyhole, Megaphone, MessageSquare, RefreshCw, Route, Search, ShieldCheck, SlidersHorizontal, Star, Trash2, Trophy, UserRound, Upload, Users, X } from 'lucide-react';
 import { routeEditRequest, type RouteEditUser } from '../utils/routeEditClient';
 import type { PublicationStatus } from '../server/routeEditApi';
 import { button, input, panel, primary } from './admin/styles';
@@ -24,10 +25,10 @@ type Listing = {
   summary: { total: number; reviewers: number; suspended: number; pending: number; waitingPublication: number };
 };
 function currentSection() {
-  const match = /^\/admin\/(maintenance|users|orders|history|applications|city-cleanup|city-replacement|visits|snapshots|ratings|feedback|announcements|notification-templates)(?:\/|$)/.exec(window.location.pathname);
+  const match = /^\/admin\/(challenges|maintenance|users|orders|history|applications|city-cleanup|city-replacement|visits|snapshots|ratings|feedback|announcements|notification-templates)(?:\/|$)/.exec(window.location.pathname);
   return match?.[1] ?? (window.location.hash === '#users' ? 'users' : 'overview');
 }
-const sectionTitles: Record<string, string> = { overview: '概览', maintenance: '维护管理', visits: '访问记录', ratings: '评分与评论', feedback: '意见反馈', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-cleanup': '线路清理', 'city-replacement': '整城覆盖', snapshots: '历史快照', announcements: '全局公告', 'notification-templates': '通知模板' };
+const sectionTitles: Record<string, string> = { overview: '概览', maintenance: '维护管理', challenges: '管理挑战', visits: '访问记录', ratings: '评分与评论', feedback: '意见反馈', users: '用户管理', orders: '审核队列', history: '变更记录', applications: '审核员申请', 'city-cleanup': '线路清理', 'city-replacement': '整城覆盖', snapshots: '历史快照', announcements: '全局公告', 'notification-templates': '通知模板' };
 const label = (user: ManagedUser) => user.nickname || '未设置昵称';
 
 type ReviewerApplication = { id: string; nickname: string; city: string; email: string; reason: string };
@@ -330,6 +331,7 @@ export function RouteAdminPage() {
       <aside className="console-sidebar sticky top-14 z-10 self-start border-b border-[#e5e0d3] bg-[#fffdf6] px-3 py-2.5 md:h-[calc(100dvh-3.5rem)] md:border-r md:border-b-0 md:p-4">
         <nav aria-label="管理菜单" className="grid grid-cols-3 gap-1 sm:grid-cols-4 md:block md:space-y-1">
           <a className={navClass(section === 'overview')} aria-current={section === 'overview' ? 'page' : undefined} href="/admin/"><LayoutDashboard size={17}/>概览</a>
+          <a className={navClass(section === 'challenges')} aria-current={section === 'challenges' ? 'page' : undefined} href="/admin/challenges/"><Trophy size={17}/>管理挑战</a>
           <a className={navClass(section === 'maintenance')} aria-current={section === 'maintenance' ? 'page' : undefined} href="/admin/maintenance/"><SlidersHorizontal size={17}/>维护管理</a>
           <a className={navClass(section === 'visits')} aria-current={section === 'visits' ? 'page' : undefined} href="/admin/visits/"><Globe size={17}/>访问记录</a>
           <a className={navClass(section === 'ratings')} aria-current={section === 'ratings' ? 'page' : undefined} href="/admin/ratings/"><Star size={17}/>评分与评论</a>
@@ -380,6 +382,7 @@ export function RouteAdminPage() {
               <a href="/admin/history/" className={button}>查看变更记录 <ArrowRight size={15}/></a>
             </section>
           </>}
+          {section === 'challenges' && <AdminChallenges key={revision}/>}
           {section === 'maintenance' && <AdminMaintenance key={revision}/>}
           {section === 'visits' && <AdminVisitLogs revision={revision}/>}
           {section === 'ratings' && <AdminRatingsAndComments revision={revision}/>}

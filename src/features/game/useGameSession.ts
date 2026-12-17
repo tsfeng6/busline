@@ -1,3 +1,6 @@
+import { challengeRules, groups, roundMode, rounded, type Run, type Mode } from '../../utils/provinceChallenge';
+import { challengeQuestion } from '../../utils/challengeQuestion';
+import { routeEditRequest } from '../../utils/routeEditClient';
 import { useGameCatalog } from './useGameCatalog';
 import { useGameClock, useGameClockState } from './useGameClock';
 import {
@@ -19,8 +22,8 @@ import type { RankedPuzzle } from '../../utils/rankedGame';
 import { isGameAnswerCorrect } from '../../utils/gameAnswers';
 import { getGameHint, isGameHintComplete } from '../../utils/gameHint';
 import { getContestTotalTime } from '../../utils/gameTimer';
-import { gameAccountEnabled, submitContestResult, type GameAccount } from '../../utils/gameAccount';
-import { isCombinedArea, testChallenge, contests, contestTagGroups, contestRules, contestPrompts, type ContestRules } from '../../utils/contestRules';
+import { gameAccountEnabled, type GameAccount } from '../../utils/gameAccount';
+import { isCombinedArea, contests, contestTagGroups, contestRules, contestPrompts, type ContestRules } from '../../utils/contestRules';
 import { loadPublishedCities, loadGameCity, loadGameCityImage } from '../../utils/publishedTransit';
 
 let loadedDrawContestQuestion: typeof import('../../utils/contestDrawing').drawContestQuestion | undefined;
@@ -153,10 +156,10 @@ export function useGameSession({
   const prevMapModeBeforeGameRef = useRef<'normal' | 'satellite' | 'blank' | null>(null);
   const gameSessionIdRef = useRef(0);
   const activeContestRef = useRef<{
-    game: GameHistoryItem['mode']; scope: string; tags: string[]; correctCount: number; submitting: boolean; saved: boolean;
+    run: Run; scope: string; correctCount: number; submitting: boolean; saved: boolean;
   } | null>(null);
-  const contestResultLocked = gameState === 'gameover' && activeContestRef.current !== null && !activeContestRef.current.saved;
   const [contestSubmissionFailed, setContestSubmissionFailed] = useState(false);
+  const contestResultLocked = gameState === 'gameover' && activeContestRef.current !== null && !activeContestRef.current.saved && !contestSubmissionFailed;
   const [contestBoardRevision, setContestBoardRevision] = useState(0);
   const isMinigameActiveRef = useRef(false);
   const saveContestResult = useCallback(() => {
@@ -165,17 +168,19 @@ export function useGameSession({
     contest.submitting = true;
     setContestSubmissionFailed(false);
     setGameAuthMessage('正在记录排行榜成绩…');
-    void submitContestResult(contest.game, contest.scope, contest.tags, contest.correctCount, gameAccessToken)
+    void routeEditRequest('/challenges/'+contest.run.challenge.id+'/finish', {
+      method: 'POST', body: { token: contest.run.token, correct: contest.correctCount },
+    })
       .then(() => {
         contest.saved = true;
         setContestBoardRevision(revision => revision + 1);
-        if (activeContestRef.current === contest) setGameAuthMessage('成绩已记录到排行榜。');
+        if (activeContestRef.current === contest) setGameAuthMessage(contest.correctCount ? '已提交成绩，榜单保留最高分。' : '本局未得分。');
       }, (error: Error) => {
         if (activeContestRef.current !== contest) return;
         setGameAuthMessage(error.message);
         setContestSubmissionFailed(true);
       }).finally(() => { contest.submitting = false; });
-  }, [gameAccessToken]);
+  }, []);
 
   useEffect(() => {
     if (gameState !== 'playing') gameRunDataRef.current = null;
@@ -288,13 +293,13 @@ export function useGameSession({
     mode: GameMode,
     city: string,
     province?: string,
-    competitive = false,
+    competitive = false, run?: Run,
   ) => {
-    if (competitive && testChallenge.status === 'ended') return;
+    if (competitive && !run) return;
     if (contestResultLocked || gameLoading || (gameState === 'playing' && isMinigameActiveRef.current)) return;
-    const tags = competitive ? contestTags : isCombinedArea(city)
+    const tags = run ? run.tags : isCombinedArea(city)
       ? simulationTags.filter(id => id !== 'all-city') : simulationTags;
-    const rules = contestRules(mode, tags);
+    const rules = run ? challengeRules(roundMode(run,0),run) : contestRules(mode, tags);
     const activeProv = province ?? (mode === 'county' ? gameCountyProvince : gameProvince);
     if (competitive && (!gameAccountEnabled || !gameAccount || !gameAccessToken)) {
       openSignIn();
@@ -304,9 +309,8 @@ export function useGameSession({
     gameRunDataRef.current = {
       catalog: !gameCatalogLoading && !gameCatalogError && gameCatalog.length ? gameCatalog : undefined,
     };
-    activeContestRef.current = competitive ? {
-      game: mode, scope: mode === 'county' ? activeProv : mode === 'city' ? '全国' : city,
-      tags: rules.tags, correctCount: 0, submitting: false, saved: false,
+    activeContestRef.current = run ? {
+      run, scope: run.challenge.province, correctCount: 0, submitting: false, saved: false,
     } : null;
     setGameDataError('');
     setGameHint(null);
@@ -323,7 +327,7 @@ export function useGameSession({
     if (!competitive) setGameCity(city);
     const timeLimit = rules.timeLimit;
     contestDeadlineRef.current = null;
-    totalTimeLimitRef.current = getContestTotalTime(mode, competitive);
+    totalTimeLimitRef.current = run ? null : getContestTotalTime(mode, competitive);
     setContestTimeLeft(totalTimeLimitRef.current);
     gameTimeRemainingMsRef.current = competitive && !rules.perQuestion ? null : timeLimit * 1000;
     gameDeadlineRef.current = null;
@@ -334,7 +338,10 @@ export function useGameSession({
     gameScoreRef.current = 0;
     questionShownAtRef.current = null;
     setGameElapsedMs(0);
-    setPlayedContestTags(contestTagGroups(mode).flatMap(group => group.tags.filter(tag => tags.includes(tag.id))));
+    setPlayedContestTags(run ? [
+      ...groups.flatMap(g => g.tags).filter(tag => tags.includes(tag.id)),
+      ...run.excluded.map(city => ({ id: city, label: '排除'+city, factor: 0.95 })),
+    ] : contestTagGroups(mode).flatMap(group => group.tags.filter(tag => tags.includes(tag.id))));
     setGameScore(0);
     setGameHints({ remaining: rules.hintLimit, usedOnQuestion: 0 });
     setGameQuestionNum(1);
@@ -354,6 +361,13 @@ export function useGameSession({
     mode: GameMode, city: string,
     qNum: number, prevAnswer?: string, provinceOverride?: string
   ) => {
+    const run = activeContestRef.current?.run;
+    if (run) {
+      mode = roundMode(run,qNum-1);
+      setGameMode(mode);
+      gameRulesRef.current = challengeRules(mode,run);
+      setMapMode(gameRulesRef.current.showBasemap ? 'normal' : 'blank');
+    }
     const rules = gameRulesRef.current;
     const runData = gameRunDataRef.current;
     if (!rules || !runData) return;
@@ -378,8 +392,8 @@ export function useGameSession({
       const catalog = runData.catalog ?? await loadPublishedCities();
       controller.signal.throwIfAborted();
       runData.catalog = catalog;
-      const province = mode === 'county' ? contest?.scope ?? provinceOverride ?? gameCountyProvince : gameProvince;
-      const question = await createSimulationQuestion(mode, contest?.scope ?? city, province, rules, prevAnswer ?? '', catalog,
+      const province = run?.challenge.province ?? (mode === 'county' ? contest?.scope ?? provinceOverride ?? gameCountyProvince : gameProvince);
+      const draw = (target: string, pool: PublishedCity[]) => createSimulationQuestion(mode, target, province, rules, prevAnswer ?? '', pool,
         async targetCity => {
           // Large snapshots can exceed the shared map cache budget. Keep only
           // the most recent city for this run so consecutive questions can reuse it.
@@ -391,6 +405,8 @@ export function useGameSession({
           return data;
         }, controller.signal, Math.random,
         mode === 'city' ? item => loadGameCityImage(item, controller.signal) : undefined);
+      const question = run ? await challengeQuestion(run, mode as Mode, catalog, controller.signal, draw)
+        : await draw(contest?.scope ?? city,catalog);
       if (gameSessionIdRef.current !== sessionId) return;
       const { contextPaths, networkImage, sourceRevision, options, isFillIn, ...review } = question;
       if (mode === 'accessibility') accessibilityContextRef.current = contextPaths;
@@ -415,6 +431,11 @@ export function useGameSession({
         if (contestExpired()) finishGameOnTimeout(true);
         else {
           controller.abort();
+          if (activeContestRef.current?.correctCount) {
+            setGameDataError(error.message);
+            setGameState('gameover');
+            return;
+          }
           activeContestRef.current = null;
           contestDeadlineRef.current = null;
           setGameState('menu');
@@ -452,7 +473,7 @@ export function useGameSession({
     if (isCorrect) {
       const newScore = gameScoreRef.current + (gameRulesRef.current?.multiplier ?? 1);
       gameScoreRef.current = newScore;
-      setGameScore(newScore);
+      setGameScore(rounded(newScore));
 
       if (activeContestRef.current) activeContestRef.current.correctCount++;
       else setBestRecords(previous => {
