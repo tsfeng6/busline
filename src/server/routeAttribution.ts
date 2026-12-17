@@ -1,4 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { isDirectionId } from '../utils/buslineIds';
+import { routeName } from '../utils/localTransit';
 import type { BusLine } from '../types';
 import type { RouteDataSource } from '../utils/routeEditClient';
 import { accountBackendUrl } from '../utils/accountBackend';
@@ -47,7 +49,7 @@ export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBase
   const candidates = `
     FROM edit_items i JOIN edit_orders o ON o.id=i.order_id
     JOIN edit_users u ON u.id=o.author LEFT JOIN edit_submission_details d ON d.order_id=o.id
-    WHERE o.city=? AND i.name=? AND o.state='published' AND i.kind IN ('modified','new')
+    WHERE o.city=? AND (i.name=? OR (i.name>=? AND i.name<?) OR (i.name>=? AND i.name<?)) AND o.state='published' AND i.kind IN ('modified','new')
       AND o.updated > coalesce((SELECT max(updated) FROM edit_orders WHERE city=o.city AND mode='replace' AND state='published'),0)
   `;
   const hasSubmission = db.prepare('SELECT 1 ' + candidates + ' LIMIT 1');
@@ -60,30 +62,55 @@ export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBase
   const override = db.prepare('SELECT through FROM route_amap_attribution_overrides WHERE city=? AND line_id=?');
   const profile = contributorProfiles(env);
   const mapBase = { type: 'map_base' } as const;
-  function lookup(city: string, id: string, name: string, signature: string, uniqueName: boolean) {
-    let contributor: { author: string; name: string } | undefined;
-    for (const row of submissions.iterate(city, name)) {
+  type Hashes = ReturnType<typeof fingerprints>;
+  // V2 stores notes and classification on the route, not on each direction.
+  const sameDirection = (a: Hashes, b: Hashes) => a.geometry === b.geometry &&
+    a.stops === b.stops && a.schedule === b.schedule && a.status === b.status;
+  const params = (city: string, name: string) =>
+    [city, name, name+'(', name+')', name+'（', name+'）'];
+  const nameKey = (name: string) => name.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+
+  function lookup(city: string, id: string, name: string, current: Hashes, uniqueName: boolean) {
+    const v2 = isDirectionId(id);
+    for (const row of submissions.iterate(...params(city, name))) {
       const proposal = JSON.parse(String(row.line)) as BusLine;
-      if ((!uniqueName && proposal.id !== id) || JSON.stringify(fingerprints(proposal)) !== signature) continue;
-      const through = override.get(city, id)?.through;
-      if (through !== undefined && Number(row.updated) <= Number(through)) return undefined;
-      contributor = { author: String(row.author), name: String(row.nickname || row.submittedName || '线路贡献者') };
-      break;
+      if (proposal.name !== name && (!v2 || routeName(proposal.name) !== name)) continue;
+      const hashes = fingerprints(proposal);
+      const migrated = v2 && !isDirectionId(proposal.id);
+      if (v2) {
+        if ((!migrated && proposal.id !== id) || !sameDirection(hashes, current)) continue;
+      } else if ((!uniqueName && proposal.id !== id) || JSON.stringify(hashes) !== JSON.stringify(current)) continue;
+      for (const lineId of new Set([id, proposal.id])) {
+        const through = override.get(city, lineId)?.through;
+        if (through !== undefined && Number(row.updated) <= Number(through)) return undefined;
+      }
+      return { author: String(row.author), name: String(row.nickname || row.submittedName || '线路贡献者'), migrated };
     }
-    return contributor;
   }
   function collected(catalog: Awaited<ReturnType<RouteEditBaseline['get']>>, target: string) {
     const entry = catalog.byTarget.get(target);
     if (!entry?.hashes) throw Object.assign(Error('原线路已变化，请重新打开。'), { status: 409 });
-    const key = entry.name.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
-    return !lookup(catalog.city, entry.id, entry.name, JSON.stringify(entry.hashes), catalog.byName.get(key)?.length === 1);
+    const siblings = catalog.byName.get(nameKey(entry.name)) ?? [];
+    const match = lookup(catalog.city, entry.id, entry.name, entry.hashes, siblings.length === 1);
+    return !match || (match.migrated && siblings.some(other => other !== entry &&
+      (!other.hashes || sameDirection(other.hashes, entry.hashes!))));
   }
   const source = async (city: string, id: string, name: string): Promise<RouteDataSource> => {
-    if (!hasSubmission.get(city, name)) return mapBase;
+    if (!hasSubmission.get(...params(city, name))) return mapBase;
     const catalog = await baseline.get(city, { needHashes: false });
     const current = await baseline.publishedDirection(catalog, id, name);
     if (!current?.line) return mapBase;
-    const contributor = lookup(city, current.line.id, current.line.name, JSON.stringify(fingerprints(current.line)), current.uniqueName);
+    const line = current.line;
+    const hashes = fingerprints(line);
+    const contributor = lookup(city, line.id, line.name, hashes, current.uniqueName);
+    // Legacy IDs may have been discarded. Refuse a content match shared by two directions.
+    if (contributor?.migrated && !current.uniqueName) {
+      for (const other of catalog.byName.get(nameKey(line.name)) ?? []) {
+        if (other.id === line.id) continue;
+        const sibling = other.hashes ?? fingerprints((await catalog.readPart(other.part)).lines[other.index]);
+        if (sameDirection(sibling, hashes)) return mapBase;
+      }
+    }
     if (!contributor) return mapBase;
     const publicProfile = await profile(contributor.author);
     return { type: 'contributor', name: publicProfile.name || contributor.name, avatarUrl: publicProfile.avatarUrl };

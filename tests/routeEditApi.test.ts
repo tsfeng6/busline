@@ -652,7 +652,10 @@ test('public attribution identifies the latest contributor to the currently publ
   await symlink('release', join(root, 'current'));
   const edited = { ...baseLine, stime: '06:10' };
   const opposite = { ...baseLine, id: 'opposite', name: '1路(乙--甲)' };
-  await writeFile(join(directory, 'latest.json'), JSON.stringify({ city: '上海市', lines: [edited, opposite] }));
+  const migrated = { ...edited, id:'BLD_Q856GY28YHHHB2FJ', name:'9路', busCategory:'城市城乡公交', routeNote:'共享备注' };
+  const reverse = { ...migrated, id:'BLD_59PRB351THKR1RQ1', path:[...edited.path].reverse(), via_stops:[...edited.via_stops!].reverse() };
+  const twins = [migrated,reverse].map(l=>({...migrated,id:l.id.replace('BLD_', 'BLD_1'),name:'10路'}));
+  await writeFile(join(directory, 'latest.json'), JSON.stringify({ city: '上海市', lines: [edited, opposite, migrated, reverse, ...twins] }));
   const config = { SUPABASE_URL: 'http://127.0.0.1:8790', BUSLINE_LOCAL_ACCOUNTS: 'true', ROUTE_DIRECTORY_SECRET: 'profile-test-key' };
   const realFetch = globalThis.fetch;
   const profileId = randomUUID();
@@ -678,7 +681,7 @@ test('public attribution identifies the latest contributor to the currently publ
     db.prepare(`INSERT INTO edit_items(order_id,item_id,name,kind,fields,reason,line) VALUES(?,?,?,?,?,?,?)`)
       .run(order, randomUUID(), line.name, 'modified', '["schedule"]', '', JSON.stringify(line));
   };
-  const source = async (line: BusLine) => {
+  const source = async (line: Pick<BusLine, "name" | "id">) => {
     const params = new URLSearchParams({ city: '上海', id: line.id, name: line.name });
     const response = await realFetch(`http://127.0.0.1:${address.port}/route-editor/line/source?${params}`);
     assert.equal(response.status, 200);
@@ -694,6 +697,17 @@ test('public attribution identifies the latest contributor to the currently publ
     const credit = { type: 'contributor', name: '当前昵称', avatarUrl: '/account-gateway/storage/v1/object/public/game-avatars/' + profileId + '/avatar.webp' };
     assert.deepEqual(await source(edited), credit);
     assert.deepEqual(await source(edited), credit);
+    add(profileId, 21, {...edited,name:'9路',id:'legacy-9'});
+    add(older, 22, {...edited,name:'9路',id:'legacy-9',stime:'06:30'});
+    add(older, 23, {...edited,name:'9路',id:reverse.id});
+    add(profileId, 24, {...edited,name:'10路',id:'legacy-10'});
+    assert.deepEqual(await source(migrated),credit);
+    assert.deepEqual(await source(reverse),{type:'map_base'});
+    assert.deepEqual(await source(twins[0]),{type:'map_base'});
+    db.prepare("INSERT INTO route_amap_attribution_overrides VALUES('上海','legacy-9',21)").run();
+    assert.deepEqual(await source(migrated),{type:'map_base'});
+    add(profileId, 25, {...edited,name:'9路(甲--乙)',id:'legacy-9'});
+    assert.deepEqual(await source(migrated),credit);
     assert.equal(profileCalls, 1);
     db.prepare("INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,'上海','replace','revision','published',50,50)")
       .run(randomUUID(), older);
