@@ -29,8 +29,8 @@ test('mixed challenge uses unified 1x base multiplier, even exclusion discount (
   assert.equal(challengeExclusionFactor(totalCities - 1, totalCities), 0.5);
   assert.equal(challengeExclusionFactor(1, 2), 0.5);
 
-  // Selected tags: expand(2) * no-base(2) * no-stops(1.5) * fill(3) * hints-3(2) = 36
-  const expected = Math.min(MAX_MULTIPLIER, Math.round(36 * challengeExclusionFactor(1, totalCities) * 10000) / 10000);
+  // Selected tags: expand(2) * no-base(2) * no-stops(1.5) * fill(3) * hints-3(1.5) = 27
+  const expected = Math.min(MAX_MULTIPLIER, Math.round(27 * challengeExclusionFactor(1, totalCities) * 10000) / 10000);
   assert.equal(challengeMultiplier(challenge, settings), expected);
 
   const run = { challenge, ...settings, token: 'random' };
@@ -46,7 +46,7 @@ test('mixed challenge uses unified 1x base multiplier, even exclusion discount (
 test('challenge and contest multipliers cap at 50x', () => {
   assert.equal(MAX_MULTIPLIER, 50);
   assert.equal(challengeMultiplier(challenge, {
-    tags: ['expand', 'no-base', 'no-stops', 'fill', 'hints-0'], excluded: [],
+    tags: ['expand', 'all-city', 'no-base', 'no-stops', 'fill', 'hints-0'], excluded: [],
   }), 50);
   assert.equal(contestRules('line', ['unlimited', 'all-city', 'no-base', 'no-stops', 'hints-0', 'time-5', 'fill']).multiplier, 50);
 });

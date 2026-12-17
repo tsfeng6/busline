@@ -62,7 +62,7 @@ export const groups = [
   { label: '地区', tags: [tag('all-city', '加入郊区', 2, local)] },
   { label: '底图', tags: [tag('network-only', '仅线路图', 1.5, ['line', 'station']), tag('no-base', '无底图', 2, ['line'])] },
   { label: '站点', tags: [tag('no-stops', '无站点', 1.5, ['line', 'accessibility'])] },
-  { label: '提示次数', tags: [tag('hints-5', '5 个提示', 1.5, modes), tag('hints-3', '3 个提示', 2, modes), tag('hints-0', '无提示', 3, modes)] },
+  { label: '提示次数', tags: [tag('hints-5', '5 个提示', 1.2, modes), tag('hints-3', '3 个提示', 1.5, modes), tag('hints-0', '无提示', 2, modes)] },
   { label: '答题方式', tags: [tag('nearby', '混淆选项', 2, local), tag('fill', '填空题', 3, local)] },
 ];
 export const availableGroups = (c: Challenge) => groups.map(g => ({
