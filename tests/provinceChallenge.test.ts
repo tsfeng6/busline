@@ -14,6 +14,7 @@ import {
   type Challenge,
 } from '../src/utils/provinceChallenge';
 import { cleanCountySeatName } from '../src/utils/localTransit';
+import { contestRules, MAX_MULTIPLIER } from '../src/utils/contestRules';
 
 const challenge: Challenge = { id: 'a', type: 'province', province: '湖南省', provinces: ['湖南省'], name: '湖南', modes: [...modes], start: 10, end: 20, ended: false };
 const settings = { tags: ['expand', 'no-base', 'no-stops', 'fill', 'hints-3'], excluded: ['长沙市'] };
@@ -29,7 +30,7 @@ test('mixed challenge uses unified 1x base multiplier, even exclusion discount (
   assert.equal(challengeExclusionFactor(1, 2), 0.5);
 
   // Selected tags: expand(2) * no-base(3) * no-stops(2) * fill(3) * hints-3(2) = 72
-  const expected = Math.round(72 * challengeExclusionFactor(1, totalCities) * 10000) / 10000;
+  const expected = Math.min(MAX_MULTIPLIER, Math.round(72 * challengeExclusionFactor(1, totalCities) * 10000) / 10000);
   assert.equal(challengeMultiplier(challenge, settings), expected);
 
   const run = { challenge, ...settings, token: 'random' };
@@ -40,6 +41,14 @@ test('mixed challenge uses unified 1x base multiplier, even exclusion discount (
     assert.equal(r.hintLimit, 3);
     assert.equal(r.multiplier, expected);
   });
+});
+
+test('challenge and contest multipliers cap at 50x', () => {
+  assert.equal(MAX_MULTIPLIER, 50);
+  assert.equal(challengeMultiplier(challenge, {
+    tags: ['expand', 'no-base', 'no-stops', 'fill', 'hints-0'], excluded: [],
+  }), 50);
+  assert.equal(contestRules('line', ['unlimited', 'all-city', 'no-base', 'no-stops', 'hints-0', 'time-5', 'fill']).multiplier, 50);
 });
 
 test('multi-province challenges support multiple provinces and cross-province city exclusion', () => {
