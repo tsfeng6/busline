@@ -458,41 +458,41 @@ export function AppModals({
         }}
       >
         <div className="flex flex-col items-center justify-center min-h-full py-2 gap-4 bg-m3-surface select-none">
-          <div className="w-18 h-18 bg-m3-surface-container border border-m3-outline-variant/35 rounded-3xl flex items-center justify-center shadow-lg mb-1 transition-all hover:scale-105 hover:rotate-2 duration-300">
+          <div className="size-16 bg-m3-primary-container border border-m3-outline-variant/35 rounded-3xl flex items-center justify-center shadow-lg mb-1 transition-colors hover:scale-105 hover:rotate-2 duration-300">
             <svg width="36" height="36" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path d="M4 17H20" stroke="#3B6B91" strokeWidth="2.5" strokeLinecap="round" fill="none" />
               <path d="M17 4V20" stroke="#3B6B91" strokeWidth="2.5" strokeLinecap="round" fill="none" />
               <path d="M8 20V13L13 8H22" stroke="#3B6B91" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
             </svg>
           </div>
-          <h3 className="text-lg font-black text-slate-800 tracking-tight">{t('title')}</h3>
+          <h3 className="text-xl font-bold text-m3-on-surface">{t('title')}</h3>
           <div className="px-3 py-1 bg-m3-primary-container rounded-full border border-m3-outline/5 select-none font-sans">
-            <span className="text-[9px] font-black text-m3-on-primary-container tracking-widest uppercase">busline 5.5</span>
+            <span className="text-xs font-semibold text-m3-on-primary-container tracking-widest uppercase">busline 5.5</span>
           </div>
           <div className="flex flex-col items-center mt-2 gap-3">
-            <span
+            <button type="button"
               onClick={modals.handleFooterClick}
-              className="text-[11px] font-extrabold text-slate-505 cursor-pointer hover:text-m3-primary transition-colors select-none"
+              className="text-sm font-semibold text-m3-secondary cursor-pointer hover:text-m3-primary transition-colors select-none"
             >
               @TsFeng
-            </span>
+            </button>
             <div className="flex items-center gap-2.5">
-              <QQGroupLink className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#1EBAFC] text-white hover:bg-[#0FA8E8] transition-all shadow-sm hover:scale-110 active:scale-95 cursor-pointer border border-[#0FA8E8]/25" />
+              <QQGroupLink className="size-10 flex items-center justify-center rounded-xl bg-[#1EBAFC] text-white hover:bg-[#0FA8E8] transition-colors shadow-sm cursor-pointer border border-[#0FA8E8]/25" />
               <a
-                href="https://space.bilibili.com/24964342"
+                aria-label="哔哩哔哩主页" href="https://space.bilibili.com/24964342"
                 target="_blank"
                 rel="noreferrer"
-                className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#fb7299] text-white hover:bg-[#ff8eb3] transition-all shadow-sm border border-[#ff8eb3]/20 hover:scale-110 active:scale-95"
+                className="size-10 flex items-center justify-center rounded-xl bg-[#fb7299] text-white hover:bg-[#ff8eb3] transition-colors shadow-sm border border-[#ff8eb3]/20 hover:scale-110 active:scale-95"
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                   <path d="M17.813 4.653h.854c1.51.054 2.769.578 3.773 1.574 1.004.995 1.524 2.249 1.56 3.76v7.36c-.036 1.51-.556 2.769-1.56 3.773s-2.262 1.524-3.773 1.56H5.333c-1.51-.036-2.769-.556-3.773-1.56S.036 18.858 0 17.347v-7.36c.036-1.511.556-2.765 1.56-3.76 1.004-.996 2.262-1.52 3.773-1.574h.774l-1.174-1.12a1.234 1.234 0 0 1-.373-.906c0-.356.124-.658.373-.907l.027-.027c.267-.249.573-.373.92-.373.347 0 .653.124.92.373L9.653 4.44c.071.071.134.142.187.213h4.267a.836.836 0 0 1 .16-.213l2.853-2.747c.267-.249.573-.373.92-.373.347 0 .662.151.929.4.267.249.391.551.391.907 0 .355-.124.657-.373.906zM5.333 7.24c-.746.018-1.373.276-1.88.773-.506.498-.769 1.13-.786 1.894v7.52c.017.764.28 1.395.786 1.893.507.498 1.134.755 1.88.773h13.334c.746-.017 1.373-.275 1.88-.773.506-.498.769-1.129.786-1.893v-7.52c-.017-.765-.28-1.396-.786-1.894-.507-.497-1.134-.755-1.88-.773zM8 11.107c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c0-.373.129-.689.386-.947.258-.257.574-.386.947-.386zm8 0c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c0-.373.129-.689.386-.947.258-.257.574-.386.947-.386z" />
                 </svg>
               </a>
               <a
-                href="https://github.com/tsfeng6"
+                aria-label="GitHub 主页" href="https://github.com/tsfeng6"
                 target="_blank"
                 rel="noreferrer"
-                className="w-8 h-8 flex items-center justify-center rounded-xl bg-slate-900 text-white hover:bg-black transition-all shadow-sm hover:scale-110 active:scale-95 border border-slate-800"
+                className="size-10 flex items-center justify-center rounded-xl bg-slate-900 text-white hover:bg-black transition-colors shadow-sm border border-slate-800"
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                   <path
