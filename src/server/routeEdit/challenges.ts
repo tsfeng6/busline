@@ -1,3 +1,4 @@
+import {challengeLibrary} from './challengeLibrary';
 import type { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import {
@@ -23,6 +24,7 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
     CREATE TABLE IF NOT EXISTS province_runs (player TEXT PRIMARY KEY, token TEXT, challenge TEXT, settings TEXT, started INTEGER);
     CREATE TABLE IF NOT EXISTS province_scores (challenge TEXT, player TEXT, score REAL, achieved INTEGER, PRIMARY KEY(challenge,player));
   `);
+  const library = challengeLibrary(db);
   const find = (id: string): Challenge => {
     const row = db.prepare('SELECT config FROM province_challenges WHERE id=? AND deleted=0').get(id);
     if (!row) throw fail(404, '挑战不存在或已删除。');
@@ -41,6 +43,12 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
     route((req, res, user) => {
       if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
       const { action, id, config } = req.body ?? {};
+      if (action === 'library') return res.json({entries:library.list(user.id)});
+      if (action === 'saveEntry') return res.json(library.save(user.id,config));
+      if (action === 'removeEntry') {
+        library.remove(user.id,config?.id,config?.revision,config?.kind);
+        return res.json({ok:true});
+      }
       if (action === 'create') {
         if (!validChallenge(config) || config.end <= Date.now()) throw fail(400, '请检查名称、时间、地区和游戏模式。');
         const provinces = challengeProvinces(config);
@@ -57,7 +65,16 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
           end,
           ended: false,
         };
-        db.prepare('INSERT INTO province_challenges(id,config) VALUES(?,?)').run(next.id, JSON.stringify(next));
+        const source = req.body.draft;
+        db.exec('SAVEPOINT publish_challenge');
+        try {
+          if (source) library.remove(user.id,source.id,source.revision,'draft');
+          db.prepare('INSERT INTO province_challenges(id,config) VALUES(?,?)').run(next.id, JSON.stringify(next));
+          db.exec('RELEASE publish_challenge');
+        } catch (error) {
+          db.exec('ROLLBACK TO publish_challenge; RELEASE publish_challenge');
+          throw error;
+        }
       } else {
         if (typeof id !== 'string') throw fail(400, '请选择挑战。');
         const current = find(id);

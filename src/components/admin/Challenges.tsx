@@ -1,3 +1,4 @@
+import {ChallengeLibrary,libraryRequest,type Entry} from './ChallengeLibrary';
 import {ChallengeScope} from './ChallengeScope';
 import {validScope} from '../../utils/challengeScope';
 import {challengeCities} from '../../utils/provinceChallenge';
@@ -47,7 +48,7 @@ export function AdminChallenges() {
     setBusy(true);
     setError('');
     try {
-      const result = await routeEditRequest<List>('/admin/challenges', { method: 'POST', body: { action, id, config } });
+      const result = await routeEditRequest<List>('/admin/challenges', { method: 'POST', body: { action, id, config, draft: action==="create" && entry?.kind==="draft" ? {id:entry.id,revision:entry.revision}:undefined } });
       setItems(result.challenges);
       setNow(Date.now());
       return true;
@@ -59,6 +60,10 @@ export function AdminChallenges() {
     }
   }
   const [draft, edit] = useState<Challenge>();
+  const [section,show]=useState<'published'|'draft'|'template'>('published');
+  const [entry,selectEntry]=useState<Entry>();
+  const [saved,markSaved]=useState<Challenge>();
+  const [message,notify]=useState('');
   const [filter, setFilter] = useState('全部');
   const [query, search] = useState('');
   const [check,setCheck]=useState<{draft:Challenge;message:string;controller?:AbortController}>();
@@ -66,7 +71,10 @@ export function AdminChallenges() {
   const [tab, setTab] = useState(0);
   const current = items.find((c) => c.id === draft?.id);
   const locked = !!current && phase(current, now) !== '未开始';
-  function open(c?: Challenge, copy = false) {
+  function open(c?: Challenge, copy = false, source?:Entry, reuse=false) {
+    selectEntry(reuse?undefined:source);
+    setCheck(undefined);
+    notify('');
     const provinces = c ? challengeProvinces(c) : ['北京市'];
     const base: Challenge = {
       id: '',
@@ -78,13 +86,16 @@ export function AdminChallenges() {
       start: Date.parse(localDate(0) + '+08:00'),
       end: Date.parse(localDate(7) + '+08:00'),
     };
-    edit({
+    const initial:Challenge={
       ...base,
       ...c,
       provinces,
       design: c?.design ?? { ...freshDesign(), colors: c?.legacyColors ?? freshDesign().colors },
       ...(copy ? { id: '', name: (c!.name + ' 副本').slice(0, 48), ended: false, start: base.start, end: base.end } : {}),
-    });
+      ...(reuse&&source?.kind==='template'?{name:source.config.name}:{}),
+    };
+    edit(initial);
+    markSaved(initial);
     setError('');
     setTab(0);
   }
@@ -109,6 +120,13 @@ export function AdminChallenges() {
             ＋ 新建挑战
           </button>
         </header>
+        <nav className="flex flex-wrap gap-2" aria-label="挑战分类">
+          {(['published','draft','template'] as const).map((key,i)=>
+            <button key={key} className={chip(section===key)} aria-pressed={section===key} onClick={()=>{show(key);setError('')}}>
+              {['已发布','我的草稿','我的模板'][i]}
+            </button>)}
+        </nav>
+        {section!=='published'?<ChallengeLibrary kind={section} open={(source,reuse)=>open(source.config,reuse,source,reuse)}/>:<>
         <div className="flex flex-wrap items-center gap-2">
           {statuses.map((x) => (
             <button key={x} className={chip(filter === x)} onClick={() => setFilter(x)}>
@@ -171,6 +189,7 @@ export function AdminChallenges() {
             </section>
           ))}
         </div>
+        </>}
       </div>
     );
 
@@ -198,6 +217,26 @@ export function AdminChallenges() {
       />
     </label>
   );
+  async function storeEntry(kind: Entry['kind']) {
+    if(!draft)return;
+    const target=entry?.kind===kind?entry:undefined;
+    const template=kind==='template';
+    const title=template?prompt('模板名称',target?.title??draft.name)?.trim():draft.name.trim()||'未命名草稿';
+    if(title===undefined)return;
+    if(!title||title.length>48)return setError('名称须为 1 至 48 字。');
+    setBusy(true);setError('');notify('');
+    try {
+      const key=await libraryRequest<Pick<Entry,'id'|'revision'>>('saveEntry',{
+        id:target?.id,revision:target?.revision,kind,title,config:draft
+      });
+      if(!template||target){
+        selectEntry({...key,title,kind,config:draft,updated:Date.now()});
+        markSaved(draft);
+      }
+      notify(template?'已保存模板「'+title+'」':'草稿已保存，可在「我的草稿」中继续编辑。');
+    } catch(e){setError((e as Error).message)}
+    finally{setBusy(false)}
+  }
   async function save() {
     if (!draft) return;
     if(d.scope&&!validScope(d.scope,challengeCities({...draft,design:undefined})))return setError('请检查题库范围、线路特征、上下限和名单冲突。');
@@ -216,6 +255,7 @@ export function AdminChallenges() {
     }
     if (await update(current ? 'edit' : 'create', current?.id, draft)) {
       edit(undefined);
+      show('published');
       search('');
       setFilter('全部');
     }
@@ -227,17 +267,27 @@ export function AdminChallenges() {
           className={button}
           disabled={busy}
           onClick={() => {
+            if(draft!==saved&&!confirm('还有未保存的改动，确定返回列表？'))return;
+            if(entry)show(entry.kind);
             edit(undefined); setCheck(undefined);
             setError('');
           }}
         >
           ← 返回列表
         </button>
-        <h2 className="text-lg font-bold">{current ? '编辑挑战' : '新建挑战'}</h2>
+        <h2 className="text-lg font-bold">{current?'编辑挑战':entry?.kind==='template'?'编辑模板':entry?'编辑草稿':'新建挑战'}</h2>
+        <button className={entry?.kind==='template'?primary:button} disabled={busy||!!check?.controller} onClick={()=>storeEntry('template')}>
+          {entry?.kind==='template'?'保存模板':'存为模板'}
+        </button>
+        {entry?.kind!=='template'&&<>
+        {!current&&<button className={button} disabled={busy||!!check?.controller} onClick={()=>storeEntry('draft')}>保存草稿</button>}
         <button className={primary + ' ml-auto'} disabled={busy||!!check?.controller} onClick={save}>
           {!locked&&check?.draft!==draft?'预检题库':current ? '保存修改' : '发布挑战'}
         </button>
+        </>}
       </header>
+      {entry?.kind==='template'&&<p>正在编辑「{entry.title}」。套用时重置起止时间，发布前需重新预检。</p>}
+      {message&&<p className="text-emerald-700" role="status">{message}{draft!==saved&&entry?' 仍有未保存的修改。':''}</p>}
       {notice}
       {check&&(check.draft===draft||check.controller)&&<div role="status" className="rounded-xl bg-blue-50 p-3 text-sm text-blue-900">{check.message}
         {check.controller?<button className="ml-3 font-bold" onClick={()=>{check.controller?.abort();setCheck(undefined)}}>取消预检</button>:<p className="mt-1 text-xs">按每种模式和阶段抽样，不覆盖所有玩家标签组合。</p>}

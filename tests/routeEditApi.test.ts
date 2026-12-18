@@ -144,7 +144,32 @@ test('editing requires login, and review requires both role and matching city pe
       assert.equal((await (await manage('delete',id)).json()).challenges.length,0);
       const design = {colors:['#136699','#112233'],minutes:12,seconds:60,limit:2,
         tags:{expand:{state:'locked',factor:1.5}},stages:[{from:2,name:'进阶',force:['fill'],seconds:20,factor:2}]};
-      const custom = (await (await manage('create','',{...config,design})).json()).challenges[0];
+      const entry={kind:'draft',title:'草稿',config:{...config,design,name:'',id:'old',ended:true}};
+      const listEntries=async()=> (await (await manage('library')).json()).entries;
+      assert.equal((await request('reviewer','/admin/challenges','POST',{action:'library'})).status,403);
+      const draft=await (await manage('saveEntry','',entry)).json();
+      const template=await (await manage('saveEntry','',{...entry,kind:'template'})).json();
+      assert.equal((await listEntries()).length,2);
+      assert.equal((await (await request('','/challenges')).json()).challenges.length,0);
+      const updated=await (await manage('saveEntry','',{...entry,...draft,title:'更新'})).json();
+      assert.equal(updated.revision,2);
+      assert.equal((await manage('saveEntry','',{...entry,...draft})).status,409);
+      const publish=(source:unknown,name='湖南')=>request('owner','/admin/challenges','POST',{
+        action:'create',config:{...config,design,name},draft:source
+      });
+      assert.equal((await publish(template)).status,409);
+      assert.equal((await publish(draft)).status,409);
+      assert.equal((await publish(updated,'')).status,400);
+      assert.equal((await listEntries()).length,2);
+      const custom = (await (await publish(updated)).json()).challenges[0];
+      assert.equal((await publish(updated)).status,409);
+      const remaining=await listEntries();
+      assert.equal(remaining.length,1);
+      assert.equal(remaining[0].config.id,'');
+      assert.equal(remaining[0].config.ended,false);
+      assert.deepEqual(remaining[0].config.design,design);
+      assert.equal((await manage('removeEntry','',{...template,kind:'template'})).status,200);
+      assert.equal((await listEntries()).length,0);
       const startPath='/challenges/'+custom.id+'/start';
       assert.equal((await request('author',startPath,'POST',{...settings,rulesVersion:1,tags:[]})).status,400);
       const edited=await (await manage('edit',custom.id,{...config,design:{...design,limit:10}})).json();
