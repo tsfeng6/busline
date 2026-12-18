@@ -38,7 +38,8 @@
 .lg-map svg{height:100%;width:100%}
 .lg-card:not(.lg-week) .lg-map svg path{stroke:currentColor;stroke-opacity:.68;stroke-width:1.05;fill:currentColor;fill-opacity:.06}
 .lg-card:not(.lg-week) .lg-map svg circle{fill:currentColor}
-.lg-card:not(.lg-week) .lg-board{color:inherit;padding-block:17px}
+.lg-card:not(.lg-week) .lg-board{color:inherit;padding-block:17px;background:linear-gradient(transparent,rgba(0,0,0,.14) 3px)}
+.lg-card:not(.lg-week) .lg-board:hover{background-color:rgba(0,0,0,.04)}
 .lg-card:not(.lg-week) .lg-podium i{font-size:.85em;font-weight:550;opacity:.8}
 .lg-card:not(.lg-week) .lg-podium b{font-weight:650}
 .lg-board{padding-top:10px;margin-top:auto;background:transparent}
