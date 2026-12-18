@@ -22,7 +22,7 @@ export function EditorSearchBar({ search, currentCity }: {
         <Search className="h-4 w-4 shrink-0 text-[#66768D]" />
         <MapSearchInput search={search}
           placeholder="搜索公交线路或站点…"
-          aria-label="在编辑地图中搜索公交站点"
+          aria-label="在编辑地图中搜索公交线路或站点"
           className="h-full min-w-0 flex-1 border-none bg-transparent text-sm font-medium text-slate-800 outline-none placeholder:text-[#66768D]"
         />
         {searchQuery && (
@@ -58,7 +58,11 @@ export function EditorSearchBar({ search, currentCity }: {
             >
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-xs font-bold text-slate-800">{tip.name}</span>
-                <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">站点</span>
+                {tip.type === 'busline' ? (
+                  <span className="shrink-0 rounded-full bg-m3-primary-container px-1.5 py-0.5 text-[9px] font-bold text-m3-on-primary-container">线路</span>
+                ) : (
+                  <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">站点</span>
+                )}
                 {tip.city && (
                   <span className="ml-auto shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                     {tip.city.replace(/(?:特别行政区|自治州|地区|盟|市)$/, '')}
