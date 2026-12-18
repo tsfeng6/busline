@@ -410,7 +410,7 @@ export function useGameSession({
           runData.snapshot = { city: targetCity, data };
           return data;
         }, controller.signal, Math.random,
-        mode === 'city' ? item => loadGameCityImage(item, controller.signal) : undefined);
+        mode === 'city' ? item => loadGameCityImage(item, controller.signal) : undefined, run?.challenge.design?.scope);
       const question = run ? await challengeQuestion(run, mode as Mode, catalog, controller.signal, draw)
         : await draw(contest?.scope ?? city,catalog);
       if (gameSessionIdRef.current !== sessionId) return;
@@ -475,7 +475,7 @@ export function useGameSession({
     currentGameQuestionRef.current = null;
     const rawUser = answer.trim();
     const rawCorrect = question.correctAnswer.trim();
-    const isCorrect = isGameAnswerCorrect(rawUser, rawCorrect, gameQuestionData.isFillIn, gameMode, gameRulesRef.current?.range === 'unlimited');
+    const isCorrect = isGameAnswerCorrect(rawUser, rawCorrect, gameQuestionData.isFillIn, gameMode, gameRulesRef.current?.range === 'unlimited' || !!activeContestRef.current?.run.challenge.design?.scope?.custom && gameMode==='line');
     const recorded = { ...question, userAnswer: rawUser, isCorrect };
     if (gameDeadlineRef.current !== null) gameTimeRemainingMsRef.current = Math.max(0, gameDeadlineRef.current - submittedAt);
     recordQuestionTime(submittedAt, gameDeadlineRef.current);

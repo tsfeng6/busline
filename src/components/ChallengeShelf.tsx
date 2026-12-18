@@ -1,3 +1,4 @@
+import {scopedCatalog} from '../utils/challengeQuestion';
 import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Clock, SlidersHorizontal, Trophy } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -63,12 +64,14 @@ function ChallengeSetup({
   const provinces = challengeProvinces(item);
   const provinceText = challengeProvinceLabel(item);
   const allCities = challengeCities(item);
-  const cities = [...new Set(catalog.filter(row => provinces.includes(row.province)).map(row => cityLabel(row.city)))];
+  const pool=scopedCatalog(item,catalog);
+  const selectable=item.design?.scope?.allowExclude!==false;
+  const cities = [...new Set(pool.map(row => cityLabel(row.city)))];
   const exclusionFactor = challengeExclusionFactor(settings.excluded.length, allCities.length);
   const totalMultiplier = challengeMultiplier(item, settings, allCities.length);
   const missingCounty = item.modes.includes('county') && new Set(
-    catalog
-      .filter(row => provinces.includes(row.province) && !settings.excluded.includes(cityLabel(row.city)))
+    pool
+      .filter(row => !settings.excluded.includes(cityLabel(row.city)))
       .flatMap(row => row.countySeats.map(seat => seat.name)),
   ).size < 2;
 
@@ -81,6 +84,7 @@ function ChallengeSetup({
   }, [item.id]);
 
   const toggleCity = (city: string) => {
+    if(!selectable||!cities.includes(city)) return;
     set(prev => {
       const off = prev.excluded.includes(city);
       if (!off && prev.excluded.length >= cities.length - 1) return prev;
@@ -96,7 +100,7 @@ function ChallengeSetup({
     setBusy(true);
     setError('');
     try {
-      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: { ...settings, rulesVersion:1, expectedMultiplier: totalMultiplier } });
+      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: { ...settings, rulesVersion:1, scopeVersion:1, expectedMultiplier: totalMultiplier } });
       if (run.multiplier !== totalMultiplier) throw Error('计分规则已更新，请刷新后重新选择。');
       onStart(run);
     } catch (e) {
@@ -178,11 +182,12 @@ function ChallengeSetup({
         >
           <ChallengeRegionMap
             provinces={provinces}
-            catalog={catalog}
+            catalog={pool}
+            allowedCities={item.design?.scope ? allCities : undefined}
             excluded={settings.excluded}
             variant="detail"
             open={open}
-            onToggleCity={open && allCities.length > 1 ? toggleCity : undefined}
+            onToggleCity={selectable && open && allCities.length > 1 ? toggleCity : undefined}
             canExcludeMore={settings.excluded.length < cities.length - 1}
           />
         </motion.div>
@@ -242,6 +247,10 @@ function ChallengeSetup({
                       <strong>难度推进 · 阶段指定标签不重复加倍</strong>
                       {item.design.stages.map(s=><div key={s.from}>第 {s.from} 题起　{s.name} · {s.seconds} 秒 · {stageAt(item,settings,s.from).multiplier}×　{availableGroups(item).flatMap(g=>g.tags).filter(t=>s.force.includes(t.id)).map(t=>t.label).join('、')}</div>)}
                     </div>}
+                    {item.design?.scope && <div className="text-xs leading-5 text-slate-600">
+                      {cities.length} 个可用城市 · {selectable?'可调整范围':'固定范围'} {item.design.scope.custom?' · 自定义线路库':''}
+                      {Object.entries(item.design.scope.districts).map(([city,list])=><p key={city}>{city} · {list.join('、')}</p>)}
+                    </div>}
                     {/* Tag groups */}
                     <div className="grid gap-x-3 gap-y-4 xl:grid-cols-2">
                       {availableGroups(item).map(group => (
@@ -285,7 +294,7 @@ function ChallengeSetup({
                       ))}
 
                       {/* City exclusion */}
-                      {allCities.length > 1 && cities.length > 1 && (
+                      {selectable && allCities.length > 1 && cities.length > 1 && (
                         <fieldset className="min-w-0 space-y-2 xl:col-span-2">
                           <legend className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#475569]">
                             <span>排除城市</span>
@@ -471,6 +480,7 @@ function ChallengeCard({
         <ChallengeRegionMap
           provinces={provinces}
           catalog={catalog}
+          allowedCities={item?.design?.scope?challengeCities(item):undefined}
           variant="card"
           open={open}
           compact

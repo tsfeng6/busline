@@ -1,3 +1,4 @@
+import {validScope,type Scope} from './challengeScope';
 import { contestRules, gameNames } from './contestRules';
 import { MAX_MULTIPLIER } from './scoreLimit';
 import { PROVINCE_CITIES } from '../data/provinceCities';
@@ -40,7 +41,7 @@ export function challengeProvinceLabel(c: Pick<Challenge, 'province' | 'province
   return challengeProvinces(c).join('、');
 }
 
-export function challengeCities(c: Pick<Challenge, 'province' | 'provinces'>): string[] {
+export function challengeCities(c: Pick<Challenge, 'province' | 'provinces' | 'design'>): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const province of challengeProvinces(c)) {
@@ -50,7 +51,7 @@ export function challengeCities(c: Pick<Challenge, 'province' | 'provinces'>): s
       result.push(city);
     }
   }
-  return result;
+  return result.filter(city=>!c.design?.scope?.omitted.includes(city));
 }
 
 export function validChallenge(c: Challenge) {
@@ -71,6 +72,7 @@ export function validChallenge(c: Challenge) {
     Number.isSafeInteger(c.start) &&
     Number.isSafeInteger(c.end) &&
     (!c.design ? c.design === undefined : validDesign(c.design, c.modes)) &&
+    (c.design?.scope===undefined || validScope(c.design.scope,challengeCities({...c,design:undefined}))) &&
     c.start > 0 &&
     c.start < c.end &&
     c.end < 253402271999999
@@ -97,7 +99,9 @@ export const availableGroups = (c: Challenge) =>
     .map((g) => ({
       ...g,
       tags: g.tags
-        .filter((t) => c.modes.some((mode) => t.applies.includes(mode)) && c.design?.tags[t.id]?.state !== 'off')
+        .filter((t) => c.modes.some((mode) => t.applies.includes(mode)) && c.design?.tags[t.id]?.state !== 'off'
+          && !(t.id==='expand' && c.design?.scope?.custom && !c.modes.some(m=>m==='station'||m==='accessibility'))
+          && !(t.id==='all-city' && c.design?.scope && challengeCities(c).every(city=>c.design?.scope?.districts[city])))
         .map((t) => ({ ...t, factor: c.design?.tags[t.id]?.factor ?? t.factor })),
     }))
     .filter((g) => g.tags.length);
@@ -113,7 +117,7 @@ export function validSettings(c: Challenge, s: Settings) {
     options.every((g) => g.tags.every((t) => c.design?.tags[t.id]?.state !== 'locked' || s.tags.includes(t.id))) &&
     options.every((g) => s.tags.filter((t) => g.tags.some((item) => item.id === t)).length <= 1) &&
     s.tags.every((t) => options.some((g) => g.tags.some((item) => item.id === t))) &&
-    Array.isArray(s.excluded) &&
+    Array.isArray(s.excluded) && (c.design?.scope?.allowExclude!==false || !s.excluded.length) &&
     s.excluded.length < cities.length &&
     (cities.length > 1 || !s.excluded.length) &&
     s.excluded.every((city) => cities.includes(city)) &&
@@ -180,6 +184,7 @@ export const rounded = (n: number) => Math.round(n * 10000) / 10000;
 export type Policy = { state: 'off' | 'optional' | 'default' | 'locked'; factor: number };
 export type Stage = { from: number; name: string; seconds: number; factor: number; force: string[] };
 export type Design = {
+  scope?: Scope;
   colors: [string, string];
   minutes: number;
   seconds: number;

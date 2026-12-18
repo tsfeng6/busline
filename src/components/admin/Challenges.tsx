@@ -1,3 +1,6 @@
+import {ChallengeScope} from './ChallengeScope';
+import {validScope} from '../../utils/challengeScope';
+import {challengeCities} from '../../utils/provinceChallenge';
 import { useEffect, useState } from 'react';
 import { PROVINCE_CITIES } from '../../data/provinceCities';
 import { gameNames } from '../../utils/contestRules';
@@ -58,6 +61,8 @@ export function AdminChallenges() {
   const [draft, edit] = useState<Challenge>();
   const [filter, setFilter] = useState('全部');
   const [query, search] = useState('');
+  const [check,setCheck]=useState<{draft:Challenge;message:string;controller?:AbortController}>();
+  useEffect(()=>()=>check?.controller?.abort(),[check?.controller]);
   const [tab, setTab] = useState(0);
   const current = items.find((c) => c.id === draft?.id);
   const locked = !!current && phase(current, now) !== '未开始';
@@ -172,7 +177,7 @@ export function AdminChallenges() {
   const d = draft.design!;
   const patch = (fields: Partial<Design>) => edit({ ...draft, design: { ...d, ...fields } });
   const provinces = challengeProvinces(draft);
-  const options = availableGroups({ ...draft, design: undefined });
+  const options = availableGroups({ ...draft, design: {...d,tags:{}} });
   const tags = options.flatMap((g) => g.tags);
   const preview = (n: number) => stageAt(draft, { tags: startingTags(draft), excluded: [] }, n).multiplier;
   const toggle = <T,>(list: T[], value: T) => (list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
@@ -195,7 +200,20 @@ export function AdminChallenges() {
   );
   async function save() {
     if (!draft) return;
+    if(d.scope&&!validScope(d.scope,challengeCities({...draft,design:undefined})))return setError('请检查题库范围、线路特征、上下限和名单冲突。');
     if (!validChallenge(draft)) return setError('请检查名称、日期、地区、倍率和阶段起始题号。阶段须递增且不能超过总题数。');
+    if(!locked && check?.draft!==draft){
+      const controller=new AbortController();
+      const report=(message:string)=>{if(!controller.signal.aborted)setCheck({draft,message,controller})};
+      setError('');
+      report('读取已发布城市…');
+      try{
+        const {preflight}=await import('../../utils/challengePreflight');
+        const message=await preflight(draft,controller.signal,report);
+        if(!controller.signal.aborted)setCheck({draft,message});
+      }catch(e){if(!controller.signal.aborted){setCheck(undefined);setError((e as Error).message)}}
+      return;
+    }
     if (await update(current ? 'edit' : 'create', current?.id, draft)) {
       edit(undefined);
       search('');
@@ -209,23 +227,26 @@ export function AdminChallenges() {
           className={button}
           disabled={busy}
           onClick={() => {
-            edit(undefined);
+            edit(undefined); setCheck(undefined);
             setError('');
           }}
         >
           ← 返回列表
         </button>
         <h2 className="text-lg font-bold">{current ? '编辑挑战' : '新建挑战'}</h2>
-        <button className={primary + ' ml-auto'} disabled={busy} onClick={save}>
-          {current ? '保存修改' : '发布挑战'}
+        <button className={primary + ' ml-auto'} disabled={busy||!!check?.controller} onClick={save}>
+          {!locked&&check?.draft!==draft?'预检题库':current ? '保存修改' : '发布挑战'}
         </button>
       </header>
       {notice}
+      {check&&(check.draft===draft||check.controller)&&<div role="status" className="rounded-xl bg-blue-50 p-3 text-sm text-blue-900">{check.message}
+        {check.controller?<button className="ml-3 font-bold" onClick={()=>{check.controller?.abort();setCheck(undefined)}}>取消预检</button>:<p className="mt-1 text-xs">按每种模式和阶段抽样，不覆盖所有玩家标签组合。</p>}
+      </div>}
       {locked && <p>已开赛的挑战仅可调整名称和封面。如需更改规则，请复制挑战。</p>}
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_17rem]">
-        <div className={panel + ' min-w-0 space-y-5 p-5'}>
+        <fieldset disabled={!!check?.controller||busy} className={panel + ' min-w-0 space-y-5 p-5'}>
           <nav className="flex flex-wrap gap-2">
-            {['基本信息', '地区与题型', '标签与倍率', '难度推进'].map((x, i) => (
+            {['基本信息', '地区与题型', '标签与倍率', '难度推进','题库范围'].map((x, i) => (
               <button key={x} className={chip(tab === i)} onClick={() => setTab(i)}>
                 {x}
               </button>
@@ -329,6 +350,7 @@ export function AdminChallenges() {
                   </button>
                 ))}
               </div>
+              <button className={button} onClick={()=>{const all=Object.keys(PROVINCE_CITIES);const list=provinces.length===all.length?[provinces[0]]:all;edit({...draft,province:list[0],provinces:list,design:{...d,scope:d.scope&&{...d.scope,omitted:[],districts:{}}}})}}>{provinces.length===Object.keys(PROVINCE_CITIES).length?'仅保留首个地区':'选择全国'}</button>
               <p className="font-semibold">联合出题 · 已选 {provinces.length} 个省级地区</p>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {Object.keys(PROVINCE_CITIES).map((p) => (
@@ -337,7 +359,12 @@ export function AdminChallenges() {
                     key={p}
                     onClick={() => {
                       const list = toggle(provinces, p);
-                      if (list.length) edit({ ...draft, province: list[0], provinces: list });
+                      if (list.length) {
+                        const cities=list.flatMap(p=>PROVINCE_CITIES[p]);
+                        const scope=d.scope&&{...d.scope,omitted:d.scope.omitted.filter(x=>cities.includes(x)),districts:Object.fromEntries(Object.entries(d.scope.districts).filter(([x])=>cities.includes(x)))};
+                        if(scope&&scope.omitted.length===cities.length)scope.omitted=[];
+                        edit({ ...draft, province: list[0], provinces: list,design:{...d,scope} });
+                      }
                     }}
                   >
                     {p}
@@ -346,6 +373,10 @@ export function AdminChallenges() {
               </div>
             </fieldset>
           )}
+          {tab===4&&<ChallengeScope locked={locked} draft={draft} change={scope=>{
+            const allowed=availableGroups({...draft,design:{...d,scope,tags:{}}}).flatMap(g=>g.tags.map(t=>t.id));
+            patch({scope,tags:Object.fromEntries(Object.entries(d.tags).filter(([id])=>allowed.includes(id))),stages:d.stages.map(s=>({...s,force:s.force.filter(id=>allowed.includes(id))}))});
+          }}/>}
           {tab === 2 && (
             <fieldset disabled={locked} className="space-y-5">
               <p className="text-xs text-slate-500">同组只能默认或固定一项。总倍率最高 50×。</p>
@@ -489,13 +520,13 @@ export function AdminChallenges() {
               )}
             </fieldset>
           )}
-        </div>
+        </fieldset>
         <aside className="space-y-4 xl:sticky xl:top-24">
           <div className="rounded-3xl p-6 text-white shadow-lg" style={{ background: cover(d) }}>
             <p className="text-xs">{challengeProvinceLabel(draft)}</p>
             <h3 className="mt-2 break-all text-2xl font-bold">{draft.name || '挑战名称'}</h3>
             <div className="my-5">
-              <ChallengeRegionMap provinces={provinces} catalog={[]} variant="card" open compact />
+              <ChallengeRegionMap provinces={provinces} allowedCities={challengeCities(draft)} catalog={[]} variant="card" open compact />
             </div>
             <p className="text-xs">{names(draft)}</p>
           </div>

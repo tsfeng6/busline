@@ -1,3 +1,5 @@
+import {canonicalCity,type Scope} from './challengeScope';
+import {scopedDataset} from './scopedDataset';
 import { contestLineDataset } from './contestLineDataset';
 import type { CityDataset } from './cityDataset';
 import {
@@ -22,7 +24,7 @@ export function rankedQuestionRandom(run: string, number: number) {
 export async function createSimulationQuestion(
   mode: GameMode, city: string, province: string, rules: ContestRules, previous: string,
   catalog: PublishedCity[], loadCity: (city: string) => Promise<CityDataset>, signal: AbortSignal, random = Math.random,
-  loadCityImage?: (item: PublishedCity) => Promise<string>,
+  loadCityImage?: (item: PublishedCity) => Promise<string>, scope?:Scope,
 ): Promise<OfflineQuestion> {
   const catalogRevision = () => rankedQuestionRandom(
     JSON.stringify(catalog.map(item => [item.city, item.capturedAt, item.countySeats.map(seat => seat.name)])), 0,
@@ -62,7 +64,10 @@ export async function createSimulationQuestion(
   }
 
   if (!catalog.some(item => item.city === city)) throw Error('请选择网站已有线路图的城市。');
-  const data = await loadCity(city);
+  const raw = await loadCity(city);
+  const data = scope ? await scopedDataset(raw,scope,mode) : raw;
+  if(scope && Object.keys(scope.districts).some(k=>canonicalCity(k)===canonicalCity(city)))rules={...rules,includeSuburbs:true};
+  if(scope?.custom && mode==='line')rules={...rules,range:'unlimited'};
   signal.throwIfAborted();
   if (isCombinedArea(city)) rules = { ...rules, includeSuburbs: true };
   const poolData = mode === 'line' && rules.range !== 'unlimited' ? await contestLineDataset(data) : data;

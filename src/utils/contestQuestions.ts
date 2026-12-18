@@ -38,7 +38,7 @@ function meetsDefaultLineLength(path: Point[]) {
   return false;
 }
 
-function hasRouteVariant(name: string) {
+export function hasRouteVariant(name: string) {
   const normalized = name.normalize('NFKC');
   const annotations = routeAnnotations(normalized);
   // Published names append the origin and destination as direction metadata.

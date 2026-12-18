@@ -8,6 +8,7 @@ import { cityLabel } from '../utils/provinceChallenge';
 
 type Props = {
   provinces: string[];
+  allowedCities?:string[];
   catalog: PublishedCity[];
   excluded?: string[];
   variant: 'card' | 'detail';
@@ -68,7 +69,7 @@ function makeProjector(bounds: ProjectedBounds, width: number, height: number, p
 }
 
 export const ChallengeRegionMap = memo(function ChallengeRegionMap({
-  provinces,
+  provinces, allowedCities,
   catalog,
   excluded = [],
   variant,
@@ -91,13 +92,14 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
   }, []);
 
   const targetCityCanon = useMemo(() => {
+    if(allowedCities)return new Set(allowedCities.map(canonical));
     const set = new Set<string>();
     const sourceProvinces = archive ? ['北京市', '上海市', '河北省'] : provinces;
     for (const p of sourceProvinces) {
       for (const c of PROVINCE_CITIES[p] ?? []) set.add(canonical(c));
     }
     return set;
-  }, [provinces, archive]);
+  }, [provinces, archive,allowedCities]);
 
   const matchedBoundaries = useMemo(() => {
     if (!boundaries.length) return [];
