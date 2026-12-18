@@ -23,7 +23,7 @@
 .lg-hall h3{font-size:18px;font-weight:650;margin:18px 0 12px}
 .lg-grid{grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr))}
 .lg-card,.lg-archive{display:flex;flex-direction:column;position:relative;isolation:isolate;min-width:0;overflow:hidden;border-radius:12px;color:white;text-align:left;box-shadow:none}
-.lg-card{background:white;color:var(--card-ink)}
+.lg-card{background:var(--card-fill);color:var(--card-ink)}
 .lg-inactive,.lg-archive{background:#556980;color:white}
 .lg-enter,.lg-board,.lg-archive{display:flex;flex-direction:column;align-items:stretch;text-align:left;padding:23px 26px}
 .lg-enter{background:var(--card-fill);position:relative;isolation:isolate;flex:1;justify-content:center;min-height:132px;padding-bottom:14px}
@@ -38,9 +38,8 @@
 .lg-map svg{height:100%;width:100%}
 .lg-card:not(.lg-week) .lg-map svg path{stroke:currentColor;stroke-opacity:.68;stroke-width:1.05;fill:currentColor;fill-opacity:.06}
 .lg-card:not(.lg-week) .lg-map svg circle{fill:currentColor}
-.lg-card:not(.lg-week) .lg-board{color:#1a3041;background:white;background:color-mix(in srgb,var(--card-fill) 6%,white);padding-block:17px}
-.lg-card:not(.lg-week) .lg-board:hover{background:color-mix(in srgb,var(--card-fill) 11%,white)}
-.lg-card:not(.lg-week) .lg-podium i{font-size:.85em;font-weight:550;color:#647080}
+.lg-card:not(.lg-week) .lg-board{color:inherit;padding-block:17px}
+.lg-card:not(.lg-week) .lg-podium i{font-size:.85em;font-weight:550;opacity:.8}
 .lg-card:not(.lg-week) .lg-podium b{font-weight:650}
 .lg-board{padding-top:10px;margin-top:auto;background:transparent}
 .lg-board:hover{background:#10233c0a}
