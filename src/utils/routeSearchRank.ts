@@ -1,3 +1,5 @@
+import { stopNameKey } from './stopIdentity';
+import type { BuslineSearchResult } from './buslineSearch';
 import { lineBaseIdentity } from './lineIdentity';
 
 type Hit = { type: string; name: string; city?: string; id?: string };
@@ -24,4 +26,33 @@ export function rankRouteHits<T extends Hit>(query: string, hits: T[], extra: T[
     return 3;
   }
   return merged.sort((a,b) => score(a) - score(b));
+}
+
+// Keep different published directions even when their display names coincide.
+export function includeSharedDirections(
+  hits: BuslineSearchResult[], candidates: BuslineSearchResult[], city: string, base: string,
+): BuslineSearchResult[] {
+  if (!candidates.length || !base) return hits;
+  const cityKey = (name?: string) => name?.replace(/市$/, '');
+  const terminals = new Set<string>();
+  const seen = new Set<string>();
+  let insert = 0;
+  hits.forEach((hit, index) => {
+    if (hit.type !== 'busline') return;
+    seen.add(cityKey(hit.city) + ':' + hit.id);
+    if (cityKey(hit.city) !== cityKey(city) || lineBaseIdentity(hit.name) !== base) return;
+    insert = index + 1;
+    for (const name of [hit.startStop, hit.endStop]) {
+      const key = stopNameKey(name);
+      if (key) terminals.add(key);
+    }
+  });
+  const shared = candidates.filter(hit => {
+    if (hit.type !== 'busline' || !hit.id || lineBaseIdentity(hit.name) !== base) return false;
+    const key = cityKey(hit.city) + ':' + hit.id;
+    if (seen.has(key) || ![hit.startStop, hit.endStop].some(name => terminals.has(stopNameKey(name)))) return false;
+    seen.add(key);
+    return true;
+  });
+  return [...hits.slice(0, insert), ...shared, ...hits.slice(insert)];
 }

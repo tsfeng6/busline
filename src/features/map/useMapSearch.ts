@@ -1,4 +1,5 @@
-import { rankRouteHits, routeNumber } from '../../utils/routeSearchRank';
+import { lineBaseIdentity } from '../../utils/lineIdentity';
+import { includeSharedDirections, rankRouteHits, routeNumber } from '../../utils/routeSearchRank';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { BusLine } from '../../types';
 import type { SearchResponse } from '../../server/searchIndex';
@@ -85,12 +86,18 @@ export function useMapSearch({
       });
       if (cityHint) qs.set('city', cityHint);
       const number = routeNumber(rawQuery);
-      // Ask for the bare number in parallel. Never let a failed supplement discard the main results.
-      const supplement = number ? fetch(`/route-editor/search?${new URLSearchParams({
-        ...Object.fromEntries(qs), q: number + '路',
-      })}`, { signal: AbortSignal.timeout(1500) })
-        .then(async response => response.ok ? (await response.json() as SearchResponse).results : [])
-        .catch(() => []) : [];
+      const supplement = async (q: string, scope = activeScope) => {
+        const params = new URLSearchParams(qs);
+        params.set('q', q);
+        params.set('scope', scope);
+        try {
+          const response = await fetch(`/route-editor/search?${params}`, { signal: AbortSignal.timeout(1500) });
+          if (!response.ok) return [];
+          const items = (await response.json() as SearchResponse).results;
+          return Array.isArray(items) ? items : [];
+        } catch { return []; }
+      };
+      const bare = number ? supplement(number + '路') : [];
       const res = await fetch(`/route-editor/search?${qs}`, { signal: AbortSignal.timeout(6000) });
       if (res.ok) {
         const data = (await res.json()) as Partial<SearchResponse>;
@@ -132,8 +139,17 @@ export function useMapSearch({
               suspended: Boolean(item.suspended),
             };
           });
-          const extra = await supplement;
-          return rankRouteHits(rawQuery, toHits(data.results), Array.isArray(extra) ? toHits(extra) : []).slice(0, 15);
+          const hits = data.results;
+          const base = lineBaseIdentity(rawQuery);
+          const inCity = activeScope === 'city' && cityHint && !/[：:]/.test(rawQuery);
+          const exact = inCity && hits.some(item => item.type === 'busline' && lineBaseIdentity(item.name) === base);
+          // A busy local result page can suppress cross-city directions in the index.
+          const relatedBase = exact ? base : number;
+          const nearby = inCity && relatedBase
+            ? supplement(exact ? rawQuery : relatedBase + '路', 'all') : [];
+          const [extra, national] = await Promise.all([bare, nearby]);
+          const ranked = rankRouteHits(rawQuery, toHits(hits), toHits(extra));
+          return includeSharedDirections(ranked, toHits(national), cityHint, relatedBase ?? base).slice(0, 15);
         }
       }
     } catch {
