@@ -1,3 +1,4 @@
+import { orderedStopProjection } from './orderedStopProjection';
 import type { BusLine } from '../types';
 import { normalizeStopType, normalizeTimedNote, type StopType } from './cityDatasetV2';
 import { stopNameKey } from './stopIdentity';
@@ -82,9 +83,8 @@ export function graphFromBusLine(line: BusLine): DrawingGraph {
   }
 
   let prevSeg = 0;
-  let prevT = 0;
+  const matches = orderedStopProjection(stops, path);
   let prevPt: LatLngPoint = { lng: path[0][0], lat: path[0][1] };
-  const lastSegIdx = Math.max(0, path.length - 2);
 
   const pushUnique = (list: LatLngPoint[], pt: LatLngPoint) => {
     const prev = list[list.length - 1];
@@ -93,40 +93,7 @@ export function graphFromBusLine(line: BusLine): DrawingGraph {
 
   for (const [i, stop] of stops.entries()) {
     const { lng, lat } = stop.location;
-    let bestSeg = prevSeg;
-    let bestT = prevT;
-    let bestPt: LatLngPoint = prevPt;
-    let bestDist = Infinity;
-
-    if (path.length === 1) {
-      bestPt = { lng: path[0][0], lat: path[0][1] };
-    } else {
-      for (let j = prevSeg; j <= lastSegIdx; j++) {
-        const ax = path[j][0];
-        const ay = path[j][1];
-        const bx = path[j + 1][0];
-        const by = path[j + 1][1];
-        const dx = bx - ax;
-        const dy = by - ay;
-        const lenSq = dx * dx + dy * dy;
-        const minT = j === prevSeg ? prevT : 0;
-        let t = minT;
-        if (lenSq > 0) {
-          const rawT = ((lng - ax) * dx + (lat - ay) * dy) / lenSq;
-          t = rawT < minT ? minT : rawT > 1 ? 1 : rawT;
-        }
-        const px = t <= 0 ? ax : t >= 1 ? bx : ax + t * dx;
-        const py = t <= 0 ? ay : t >= 1 ? by : ay + t * dy;
-        const d = (px - lng) ** 2 + (py - lat) ** 2;
-        if (d < bestDist) {
-          bestDist = d;
-          bestSeg = j;
-          bestT = t;
-          bestPt = { lng: px, lat: py };
-          if (d === 0) break;
-        }
-      }
-    }
+    const { segment: bestSeg, ...bestPt } = matches[i];
 
     const id = `${String(stop.id || 'stop')}:${i}`;
     const stopType = normalizeStopType(stop.stopType);
@@ -153,7 +120,6 @@ export function graphFromBusLine(line: BusLine): DrawingGraph {
       });
     }
     prevSeg = bestSeg;
-    prevT = bestT;
     prevPt = bestPt;
   }
 

@@ -107,3 +107,24 @@ test('collected edits start with independent stops and preserve manual geometry 
       workspace: { collectedOriginal: original, manuallyEdited: true, changed: true, incomplete: false } },
   }], new Map()), /仅添加备注不予提交/);
 });
+
+import { graphFromBusLine, serializeDrawingGraph } from '../src/utils/routeDrawingGraph';
+
+test('rounded loop terminals and overlapping streets preserve planned bends through save', () => {
+  const path: BusLine['path'] = [
+    [113.207225, 23.141427], [113.206, 23.142], [113.205, 23.143],
+    [113.203, 23.144], [113.202, 23.146], [113.204, 23.144],
+    [113.205, 23.143], [113.206, 23.142], [113.207225, 23.141427],
+  ];
+  const stops = [0, 2, 4, 6, 8].map((index,i) => ({
+    name: String(i), location: { lng: path[index][0], lat: path[index][1] },
+  }));
+  const via_stops = projectStopsOntoPath(stops, path);
+  const graph = graphFromBusLine({ ...line, path, via_stops });
+  assert.deepEqual(graph.edges.map(edge => edge.path.length), [3,3,3,3]);
+  const saved = serializeDrawingGraph(graph);
+  if ('error' in saved) assert.fail(saved.error);
+  assert.deepEqual(saved.stops.map(s => s.name), stops.map(s => s.name));
+  assert.deepEqual(saved.polyline.filter(p => p.lng !== via_stops[0].location.lng || p.lat !== via_stops[0].location.lat)
+    .map(p => [p.lng,p.lat]), path);
+});

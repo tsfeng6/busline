@@ -1,7 +1,7 @@
 import type { BusLine } from '../../types';
 import type { AMapNamespace } from '../../types/amap';
 import { distanceMeters, type Point } from '../../utils/localTransit';
-import { projectMapPointToSegment, squaredMapDistance } from '../../utils/mapGeometry';
+import { orderedStopProjection } from '../../utils/orderedStopProjection';
 import type { LatLngPoint } from '../../utils/routeDrawingGraph';
 
 type RoadResult = { info?: string; routes?: { steps?: { path?: LatLngPoint[] }[] }[] };
@@ -151,57 +151,10 @@ export function projectStopsOntoPath(
     }));
   }
 
-  const cumulative: number[] = [0];
-  for (let i = 1; i < plannedPath.length; i++) {
-    cumulative.push(cumulative[i - 1] + distanceMeters(plannedPath[i - 1], plannedPath[i]));
-  }
-
-  let cursorDist = 0;
-  return stops.map((stop, stopIdx) => {
-    const target: Point = [stop.location.lng, stop.location.lat];
-    const lookbackDist = Math.max(0, cursorDist - 120);
-
-    const findBest = (minDist: number) => {
-      let bestPoint: Point = plannedPath[0];
-      let bestMeters = Infinity;
-      let bestAlong = minDist;
-      for (let i = 0; i < plannedPath.length - 1; i++) {
-        if (cumulative[i + 1] < minDist) continue;
-        const a = plannedPath[i];
-        const b = plannedPath[i + 1];
-        const projPoint = projectMapPointToSegment(target, a, b);
-        const l2 = squaredMapDistance(a, b);
-        const t = l2 > 0
-          ? Math.max(0, Math.min(1, ((projPoint[0] - a[0]) * (b[0] - a[0]) + (projPoint[1] - a[1]) * (b[1] - a[1])) / l2))
-          : 0;
-        const segLen = cumulative[i + 1] - cumulative[i];
-        const along = cumulative[i] + segLen * t;
-        if (along < minDist) continue;
-        const d = distanceMeters(target, projPoint);
-        if (d < bestMeters) {
-          bestMeters = d;
-          bestPoint = projPoint;
-          bestAlong = along;
-        }
-      }
-      return { point: bestPoint, meters: bestMeters, along: bestAlong };
-    };
-
-    let match = findBest(stopIdx === 0 ? 0 : lookbackDist);
-    if (match.meters > 600 && lookbackDist > 0) {
-      const globalMatch = findBest(0);
-      if (globalMatch.meters + 50 < match.meters) match = globalMatch;
-    }
-
-    cursorDist = Math.max(cursorDist, match.along);
-    return {
-      name: stop.name,
-      location: {
-        lng: roundCoord(match.point[0], 5),
-        lat: roundCoord(match.point[1], 5),
-      },
-    };
-  });
+  return orderedStopProjection(stops, plannedPath).map(({ lng, lat }, i) => ({
+    name: stops[i].name,
+    location: { lng: roundCoord(lng), lat: roundCoord(lat) },
+  }));
 }
 
 function appendSegment(target: Point[], segment: readonly LatLngPoint[]) {
