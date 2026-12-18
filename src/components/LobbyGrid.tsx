@@ -107,7 +107,7 @@ export function LobbyGrid({items,catalog,clock,category,choose,search,setSearch,
     return <section key={label}><h3>{label}</h3><div className="lg-grid">
       {rows.map((c,i)=>card(c,i))}
       {history&&label==='历史档案'&&<button className="lg-archive" onClick={()=>select(testChallenge.id)}>
-        <strong>{testChallenge.title}</strong><span>4 个分区 · 8 张历史榜单</span><span>查看归档 ↗</span>
+        <strong>{testChallenge.title}</strong><span>查看归档 ↗</span>
       </button>}
     </div></section>;
   };
