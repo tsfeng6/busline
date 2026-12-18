@@ -1,3 +1,4 @@
+import { rankRouteHits, routeNumber } from '../../utils/routeSearchRank';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { BusLine } from '../../types';
 import type { SearchResponse } from '../../server/searchIndex';
@@ -83,11 +84,18 @@ export function useMapSearch({
         lat: center[1].toFixed(4),
       });
       if (cityHint) qs.set('city', cityHint);
+      const number = routeNumber(rawQuery);
+      // Ask for the bare number in parallel. Never let a failed supplement discard the main results.
+      const supplement = number ? fetch(`/route-editor/search?${new URLSearchParams({
+        ...Object.fromEntries(qs), q: number + '路',
+      })}`, { signal: AbortSignal.timeout(1500) })
+        .then(async response => response.ok ? (await response.json() as SearchResponse).results : [])
+        .catch(() => []) : [];
       const res = await fetch(`/route-editor/search?${qs}`, { signal: AbortSignal.timeout(6000) });
       if (res.ok) {
         const data = (await res.json()) as Partial<SearchResponse>;
         if (Array.isArray(data.results)) {
-          const mapped: BuslineSearchResult[] = data.results
+          const toHits = (items: SearchResponse['results']): BuslineSearchResult[] => items
             .filter(item => !editorPageRef.current || item.type === 'busstop' || item.type === 'busline')
             .map(item => {
             if (item.type === 'city') {
@@ -124,7 +132,8 @@ export function useMapSearch({
               suspended: Boolean(item.suspended),
             };
           });
-          return mapped;
+          const extra = await supplement;
+          return rankRouteHits(rawQuery, toHits(data.results), Array.isArray(extra) ? toHits(extra) : []).slice(0, 15);
         }
       }
     } catch {

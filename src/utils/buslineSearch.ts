@@ -1,3 +1,4 @@
+import { routeNumber, rankRouteHits } from './routeSearchRank';
 import type { BusLine } from '../types';
 import type { CityDataset } from './cityDataset';
 import { lineBaseIdentity } from './lineIdentity';
@@ -47,6 +48,7 @@ export function searchBuslineData(
   if (!text) return [];
   const queryLine = text.includes('(') ? '' : lineBaseIdentity(query);
   const hasRouteSuffix = text.endsWith('路');
+  const number = routeNumber(query);
   const queryStop = stationName(query) || text;
   const matches = new Map<string, { result: BuslineSearchResult; rank: number; distance: number }>();
   const nearbyNames = new Map<string, Extract<BuslineSearchResult, { type: 'busstop' }>[]>();
@@ -79,7 +81,7 @@ export function searchBuslineData(
     seenLines.add(id);
     const identity = lineBaseIdentity(line.name);
     const name = normalize(line.name);
-    if (name.includes(text) || (queryLine && (hasRouteSuffix ? identity === queryLine : identity.includes(queryLine)))) {
+    if (identity === number || name.includes(text) || (queryLine && (hasRouteSuffix ? identity === queryLine : identity.includes(queryLine)))) {
       matches.set(id, { result: { type: 'busline', name: line.name, city: line.city || city, line },
         rank: name === text || identity === queryLine ? 0
           : name.startsWith(text) || (queryLine && identity.startsWith(queryLine)) ? 2 : 4,
@@ -99,6 +101,6 @@ export function searchBuslineData(
     for (const line of dataset.lines) addLine(line);
   }
   for (const line of userLines) addLine(line);
-  return [...matches.values()].sort((a, b) => a.rank - b.rank || a.distance - b.distance)
-    .slice(0, 12).map(match => match.result);
+  return rankRouteHits(query, [...matches.values()].sort((a, b) => a.rank - b.rank || a.distance - b.distance)
+    .map(match => match.result)).slice(0, 12);
 }
