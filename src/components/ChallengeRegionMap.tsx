@@ -1,4 +1,6 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import {districtIndex} from '../utils/challengeScope';
+import {decodeMapCityBoundaries} from '../utils/mapCityBoundaries';
+import { useId, memo, useEffect, useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { PROVINCE_CITIES } from '../data/provinceCities';
 import { mercatorY } from '../utils/cityOverview';
@@ -14,6 +16,8 @@ type Props = {
   variant: 'card' | 'detail';
   open?: boolean;
   compact?: boolean;
+  featured?:boolean;
+  districts?:Record<string,string[]>;
   archive?: boolean;
   onToggleCity?: (city: string) => void;
   canExcludeMore?: boolean;
@@ -74,11 +78,27 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
   excluded = [],
   variant,
   open = false,
-  compact = false,
+  compact = false, featured=false, districts,
   archive = false,
   onToggleCity,
   canExcludeMore = true,
 }: Props) {
+  const clip = useId().replace(/:/g,'');
+  const [regions,setRegions]=useState<Record<string,CityBoundary[]>>({});
+  const districtKeys=JSON.stringify(districts??{});
+  useEffect(()=>{
+    let alive=true;
+    const scope:Record<string,string[]>=JSON.parse(districtKeys);
+    setRegions({});
+    void Promise.all(Object.entries(scope).map(async ([city,names])=>{
+      const code=districtIndex[city]?.[0];
+      if(!code||!names.length)return;
+      const entries=(await import(`../data/challengeDistricts/districts-${code}.json`)).default[city] as Parameters<typeof decodeMapCityBoundaries>[0];
+      const selected=decodeMapCityBoundaries(entries.filter(([name])=>names.includes(name)));
+      if(alive&&selected.length)setRegions(old=>({...old,[canonical(city)]:selected}));
+    })).catch(()=>{});
+    return ()=>{alive=false};
+  },[districtKeys]);
   const [boundaries, setBoundaries] = useState<CityBoundary[]>([]);
   const [hoveredCity, setHoveredCity] = useState<string>('');
   const reducedMotion = useReducedMotion();
@@ -104,11 +124,11 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
   const matchedBoundaries = useMemo(() => {
     if (!boundaries.length) return [];
     if (archive) return boundaries;
-    return boundaries.filter(b => targetCityCanon.has(canonical(b.name)));
-  }, [boundaries, targetCityCanon, archive]);
+    return boundaries.filter(b => targetCityCanon.has(canonical(b.name))).flatMap(b=>regions[canonical(b.name)]??[b]);
+  }, [boundaries, targetCityCanon, archive,regions]);
 
   const mainStage = useMemo(() => {
-    const w = variant === 'card' ? 320 : 560;
+    const w = variant === 'card' ? 225 : 560;
     const h = variant === 'card' ? 170 : 520;
     const pad = variant === 'card' ? 14 : 36;
     const bounds = boundariesToBounds(matchedBoundaries);
@@ -122,9 +142,9 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
       return { name: city.name, label, d, cx, cy };
     });
 
-    const cityOverlays = variant === 'detail' && !archive
+    const cityOverlays = (variant === 'detail'||featured) && !archive
       ? catalog
-          .filter(item => provinces.includes(item.province) && item.thumbnail)
+          .filter(item => provinces.includes(item.province) && item.thumbnail && (!featured || targetCityCanon.has(canonical(item.city))))
           .map(item => {
             const [west, south, east, north] = item.bounds;
             const [x1, y1] = toSvg(...projectPoint(west, north));
@@ -143,7 +163,7 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
       : [];
 
     return { w, h, cityShapes, cityOverlays };
-  }, [matchedBoundaries, variant, archive, catalog, provinces]);
+  }, [matchedBoundaries, variant, archive, catalog, provinces,featured,targetCityCanon]);
 
   const chinaInset = useMemo(() => {
     if (variant !== 'detail' || archive || !boundaries.length) return null;
@@ -183,6 +203,12 @@ export const ChallengeRegionMap = memo(function ChallengeRegionMap({
             strokeLinejoin="round"
           />
         ))}
+        {featured && mainStage.cityOverlays.length<=20 && <>
+          <defs><clipPath id={clip}>{mainStage.cityShapes.map(s=><path key={s.name} d={s.d}/>)}</clipPath></defs>
+          <g clipPath={'url(#'+clip+')'} className="lg-network">
+            {mainStage.cityOverlays.map(o=><image key={o.city} href={o.href} x={o.x} y={o.y} width={o.width} height={o.height} preserveAspectRatio="none"/>)}
+          </g>
+        </>}
         {!archive && mainStage.cityShapes.map(shape => (
           <circle
             key={`dot-${shape.name}`}

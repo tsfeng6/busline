@@ -1,11 +1,12 @@
+import { LobbyGrid } from './LobbyGrid';
 import {ChallengeBoard} from './ChallengeBoard';
 import {scopedCatalog} from '../utils/challengeQuestion';
-import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Clock, SlidersHorizontal, Trophy } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Clock, SlidersHorizontal, Trophy } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { gameNames, testChallenge } from '../utils/contestRules';
 import {
-  availableGroups, startingTags, cover, stageAt,
+  availableGroups, startingTags, stageAt,
   challengeCities,
   challengeExclusionFactor,
   challengeMultiplier,
@@ -46,15 +47,15 @@ function ChallengeSetup({
   loggedIn,
   login,
   onBack,
-  showBack,
+  showBack, boardFirst,
 }: Omit<Props, 'children' | 'archive' | 'error'> & {
   item: Challenge;
   open: boolean;
   onBack: () => void;
-  showBack: boolean;
+  showBack: boolean; boardFirst: boolean;
 }) {
   const [settings, set] = useState<Settings>({ tags: startingTags(item), excluded: [] });
-  const [tab, setTab] = useState<'setup' | 'board'>(open ? 'setup' : 'board');
+  const [tab, setTab] = useState<'setup' | 'board'>(open && !boardFirst ? 'setup' : 'board');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const reducedMotion = useReducedMotion();
@@ -374,175 +375,21 @@ function ChallengeSetup({
   );
 }
 
-type BoardEntry = { name: string; score: number };
-
-function useChallengeBoard(id?: string) {
-  const [board, setBoard] = useState<BoardEntry[]>();
-  const [total,setTotal]=useState(0);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!id) {
-      setBoard(undefined);
-      setFailed(false);
-      return;
-    }
-    const controller = new AbortController();
-    setBoard(undefined);
-    setFailed(false);
-    routeEditRequest<{ entries: BoardEntry[];total:number }>(`/challenges/${id}/board`, undefined, controller.signal)
-      .then(result => { if (!controller.signal.aborted) {setBoard(result.entries);setTotal(result.total??result.entries.length);} })
-      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
-    return () => controller.abort();
-  }, [id]);
-  return { board, failed,total };
-}
-
-function ChallengeCard({
-  item, id, open, status, provinces, catalog, reducedMotion, onSelect, clock,
-}: {
-  clock: number;
-  item: Challenge | null;
-  id: string;
-  open: boolean;
-  status: string;
-  provinces: string[];
-  catalog: PublishedCity[];
-  reducedMotion: boolean;
-  onSelect: () => void;
-}) {
-  const { board, failed,total } = useChallengeBoard(item?.id);
-  const elapsed = item && open && item.end > item.start
-    ? Math.max(0, Math.min(100, ((clock - item.start) / (item.end - item.start)) * 100))
-    : null;
-  const entries = board?.slice(0, 3) ?? [];
-  return (
-    <motion.button
-      type="button"
-      layoutId={reducedMotion ? undefined : `challenge-card-${id}`}
-      transition={SPRING}
-      whileTap={reducedMotion ? undefined : { scale: 0.985 }}
-      style={open && item && (item.design || item.legacyColors) ? {background:cover(item.design ?? {colors:item.legacyColors!})} : undefined}
-      title={item?.name ?? testChallenge.title}
-      onClick={onSelect}
-      className={`group flex min-h-[25rem] w-[min(82vw,19rem)] shrink-0 snap-start flex-col overflow-hidden rounded-[26px] text-left focus-visible:outline-offset-[-4px] focus-visible:outline-white transition-shadow ${
-        open
-          ? 'bg-[radial-gradient(ellipse_at_80%_30%,#458fc4,transparent_56%),linear-gradient(155deg,#235fb0,#143766_86%)] text-white shadow-[0_14px_28px_-18px_#173d70] hover:shadow-[0_18px_30px_-16px_#173d70]'
-          : 'bg-white/65 text-[#162743] shadow-sm hover:shadow-md'
-      }`}
-    >
-      <span className="flex w-full items-center justify-between gap-2 px-6 pt-6 text-xs font-bold">
-        <span className={`truncate ${open ? 'text-blue-100' : 'text-slate-500'}`}>
-          {item ? [challengeProvinceLabel(item),...(item.labels??[])].join(' · ') : '历史归档'}
-        </span>
-        <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-          open
-            ? 'bg-[#143766]/40 text-white backdrop-blur-md before:mr-1.5 before:inline-block before:size-1.5 before:rounded-full before:bg-emerald-200'
-            : status === '已结束'
-              ? 'bg-slate-200/70 text-slate-600'
-              : 'bg-blue-100 text-blue-800'
-        }`}>
-          {status}
-        </span>
-      </span>
-
-      <span className="mt-3 w-full truncate px-6 text-2xl font-black leading-tight tracking-tight">
-        {item?.name ?? testChallenge.title}
-      </span>
-
-      <motion.span
-        layoutId={reducedMotion ? undefined : `challenge-map-${id}`}
-        transition={SPRING}
-        className="flex h-40 w-full shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:p-2"
-      >
-        <ChallengeRegionMap
-          provinces={provinces}
-          catalog={catalog}
-          allowedCities={item?.design?.scope?challengeCities(item):undefined}
-          variant="card"
-          open={open}
-          compact
-          archive={!item}
-        />
-      </motion.span>
-
-      <span className={`relative flex w-full flex-1 flex-col px-6 pt-4 ${open ? 'bg-gradient-to-b from-transparent to-[#12325b]/20' : ''}`}>
-        <span className={`flex items-center justify-between pb-2 text-xs font-bold ${open ? 'text-blue-100/85' : 'text-slate-500'}`}>
-          <span>{item ? '前三名' : '历史榜单'}</span>
-          <span>{item ? (board ? `${total} 人` : failed ? '读取失败' : '读取中') : '历史归档'}</span>
-        </span>
-        <span className="block">
-          {item ? (
-            entries.length ? entries.map((entry, index) => (
-              <span key={`${entry.name}-${index}`} className="flex h-6 items-center gap-2 text-[13px] tabular-nums">
-                <span className={`w-4 shrink-0 text-center text-xs font-bold ${
-                  index === 0
-                    ? open ? 'text-amber-200' : 'text-amber-700'
-                    : index === 1
-                      ? open ? 'text-slate-200' : 'text-slate-500'
-                      : index === 2
-                        ? open ? 'text-orange-200' : 'text-orange-700'
-                        : open ? 'text-white/45' : 'text-slate-400'
-                }`}>
-                  {index + 1}
-                </span>
-                <span className={`min-w-0 flex-1 truncate font-semibold ${open ? 'text-white/95' : 'text-[#162743]'}`}>
-                  {entry.name}
-                </span>
-                <strong className={`shrink-0 font-black ${open ? 'text-white' : 'text-[#2b5fa3]'}`}>
-                  {Math.ceil(entry.score)}
-                </strong>
-              </span>
-            )) : (
-              <span className={`flex h-full items-center justify-center px-3 text-center text-[11px] font-semibold ${
-                open ? 'text-blue-100/70' : 'text-slate-500'
-              }`}>
-                {failed ? '榜单读取失败' : board ? '暂无成绩，等你来开局' : '正在读取榜单…'}
-              </span>
-            )
-          ) : (
-            <span className={`flex h-full items-center justify-center px-3 text-center text-[11px] font-semibold ${
-              open ? 'text-blue-100/70' : 'text-slate-500'
-            }`}>
-              进入查看历史榜单
-            </span>
-          )}
-        </span>
-      </span>
-
-      <span className="flex w-full items-center justify-between gap-2 px-6 py-5 text-xs font-bold">
-        <span className={open ? 'flex-1 text-blue-100' : 'text-slate-500'}>
-          {item
-            ? open
-              ? `${shortDate(item.end)} 截止`
-              : status === '未开始'
-                ? `${shortDate(item.start)} 开始`
-                : '查看排行榜'
-            : '查看榜单'}
-          {elapsed !== null && (
-            <span role="progressbar" aria-label="挑战时间已过" aria-valuenow={Math.floor(elapsed)}
-              className="mt-2 block h-1 overflow-hidden rounded-full bg-white/20">
-              <span className="block h-full rounded-full bg-white/85" style={{width: elapsed + '%'}} />
-            </span>
-          )}
-        </span>
-        <ArrowUpRight size={17} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-      </span>
-    </motion.button>
-  );
-}
-
 export function ChallengeShelf(props: Props) {
   const [selected, select] = useState(props.archive ? (testChallenge.id as string) : '');
   const [category,choose]=useState('');
+  const [search,setSearch]=useState('');
+  const [boardFirst,showBoard]=useState(false);
   const [items, setItems] = useState<Challenge[]>([]);
   const [error, setError] = useState(false);
   const [clock, setClock] = useState(Date.now);
-  const rail = useRef<HTMLDivElement>(null);
+  const anchor = useRef<HTMLDivElement>(null);
+  const scroll = useRef(0);
   const reducedMotion = useReducedMotion();
 
   useLayoutEffect(() => {
-    if (selected) return;
-    if (rail.current) rail.current.scrollLeft = 0;
+    const pane=anchor.current?.closest('.game-lobby');
+    if (pane) pane.scrollTop=selected?0:scroll.current;
   }, [selected, props.archive]);
 
   useEffect(() => {
@@ -596,16 +443,13 @@ export function ChallengeShelf(props: Props) {
 
   const active = items.find(c => c.id === selected);
   const old = selected === testChallenge.id;
-  const order = ['进行中', '未开始', '已结束'];
-  const labels=[...new Set(items.flatMap(c=>c.labels??[]))];
-  const filter=labels.includes(category)?category:'';
-  const sorted = items.filter(c=>!filter||c.labels?.includes(filter)).sort((a, b) => order.indexOf(phase(a, clock)) - order.indexOf(phase(b, clock)) || b.start - a.start);
-
   return (
     <LayoutGroup>
+      <div ref={anchor} />
       {props.error && <p role="alert" className="mb-3 text-sm font-semibold text-red-700">{props.error}</p>}
       {error && <p role="alert" className="mb-3 text-sm font-semibold text-amber-800">暂时无法更新挑战列表。</p>}
-      <AnimatePresence mode="wait">
+      <div className="grid [&>*]:col-start-1 [&>*]:row-start-1 [&>*]:min-w-0">
+      <AnimatePresence mode="sync">
         {old ? (
           <motion.div
             key="archive"
@@ -632,7 +476,7 @@ export function ChallengeShelf(props: Props) {
             {...props}
             item={active}
             open={phase(active, clock) === '进行中'}
-            showBack={!props.archive}
+            showBack={!props.archive} boardFirst={boardFirst}
             onBack={() => select('')}
           />
         ) : (
@@ -643,58 +487,16 @@ export function ChallengeShelf(props: Props) {
             exit={reducedMotion ? undefined : { opacity: 0 }}
             transition={{ duration: 0.18 }}
           >
-            <div className="mb-5 flex flex-wrap items-center gap-2">
-              <h2 className="mr-auto shrink-0 text-xl font-black tracking-tight text-[#162743]">全部挑战</h2>
-              {!!labels.length&&<nav aria-label="挑战类型" className="order-last flex w-full gap-1 overflow-x-auto py-1 sm:order-none sm:w-auto sm:min-w-0 sm:flex-1">
-                {['',...labels].map(x=><button key={x} aria-pressed={filter===x} className={'shrink-0 rounded-full px-3 py-1.5 text-xs font-bold '+(filter===x?'bg-[#3068aa] text-white':'text-slate-600 hover:bg-white/70')} onClick={()=>choose(x)}>{x||'全部'}</button>)}
-              </nav>}
-              {props.review && (
-                <button
-                  type="button"
-                  className="rounded-full bg-white/70 px-3.5 py-1.5 text-xs font-bold text-[#2b5fa3] transition hover:border-[#2b5fa3]"
-                  onClick={props.review}
-                >
-                  复盘上局
-                </button>
-              )}
-              {!!items.length && [-1, 1].map(d => (
-                <button
-                  key={d}
-                  type="button"
-                  aria-label={d < 0 ? '向左浏览' : '向右浏览'}
-                  className="rounded-full bg-white/75 shadow-sm p-2 text-[#162743] transition hover:border-[#2b5fa3] hover:text-[#2b5fa3]"
-                  onClick={() => rail.current?.scrollBy({ left: d * ((rail.current.firstElementChild?.clientWidth ?? 300) + 16), behavior: 'smooth' })}
-                >
-                  {d < 0 ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
-                </button>
-              ))}
-            </div>
-
-            <div key={filter||"all"} ref={rail} className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-7 pt-1">
-              {(filter?sorted:[...sorted, null]).map(c => {
-                const id = c?.id ?? testChallenge.id;
-                const status = c ? phase(c, clock) : '已结束';
-                const open = status === '进行中';
-                const provinces = c ? challengeProvinces(c) : [];
-                return (
-                  <ChallengeCard
-                    clock={clock}
-                    key={id}
-                    item={c}
-                    id={id}
-                    open={open}
-                    status={status}
-                    provinces={provinces}
-                    catalog={props.catalog}
-                    reducedMotion={Boolean(reducedMotion)}
-                    onSelect={() => select(id)}
-                  />
-                );
-              })}
-            </div>
+            <LobbyGrid items={items} catalog={props.catalog} clock={clock} category={category} choose={choose}
+              search={search} setSearch={setSearch} review={props.review} select={(id,board=false)=>{
+                scroll.current=anchor.current?.closest('.game-lobby')?.scrollTop??0;
+                showBoard(board);
+                select(id);
+              }}/>
           </motion.div>
         )}
       </AnimatePresence>
+      </div>
     </LayoutGroup>
   );
 }

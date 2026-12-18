@@ -1,3 +1,4 @@
+import {lobbyLabels} from '../../utils/lobbyGroups';
 import {ChallengeLabels} from './ChallengeLabels';
 import {ChallengeLibrary,libraryRequest,type Entry} from './ChallengeLibrary';
 import {ChallengeScope} from './ChallengeScope';
@@ -15,7 +16,7 @@ import {
   startingTags,
   cover,
   freshDesign,
-  validChallenge,
+  validChallenge, weeklyConflict,
   challengeProvinces,
   type Design,
   type Policy,
@@ -90,6 +91,7 @@ export function AdminChallenges() {
     const initial:Challenge={
       ...base,
       ...c,
+      labels: lobbyLabels(c?.labels),
       provinces,
       design: c?.design ?? { ...freshDesign(), colors: c?.legacyColors ?? freshDesign().colors },
       ...(copy ? { id: '', name: (c!.name + ' 副本').slice(0, 48), ended: false, start: base.start, end: base.end } : {}),
@@ -102,7 +104,7 @@ export function AdminChallenges() {
   }
   const statuses = ['全部', '进行中', '未开始', '已结束'];
   const shown = items
-    .filter((c) => (filter === '全部' || phase(c, now) === filter) && (c.name + challengeProvinceLabel(c) + (c.labels??[]).join(' ')).includes(query.trim()))
+    .filter((c) => (filter === '全部' || phase(c, now) === filter) && (c.name + challengeProvinceLabel(c) + lobbyLabels(c.labels).join(' ')).includes(query.trim()))
     .sort((a, b) => statuses.indexOf(phase(a, now)) - statuses.indexOf(phase(b, now)) || b.start - a.start);
   const chip = (on: boolean) =>
     'rounded-lg px-3 py-2 text-sm font-semibold transition-colors ' +
@@ -160,7 +162,7 @@ export function AdminChallenges() {
                 <strong className="break-all text-base">{c.name}</strong>{' '}
                 <span className="ml-2 text-xs text-slate-500">{phase(c, now)}</span>
                 <p className="text-xs">
-                  {[names(c),...(c.labels??[])].join(' · ')}
+                  {[names(c),...lobbyLabels(c.labels)].join(' · ')}
                   {c.design?.stages.length ? ' · 分阶段' : ''}
                 </p>
                 <p className="text-xs tabular-nums text-slate-500">
@@ -242,6 +244,10 @@ export function AdminChallenges() {
     if (!draft) return;
     if(d.scope&&!validScope(d.scope,challengeCities({...draft,design:undefined})))return setError('请检查题库范围、线路特征、上下限和名单冲突。');
     if (!validChallenge(draft)) return setError('请检查名称、日期、地区、倍率和阶段起始题号。阶段须递增且不能超过总题数。');
+    if (!current?.labels?.includes('周度挑战') || current.start !== draft.start) {
+      const conflict = weeklyConflict(draft, items, current?.id);
+      if (conflict) return setError('该周已有周度挑战「' + conflict.name + '」，请选择其他开赛周。');
+    }
     if(!locked && check?.draft!==draft){
       const controller=new AbortController();
       const report=(message:string)=>{if(!controller.signal.aborted)setCheck({draft,message,controller})};

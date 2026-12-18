@@ -216,25 +216,20 @@ export function GameLobby(props: LobbyProps) {
 
   return <main ref={pane} className="game-lobby absolute inset-0 z-[90] overflow-y-auto bg-m3-background text-m3-on-surface">
     <div className="mx-auto max-w-7xl px-4 py-4 sm:px-8 sm:py-6">
-      <header className="mb-6 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 rounded-2xl bg-white/70 px-3 py-2 shadow-[0_4px_18px_-6px_rgba(22,39,67,0.10)] backdrop-blur-xl sm:mb-8 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <a href="/" aria-label="返回地图" title="返回地图" className="workspace-control inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-sm font-bold text-m3-primary hover:bg-m3-primary-container">
-            <ArrowLeft size={18} /><span className="hidden sm:inline">返回地图</span>
-          </a>
-          <span className="hidden h-4 w-px bg-m3-outline-variant sm:inline-block" aria-hidden="true" />
-          <h1 className="sr-only font-black tracking-tight text-m3-on-surface sm:not-sr-only sm:text-lg">巴士猜线</h1>
-        </div>
+      <header className="play-nav">
+        <h1>巴士猜线</h1>
         <nav aria-label="游戏大厅">
           <div className="flex gap-1 rounded-full bg-blue-100/45 p-1">
             {(['contest', 'simulation'] as const).map(division => <button
               key={division} type="button" aria-pressed={props.division === division}
               onClick={() => props.onDivision(division)} className={`workspace-control flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold sm:px-6 sm:text-sm ${props.division === division
                 ? 'bg-m3-primary text-m3-on-primary shadow-[0_2px_8px_-2px_rgba(52,109,179,0.45)]' : 'text-m3-primary hover:bg-m3-primary-container'}`}>
-              {division === 'contest' ? <><Trophy size={15} />挑战</> : <><Gamepad2 size={15} />模拟</>}
+              {division === 'contest' ? <><Trophy size={15} />挑战大厅</> : <><Gamepad2 size={15} />模拟练习</>}
             </button>)}
           </div>
         </nav>
-        <div className="flex justify-end">
+        <div className="flex min-w-0 items-center justify-end gap-2">
+          <a href="/" target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 text-xs font-bold">巴士线路图<ArrowUpRight size={15}/></a>
           {props.accountEnabled && <button type="button" onClick={props.onAccount} className="workspace-control truncate max-w-full rounded-full bg-blue-100/45 px-3.5 py-1.5 text-xs font-bold text-m3-primary hover:bg-m3-primary-container sm:text-sm">
             {props.accountLoading ? '确认中…' : props.accountName ?? '登录'}
           </button>}

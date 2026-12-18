@@ -1,0 +1,32 @@
+import { challengeProvinceLabel, phase, type Challenge } from './provinceChallenge';
+
+export function lobbyLabels(labels: string[] = []) {
+  return [...new Set(labels.map(label => label === '猎奇挑战' ? '专项挑战' : label))];
+}
+export function prefixText(c: Challenge) {
+  const scope = c.design?.scope;
+  return scope?.custom ? [...new Set(Object.values(scope.prefixes ?? {}).flat())].join('、') : '';
+}
+export const categories = ['周度挑战','月度挑战','专项挑战','长期挑战'];
+export function groupChallenges(items: Challenge[], clock: number, filter: string, search: string) {
+  const groups = new Map<string, Challenge[]>();
+  const needle = search.trim().toLowerCase();
+  let weekly: Challenge | undefined;
+  for (const c of [...items].sort((a,b)=>b.start-a.start)) {
+    const labels = lobbyLabels(c.labels);
+    if (filter && !labels.includes(filter)) continue;
+    if (needle && ![c.name,challengeProvinceLabel(c),...labels,prefixText(c)].join(' ').toLowerCase().includes(needle)) continue;
+    const status = phase(c,clock);
+    if (status==='进行中' && labels.includes('周度挑战') && !weekly) {
+      weekly = c;
+      continue;
+    }
+    const name = status==='已结束' ? '历史档案' : status==='未开始' ? '即将开始'
+      : filter || categories.find(x=>labels.includes(x)) || labels[0] || '其他挑战';
+    const entries = groups.get(name) ?? [];
+    entries.push(c);
+    groups.set(name,entries);
+  }
+  const names = [...new Set([...categories,...groups.keys()])].filter(k=>groups.has(k)&&k!=='历史档案'&&k!=='即将开始');
+  return {weekly,groups,names};
+}

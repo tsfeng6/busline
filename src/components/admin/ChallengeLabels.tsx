@@ -1,3 +1,4 @@
+import {lobbyLabels} from '../../utils/lobbyGroups';
 import { useState } from 'react';
 import type { Challenge } from '../../utils/provinceChallenge';
 import { input, button } from './styles';
@@ -11,9 +12,9 @@ export function ChallengeLabels({
   change: (labels: string[]) => void;
 }) {
   const [text, set] = useState('');
-  const choices = [...new Set([...values, '周度挑战', '月度挑战', '长期挑战', '猎奇挑战', ...items.flatMap((c) => c.labels ?? [])])];
+  const choices = [...new Set([...values, '周度挑战', '月度挑战', '长期挑战', '专项挑战', ...items.flatMap((c) => lobbyLabels(c.labels))])];
   function add() {
-    const label = text.trim();
+    const label = lobbyLabels([text.trim()])[0];
     if (!label || label === '全部挑战' || values.length >= 6) return;
     if (!values.includes(label)) change([...values, label]);
     set('');
