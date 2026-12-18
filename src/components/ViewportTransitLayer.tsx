@@ -8,7 +8,7 @@ import { transitTileTransport } from '../utils/transitTileTransport';
 import { isLineOperating, isRangeOperating, parseOperatingRange, type OperatingRange } from '../utils/timeline';
 import { inferBusCategory } from '../utils/autoRouteTags';
 import { BUS_CATEGORY_DRAW_ORDER, BUS_CATEGORY_MAP_STYLES, type BusCategory } from '../utils/routeTags';
-import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS, transitStrokeWidth } from '../utils/cityOverview';
+import { CITY_DETAIL_ZOOM, TRANSIT_STOP_RADIUS, transitStationStyle, transitStrokeWidth } from '../utils/cityOverview';
 import {
   TRANSIT_TILE_EXTENT as EXTENT, tileKey, tileLngLat, tileAncestor, tilesInBounds, transitLevel, timelineTransitLevel, TIMELINE_TILE_ZOOM, TIMELINE_OVERVIEW_ZOOM,
   transitTileSource, transitTileIndexed, validTimelineCities, validTransitTileIndex, type TileRoute, type TileStop, type TransitTileData, type TransitBounds, type TransitPoint, type TransitTile, type TransitTileIndex,
@@ -225,7 +225,7 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
           return;
         }
         const stationPaths = new Map<string, Path2D>();
-        const stationRadius = TRANSIT_STOP_RADIUS;
+        const stationRadius = editorPage ? TRANSIT_STOP_RADIUS : transitStationStyle(zoom).radius;
         const strokeWidth = transitStrokeWidth(zoom, map.getZooms?.()?.[1] ?? 20, settings.thick);
         const details = !interacting && settings.stationMode === 'detail' && timelineMinute === undefined && (editorPage || !settings.subdued)
           ? createTransitDetails(context, width, height, zoom, editorPage) : undefined;
@@ -339,7 +339,7 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
             const u = display?.[0] ?? stop.x, v = display?.[1] ?? stop.y;
             const px = origin.x + (dx * u + sx * v) / EXTENT;
             const py = origin.y + (dy * u + sy * v) / EXTENT;
-            if (px < -stationRadius || py < -stationRadius || px > width + stationRadius || py > height + stationRadius) continue;
+            if (px < -TRANSIT_STOP_RADIUS || py < -TRANSIT_STOP_RADIUS || px > width + TRANSIT_STOP_RADIUS || py > height + TRANSIT_STOP_RADIUS) continue;
             let station = metadata.stops.get(stop);
             if (station === undefined) {
               const lines = stop.lines.filter(name => !settings.blocked(name));

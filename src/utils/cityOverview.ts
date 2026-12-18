@@ -1,6 +1,16 @@
 import { cleanCountySeatName, provinceForCity, type PublishedCity } from './localTransit';
 export const TRANSIT_STOP_RADIUS = 5.5;
 export const CITY_DETAIL_ZOOM = 13;
+/** Screen sizes only. Keep platform selection and grouping independent of zoom. */
+export function transitStationStyle(zoom: number) {
+  const t = Math.max(0, Math.min(1, (zoom - CITY_DETAIL_ZOOM) / (16 - CITY_DETAIL_ZOOM)));
+  return {
+    radius: 2 + (TRANSIT_STOP_RADIUS - 2) * t,
+    relationWidth: 6 + 22 * t * t,
+    relationOpacity: .4 + .6 * t,
+  };
+}
+
 const DEFAULT_DETAIL_STROKE_PX = 3.75;
 const DISTANT_OVERVIEW_STROKE_PX = .875;
 

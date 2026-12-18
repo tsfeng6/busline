@@ -1,3 +1,4 @@
+import { transitStationStyle } from './cityOverview';
 import type { ViewportPlatform } from '../components/ViewportTransitLayer';
 import { fullContestRouteName } from './contestRouteName';
 import { distanceMeters } from './localTransit';
@@ -162,17 +163,21 @@ export function createTransitDetails(ctx: CanvasRenderingContext2D, width: numbe
     ctx.textBaseline = 'middle';
     ctx.font = '500 12px system-ui, sans-serif';
     const relations = stationRelations(platforms);
+    const style = transitStationStyle(editorPage ? 16 : zoom);
+    ctx.save();
+    ctx.globalAlpha *= style.relationOpacity;
     for (const group of relations) {
       const points = group.map(stop => pixels.get(stop.key)!);
       for (const [x, y] of points) occupied.push({ x, y, halfWidth: 7, halfHeight: 7 });
       if (points.length < 2) continue;
       const outline = stationOutline(points);
-      ctx.lineWidth = 28;
+      ctx.lineWidth = style.relationWidth;
       ctx.strokeStyle = 'rgba(48,62,173,0.23)';
       ctx.fillStyle = 'rgba(48,62,173,0.13)';
       ctx.stroke(outline);
       ctx.fill(outline);
     }
+    ctx.restore();
     const drawStationLabels = (minDistance: number) => {
       ctx.font = '600 12px system-ui, sans-serif';
       for (const group of relations) {

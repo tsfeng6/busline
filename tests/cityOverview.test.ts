@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {cityThumbnail,overviewPixel,mercatorY,validCityOverview,overviewTileLookup,validTileIndex,overviewStrokeWidth,transitStrokeWidth} from '../src/utils/cityOverview';
+import {transitStationStyle,cityThumbnail,overviewPixel,mercatorY,validCityOverview,overviewTileLookup,validTileIndex,overviewStrokeWidth,transitStrokeWidth} from '../src/utils/cityOverview';
 import {tileLngLat} from '../src/utils/transitTiles';
 
 test('default line width matches the raster at handoff and only increases in the final zoom level', () => {
@@ -246,4 +246,14 @@ test('disk-backed tile generation stays bounded and preserves every pixel across
   for(let pass=0;pass<2;pass++)for(const file of disk.files('tiles'))assert.deepEqual(file.content,expected.get(file.path));
   assert.ok(disk.residentBytes<=OVERVIEW_RASTER_SIZE**2);
  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('station symbols shrink continuously and relations recede faster than dots', () => {
+  assert.deepEqual(transitStationStyle(13), { radius: 2, relationWidth: 6, relationOpacity: .4 });
+  assert.deepEqual(transitStationStyle(16), { radius: 5.5, relationWidth: 28, relationOpacity: 1 });
+  assert.deepEqual(transitStationStyle(19), transitStationStyle(16));
+  const mid = transitStationStyle(14.5);
+  assert.equal(mid.radius, 3.75);
+  assert.equal(mid.relationWidth, 11.5);
+  assert.ok(mid.relationWidth > 2 * mid.radius);
 });
