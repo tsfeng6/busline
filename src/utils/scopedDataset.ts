@@ -37,7 +37,9 @@ export function matchesScope(line: BusLine, s: Scope) {
 export async function scopedDataset(data: CityDataset, s: Scope, mode: string): Promise<CityDataset> {
   const city = Object.keys(s.districts).find((k) => canonicalCity(k) === canonicalCity(data.city));
   const source = s.custom ? await contestLineDataset(data) : data;
-  let lines = s.custom ? source.lines.filter((l) => matchesScope(l, s)) : source.lines;
+  const prefixes = Object.entries(s.prefixes ?? {}).find(([key]) => canonicalCity(key) === canonicalCity(data.city))?.[1];
+  const allowed = s.custom && prefixes ? (await import('./challengePrefixes')).prefixDirections(data, prefixes) : undefined;
+  let lines = s.custom ? source.lines.filter((l) => (!allowed || allowed.has(l)) && matchesScope(l, s)) : source.lines;
   if (city) {
     const code = districtIndex[city][0];
     const entries: Record<string, [string, Point, string[][]][]> = (await import(`../data/challengeDistricts/districts-${code}.json`))

@@ -1,3 +1,4 @@
+import {CityPrefixes} from './CityPrefixes';
 import { useState } from 'react';
 import { districtIndex, emptyScope, kinds, type Scope } from '../../utils/challengeScope';
 import { challengeCities, type Challenge } from '../../utils/provinceChallenge';
@@ -66,6 +67,7 @@ export function ChallengeScope({
   function restrict(remaining: string[]) {
     if (!remaining.length) return;
     patch({
+      prefixes:Object.fromEntries(Object.entries(s.prefixes??{}).filter(([x])=>remaining.includes(x))),
       omitted: cities.filter((x) => !remaining.includes(x)),
       districts: Object.fromEntries(Object.entries(s.districts).filter(([x]) => remaining.includes(x))),
     });
@@ -162,6 +164,7 @@ export function ChallengeScope({
           </label>
           <strong className="block">线路特征 · 按名称识别</strong>
           {tokens(kinds, s.kinds, (v) => patch({ kinds: v }))}
+          <CityPrefixes key={city} city={city} cities={selected} focus={setFocus} scope={s} change={prefixes=>patch({prefixes})}/>
           <strong className="block">数据分类 · 留空不限</strong>
           {tokens(BUS_CATEGORIES, s.categories, (v) => patch({ categories: v }))}
           <label className="flex gap-2">

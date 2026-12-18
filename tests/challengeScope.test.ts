@@ -71,3 +71,23 @@ test('district limits require all stops for routes and only target for station',
     [2, 1],
   );
 });
+
+test('challenge prefix groups follow city exploration before any district or variant filters', async () => {
+  const lines = ['574路', '574路高峰区间', '1路', '蠡县5路', '蠡县6路', '蠡县7路', '蠡县8路', 'K1路'].map((name) => ({
+    ...line,
+    name,
+  }));
+  const data = { city: '保定', lines } as CityDataset;
+  const s = { ...emptyScope(), custom: true, prefixes: { 保定市: ['常规线 · 500～599', '区域线路 · 蠡县'] } };
+  for (const mode of ['line', 'station', 'accessibility']) {
+    assert.deepEqual((await scopedDataset(data, s, mode)).lines, [lines[0], ...lines.slice(3, 7)]);
+    assert.equal((await scopedDataset({ ...data, city: '唐山市' }, s, mode)).lines.length, 7);
+  }
+  const all = { ...s, prefixes: { 保定市: ['常规线', '常规线 · 1～9', 'K 字头线路'] } };
+  assert.deepEqual((await scopedDataset(data, all, 'line')).lines, [lines[0], lines[2], lines[7]]);
+  assert.deepEqual((await scopedDataset(data, { ...all, deny: ['574路'] }, 'line')).lines, [lines[2], lines[7]]);
+  assert.ok(validChallenge({ ...c, design: { ...freshDesign(), scope: s } }));
+  for (const prefixes of [{ 长沙市: ['常规线'] }, { 保定市: [] }, { 保定市: ['常规线', '常规线'] }] as Record<string, string[]>[]) {
+    assert.ok(!validChallenge({ ...c, design: { ...freshDesign(), scope: { ...s, prefixes } } }));
+  }
+});

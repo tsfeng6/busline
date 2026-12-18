@@ -400,7 +400,7 @@ export function AdminChallenges() {
                   </button>
                 ))}
               </div>
-              <button className={button} onClick={()=>{const all=Object.keys(PROVINCE_CITIES);const list=provinces.length===all.length?[provinces[0]]:all;edit({...draft,province:list[0],provinces:list,design:{...d,scope:d.scope&&{...d.scope,omitted:[],districts:{}}}})}}>{provinces.length===Object.keys(PROVINCE_CITIES).length?'仅保留首个地区':'选择全国'}</button>
+              <button className={button} onClick={()=>{const all=Object.keys(PROVINCE_CITIES);const list=provinces.length===all.length?[provinces[0]]:all;edit({...draft,province:list[0],provinces:list,design:{...d,scope:d.scope&&{...d.scope,omitted:[],districts:{},prefixes:{}}}})}}>{provinces.length===Object.keys(PROVINCE_CITIES).length?'仅保留首个地区':'选择全国'}</button>
               <p className="font-semibold">联合出题 · 已选 {provinces.length} 个省级地区</p>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {Object.keys(PROVINCE_CITIES).map((p) => (
@@ -411,7 +411,7 @@ export function AdminChallenges() {
                       const list = toggle(provinces, p);
                       if (list.length) {
                         const cities=list.flatMap(p=>PROVINCE_CITIES[p]);
-                        const scope=d.scope&&{...d.scope,omitted:d.scope.omitted.filter(x=>cities.includes(x)),districts:Object.fromEntries(Object.entries(d.scope.districts).filter(([x])=>cities.includes(x)))};
+                        const scope=d.scope&&{...d.scope,prefixes:Object.fromEntries(Object.entries(d.scope.prefixes??{}).filter(([x])=>cities.includes(x))),omitted:d.scope.omitted.filter(x=>cities.includes(x)),districts:Object.fromEntries(Object.entries(d.scope.districts).filter(([x])=>cities.includes(x)))};
                         if(scope&&scope.omitted.length===cities.length)scope.omitted=[];
                         edit({ ...draft, province: list[0], provinces: list,design:{...d,scope} });
                       }

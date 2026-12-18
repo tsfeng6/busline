@@ -121,6 +121,7 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
     route((req, res, user) => {
       const challenge = find(String(req.params.id));
       if (phase(challenge) !== '进行中') throw fail(409, '挑战未开放。');
+      if (challenge.design?.scope?.custom && Object.keys(challenge.design.scope.prefixes??{}).length && req.body?.prefixVersion!==1) throw fail(409,'请刷新页面以加载线路前缀规则。');
       if (challenge.design?.scope && req.body?.scopeVersion!==1) throw fail(409,'请刷新页面以加载新版题库。');
       if (challenge.design && req.body?.rulesVersion !== 1) throw fail(409, '请刷新页面后再参加新版挑战。');
       if (!validSettings(challenge, req.body)) throw fail(400, '请检查挑战标签和排除城市。');

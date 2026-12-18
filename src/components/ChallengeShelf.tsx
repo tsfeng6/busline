@@ -100,7 +100,7 @@ function ChallengeSetup({
     setBusy(true);
     setError('');
     try {
-      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: { ...settings, rulesVersion:1, scopeVersion:1, expectedMultiplier: totalMultiplier } });
+      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: { ...settings, rulesVersion:1, scopeVersion:1,prefixVersion:1, expectedMultiplier: totalMultiplier } });
       if (run.multiplier !== totalMultiplier) throw Error('计分规则已更新，请刷新后重新选择。');
       onStart(run);
     } catch (e) {
@@ -249,6 +249,7 @@ function ChallengeSetup({
                     </div>}
                     {item.design?.scope && <div className="text-xs leading-5 text-slate-600">
                       {cities.length} 个可用城市 · {selectable?'可调整范围':'固定范围'} {item.design.scope.custom?' · 自定义线路库':''}
+                      {item.design.scope.custom && item.modes.some(m=>m!=='county') && Object.entries(item.design.scope.prefixes??{}).map(([city,list])=><p className="break-all" key={'prefix'+city}>{city} · 仅考前缀「{list.join('」「')}」</p>)}
                       {Object.entries(item.design.scope.districts).map(([city,list])=><p key={city}>{city} · {list.join('、')}</p>)}
                     </div>}
                     {/* Tag groups */}

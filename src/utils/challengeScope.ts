@@ -4,6 +4,7 @@ import { BUS_CATEGORIES } from './routeTags';
 export const districtIndex = index as unknown as Record<string, [string, string[]]>;
 export const kinds = ['普通', '夜班', '定制', '高峰', '区间', '支线', '快车', '其他变体'];
 export type Scope = {
+  prefixes?: Record<string, string[]>;
   omitted: string[];
   districts: Record<string, string[]>;
   allowExclude: boolean;
@@ -46,6 +47,13 @@ export function validScope(s: Scope, cities: string[]) {
     !!s &&
     list(s.omitted, cities) &&
     s.omitted.length < cities.length &&
+    (s.prefixes === undefined ||
+      (!!s.prefixes &&
+        typeof s.prefixes === 'object' &&
+        !Array.isArray(s.prefixes) &&
+        Object.entries(s.prefixes).every(
+          ([city, names]) => cities.includes(city) && !s.omitted.includes(city) && list(names) && names.length,
+        ))) &&
     s.districts &&
     typeof s.districts === 'object' &&
     !Array.isArray(s.districts) &&
