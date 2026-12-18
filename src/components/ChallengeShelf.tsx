@@ -538,21 +538,50 @@ export function ChallengeShelf(props: Props) {
   useEffect(() => {
     const controller = new AbortController();
     let offset = 0;
-    async function load() {
+    let pending = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const key = 'busline-game-shelf-v1';
+    let available = false;
+    async function load(second = false) {
+      if (pending || controller.signal.aborted) return;
+      pending = true;
+      const request = new AbortController();
+      const cancel = () => request.abort();
+      controller.signal.addEventListener('abort', cancel);
+      const deadline = setTimeout(cancel, 10000);
       try {
-        const data = await routeEditRequest<{ challenges: Challenge[]; now: number }>('/challenges', undefined, controller.signal);
+        const data = await routeEditRequest<{ challenges: Challenge[]; now: number }>('/challenges', undefined, request.signal);
+        if (controller.signal.aborted) return;
+        available = true;
+        try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), data })); } catch {}
         offset = data.now - Date.now();
         setItems(data.challenges);
         setClock(data.now);
         setError(false);
       } catch {
-        if (!controller.signal.aborted) setError(true);
+        if (controller.signal.aborted) return;
+        if (!available) {
+          try {
+            const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+            if (saved && Date.now() - saved.at < 300000 && Array.isArray(saved.data.challenges)) {
+              offset = saved.data.now - saved.at;
+              setItems(saved.data.challenges);
+              available = true;
+            }
+          } catch {}
+        }
+        if (!second) retry = setTimeout(() => void load(true), 1200);
+        else setError(!available);
+      } finally {
+        pending = false;
+        clearTimeout(deadline);
+        controller.signal.removeEventListener('abort', cancel);
       }
     }
     void load();
     const timer = setInterval(() => setClock(Date.now() + offset), 1000);
     const refresh = setInterval(() => { if (!document.hidden) void load(); }, 30000);
-    return () => { controller.abort(); clearInterval(timer); clearInterval(refresh); };
+    return () => { controller.abort(); clearTimeout(retry); clearInterval(timer); clearInterval(refresh); };
   }, []);
 
   const active = items.find(c => c.id === selected);

@@ -42,7 +42,7 @@ export async function loadSharedCity(city: string, version = '', expectedSnapsho
 /** Game reads need fast feedback on constrained mobile networks, unlike background map loads. */
 export async function loadSharedCityForGame(city: string, onPart?: (completed: number, total: number) => void): Promise<CityDataset> {
   if (!sharedCityDataEnabled) throw Error('网站共享线路当前未启用。');
-  const data = normalizeCityDataset(await read(city, '', '', undefined, { timeoutMs: 12000, partConcurrency: 4, onPart }));
+  const data = normalizeCityDataset(await read(city, '', '', undefined, { timeoutMs: 12000, gameMirror: import.meta.env.VITE_GAME_DATA_MIRROR || "", partConcurrency: 4, onPart }));
   if (cityDataKey(data.city) !== cityDataKey(city)) throw Error('共享线路城市不匹配。');
   return data;
 }

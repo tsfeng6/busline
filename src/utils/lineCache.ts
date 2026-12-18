@@ -86,6 +86,7 @@ const openCacheDB = (): Promise<IDBDatabase | null> => {
 };
 
 export const clearAllLineCache = async (): Promise<void> => {
+  try { await caches.delete('busline-game-parts-v1'); } catch {}
   const db = await openCacheDB();
   if (!db) return;
   await new Promise<void>((resolve) => {

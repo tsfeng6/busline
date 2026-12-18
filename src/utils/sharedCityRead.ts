@@ -1,3 +1,4 @@
+import { downloadGameFile } from './gameDownload';
 import { cityDataKey } from './cityDataset';
 import { CITY_BVPK_BLOCK_LIMIT, cityBvpkManifest, cityBvpkPartPath, readCityBvpkPart, resolveCityStorage, type BrotliDecode } from './cityBvpk';
 import { isCityV2BrManifest, readCityV2BrPayload, v2ToLegacyCityDataset } from './cityDatasetV2';
@@ -15,6 +16,7 @@ export function sharedCityStaticURL(city: string, suffix = '', version = '', bas
 export type CityReadOptions = {
   decompress?: BrotliDecode;
   expectedSnapshotId?: string;
+  gameMirror?: string;
   timeoutMs?: number;
   partConcurrency?: number;
   onPart?: (completed: number, total: number) => void;
@@ -23,7 +25,7 @@ export type CityReadOptions = {
 export async function readCityJSON(
   url: string,
   transport: typeof fetch = (input, init) => globalThis.fetch(input, init),
-  { decompress = decodeBrowserBrotli, expectedSnapshotId, timeoutMs = 60000, partConcurrency = 1, onPart }: CityReadOptions = {},
+  { decompress = decodeBrowserBrotli, expectedSnapshotId, gameMirror, timeoutMs = 60000, partConcurrency = 1, onPart }: CityReadOptions = {},
 ) {
   if ((!url.startsWith('/') && !url.startsWith('./')) || url.startsWith('//') || url.includes('\\')) throw Error('共享数据必须使用网站同源路径。');
   const request = async <T>(path: string, parse: (response: Response) => Promise<T>, immutable = false) => {
@@ -79,6 +81,14 @@ export async function readCityJSON(
       partConcurrency,
       onPart,
       readV2Br: async manifest => {
+        if (gameMirror !== undefined && manifest.bytes >= 1024 * 1024) {
+          const path = base + manifest.file;
+          let data = await downloadGameFile(path, manifest.bytes, transport, timeoutMs, gameMirror);
+          if (await sha256Hex(data) !== manifest.sha256) {
+            data = await downloadGameFile(path, manifest.bytes, transport, timeoutMs, gameMirror, true);
+          }
+          return v2ToLegacyCityDataset(await readCityV2BrPayload(manifest, async () => data, decompress, sha256Hex));
+        }
         const v2 = await request(base + manifest.file, response =>
           readCityV2BrPayload(manifest, async () => new Uint8Array(await response.arrayBuffer()), decompress, sha256Hex), true);
         return v2ToLegacyCityDataset(v2);
