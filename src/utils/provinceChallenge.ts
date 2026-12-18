@@ -293,3 +293,11 @@ export function challengeScore(run: Run, correct: number) {
   }
   return Math.ceil(rounded(total));
 }
+
+// Monday 00:00 UTC+8. The week containing Jan 1, 1970 began on Dec 29.
+export function weeklyConflict(candidate: Pick<Challenge, 'start' | 'labels'>, items: Challenge[], excludeId?: string) {
+  if (!candidate.labels?.includes('周度挑战')) return;
+  const week = (time: number) => Math.floor((time + (72 + 8) * 3600000) / 604800000);
+  return items.find(item => item.id !== excludeId && item.labels?.includes('周度挑战')
+    && week(item.start) === week(candidate.start));
+}

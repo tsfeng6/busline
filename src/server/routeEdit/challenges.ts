@@ -9,6 +9,7 @@ import {
   challengeScore,
   validChallenge,
   validSettings,
+  weeklyConflict,
   type Challenge,
   type Run,
 } from '../../utils/provinceChallenge';
@@ -37,6 +38,10 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
       .all()
       .map((row) => JSON.parse(String(row.config))),
   });
+  const checkWeek = (next: Challenge, excludeId?: string) => {
+    const conflict = weeklyConflict(next, list().challenges, excludeId);
+    if (conflict) throw fail(409, '该周已有周度挑战「' + conflict.name + '」，请选择其他开赛周。');
+  };
   router.get('/challenges', (_req, res) => res.set('Cache-Control', 'no-store').json(list()));
   router.post(
     '/admin/challenges',
@@ -69,6 +74,7 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
         const source = req.body.draft;
         db.exec('SAVEPOINT publish_challenge');
         try {
+          checkWeek(next);
           if (source) library.remove(user.id,source.id,source.revision,'draft');
           db.prepare('INSERT INTO province_challenges(id,config) VALUES(?,?)').run(next.id, JSON.stringify(next));
           db.exec('RELEASE publish_challenge');
@@ -83,6 +89,8 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
           db.prepare('UPDATE province_challenges SET deleted=1 WHERE id=?').run(id);
         } else {
           if (action === 'edit') {
+            const previousStart = current.start;
+            const wasWeekly = current.labels?.includes('周度挑战');
             if (!validChallenge(config)) throw fail(400, '请检查挑战设置。');
             if (config.labels !== undefined) current.labels = config.labels;
             if (
@@ -99,6 +107,7 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
               const provinces = challengeProvinces(config);
               Object.assign(current, { name: name.trim(), type, modes, start, end, design, provinces, province: provinces[0] });
             }
+            if (!wasWeekly || previousStart !== current.start) checkWeek(current, id);
           } else if (action === 'end') current.ended = true;
           else if (action === 'rename' && typeof config?.name === 'string') current.name = config.name.trim();
           else throw fail(400, '无效操作。');

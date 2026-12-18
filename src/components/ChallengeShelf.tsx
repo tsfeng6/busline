@@ -398,8 +398,9 @@ function useChallengeBoard(id?: string) {
 }
 
 function ChallengeCard({
-  item, id, open, status, provinces, catalog, reducedMotion, onSelect,
+  item, id, open, status, provinces, catalog, reducedMotion, onSelect, clock,
 }: {
+  clock: number;
   item: Challenge | null;
   id: string;
   open: boolean;
@@ -410,7 +411,10 @@ function ChallengeCard({
   onSelect: () => void;
 }) {
   const { board, failed,total } = useChallengeBoard(item?.id);
-  const entries = board?.slice(0, 10) ?? [];
+  const elapsed = item && open && item.end > item.start
+    ? Math.max(0, Math.min(100, ((clock - item.start) / (item.end - item.start)) * 100))
+    : null;
+  const entries = board?.slice(0, 3) ?? [];
   return (
     <motion.button
       type="button"
@@ -420,7 +424,7 @@ function ChallengeCard({
       style={open && item && (item.design || item.legacyColors) ? {background:cover(item.design ?? {colors:item.legacyColors!})} : undefined}
       title={item?.name ?? testChallenge.title}
       onClick={onSelect}
-      className={`group flex min-h-[30rem] w-[min(82vw,19rem)] shrink-0 snap-start flex-col overflow-hidden rounded-[26px] text-left focus-visible:outline-offset-[-4px] focus-visible:outline-white transition-shadow ${
+      className={`group flex min-h-[25rem] w-[min(82vw,19rem)] shrink-0 snap-start flex-col overflow-hidden rounded-[26px] text-left focus-visible:outline-offset-[-4px] focus-visible:outline-white transition-shadow ${
         open
           ? 'bg-[radial-gradient(ellipse_at_80%_30%,#458fc4,transparent_56%),linear-gradient(155deg,#235fb0,#143766_86%)] text-white shadow-[0_14px_28px_-18px_#173d70] hover:shadow-[0_18px_30px_-16px_#173d70]'
           : 'bg-white/65 text-[#162743] shadow-sm hover:shadow-md'
@@ -463,7 +467,7 @@ function ChallengeCard({
 
       <span className={`relative flex w-full flex-1 flex-col px-6 pt-4 ${open ? 'bg-gradient-to-b from-transparent to-[#12325b]/20' : ''}`}>
         <span className={`flex items-center justify-between pb-2 text-xs font-bold ${open ? 'text-blue-100/85' : 'text-slate-500'}`}>
-          <span>前十名</span>
+          <span>{item ? '前三名' : '历史榜单'}</span>
           <span>{item ? (board ? `${total} 人` : failed ? '读取失败' : '读取中') : '历史归档'}</span>
         </span>
         <span className="block">
@@ -506,7 +510,7 @@ function ChallengeCard({
       </span>
 
       <span className="flex w-full items-center justify-between gap-2 px-6 py-5 text-xs font-bold">
-        <span className={open ? 'text-blue-100' : 'text-slate-500'}>
+        <span className={open ? 'flex-1 text-blue-100' : 'text-slate-500'}>
           {item
             ? open
               ? `${shortDate(item.end)} 截止`
@@ -514,6 +518,12 @@ function ChallengeCard({
                 ? `${shortDate(item.start)} 开始`
                 : '查看排行榜'
             : '查看榜单'}
+          {elapsed !== null && (
+            <span role="progressbar" aria-label="挑战时间已过" aria-valuenow={Math.floor(elapsed)}
+              className="mt-2 block h-1 overflow-hidden rounded-full bg-white/20">
+              <span className="block h-full rounded-full bg-white/85" style={{width: elapsed + '%'}} />
+            </span>
+          )}
         </span>
         <ArrowUpRight size={17} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
       </span>
@@ -668,6 +678,7 @@ export function ChallengeShelf(props: Props) {
                 const provinces = c ? challengeProvinces(c) : [];
                 return (
                   <ChallengeCard
+                    clock={clock}
                     key={id}
                     item={c}
                     id={id}

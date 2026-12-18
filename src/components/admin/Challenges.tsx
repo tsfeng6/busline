@@ -317,6 +317,7 @@ export function AdminChallenges() {
               </label>
 
               <ChallengeLabels key={draft.id} items={items} values={draft.labels??[]} change={labels=>edit({...draft,labels})}/>
+              {draft.labels?.includes('周度挑战') && <p className="text-sm text-slate-600">每周限一场，按开赛时间归周（北京时间周一 00:00 起）。</p>}
               <div className="space-y-2">
                 <strong>封面渐变</strong>
                 <div className="flex flex-wrap items-center gap-3">

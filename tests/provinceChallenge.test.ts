@@ -130,3 +130,14 @@ test('fixed stages inherit overrides and charge only once, with final rounding',
   design.stages[1].from=3;
   assert.ok(!validChallenge(c));
 });
+
+test('weekly slot uses Beijing Monday, excludes self and still counts ended challenges', async () => {
+  const { weeklyConflict } = await import('../src/utils/provinceChallenge');
+  const start = Date.parse('2026-12-21T00:00:00+08:00');
+  const item = {...challenge, start, labels:['周度挑战'], ended:true};
+  assert.equal(weeklyConflict({...item,start:start-1},[item]), undefined);
+  assert.equal(weeklyConflict({...item,start:start+604799999},[item]), item);
+  assert.equal(weeklyConflict({...item,start:start+604800000},[item]), undefined);
+  assert.equal(weeklyConflict(item,[item],item.id), undefined);
+  assert.equal(weeklyConflict({...item,labels:['月度挑战']},[item]), undefined);
+});
