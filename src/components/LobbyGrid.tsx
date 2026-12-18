@@ -48,15 +48,24 @@ function Podium({id}:{id:string}) {
   </span>;
 }
 
-const tones=[['#00cdaf','#005455'],['#ff7139','#942346'],['#966dff','#4026a6'],['#269dff','#1439aa']];
+const tones = ['#bbed1d', '#ff926b', '#c1a4ff', '#6fceff', '#ff9dc8'];
+
+function cardInk(hex: string) {
+  const [r,g,b] = [1,3,5].map(offset => {
+    const channel = parseInt(hex.slice(offset,offset+2),16)/255;
+    return channel <= .04045 ? channel/12.92 : ((channel+.055)/1.055)**2.4;
+  });
+  const luminance = .2126*r + .7152*g + .0722*b;
+  return luminance > .25 ? '#10233c' : luminance > .178 ? '#000' : '#fff';
+}
 function Card({item:c,clock,catalog,select,hero=false,index}:Pick<GridProps,'clock'|'catalog'|'select'>&{item:Challenge;hero?:boolean;index:number}){
   const reduced=useReducedMotion();
   const status=phase(c,clock);
   const open=status==='进行中';
   const colors=c.design?.colors??c.legacyColors;
   const custom=colors&&colors.join().toLowerCase()!=='#2666ad,#143766';
-  const [light,dark]=custom?colors:tones[index%tones.length];
-  const style={'--tint':light,'--base':dark} as CSSProperties;
+  const fill = custom ? colors[0] : tones[index%tones.length];
+  const style = {'--card-fill': fill, '--card-ink': cardInk(fill)} as CSSProperties;
   const prefixes=prefixText(c);
   const timing=open?dateText(c.end).slice(5)+' 截止':status==='未开始'?dateText(c.start).slice(5)+' 开始':'已结束';
   const percent=Math.max(0,Math.min(100,100*(clock-c.start)/Math.max(1,c.end-c.start)));
