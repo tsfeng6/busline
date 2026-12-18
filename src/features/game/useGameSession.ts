@@ -1,4 +1,4 @@
-import { CHALLENGE_TOTAL_TIME_SECONDS, challengeCities, challengeExclusionFactor, challengeProvinceLabel, challengeRules, groups, roundMode, rounded, type Run, type Mode } from '../../utils/provinceChallenge';
+import { CHALLENGE_TOTAL_TIME_SECONDS, challengeCities, challengeExclusionFactor, challengeProvinceLabel, questionRules, stageAt, availableGroups, roundMode, rounded, type Run, type Mode } from '../../utils/provinceChallenge';
 import { challengeQuestion } from '../../utils/challengeQuestion';
 import { routeEditRequest } from '../../utils/routeEditClient';
 import { useGameCatalog } from './useGameCatalog';
@@ -299,7 +299,7 @@ export function useGameSession({
     if (contestResultLocked || gameLoading || (gameState === 'playing' && isMinigameActiveRef.current)) return;
     const tags = run ? run.tags : isCombinedArea(city)
       ? simulationTags.filter(id => id !== 'all-city') : simulationTags;
-    const rules = run ? challengeRules(roundMode(run,0),run,run.challenge) : contestRules(mode, tags);
+    const rules = run ? questionRules(run,1) : contestRules(mode, tags);
     const activeProv = province ?? (mode === 'county' ? gameCountyProvince : gameProvince);
     if (competitive && (!gameAccountEnabled || !gameAccount || !gameAccessToken)) {
       openSignIn();
@@ -327,7 +327,7 @@ export function useGameSession({
     if (!competitive) setGameCity(city);
     const timeLimit = rules.timeLimit;
     contestDeadlineRef.current = null;
-    totalTimeLimitRef.current = run ? CHALLENGE_TOTAL_TIME_SECONDS : getContestTotalTime(mode, competitive);
+    totalTimeLimitRef.current = run ? run.challenge.design ? run.challenge.design.minutes*60 : CHALLENGE_TOTAL_TIME_SECONDS : getContestTotalTime(mode, competitive);
     setContestTimeLeft(totalTimeLimitRef.current);
     gameTimeRemainingMsRef.current = competitive && !rules.perQuestion ? null : timeLimit * 1000;
     gameDeadlineRef.current = null;
@@ -339,7 +339,7 @@ export function useGameSession({
     questionShownAtRef.current = null;
     setGameElapsedMs(0);
     setPlayedContestTags(run ? [
-      ...groups.flatMap(g => g.tags).filter(tag => tags.includes(tag.id)),
+      ...availableGroups(run.challenge).flatMap(g => g.tags).filter(tag => run.tags.includes(tag.id)),
       ...(run.excluded.length ? [{
         id: 'excluded-cities',
         label: `排除 ${run.excluded.length} 城`,
@@ -369,7 +369,9 @@ export function useGameSession({
     if (run) {
       mode = roundMode(run,qNum-1);
       setGameMode(mode);
-      gameRulesRef.current = challengeRules(mode,run,run.challenge);
+      gameRulesRef.current = questionRules(run,qNum);
+      const limit = gameRulesRef.current.hintLimit;
+      setGameHints(prev => ({...prev,remaining: Math.min(limit,prev.remaining)}));
       setMapMode(gameRulesRef.current.showBasemap ? 'normal' : 'blank');
     }
     const rules = gameRulesRef.current;
@@ -429,7 +431,12 @@ export function useGameSession({
       const budget = gameTimeRemainingMsRef.current;
       setGameTimeLeft(budget === null ? null : Math.ceil(budget / 1000));
       questionShownAtRef.current = shownAt;
-      setGameQuestionData({ options, isFillIn, promptText: question.promptText || contestPrompts[mode] });
+      const stage = run && stageAt(run.challenge,run,qNum).stage;
+      const nextStage = run?.challenge.design?.stages.find(s=>s.from>qNum);
+      const prefix = stage || nextStage
+        ? `${stage?.name ?? '起步'} · ${rules.multiplier}×${nextStage ? ' · 距下一阶段 '+(nextStage.from-qNum)+' 题' : ''}　`
+        : '';
+      setGameQuestionData({ options, isFillIn, promptText: prefix+(question.promptText || contestPrompts[mode]) });
     } catch(error:any) {
       if (gameSessionIdRef.current === sessionId) {
         if (contestExpired()) finishGameOnTimeout(true);
@@ -496,6 +503,11 @@ export function useGameSession({
         if (gameSessionIdRef.current !== submittedSessionId || gameTimedOutRef.current) return;
         setGameFeedback(null);
         setGameUserInput('');
+        const cap = activeContestRef.current?.run.challenge.design?.limit;
+        if (cap && gameQuestionNum >= cap) {
+          setGameState('gameover');
+          return;
+        }
         const nextNum = gameQuestionNum + 1;
         setGameQuestionNum(nextNum);
         generateQuestion(gameMode!, gameCity, nextNum, rawCorrect);

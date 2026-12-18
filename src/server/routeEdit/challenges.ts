@@ -1,6 +1,16 @@
 import type { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { CHALLENGE_TOTAL_TIME_SECONDS, challengeMultiplier, challengeProvinces, phase, rounded, validChallenge, validSettings, type Challenge, type Run } from '../../utils/provinceChallenge';
+import {
+  CHALLENGE_TOTAL_TIME_SECONDS,
+  challengeMultiplier,
+  challengeProvinces,
+  phase,
+  challengeScore,
+  validChallenge,
+  validSettings,
+  type Challenge,
+  type Run,
+} from '../../utils/provinceChallenge';
 import { fail } from './auth';
 import type { RouteEditContext } from './context';
 
@@ -15,85 +25,151 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
   `);
   const find = (id: string): Challenge => {
     const row = db.prepare('SELECT config FROM province_challenges WHERE id=? AND deleted=0').get(id);
-    if (!row) throw fail(404,'挑战不存在或已删除。');
+    if (!row) throw fail(404, '挑战不存在或已删除。');
     return JSON.parse(String(row.config));
   };
-  const list = () => ({ now: Date.now(), challenges: db.prepare('SELECT config FROM province_challenges WHERE deleted=0')
-    .all().map(row => JSON.parse(String(row.config))) });
-  router.get('/challenges', (_req,res) => res.set('Cache-Control','no-store').json(list()));
-  router.post('/admin/challenges', route((req,res,user) => {
-    if (!isManager(req,user)) throw fail(403,'请先验证管理员密钥。');
-    const { action, id, config } = req.body ?? {};
-    if (action === 'create') {
-      if (!validChallenge(config) || config.end <= Date.now()) throw fail(400,'请检查名称、时间、地区和游戏模式。');
-      const provinces = challengeProvinces(config);
-      const { name, type, modes, start, end } = config;
-      const next: Challenge = { id: randomUUID(), name: name.trim(), type, province: provinces[0], provinces, modes, start, end, ended: false };
-      db.prepare('INSERT INTO province_challenges(id,config) VALUES(?,?)').run(next.id,JSON.stringify(next));
-    } else {
-      if (typeof id !== 'string') throw fail(400,'请选择挑战。');
-      const current = find(id);
-      if (action === 'delete') {
-        db.prepare('UPDATE province_challenges SET deleted=1 WHERE id=?').run(id);
-      } else {
-        if (action === 'end') current.ended = true;
-        else if (action === 'rename' && typeof config?.name === 'string') current.name = config.name.trim();
-        else throw fail(400,'无效操作。');
-        if (!validChallenge(current)) throw fail(400,'请输入 1 至 48 字的挑战名称。');
-        db.prepare('UPDATE province_challenges SET config=? WHERE id=?').run(JSON.stringify(current),id);
-      }
-    }
-    res.json(list());
-  }));
-  router.get('/challenges/:id/board', (req,res) => {
-    const challenge = find(req.params.id);
-    const entries = db.prepare(`SELECT coalesce(nullif(u.nickname,''),'巴士玩家') AS name,s.score
-      FROM province_scores s LEFT JOIN edit_users u ON u.id=s.player
-      WHERE s.challenge=? ORDER BY s.score DESC,s.achieved,s.player LIMIT 10`).all(challenge.id);
-    res.set('Cache-Control','no-store').json({ entries });
+  const list = () => ({
+    now: Date.now(),
+    challenges: db
+      .prepare('SELECT config FROM province_challenges WHERE deleted=0')
+      .all()
+      .map((row) => JSON.parse(String(row.config))),
   });
-  router.post('/challenges/:id/start',route((req,res,user) => {
-    const challenge = find(String(req.params.id));
-    if (phase(challenge) !== '进行中') throw fail(409,'挑战未开放。');
-    if (!validSettings(challenge,req.body)) throw fail(400,'请检查挑战标签和排除城市。');
-    if (!isManager(req,user) && db.prepare('SELECT feature FROM maintenance_flags').all()
-      .some(r => r.feature === 'game' || challenge.modes.some(m => m === r.feature))) throw fail(503,'挑战项目正在维护。');
-    const {tags, excluded} = req.body;
-    const multiplier = challengeMultiplier(challenge, {tags,excluded});
-    if (req.body.expectedMultiplier !== undefined && req.body.expectedMultiplier !== multiplier)
-      throw fail(409,'计分规则已更新，请刷新后重新选择。');
-    const token = randomUUID();
-    db.prepare('INSERT OR REPLACE INTO province_runs VALUES(?,?,?,?,?)')
-      .run(user.id,token,challenge.id,JSON.stringify({tags,excluded,multiplier}),Date.now());
-    res.json({challenge,token,tags,excluded,multiplier});
-  }));
-  router.post('/challenges/:id/finish',route((req,res,user) => {
-    const challenge = find(String(req.params.id));
-    const {token,correct} = req.body ?? {};
-    const row = db.prepare('SELECT * FROM province_runs WHERE player=? AND challenge=?').get(user.id,challenge.id);
-    if (!row || token !== row.token || phase(challenge) !== '进行中') throw fail(409,'本局已失效或挑战已结束。');
-    const elapsedMs = Date.now() - Number(row.started);
-    if (elapsedMs > (CHALLENGE_TOTAL_TIME_SECONDS + 45) * 1000) throw fail(409, '本局已超过 30 分钟总时长限制。');
-    if (!Number.isSafeInteger(correct) || correct < 0 || correct > elapsedMs/450+1)
-      throw fail(400,'答题记录无效。');
-    const run: Run = { ...JSON.parse(String(row.settings)), challenge, token };
-    // Older in-progress games have no saved multiplier.
-    const multiplier = run.multiplier ?? challengeMultiplier(challenge, run);
-    const score = rounded(correct * multiplier);
-    const achieved = Date.now();
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const best = correct && db.prepare(`INSERT INTO province_scores VALUES(?,?,?,?) ON CONFLICT(challenge,player)
+  router.get('/challenges', (_req, res) => res.set('Cache-Control', 'no-store').json(list()));
+  router.post(
+    '/admin/challenges',
+    route((req, res, user) => {
+      if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
+      const { action, id, config } = req.body ?? {};
+      if (action === 'create') {
+        if (!validChallenge(config) || config.end <= Date.now()) throw fail(400, '请检查名称、时间、地区和游戏模式。');
+        const provinces = challengeProvinces(config);
+        const { name, type, modes, start, end } = config;
+        const next: Challenge = {
+          id: randomUUID(),
+          name: name.trim(),
+          design: config.design,
+          type,
+          province: provinces[0],
+          provinces,
+          modes,
+          start,
+          end,
+          ended: false,
+        };
+        db.prepare('INSERT INTO province_challenges(id,config) VALUES(?,?)').run(next.id, JSON.stringify(next));
+      } else {
+        if (typeof id !== 'string') throw fail(400, '请选择挑战。');
+        const current = find(id);
+        if (action === 'delete') {
+          db.prepare('UPDATE province_challenges SET deleted=1 WHERE id=?').run(id);
+        } else {
+          if (action === 'edit') {
+            if (!validChallenge(config)) throw fail(400, '请检查挑战设置。');
+            if (
+              current.start <= Date.now() ||
+              current.ended ||
+              db.prepare('SELECT 1 FROM province_scores WHERE challenge=?').get(id)
+            ) {
+              current.name = config.name.trim();
+              if (current.design && config.design) current.design.colors = config.design.colors;
+              else if (config.design) current.legacyColors = config.design.colors;
+            } else {
+              if (config.end <= Date.now()) throw fail(400, '结束时间已过。');
+              const { name, type, modes, start, end, design } = config;
+              const provinces = challengeProvinces(config);
+              Object.assign(current, { name: name.trim(), type, modes, start, end, design, provinces, province: provinces[0] });
+            }
+          } else if (action === 'end') current.ended = true;
+          else if (action === 'rename' && typeof config?.name === 'string') current.name = config.name.trim();
+          else throw fail(400, '无效操作。');
+          if (!validChallenge(current)) throw fail(400, '请输入 1 至 48 字的挑战名称。');
+          db.prepare('UPDATE province_challenges SET config=? WHERE id=?').run(JSON.stringify(current), id);
+        }
+      }
+      res.json(list());
+    }),
+  );
+  router.get('/challenges/:id/board', (req, res) => {
+    const challenge = find(req.params.id);
+    const entries = db
+      .prepare(`SELECT coalesce(nullif(u.nickname,''),'巴士玩家') AS name,s.score
+      FROM province_scores s LEFT JOIN edit_users u ON u.id=s.player
+      WHERE s.challenge=? ORDER BY s.score DESC,s.achieved,s.player LIMIT 10`)
+      .all(challenge.id);
+    res.set('Cache-Control', 'no-store').json({ entries });
+  });
+  router.post(
+    '/challenges/:id/start',
+    route((req, res, user) => {
+      const challenge = find(String(req.params.id));
+      if (phase(challenge) !== '进行中') throw fail(409, '挑战未开放。');
+      if (challenge.design && req.body?.rulesVersion !== 1) throw fail(409, '请刷新页面后再参加新版挑战。');
+      if (!validSettings(challenge, req.body)) throw fail(400, '请检查挑战标签和排除城市。');
+      if (
+        !isManager(req, user) &&
+        db
+          .prepare('SELECT feature FROM maintenance_flags')
+          .all()
+          .some((r) => r.feature === 'game' || challenge.modes.some((m) => m === r.feature))
+      )
+        throw fail(503, '挑战项目正在维护。');
+      const { tags, excluded } = req.body;
+      const multiplier = challengeMultiplier(challenge, { tags, excluded });
+      if (req.body.expectedMultiplier !== undefined && req.body.expectedMultiplier !== multiplier)
+        throw fail(409, '计分规则已更新，请刷新后重新选择。');
+      const token = randomUUID();
+      db.prepare('INSERT OR REPLACE INTO province_runs VALUES(?,?,?,?,?)').run(
+        user.id,
+        token,
+        challenge.id,
+        JSON.stringify({ tags, excluded, multiplier, design: challenge.design }),
+        Date.now(),
+      );
+      res.json({ challenge, token, tags, excluded, multiplier });
+    }),
+  );
+  router.post(
+    '/challenges/:id/finish',
+    route((req, res, user) => {
+      const challenge = find(String(req.params.id));
+      const { token, correct } = req.body ?? {};
+      const row = db.prepare('SELECT * FROM province_runs WHERE player=? AND challenge=?').get(user.id, challenge.id);
+      if (!row || token !== row.token || phase(challenge) !== '进行中') throw fail(409, '本局已失效或挑战已结束。');
+      const elapsedMs = Date.now() - Number(row.started);
+      const duration = challenge.design ? challenge.design.minutes * 60 : CHALLENGE_TOTAL_TIME_SECONDS;
+      if (elapsedMs > (duration + 45) * 1000) throw fail(409, '本局已超过总时长限制。');
+      if (challenge.design?.limit && correct > challenge.design.limit) throw fail(400, '超出题数限制。');
+      if (!Number.isSafeInteger(correct) || correct < 0 || correct > elapsedMs / 450 + 1) throw fail(400, '答题记录无效。');
+      const run: Run = { ...JSON.parse(String(row.settings)), challenge, token };
+      // Older in-progress games have no saved multiplier.
+      const multiplier = run.multiplier ?? challengeMultiplier(challenge, run);
+      const score = challengeScore(run, correct);
+      const achieved = Date.now();
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const best =
+          correct &&
+          db
+            .prepare(`INSERT INTO province_scores VALUES(?,?,?,?) ON CONFLICT(challenge,player)
         DO UPDATE SET score=excluded.score, achieved=excluded.achieved WHERE excluded.score>province_scores.score`)
-        .run(challenge.id,user.id,score,achieved);
-      if (best && best.changes) db.prepare('INSERT OR REPLACE INTO province_best_details VALUES(?,?,?,?,?,?)')
-        .run(challenge.id,user.id,row.settings,correct,multiplier,achieved);
-      db.prepare('DELETE FROM province_runs WHERE player=?').run(user.id);
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
-    res.json({score});
-  }));
+            .run(challenge.id, user.id, score, achieved);
+        if (best && best.changes)
+          db.prepare('INSERT OR REPLACE INTO province_best_details VALUES(?,?,?,?,?,?)').run(
+            challenge.id,
+            user.id,
+            row.settings,
+            correct,
+            multiplier,
+            achieved,
+          );
+        db.prepare('DELETE FROM province_runs WHERE player=?').run(user.id);
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+      res.json({ score });
+    }),
+  );
 }

@@ -4,26 +4,36 @@ import { PROVINCE_CITIES } from '../data/provinceCities';
 
 export const CHALLENGE_TOTAL_TIME_SECONDS = 30 * 60;
 export const modes = ['line', 'station', 'accessibility', 'county'] as const;
-export type Mode = typeof modes[number];
+export type Mode = (typeof modes)[number];
 export type Challenge = {
-  id: string; name: string; type: 'province'; province: string; provinces?: string[]; modes: Mode[];
-  start: number; end: number; ended: boolean;
+  design?: Design;
+  // Visual edits to pre-editor challenges must preserve their scoring contract.
+  legacyColors?: Design['colors'];
+  id: string;
+  name: string;
+  type: 'province';
+  province: string;
+  provinces?: string[];
+  modes: Mode[];
+  start: number;
+  end: number;
+  ended: boolean;
 };
 export type Settings = { tags: string[]; excluded: string[] };
 export type Run = Settings & { challenge: Challenge; token: string; multiplier?: number };
-export const names = (c: Challenge) => c.modes.map(mode => gameNames[mode]).join(' · ');
-export const phase = (c: Challenge, now = Date.now()) =>
-  c.ended || now >= c.end ? '已结束' : now < c.start ? '未开始' : '进行中';
+export const names = (c: Challenge) => c.modes.map((mode) => gameNames[mode]).join(' · ');
+export const phase = (c: Challenge, now = Date.now()) => (c.ended || now >= c.end ? '已结束' : now < c.start ? '未开始' : '进行中');
 export const dateText = (time: number) => new Date(time + 28800000).toISOString().slice(0, 16).replace('T', ' ');
 export const municipality = (province: string) => ['北京市', '天津市', '上海市', '重庆市'].includes(province);
 
 export function challengeProvinces(c: Pick<Challenge, 'province' | 'provinces'>): string[] {
-  const raw = Array.isArray(c?.provinces) && c.provinces.length
-    ? c.provinces
-    : typeof c?.province === 'string' && c.province
-      ? [c.province]
-      : [];
-  return [...new Set(raw.filter(p => typeof p === 'string' && p.length > 0))];
+  const raw =
+    Array.isArray(c?.provinces) && c.provinces.length
+      ? c.provinces
+      : typeof c?.province === 'string' && c.province
+        ? [c.province]
+        : [];
+  return [...new Set(raw.filter((p) => typeof p === 'string' && p.length > 0))];
 }
 
 export function challengeProvinceLabel(c: Pick<Challenge, 'province' | 'provinces'>): string {
@@ -46,12 +56,25 @@ export function challengeCities(c: Pick<Challenge, 'province' | 'provinces'>): s
 export function validChallenge(c: Challenge) {
   const provinces = challengeProvinces(c);
   const rawList = Array.isArray(c?.provinces) && c.provinces.length ? c.provinces : [c?.province];
-  return c?.type === 'province' && typeof c.name === 'string' && c.name.trim().length > 0 && c.name.length <= 48
-    && provinces.length > 0 && provinces.length === rawList.length
-    && provinces.every(p => Object.hasOwn(PROVINCE_CITIES, p))
-    && Array.isArray(c.modes) && c.modes.length > 0 && c.modes.every(m => modes.includes(m))
-    && new Set(c.modes).size === c.modes.length && Number.isSafeInteger(c.start) && Number.isSafeInteger(c.end)
-    && c.start > 0 && c.start < c.end && c.end < 253402271999999;
+  return (
+    c?.type === 'province' &&
+    typeof c.name === 'string' &&
+    c.name.trim().length > 0 &&
+    c.name.length <= 48 &&
+    provinces.length > 0 &&
+    provinces.length === rawList.length &&
+    provinces.every((p) => Object.hasOwn(PROVINCE_CITIES, p)) &&
+    Array.isArray(c.modes) &&
+    c.modes.length > 0 &&
+    c.modes.every((m) => modes.includes(m)) &&
+    new Set(c.modes).size === c.modes.length &&
+    Number.isSafeInteger(c.start) &&
+    Number.isSafeInteger(c.end) &&
+    (!c.design ? c.design === undefined : validDesign(c.design, c.modes)) &&
+    c.start > 0 &&
+    c.start < c.end &&
+    c.end < 253402271999999
+  );
 }
 
 const local: Mode[] = ['line', 'station', 'accessibility'];
@@ -63,24 +86,39 @@ export const groups = [
   { label: '地区', tags: [tag('all-city', '加入郊区', 2, local)] },
   { label: '底图', tags: [tag('network-only', '仅线路图', 1.5, ['line', 'station']), tag('no-base', '无底图', 2, ['line'])] },
   { label: '站点', tags: [tag('no-stops', '无站点', 1.5, ['line', 'accessibility'])] },
-  { label: '提示次数', tags: [tag('hints-5', '5 个提示', 1.2, modes), tag('hints-3', '3 个提示', 1.5, modes), tag('hints-0', '无提示', 2, modes)] },
+  {
+    label: '提示次数',
+    tags: [tag('hints-5', '5 个提示', 1.2, modes), tag('hints-3', '3 个提示', 1.5, modes), tag('hints-0', '无提示', 2, modes)],
+  },
   { label: '答题方式', tags: [tag('nearby', '混淆选项', 2, local), tag('fill', '填空题', 3, local)] },
 ];
-export const availableGroups = (c: Challenge) => groups.map(g => ({
-  ...g, tags: g.tags.filter(t => c.modes.some(mode => t.applies.includes(mode))),
-})).filter(g => g.tags.length);
+export const availableGroups = (c: Challenge) =>
+  groups
+    .map((g) => ({
+      ...g,
+      tags: g.tags
+        .filter((t) => c.modes.some((mode) => t.applies.includes(mode)) && c.design?.tags[t.id]?.state !== 'off')
+        .map((t) => ({ ...t, factor: c.design?.tags[t.id]?.factor ?? t.factor })),
+    }))
+    .filter((g) => g.tags.length);
 
-export const cityLabel = (city: string) => city === '辽源' ? '辽源市' : city;
+export const cityLabel = (city: string) => (city === '辽源' ? '辽源市' : city);
 
 export function validSettings(c: Challenge, s: Settings) {
   const options = availableGroups(c);
   const cities = challengeCities(c);
-  return Array.isArray(s?.tags) && s.tags.length <= options.length
-    && options.every(g => s.tags.filter(t => g.tags.some(item => item.id === t)).length <= 1)
-    && s.tags.every(t => options.some(g => g.tags.some(item => item.id === t)))
-    && Array.isArray(s.excluded) && s.excluded.length < cities.length
-    && (cities.length > 1 || !s.excluded.length)
-    && s.excluded.every(city => cities.includes(city)) && new Set(s.excluded).size === s.excluded.length;
+  return (
+    Array.isArray(s?.tags) &&
+    s.tags.length <= options.length &&
+    options.every((g) => g.tags.every((t) => c.design?.tags[t.id]?.state !== 'locked' || s.tags.includes(t.id))) &&
+    options.every((g) => s.tags.filter((t) => g.tags.some((item) => item.id === t)).length <= 1) &&
+    s.tags.every((t) => options.some((g) => g.tags.some((item) => item.id === t))) &&
+    Array.isArray(s.excluded) &&
+    s.excluded.length < cities.length &&
+    (cities.length > 1 || !s.excluded.length) &&
+    s.excluded.every((city) => cities.includes(city)) &&
+    new Set(s.excluded).size === s.excluded.length
+  );
 }
 
 /**
@@ -96,18 +134,26 @@ export function challengeExclusionFactor(excludedCount: number, totalCities: num
 
 /** Unified challenge multiplier: starts at 1x, multiplies selected tags and even exclusion discount (min 0.5x). */
 export function challengeMultiplier(c: Challenge, s: Settings, totalCities = challengeCities(c).length): number {
-  const selected = availableGroups(c).flatMap(g => g.tags).filter(t => s.tags.includes(t.id));
+  const selected = availableGroups(c)
+    .flatMap((g) => g.tags)
+    .filter((t) => s.tags.includes(t.id));
   const tagFactor = selected.reduce((v, t) => v * t.factor, 1);
   return Math.min(MAX_MULTIPLIER, rounded(tagFactor * challengeExclusionFactor(s.excluded.length, totalCities)));
 }
 
 export function challengeRules(mode: Mode, s: Settings, c?: Challenge, totalCities?: number) {
-  const selected = groups.flatMap(g => g.tags).filter(t => t.applies.includes(mode) && s.tags.includes(t.id));
-  const mapped = selected.map(t => t.id === 'expand' ? mode === 'line' ? 'special' : 'medium-stops' : t.id);
+  const selected = groups.flatMap((g) => g.tags).filter((t) => t.applies.includes(mode) && s.tags.includes(t.id));
+  const mapped = selected.map((t) => (t.id === 'expand' ? (mode === 'line' ? 'special' : 'medium-stops') : t.id));
   const rules = contestRules(mode, mode === 'county' ? [] : mapped);
   const multiplier = c
     ? challengeMultiplier(c, s, totalCities)
-    : Math.min(MAX_MULTIPLIER, rounded(selected.reduce((v, t) => v * t.factor, 1) * challengeExclusionFactor(s.excluded.length, totalCities ?? (s.excluded.length + 1))));
+    : Math.min(
+        MAX_MULTIPLIER,
+        rounded(
+          selected.reduce((v, t) => v * t.factor, 1) *
+            challengeExclusionFactor(s.excluded.length, totalCities ?? s.excluded.length + 1),
+        ),
+      );
   return {
     ...rules,
     timeLimit: 300,
@@ -130,3 +176,112 @@ export function roundMode(run: Run, index: number) {
   return order[index % order.length];
 }
 export const rounded = (n: number) => Math.round(n * 10000) / 10000;
+
+export type Policy = { state: 'off' | 'optional' | 'default' | 'locked'; factor: number };
+export type Stage = { from: number; name: string; seconds: number; factor: number; force: string[] };
+export type Design = {
+  colors: [string, string];
+  minutes: number;
+  seconds: number;
+  limit: number;
+  tags: Record<string, Policy>;
+  stages: Stage[];
+};
+export const freshDesign = (): Design => ({
+  colors: ['#2666ad', '#143766'],
+  minutes: 30,
+  seconds: 300,
+  limit: 0,
+  tags: {},
+  stages: [],
+});
+export const cover = (d: Pick<Design,'colors'>) => `linear-gradient(145deg, #0002, #0006), linear-gradient(145deg, ${d.colors.join(',')})`;
+const integer = (n: number, min: number, max: number) => Number.isSafeInteger(n) && n >= min && n <= max;
+const factorOK = (n: number) => Number.isFinite(n) && n >= 1 && n <= MAX_MULTIPLIER && rounded(n) === n;
+export function validDesign(d: Design, selected: Mode[]) {
+  const usable = groups.flatMap((g) => g.tags).filter((t) => selected.some((m) => t.applies.includes(m)));
+  return (
+    Array.isArray(d.colors) &&
+    d.colors.length === 2 &&
+    d.colors.every((x) => typeof x === 'string' && /^#[a-f0-9]{6}$/i.test(x)) &&
+    integer(d.minutes, 1, 180) &&
+    integer(d.seconds, 5, 3600) &&
+    integer(d.limit, 0, 1000) &&
+    !!d.tags &&
+    typeof d.tags === 'object' &&
+    !Array.isArray(d.tags) &&
+    Object.entries(d.tags).every(
+      ([id, p]) =>
+        usable.some((t) => t.id === id) && p && ['off', 'optional', 'default', 'locked'].includes(p.state) && factorOK(p.factor),
+    ) &&
+    groups.every((g) => g.tags.filter((t) => ['default', 'locked'].includes(d.tags[t.id]?.state)).length <= 1) &&
+    Array.isArray(d.stages) &&
+    d.stages.length <= 30 &&
+    d.stages.every(
+      (s, i) =>
+        s &&
+        typeof s.name === 'string' &&
+        s.name.trim() &&
+        s.name.length <= 24 &&
+        integer(s.from, (d.stages[i - 1]?.from ?? 1) + 1, d.limit || 1000) &&
+        integer(s.seconds, 5, 3600) &&
+        factorOK(s.factor) &&
+        Array.isArray(s.force) &&
+        s.force.length <= groups.length &&
+        new Set(s.force).size === s.force.length &&
+        s.force.every((id) => usable.some((t) => t.id === id) && d.tags[id]?.state !== 'off') &&
+        groups.every((g) => g.tags.filter((t) => s.force.includes(t.id) || d.tags[t.id]?.state === 'locked').length <= 1),
+    )
+  );
+}
+
+export function startingTags(c: Challenge) {
+  return availableGroups(c)
+    .flatMap((g) => g.tags)
+    .filter((t) => ['default', 'locked'].includes(c.design?.tags[t.id]?.state ?? ''))
+    .map((t) => t.id);
+}
+
+export function stageAt(c: Challenge, s: Settings, num: number) {
+  let tags = [...s.tags];
+  const forced = new Set<string>();
+  let stage: Stage | undefined;
+  for (const next of c.design?.stages ?? []) {
+    if (next.from > num) break;
+    stage = next;
+    for (const id of next.force) {
+      const group = groups.find((g) => g.tags.some((t) => t.id === id))!;
+      tags = tags.filter((old) => !group.tags.some((t) => t.id === old));
+      tags.push(id);
+      forced.add(id);
+    }
+  }
+  const base = challengeMultiplier(c, { tags: tags.filter((id) => !forced.has(id)), excluded: s.excluded });
+  return {
+    stage,
+    tags,
+    seconds: stage?.seconds ?? c.design?.seconds ?? 300,
+    multiplier: Math.min(MAX_MULTIPLIER, rounded(base * (stage?.factor ?? 1))),
+  };
+}
+
+export function questionRules(run: Run, num: number) {
+  const current = stageAt(run.challenge, run, num);
+  return {
+    ...challengeRules(roundMode(run, num - 1), { ...run, tags: current.tags }, run.challenge),
+    multiplier: current.multiplier,
+    timeLimit: current.seconds,
+  };
+}
+
+export function challengeScore(run: Run, correct: number) {
+  if (!run.challenge.design) return rounded(correct * (run.multiplier ?? challengeMultiplier(run.challenge, run)));
+  let total = 0;
+  const starts = [1, ...run.challenge.design.stages.map((s) => s.from)];
+  for (const [i, from] of starts.entries()) {
+    if (from > correct) break;
+    const count = Math.min(correct + 1, starts[i + 1] ?? Infinity) - from;
+    total += count * stageAt(run.challenge, run, from).multiplier;
+  }
+  return Math.ceil(rounded(total));
+}

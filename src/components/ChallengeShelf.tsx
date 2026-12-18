@@ -3,7 +3,7 @@ import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/r
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { gameNames, testChallenge } from '../utils/contestRules';
 import {
-  availableGroups,
+  availableGroups, startingTags, cover, stageAt,
   challengeCities,
   challengeExclusionFactor,
   challengeMultiplier,
@@ -51,7 +51,7 @@ function ChallengeSetup({
   onBack: () => void;
   showBack: boolean;
 }) {
-  const [settings, set] = useState<Settings>({ tags: [], excluded: [] });
+  const [settings, set] = useState<Settings>({ tags: startingTags(item), excluded: [] });
   const [tab, setTab] = useState<'setup' | 'board'>(open ? 'setup' : 'board');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -96,7 +96,7 @@ function ChallengeSetup({
     setBusy(true);
     setError('');
     try {
-      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: { ...settings, expectedMultiplier: totalMultiplier } });
+      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: { ...settings, rulesVersion:1, expectedMultiplier: totalMultiplier } });
       if (run.multiplier !== totalMultiplier) throw Error('计分规则已更新，请刷新后重新选择。');
       onStart(run);
     } catch (e) {
@@ -232,12 +232,16 @@ function ChallengeSetup({
                     <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600">
                       <span className="inline-flex items-center gap-1 py-1 font-semibold text-[#162743]">
                         <Clock size={12} />
-                        每局 30 分钟
+                        每局 {item.design?.minutes ?? 30} 分钟
                       </span>
-                      <span>每题限时 5 分钟</span>
+                      <span>每题 {item.design?.seconds ?? 300} 秒{item.design?.limit ? ` · 共 ${item.design.limit} 题` : null}</span>
                       <span>答错或超时结束</span>
                     </div>
 
+                    {!!item.design?.stages.length && <div className="grid gap-2 text-xs text-slate-600">
+                      <strong>难度推进 · 阶段指定标签不重复加倍</strong>
+                      {item.design.stages.map(s=><div key={s.from}>第 {s.from} 题起　{s.name} · {s.seconds} 秒 · {stageAt(item,settings,s.from).multiplier}×　{availableGroups(item).flatMap(g=>g.tags).filter(t=>s.force.includes(t.id)).map(t=>t.label).join('、')}</div>)}
+                    </div>}
                     {/* Tag groups */}
                     <div className="grid gap-x-3 gap-y-4 xl:grid-cols-2">
                       {availableGroups(item).map(group => (
@@ -251,6 +255,7 @@ function ChallengeSetup({
                                 <motion.button
                                   type="button"
                                   key={t.id}
+                                  disabled={group.tags.some(tag=>item.design?.tags[tag.id]?.state==='locked')}
                                   whileTap={reducedMotion ? undefined : { scale: 0.96 }}
                                   aria-pressed={active}
                                   onClick={() => {
@@ -263,7 +268,7 @@ function ChallengeSetup({
                                       : 'bg-[#3269a7]/[.07] text-[#162743] hover:bg-[#3269a7]/15'
                                   }`}
                                 >
-                                  <span>{t.label}</span>
+                                  <span>{t.label}{item.design?.tags[t.id]?.state==='locked' ? ' · 固定' : ''}</span>
                                   <strong className={`ml-1.5 tabular-nums ${active ? 'text-blue-100' : 'text-[#2b5fa3]'}`}>
                                     {t.factor}×
                                   </strong>
@@ -430,6 +435,7 @@ function ChallengeCard({
       layoutId={reducedMotion ? undefined : `challenge-card-${id}`}
       transition={SPRING}
       whileTap={reducedMotion ? undefined : { scale: 0.985 }}
+      style={open && item && (item.design || item.legacyColors) ? {background:cover(item.design ?? {colors:item.legacyColors!})} : undefined}
       title={item?.name ?? testChallenge.title}
       onClick={onSelect}
       className={`group flex min-h-[30rem] w-[min(82vw,19rem)] shrink-0 snap-start flex-col overflow-hidden rounded-[26px] text-left focus-visible:outline-offset-[-4px] focus-visible:outline-white transition-shadow ${

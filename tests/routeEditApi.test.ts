@@ -142,6 +142,17 @@ test('editing requires login, and review requires both role and matching city pe
       assert.equal((await play('start',settings)).status,409);
       assert.equal((await (await request('','/challenges/'+id+'/board')).json()).entries.length,1);
       assert.equal((await (await manage('delete',id)).json()).challenges.length,0);
+      const design = {colors:['#136699','#112233'],minutes:12,seconds:60,limit:2,
+        tags:{expand:{state:'locked',factor:1.5}},stages:[{from:2,name:'进阶',force:['fill'],seconds:20,factor:2}]};
+      const custom = (await (await manage('create','',{...config,design})).json()).challenges[0];
+      const startPath='/challenges/'+custom.id+'/start';
+      assert.equal((await request('author',startPath,'POST',{...settings,rulesVersion:1,tags:[]})).status,400);
+      const edited=await (await manage('edit',custom.id,{...config,design:{...design,limit:10}})).json();
+      assert.equal(edited.challenges[0].design.limit,2);
+      const started=await (await request('author',startPath,'POST',{...settings,rulesVersion:1})).json();
+      await new Promise(resolve=>setTimeout(resolve,480));
+      const finished=await request('author','/challenges/'+custom.id+'/finish','POST',{token:started.token,correct:2,multiplier:50});
+      assert.equal((await finished.json()).score,5);
     }
     assert.equal((await request('reviewer', '/admin/server-status')).status, 403);
     assert.deepEqual(await request('owner', '/admin/server-status').then(response => response.json()),

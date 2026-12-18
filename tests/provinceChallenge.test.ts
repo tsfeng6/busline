@@ -103,3 +103,30 @@ test('Beijing leaderboard uses the same 24x as playing all 46 questions', () => 
   assert.equal(46*challengeMultiplier(beijing,config),1104);
   for(const mode of beijing.modes) assert.equal(challengeRules(mode,config,beijing).multiplier,24);
 });
+
+test('fixed stages inherit overrides and charge only once, with final rounding',async()=>{
+  const {freshDesign,questionRules,stageAt,startingTags,challengeScore}=await import('../src/utils/provinceChallenge');
+  const design=freshDesign();
+  design.tags.fill={state:'default',factor:2.5};
+  design.tags.expand={state:'off',factor:2};
+  design.stages=[
+    {from:3,name:'进阶',seconds:40,factor:2,force:['fill']},
+    {from:5,name:'极限',seconds:20,factor:3.5,force:['hints-0']},
+  ];
+  const c:Challenge={...challenge,design,modes:['line']};
+  const run={challenge:c,tags:startingTags(c),excluded:[],token:'example'};
+  assert.ok(validChallenge(c));
+  assert.deepEqual(run.tags,['fill']);
+  assert.ok(!validSettings(c,{...run,tags:['expand']}));
+  assert.equal(questionRules(run,1).multiplier,2.5);
+  assert.equal(questionRules(run,3).multiplier,2);
+  assert.equal(questionRules(run,5).hintLimit,0);
+  assert.equal(questionRules(run,5).timeLimit,20);
+  assert.deepEqual(stageAt(c,run,5).tags,['fill','hints-0']);
+  assert.equal(challengeScore(run,6),16);
+  assert.equal(challengeScore(run,5),13);
+  assert.ok(!validChallenge({...c,design:{...design,limit:4}}));
+  assert.ok(!validChallenge({...c,design:{...design,colors:['url(bad)','#ffffff']}}));
+  design.stages[1].from=3;
+  assert.ok(!validChallenge(c));
+});
