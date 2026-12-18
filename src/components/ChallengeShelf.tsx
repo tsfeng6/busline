@@ -1,3 +1,4 @@
+import {ChallengeBoard} from './ChallengeBoard';
 import {scopedCatalog} from '../utils/challengeQuestion';
 import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Clock, SlidersHorizontal, Trophy } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
@@ -56,8 +57,6 @@ function ChallengeSetup({
   const [tab, setTab] = useState<'setup' | 'board'>(open ? 'setup' : 'board');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [board, setBoard] = useState<{ name: string; score: number }[]>();
-  const [failed, setFailed] = useState(false);
   const reducedMotion = useReducedMotion();
   const { closed } = useMaintenance();
   const blocked = item.modes.find(m => closed.includes(m));
@@ -74,14 +73,6 @@ function ChallengeSetup({
       .filter(row => !settings.excluded.includes(cityLabel(row.city)))
       .flatMap(row => row.countySeats.map(seat => seat.name)),
   ).size < 2;
-
-  useEffect(() => {
-    const controller = new AbortController();
-    routeEditRequest<{ entries: typeof board }>('/challenges/' + item.id + '/board', undefined, controller.signal)
-      .then(result => setBoard(result.entries))
-      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
-    return () => controller.abort();
-  }, [item.id]);
 
   const toggleCity = (city: string) => {
     if(!selectable||!cities.includes(city)) return;
@@ -373,27 +364,7 @@ function ChallengeSetup({
                     {shortDate(item.start)} — {shortDate(item.end)}
                   </span>
                 </div>
-                <div className="px-1 [&>div:nth-child(odd)]:bg-blue-50/70 [&>div]:rounded-xl [&>div]:px-3">
-                  {board?.map((r, i) => (
-                    <div key={i} className="flex items-center gap-3 py-3 text-sm tabular-nums">
-                      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-black ${
-                        i === 0 ? 'bg-amber-100 text-amber-800'
-                          : i === 1 ? 'bg-slate-200 text-slate-700'
-                            : i === 2 ? 'bg-orange-100 text-orange-800'
-                              : 'text-slate-400'
-                      }`}>
-                        {i + 1}
-                      </span>
-                      <span className="flex-1 truncate font-semibold text-[#162743]">{r.name}</span>
-                      <strong className="font-black text-[#2b5fa3]">{Math.ceil(r.score)}</strong>
-                    </div>
-                  ))}
-                  {!board?.length && (
-                    <p className="py-10 text-center text-sm text-slate-500">
-                      {failed ? '榜单读取失败' : board ? '暂无成绩，等你来开局' : '正在读取…'}
-                    </p>
-                  )}
-                </div>
+                <ChallengeBoard item={item}/>
               </motion.div>
             )}
           </AnimatePresence>
@@ -407,6 +378,7 @@ type BoardEntry = { name: string; score: number };
 
 function useChallengeBoard(id?: string) {
   const [board, setBoard] = useState<BoardEntry[]>();
+  const [total,setTotal]=useState(0);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!id) {
@@ -417,12 +389,12 @@ function useChallengeBoard(id?: string) {
     const controller = new AbortController();
     setBoard(undefined);
     setFailed(false);
-    routeEditRequest<{ entries: BoardEntry[] }>(`/challenges/${id}/board`, undefined, controller.signal)
-      .then(result => { if (!controller.signal.aborted) setBoard(result.entries); })
+    routeEditRequest<{ entries: BoardEntry[];total:number }>(`/challenges/${id}/board`, undefined, controller.signal)
+      .then(result => { if (!controller.signal.aborted) {setBoard(result.entries);setTotal(result.total??result.entries.length);} })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [id]);
-  return { board, failed };
+  return { board, failed,total };
 }
 
 function ChallengeCard({
@@ -437,7 +409,7 @@ function ChallengeCard({
   reducedMotion: boolean;
   onSelect: () => void;
 }) {
-  const { board, failed } = useChallengeBoard(item?.id);
+  const { board, failed,total } = useChallengeBoard(item?.id);
   const entries = board?.slice(0, 10) ?? [];
   return (
     <motion.button
@@ -456,7 +428,7 @@ function ChallengeCard({
     >
       <span className="flex w-full items-center justify-between gap-2 px-6 pt-6 text-xs font-bold">
         <span className={`truncate ${open ? 'text-blue-100' : 'text-slate-500'}`}>
-          {item ? challengeProvinceLabel(item) : '历史归档'}
+          {item ? [challengeProvinceLabel(item),...(item.labels??[])].join(' · ') : '历史归档'}
         </span>
         <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
           open
@@ -492,7 +464,7 @@ function ChallengeCard({
       <span className={`relative flex w-full flex-1 flex-col px-6 pt-4 ${open ? 'bg-gradient-to-b from-transparent to-[#12325b]/20' : ''}`}>
         <span className={`flex items-center justify-between pb-2 text-xs font-bold ${open ? 'text-blue-100/85' : 'text-slate-500'}`}>
           <span>前十名</span>
-          <span>{item ? (board ? `${entries.length} 人` : failed ? '读取失败' : '读取中') : '历史归档'}</span>
+          <span>{item ? (board ? `${total} 人` : failed ? '读取失败' : '读取中') : '历史归档'}</span>
         </span>
         <span className="block">
           {item ? (
@@ -551,6 +523,7 @@ function ChallengeCard({
 
 export function ChallengeShelf(props: Props) {
   const [selected, select] = useState(props.archive ? (testChallenge.id as string) : '');
+  const [category,choose]=useState('');
   const [items, setItems] = useState<Challenge[]>([]);
   const [error, setError] = useState(false);
   const [clock, setClock] = useState(Date.now);
@@ -585,7 +558,9 @@ export function ChallengeShelf(props: Props) {
   const active = items.find(c => c.id === selected);
   const old = selected === testChallenge.id;
   const order = ['进行中', '未开始', '已结束'];
-  const sorted = [...items].sort((a, b) => order.indexOf(phase(a, clock)) - order.indexOf(phase(b, clock)) || b.start - a.start);
+  const labels=[...new Set(items.flatMap(c=>c.labels??[]))];
+  const filter=labels.includes(category)?category:'';
+  const sorted = items.filter(c=>!filter||c.labels?.includes(filter)).sort((a, b) => order.indexOf(phase(a, clock)) - order.indexOf(phase(b, clock)) || b.start - a.start);
 
   return (
     <LayoutGroup>
@@ -629,8 +604,11 @@ export function ChallengeShelf(props: Props) {
             exit={reducedMotion ? undefined : { opacity: 0 }}
             transition={{ duration: 0.18 }}
           >
-            <div className="mb-5 flex items-center gap-2">
-              <h2 className="mr-auto text-xl font-black tracking-tight text-[#162743]">全部挑战</h2>
+            <div className="mb-5 flex flex-wrap items-center gap-2">
+              <h2 className="mr-auto shrink-0 text-xl font-black tracking-tight text-[#162743]">全部挑战</h2>
+              {!!labels.length&&<nav aria-label="挑战类型" className="order-last flex w-full gap-1 overflow-x-auto py-1 sm:order-none sm:w-auto sm:min-w-0 sm:flex-1">
+                {['',...labels].map(x=><button key={x} aria-pressed={filter===x} className={'shrink-0 rounded-full px-3 py-1.5 text-xs font-bold '+(filter===x?'bg-[#3068aa] text-white':'text-slate-600 hover:bg-white/70')} onClick={()=>choose(x)}>{x||'全部'}</button>)}
+              </nav>}
               {props.review && (
                 <button
                   type="button"
@@ -653,8 +631,8 @@ export function ChallengeShelf(props: Props) {
               ))}
             </div>
 
-            <div key={items.length ? "loaded" : "archive"} ref={rail} className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-7 pt-1">
-              {[...sorted, null].map(c => {
+            <div key={filter||"all"} ref={rail} className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-7 pt-1">
+              {(filter?sorted:[...sorted, null]).map(c => {
                 const id = c?.id ?? testChallenge.id;
                 const status = c ? phase(c, clock) : '已结束';
                 const open = status === '进行中';

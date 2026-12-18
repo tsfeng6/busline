@@ -7,6 +7,7 @@ export const CHALLENGE_TOTAL_TIME_SECONDS = 30 * 60;
 export const modes = ['line', 'station', 'accessibility', 'county'] as const;
 export type Mode = (typeof modes)[number];
 export type Challenge = {
+  labels?: string[];
   design?: Design;
   // Visual edits to pre-editor challenges must preserve their scoring contract.
   legacyColors?: Design['colors'];
@@ -59,6 +60,8 @@ export function validChallenge(c: Challenge) {
   const rawList = Array.isArray(c?.provinces) && c.provinces.length ? c.provinces : [c?.province];
   return (
     c?.type === 'province' &&
+    (c.labels === undefined || (Array.isArray(c.labels) && c.labels.length<=6 &&
+      new Set(c.labels).size===c.labels.length && c.labels.every(x=>typeof x==='string' && x.length>0 && x.trim()===x && x.length<=16 && x!=='全部挑战'))) &&
     typeof c.name === 'string' &&
     c.name.trim().length > 0 &&
     c.name.length <= 48 &&

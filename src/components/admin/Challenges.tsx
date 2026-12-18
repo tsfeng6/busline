@@ -1,3 +1,4 @@
+import {ChallengeLabels} from './ChallengeLabels';
 import {ChallengeLibrary,libraryRequest,type Entry} from './ChallengeLibrary';
 import {ChallengeScope} from './ChallengeScope';
 import {validScope} from '../../utils/challengeScope';
@@ -101,7 +102,7 @@ export function AdminChallenges() {
   }
   const statuses = ['全部', '进行中', '未开始', '已结束'];
   const shown = items
-    .filter((c) => (filter === '全部' || phase(c, now) === filter) && (c.name + challengeProvinceLabel(c)).includes(query.trim()))
+    .filter((c) => (filter === '全部' || phase(c, now) === filter) && (c.name + challengeProvinceLabel(c) + (c.labels??[]).join(' ')).includes(query.trim()))
     .sort((a, b) => statuses.indexOf(phase(a, now)) - statuses.indexOf(phase(b, now)) || b.start - a.start);
   const chip = (on: boolean) =>
     'rounded-lg px-3 py-2 text-sm font-semibold transition-colors ' +
@@ -135,7 +136,7 @@ export function AdminChallenges() {
           ))}
           <input
             className={input + ' sm:ml-auto'}
-            placeholder="搜索挑战或省份"
+            placeholder="搜索挑战、省份或标签"
             value={query}
             onChange={(e) => search(e.target.value)}
           />
@@ -159,7 +160,7 @@ export function AdminChallenges() {
                 <strong className="break-all text-base">{c.name}</strong>{' '}
                 <span className="ml-2 text-xs text-slate-500">{phase(c, now)}</span>
                 <p className="text-xs">
-                  {names(c)}
+                  {[names(c),...(c.labels??[])].join(' · ')}
                   {c.design?.stages.length ? ' · 分阶段' : ''}
                 </p>
                 <p className="text-xs tabular-nums text-slate-500">
@@ -292,7 +293,7 @@ export function AdminChallenges() {
       {check&&(check.draft===draft||check.controller)&&<div role="status" className="rounded-xl bg-blue-50 p-3 text-sm text-blue-900">{check.message}
         {check.controller?<button className="ml-3 font-bold" onClick={()=>{check.controller?.abort();setCheck(undefined)}}>取消预检</button>:<p className="mt-1 text-xs">按每种模式和阶段抽样，不覆盖所有玩家标签组合。</p>}
       </div>}
-      {locked && <p>已开赛的挑战仅可调整名称和封面。如需更改规则，请复制挑战。</p>}
+      {locked && <p>已开赛的挑战仅可调整名称、类型标签和封面。如需更改规则，请复制挑战。</p>}
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_17rem]">
         <fieldset disabled={!!check?.controller||busy} className={panel + ' min-w-0 space-y-5 p-5'}>
           <nav className="flex flex-wrap gap-2">
@@ -315,6 +316,7 @@ export function AdminChallenges() {
                 />
               </label>
 
+              <ChallengeLabels key={draft.id} items={items} values={draft.labels??[]} change={labels=>edit({...draft,labels})}/>
               <div className="space-y-2">
                 <strong>封面渐变</strong>
                 <div className="flex flex-wrap items-center gap-3">

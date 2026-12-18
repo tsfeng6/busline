@@ -57,6 +57,7 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
           id: randomUUID(),
           name: name.trim(),
           design: config.design,
+          labels: config.labels,
           type,
           province: provinces[0],
           provinces,
@@ -83,6 +84,7 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
         } else {
           if (action === 'edit') {
             if (!validChallenge(config)) throw fail(400, '请检查挑战设置。');
+            if (config.labels !== undefined) current.labels = config.labels;
             if (
               current.start <= Date.now() ||
               current.ended ||
@@ -109,12 +111,32 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
   );
   router.get('/challenges/:id/board', (req, res) => {
     const challenge = find(req.params.id);
-    const entries = db
-      .prepare(`SELECT coalesce(nullif(u.nickname,''),'巴士玩家') AS name,s.score
-      FROM province_scores s LEFT JOIN edit_users u ON u.id=s.player
-      WHERE s.challenge=? ORDER BY s.score DESC,s.achieved,s.player LIMIT 10`)
-      .all(challenge.id);
-    res.set('Cache-Control', 'no-store').json({ entries });
+    const page = Number(req.query.page ?? 1);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 1000000) throw fail(400,'页码无效。');
+    const total = Number(db.prepare('SELECT count(*) AS n FROM province_scores WHERE challenge=?').get(challenge.id)?.n);
+    if (req.query.page===undefined) {
+      const entries=db.prepare(`SELECT coalesce(nullif(u.nickname,''),'巴士玩家') AS name,s.score
+        FROM province_scores s LEFT JOIN edit_users u ON u.id=s.player
+        WHERE s.challenge=? ORDER BY s.score DESC,s.achieved,s.player LIMIT 10`).all(challenge.id);
+      res.set('Cache-Control','no-store').json({entries,total});
+      return;
+    }
+    const entries = db.prepare(`SELECT coalesce(nullif(u.nickname,''),'巴士玩家') AS name,s.score,s.achieved,
+      d.correct,d.multiplier,d.settings FROM province_scores s LEFT JOIN edit_users u ON u.id=s.player
+      LEFT JOIN province_best_details d ON d.challenge=s.challenge AND d.player=s.player AND d.achieved=s.achieved
+      WHERE s.challenge=? ORDER BY s.score DESC,s.achieved,s.player LIMIT 10 OFFSET ?`)
+      .all(challenge.id, (page-1)*10).map(({name,score,achieved,correct,multiplier,settings})=>{
+        const summary={name,score};
+        const detail={...summary,achieved,correct,multiplier};
+        if(!settings)return detail;
+        try {
+          const {tags,excluded}=JSON.parse(String(settings));
+          const strings=(xs:unknown)=>Array.isArray(xs)&&xs.every(x=>typeof x==='string');
+          if(strings(tags)&&strings(excluded))return {...detail,tags,excluded};
+        } catch { /* Older records may have no usable settings. */ }
+        return detail;
+      });
+    res.set('Cache-Control', 'no-store').json({ entries,total });
   });
   router.post(
     '/challenges/:id/start',

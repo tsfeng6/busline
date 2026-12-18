@@ -128,7 +128,10 @@ test('editing requires login, and review requires both role and matching city pe
       const manage = (action:string,id='',data:unknown=config) => request('owner','/admin/challenges','POST',{action,id,config:data});
       assert.equal((await request('reviewer','/admin/challenges','POST',{action:'create',config})).status,403);
       assert.equal((await manage('create','',{...config,modes:['line','city']})).status,400);
-      const {id} = (await (await manage('create')).json()).challenges[0];
+      assert.equal((await manage('create','',{...config,labels:['重复','重复']})).status,400);
+      const {id} = (await (await manage('create','',{...config,labels:['周度挑战']})).json()).challenges[0];
+      const changed=(await (await manage('edit',id,{...config,labels:['猎奇挑战','周度挑战']})).json()).challenges[0];
+      assert.deepEqual(changed.labels,['猎奇挑战','周度挑战']);
       assert.equal((await (await manage('rename',id,{name:'湖南赛'})).json()).challenges[0].name,'湖南赛');
       const play = (part:string,body:unknown) => request('author','/challenges/'+id+'/'+part,'POST',body);
       const settings = {tags:['expand'],excluded:[]};
@@ -140,7 +143,18 @@ test('editing requires login, and review requires both role and matching city pe
       assert.equal((await play('finish',{token,correct:1})).status,409);
       assert.equal((await manage('end',id)).status,200);
       assert.equal((await play('start',settings)).status,409);
-      assert.equal((await (await request('','/challenges/'+id+'/board')).json()).entries.length,1);
+      const board='/challenges/'+id+'/board';
+      const preview=await (await request('',board)).json();
+      assert.equal(preview.total,1);
+      assert.deepEqual(Object.keys(preview.entries[0]).sort(),['name','score']);
+      const detail=(await (await request('',board+'?page=1')).json()).entries[0];
+      assert.equal(detail.correct,1);
+      assert.equal(detail.multiplier,2);
+      assert.deepEqual(detail.tags,['expand']);
+      assert.deepEqual(detail.excluded,[]);
+      assert.deepEqual(Object.keys(detail).sort(),['achieved','correct','excluded','multiplier','name','score','tags']);
+      assert.equal((await (await request('',board+'?page=2')).json()).entries.length,0);
+      assert.equal((await request('',board+'?page=0')).status,400);
       assert.equal((await (await manage('delete',id)).json()).challenges.length,0);
       const design = {colors:['#136699','#112233'],minutes:12,seconds:60,limit:2,
         tags:{expand:{state:'locked',factor:1.5}},stages:[{from:2,name:'进阶',force:['fill'],seconds:20,factor:2}]};

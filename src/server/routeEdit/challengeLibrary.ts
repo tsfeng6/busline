@@ -39,6 +39,7 @@ export function challengeLibrary(db: DatabaseSync) {
       id: '',
       ended: false,
       name: c.name,
+      labels: c.labels,
       type: c.type,
       province: provinces[0],
       provinces,
