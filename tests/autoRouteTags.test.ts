@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inferBusCategory, inferStopMode } from '../src/utils/autoRouteTags';
-import { isAutoHailStopName, nextHailStopName, parseHailStopName, visibleStopName } from '../src/utils/hailStop';
+import { resolveStopName, isAutoHailStopName, nextHailStopName, parseHailStopName, visibleStopName } from '../src/utils/hailStop';
 
 test('infers bus categories with proper priority', () => {
   assert.equal(inferBusCategory('广州白云机场专线'), '机场巴士');
@@ -39,4 +39,12 @@ test('parses and formats hail stops cleanly', () => {
   assert.equal(visibleStopName('招呼站1', 'hail'), '');
   assert.equal(visibleStopName('白沙小学', 'hail'), '白沙小学');
   assert.equal(nextHailStopName(['火车站', '招呼站1', '招呼站2']), '招呼站3');
+});
+
+test('hail stops accept names and default only blank input', () => {
+  assert.equal(resolveStopName(' 白沙小学 ', 'hail'), '白沙小学');
+  assert.equal(resolveStopName('   ', 'hail'), '无名招呼站');
+  assert.equal(resolveStopName('', 'standard'), '');
+  assert.equal(resolveStopName('', 'timed'), '');
+  assert.equal(parseHailStopName('无名招呼站').cleanedName, '无名招呼站');
 });

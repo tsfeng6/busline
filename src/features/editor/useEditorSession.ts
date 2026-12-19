@@ -1188,6 +1188,14 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     editorStopsOpen,
     setEditorStopsOpen,
     drawingHint,
+    editStopName(index: number) {
+      const stop = drawnPoints[index];
+      if (!stop) return;
+      setNamingStopIdx(index);
+      setNamingValue(stop.name || '');
+      setNamingStopType(stop.stopType ?? 'standard');
+      setNamingTimedNote(stop.timedNote ?? '');
+    },
     namingStopIdx,
     setNamingStopIdx,
     namingValue,

@@ -4,7 +4,7 @@ import { CITY_DETAIL_ZOOM } from '../../utils/cityOverview';
 import { getLatLng } from '../../utils/mapGeometry';
 import { choosePlatform, type PlatformChoice } from '../../utils/reverseDirection';
 import { normalizeStopType, type StopType } from '../../utils/cityDatasetV2';
-import { isAutoHailStopName, nextHailStopName } from '../../utils/hailStop';
+import { resolveStopName } from '../../utils/hailStop';
 import {
   canConnectNodes,
   clearStopAtNode,
@@ -601,15 +601,8 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
 
   const handleSaveStopName = () => {
     if (namingStopIdx === null && !stationInsertion) return;
-    let value = namingValue.trim();
-    if (namingStopType === 'hail') {
-      const existingPt = namingStopIdx !== null ? drawnPoints[namingStopIdx] : undefined;
-      if (existingPt?.isStop && existingPt.stopType === 'hail' && isAutoHailStopName(existingPt.name)) {
-        value = existingPt.name;
-      } else {
-        value = nextHailStopName(drawnPoints.map(p => p.name));
-      }
-    } else if (!value) {
+    const value = resolveStopName(namingValue, namingStopType);
+    if (!value) {
       alert('站点名称不能为空！');
       return;
     }

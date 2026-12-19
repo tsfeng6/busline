@@ -465,7 +465,7 @@ export default function App({
                   onClose={editor.closeDrawingMenu}
                   onInsert={edge => { editor.setStationInsertion(edge); editor.setNamingValue(''); }}
                   onMove={id => editor.beginStationMove(id)}
-                  onRename={(index, name) => { editor.setNamingStopIdx(index); editor.setNamingValue(name); }}
+                  onRename={editor.editStopName}
                   onClearStop={editor.handleClearStopAtIndex}
                   onDeleteEdge={editor.handleDeleteDrawingEdge}
                   onDeletePoint={editor.handleDeletePointAtIndex}

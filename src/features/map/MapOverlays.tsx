@@ -649,11 +649,10 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
                   if (zoom) mapInstance?.setZoomAndCenter(zoom, [point.lng, point.lat]);
                   else mapInstance?.setCenter([point.lng, point.lat]);
                 }}
-                onRename={(index, name) => {
+                onRename={index => {
                   editor.setSelectedEdgeId(null);
                   editor.setSelectedPointIdx(index);
-                  editor.setNamingStopIdx(index);
-                  editor.setNamingValue(name);
+                  editor.editStopName(index);
                 }}
                 onConfirmDirection={() => {
                   editor.setEditorTarget(target => {
@@ -794,8 +793,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            editor.setNamingStopIdx(idx);
-                            editor.setNamingValue(pt.name || '');
+                            editor.editStopName(idx);
                           }}
                           className="w-6.5 h-6.5 flex items-center justify-center text-slate-400 hover:text-emerald-400 hover:bg-slate-800 rounded-lg transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100"
                           title="修改站点名称"

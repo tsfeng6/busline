@@ -1,3 +1,4 @@
+import { resolveStopName, UNNAMED_HAIL_STOP } from '../../utils/hailStop';
 import { StopTypePicker } from '../../components/StopTypePicker';
 import { stopTagKey, type StopTags } from '../../utils/stopTags';
 import { useEffect, useRef, useState } from 'react';
@@ -42,11 +43,12 @@ export function StationRenameDialog({ station, draft, onClose, onSave }: {
     return () => controller.abort();
   }, [station, attempt]);
 
-  const canSubmit = Boolean(preview && name.trim() && (name.trim() !== originalName || changed) && reason.trim() && !readingPhotos);
+  const savedName = resolveStopName(name, type);
+  const canSubmit = Boolean(preview && savedName && (savedName !== originalName || changed) && reason.trim() && !readingPhotos);
 
   function save() {
     if (!preview || !canSubmit) return;
-    onSave({ localId: draft?.localId ?? crypto.randomUUID(), station, tags: changed ? choice : undefined, newName: name.trim(), reason: reason.trim(),
+    onSave({ localId: draft?.localId ?? crypto.randomUUID(), station, tags: changed ? choice : undefined, newName: savedName, reason: reason.trim(),
       photos, cities: preview.cities, completedCities: draft?.completedCities });
   }
 
@@ -63,7 +65,7 @@ export function StationRenameDialog({ station, draft, onClose, onSave }: {
       </header>
       <div className="space-y-3 p-4 sm:p-5">
         <label className="block space-y-1 text-sm font-bold">站名
-          <input type="text" required maxLength={100} value={name} disabled={partiallySubmitted} onChange={event => setName(event.target.value)}
+          <input type="text" required={type !== 'hail'} placeholder={type === 'hail' ? UNNAMED_HAIL_STOP : '输入站点名称'} maxLength={100} value={name} disabled={partiallySubmitted} onChange={event => setName(event.target.value)}
             className="block w-full rounded-xl border border-m3-outline-variant bg-m3-surface px-3 py-2 text-sm" />
         </label>
         <fieldset disabled={partiallySubmitted || !preview} className="space-y-2">

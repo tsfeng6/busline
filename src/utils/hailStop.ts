@@ -1,5 +1,11 @@
 import type { StopType } from './cityDatasetV2';
 
+export const UNNAMED_HAIL_STOP = '无名招呼站';
+
+export function resolveStopName(value: string, type?: StopType) {
+  return value.trim() || (type === 'hail' ? UNNAMED_HAIL_STOP : '');
+}
+
 export const AUTO_HAIL_STOP_RE = /^招呼站\d*$/;
 
 export function isAutoHailStopName(name?: string | null): boolean {
@@ -37,6 +43,7 @@ export function nextHailStopName(existingNames: Iterable<string>): string {
  */
 export function parseHailStopName(rawName: string): { isHail: boolean; cleanedName: string } {
   const raw = String(rawName ?? '').trim();
+  if (raw === UNNAMED_HAIL_STOP) return { isHail: true, cleanedName: raw };
   if (!raw || !raw.includes('招呼站')) {
     return { isHail: false, cleanedName: raw };
   }

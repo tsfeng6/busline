@@ -1,3 +1,4 @@
+import { UNNAMED_HAIL_STOP } from '../../utils/hailStop';
 import { createPortal } from 'react-dom';
 import { StopTypePicker } from '../../components/StopTypePicker';
 import type { StopType } from '../../utils/cityDatasetV2';
@@ -34,20 +35,14 @@ export function StopNameDialog({
         <div className="flex flex-col gap-2">
           <span className="text-sm font-bold">站点类型</span>
           <StopTypePicker value={stopType} onChange={setStopType} />
-          {stopType === 'hail' ? (
-            <p className="rounded-xl border border-teal-500/35 bg-teal-500/10 px-3.5 py-2.5 text-xs text-teal-700 font-medium">
-              招呼站无需填写站名，保存后将自动生成内部编号并隐藏显示。
-            </p>
-          ) : (
-            <input
-              type="text"
-              aria-label="站名" placeholder="输入站点名称"
-              value={namingValue}
-              onChange={e => setNamingValue(e.target.value)}
-              className="px-4 py-3 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-blue-500 text-xs font-bold w-full"
-              autoFocus
-            />
-          )}
+          <input
+            type="text"
+            aria-label="站名" placeholder={stopType === 'hail' ? UNNAMED_HAIL_STOP : '输入站点名称'}
+            value={namingValue}
+            onChange={e => setNamingValue(e.target.value)}
+            className="px-4 py-3 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-blue-500 text-xs font-bold w-full"
+            autoFocus
+          />
           {stopType === 'timed' && (
             <input
               type="text"
