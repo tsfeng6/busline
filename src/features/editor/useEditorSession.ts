@@ -545,7 +545,11 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   const editorDisplayCities = useMemo(() => {
     const fallback = submitCity.trim() || editorTarget?.line.city || editQuery.get('city') || currentCity;
     const detected = resolveRouteEndpointCities(
-      { start: editorRouteEndpoints.startLocation, end: editorRouteEndpoints.endLocation },
+      { start: editorRouteEndpoints.startLocation, end: editorRouteEndpoints.endLocation,
+        stops: editorPage && isDrawingMode
+          ? drawnPoints.filter(point => point.isStop).map(point => point.stationLocation ?? point)
+          : editorTarget?.line.via_stops?.map(stop => stop.location),
+      },
       mapBoundaries,
       fallback,
     );
@@ -553,7 +557,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       return deduplicateCities([submitCity.trim(), ...detected]);
     }
     return detected;
-  }, [editorRouteEndpoints.startLocation, editorRouteEndpoints.endLocation, mapBoundaries, submitCity, editorTarget, editQuery, currentCity]);
+  }, [editorPage, isDrawingMode, drawnPoints, editorRouteEndpoints.startLocation, editorRouteEndpoints.endLocation, mapBoundaries, submitCity, editorTarget, editQuery, currentCity]);
 
   useEffect(() => {
     if (!editorPage || !isDrawingMode || editorTarget?.target) return;

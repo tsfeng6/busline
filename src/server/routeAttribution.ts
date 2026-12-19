@@ -1,3 +1,5 @@
+import { routeMirrorSources } from './routeMirrorSource';
+import { cityDataKey } from '../utils/cityDataset';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDirectionId } from '../utils/buslineIds';
 import { routeName } from '../utils/localTransit';
@@ -52,6 +54,8 @@ export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBase
     WHERE o.city=? AND (i.name=? OR (i.name>=? AND i.name<?) OR (i.name>=? AND i.name<?)) AND o.state='published' AND i.kind IN ('modified','new')
       AND o.updated > coalesce((SELECT max(updated) FROM edit_orders WHERE city=o.city AND mode='replace' AND state='published'),0)
   `;
+  const mirrors = routeMirrorSources(db);
+  const origin = (city: string, id: string) => mirrors.lookup.get(cityDataKey(city), id)?.origin;
   const hasSubmission = db.prepare('SELECT 1 ' + candidates + ' LIMIT 1');
   const submissions = db.prepare('SELECT i.line,o.author,o.updated,d.author_name AS submittedName,u.nickname ' + candidates +
     ' ORDER BY o.updated DESC,o.created DESC,o.id DESC,i.rowid DESC');
@@ -72,19 +76,22 @@ export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBase
 
   function lookup(city: string, id: string, name: string, current: Hashes, uniqueName: boolean) {
     const v2 = isDirectionId(id);
-    for (const row of submissions.iterate(...params(city, name))) {
-      const proposal = JSON.parse(String(row.line)) as BusLine;
-      if (proposal.name !== name && (!v2 || routeName(proposal.name) !== name)) continue;
-      const hashes = fingerprints(proposal);
-      const migrated = v2 && !isDirectionId(proposal.id);
-      if (v2) {
-        if ((!migrated && proposal.id !== id) || !sameDirection(hashes, current)) continue;
-      } else if ((!uniqueName && proposal.id !== id) || JSON.stringify(hashes) !== JSON.stringify(current)) continue;
-      for (const lineId of new Set([id, proposal.id])) {
-        const through = override.get(city, lineId)?.through;
-        if (through !== undefined && Number(row.updated) <= Number(through)) return undefined;
+    const mirror = origin(city, id);
+    for (const sourceCity of mirror ? [city, String(mirror)] : [city]) {
+      for (const row of submissions.iterate(...params(sourceCity, name))) {
+        const proposal = JSON.parse(String(row.line)) as BusLine;
+        if (proposal.name !== name && (!v2 || routeName(proposal.name) !== name)) continue;
+        const hashes = fingerprints(proposal);
+        const migrated = v2 && !isDirectionId(proposal.id);
+        if (v2) {
+          if ((!migrated && proposal.id !== id) || !sameDirection(hashes, current)) continue;
+        } else if ((!uniqueName && proposal.id !== id) || JSON.stringify(hashes) !== JSON.stringify(current)) continue;
+        for (const lineId of new Set([id, proposal.id])) {
+          const through = override.get(city, lineId)?.through;
+          if (through !== undefined && Number(row.updated) <= Number(through)) return undefined;
+        }
+        return { author: String(row.author), name: String(row.nickname || row.submittedName || '线路贡献者'), migrated };
       }
-      return { author: String(row.author), name: String(row.nickname || row.submittedName || '线路贡献者'), migrated };
     }
   }
   function collected(catalog: Awaited<ReturnType<RouteEditBaseline['get']>>, target: string) {
@@ -96,7 +103,7 @@ export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBase
       (!other.hashes || sameDirection(other.hashes, entry.hashes!))));
   }
   const source = async (city: string, id: string, name: string): Promise<RouteDataSource> => {
-    if (!hasSubmission.get(...params(city, name))) return mapBase;
+    if (!hasSubmission.get(...params(city, name)) && !origin(city, id)) return mapBase;
     const catalog = await baseline.get(city, { needHashes: false });
     const current = await baseline.publishedDirection(catalog, id, name);
     if (!current?.line) return mapBase;

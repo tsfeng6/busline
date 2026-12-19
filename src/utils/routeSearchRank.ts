@@ -39,7 +39,7 @@ export function includeSharedDirections(
   let insert = 0;
   hits.forEach((hit, index) => {
     if (hit.type !== 'busline') return;
-    seen.add(cityKey(hit.city) + ':' + hit.id);
+    seen.add(hit.id?.startsWith('BLD_') ? hit.id : cityKey(hit.city) + ':' + hit.id);
     if (cityKey(hit.city) !== cityKey(city) || lineBaseIdentity(hit.name) !== base) return;
     insert = index + 1;
     for (const name of [hit.startStop, hit.endStop]) {
@@ -49,7 +49,7 @@ export function includeSharedDirections(
   });
   const shared = candidates.filter(hit => {
     if (hit.type !== 'busline' || !hit.id || lineBaseIdentity(hit.name) !== base) return false;
-    const key = cityKey(hit.city) + ':' + hit.id;
+    const key = hit.id?.startsWith('BLD_') ? hit.id : cityKey(hit.city) + ':' + hit.id;
     if (seen.has(key) || ![hit.startStop, hit.endStop].some(name => terminals.has(stopNameKey(name)))) return false;
     seen.add(key);
     return true;

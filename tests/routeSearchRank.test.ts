@@ -23,3 +23,8 @@ test('a busy local search keeps contributed cross-city directions before substri
   assert.equal(hits[1],shared);
   assert.equal(hits.length,16);
 });
+
+test('a mirrored direction appears once in the local city', () => {
+  const hit = {type: 'busline' as const, name:'42路', city:'广州', id:'BLD_9D8PC4T27EQ7CHE8', endStop:'白沙总站'};
+  assert.deepEqual(includeSharedDirections([hit], [{...hit,city:'佛山'}], '广州','42'), [hit]);
+});

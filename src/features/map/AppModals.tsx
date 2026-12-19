@@ -151,19 +151,11 @@ export function AppModals({
                         : 'bg-slate-800/70 border-slate-700 text-slate-200'
                     }`}
                   >
-                    {editor.editorDisplayCities.length >= 2 ? (
-                      <>
-                        <span>{editor.editorDisplayCities[0]}</span>
-                        <span className="opacity-50">↔</span>
-                        <span>{editor.editorDisplayCities[1]}</span>
-                      </>
-                    ) : (
-                      <span>{editor.editorDisplayCities[0] || editor.submitCity || '待根据始末站自动识别'}</span>
-                    )}
+                    <span>{editor.editorDisplayCities.join(' · ') || editor.submitCity || '待根据站点自动识别'}</span>
                   </div>
                   {editor.editorDisplayCities.length >= 2 && (
                     <p className="text-[11px] text-slate-400">
-                      按始末站点自动识别，审核发布后将同步加入两个城市。
+                      按沿途站点识别，审核发布后同步至以上城市。
                     </p>
                   )}
                 </div>

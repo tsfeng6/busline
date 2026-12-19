@@ -1,3 +1,4 @@
+import { routeMirrorSources } from '../src/server/routeMirrorSource';
 import { buslineDataRoot, isScriptEntry, runScript } from './scriptRuntime';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -18,7 +19,7 @@ import type { CityBoundary } from '../src/utils/mapCityBoundaries';
 import { loadNodeCityBoundaries } from '../src/server/nodeCityBoundaries';
 import { readNodeCityV2BrFast } from '../src/server/nodeCityV2';
 import { packCityV2Snapshot } from './city-v2-migrate-lib';
-import { appliedContributions, contributionPath, publishedDirectionIds, recordedContributions, reviewerContributionEvents, signContributionSnapshot, verifyContributionFile, type AppliedContribution, type SignedContributionManifest } from './city-contributions';
+import { visitContributionChain, appliedContributions, contributionPath, publishedDirectionIds, recordedContributions, reviewerContributionEvents, signContributionSnapshot, verifyContributionFile, type AppliedContribution, type SignedContributionManifest } from './city-contributions';
 import { commitTokyoSnapshot, git, optionalRead, publishTokyoData } from './tokyo-city-data';
 
 type Approval = { id: string; city: string; mode: string; revision: string; capturedAt: number };
@@ -206,6 +207,7 @@ export function mergeCrossCityMirror(
   targetCity: string,
   approval: Approval,
   items: Change[],
+  targets = new Map<string, string>(),
 ): { dataset: CityDataset; changed: boolean } {
   const lines = [...(base?.lines ?? [])];
   const byFingerprint = new Map<string, number[]>();
@@ -247,6 +249,9 @@ export function mergeCrossCityMirror(
       end_stop: via.at(-1)?.name,
     };
     const index = findExisting(line, item.before, collectedBase?.hash);
+    if (item.itemId && item.kind !== 'deleted' && !(approval.mode === 'batch' && index !== undefined && lines[index].suspended)) {
+      targets.set(item.itemId, index === undefined ? line.id : lines[index].id);
+    }
     if (item.kind === 'deleted') {
       if (index !== undefined) {
         deleted.add(index);
@@ -310,12 +315,14 @@ export function mergeCrossCityMirror(
   };
 }
 
-async function syncCrossCityMirrors(
+export async function syncCrossCityMirrors(
+  db: DatabaseSync,
   root: string,
   repo: string,
   approval: Approval,
   items: Change[],
   boundaries: CityBoundary[],
+  backfillCity?: string,
 ): Promise<string[]> {
   if (!boundaries.length || !items.length || approval.mode === 'replace') return [];
   const primaryKey = cityDataKey(approval.city);
@@ -330,7 +337,7 @@ async function syncCrossCityMirrors(
     const endpointCities = resolveLineEndpointCities(parsed, boundaries);
     for (const cityName of endpointCities) {
       const cKey = cityDataKey(cityName);
-      if (!cKey || cKey === primaryKey) continue;
+      if (!cKey || cKey === primaryKey || (backfillCity && backfillCity !== cKey)) continue;
       const bucket = mirrors.get(cKey) ?? { cityName, items: [] };
       bucket.items.push(item);
       mirrors.set(cKey, bucket);
@@ -339,6 +346,21 @@ async function syncCrossCityMirrors(
   if (!mirrors.size) return [];
 
   const read = async (path: string) => JSON.parse((await optionalRead(join(repo, path)))?.toString() ?? 'null');
+  const sourcePrefix = `city-data/v2/${primaryKey}`;
+  const source = await read(`${sourcePrefix}/contribution-latest.json`);
+  const events = new Map<string, ReturnType<typeof verifyContributionFile>['events'][number]>();
+  if (source?.contributions) {
+    const wanted = new Set(items.filter(i => i.itemId && i.kind !== 'deleted')
+      .map(i => createHash('sha256').update(approval.id + ':' + i.itemId).digest('hex')));
+    await visitContributionChain(source, async reference => {
+      if (!wanted.size) return undefined;
+      const bytes = await optionalRead(join(repo, sourcePrefix, contributionPath(reference)));
+      if (!bytes) throw Error('缺少来源城市贡献记录');
+      for (const event of JSON.parse(bytes.toString()).events) if (wanted.delete(event.id)) events.set(event.id, event);
+      return bytes;
+    });
+  }
+  const eventFor = (item: Change) => events.get(createHash('sha256').update(approval.id + ':' + item.itemId).digest('hex'));
   const mirroredCities: string[] = [];
 
   for (const [extraKey, { cityName, items: mirrorItems }] of mirrors) {
@@ -363,11 +385,22 @@ async function syncCrossCityMirrors(
           return bytes;
         }),
       });
-    const { dataset: extraDataset, changed } = mergeCrossCityMirror(extraBase, extraBase?.city ?? cityName, approval, mirrorItems);
+    const targets = new Map<string, string>();
+    const changes = mirrorItems.map(item => {
+      const event = eventFor(item);
+      if (backfillCity && (!event || item.kind !== 'new')) throw Error('仅允许补录有署名的新增方向');
+      if (!event) return item;
+      const line = { ...JSON.parse(item.line), id: event.directionId };
+      if (backfillCity && extraBase?.lines.some((l: BusLine) => l.id === line.id || routeKey(l) === routeKey(line))) {
+        throw Error('目标方向已存在');
+      }
+      return { ...item, line: JSON.stringify(line) };
+    });
+    const { dataset: extraDataset, changed } = mergeCrossCityMirror(extraBase, extraBase?.city ?? cityName, approval, changes, targets);
     if (!changed) continue;
 
     const id = `${extraDataset.capturedAt.replace(/[:.]/g, '-')}-${hash(`${approval.id}:${extraKey}`).slice(0, 12)}`;
-    const { files, manifest } = packCityV2Snapshot(extraDataset, extraPrefix, id);
+    const { files, manifest, directionIdByLegacyId } = packCityV2Snapshot(extraDataset, extraPrefix, id);
     const previous = await read(`${extraPrefix}/contribution-latest.json`)
       ?? (isCityV2BrManifest(extraLatest) ? extraLatest : cityBvpkManifest(extraLatest)) as SignedContributionManifest | null;
     if (previous?.contributions) {
@@ -375,7 +408,16 @@ async function syncCrossCityMirrors(
       if (!ledger) throw Error('找不到跨市目标城市的上一版本贡献清单。');
       verifyContributionFile(previous, ledger);
     }
-    const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, [], previous?.contributions);
+    const sources = routeMirrorSources(db);
+    const credits = changes.flatMap(item => {
+      const target = item.itemId && targets.get(item.itemId);
+      const event = eventFor(item);
+      if (!target || !event) return [];
+      const directionId = directionIdByLegacyId.get(target) ?? target;
+      sources.set.run(extraKey, directionId, approval.city);
+      return [{ ...event, directionId }];
+    });
+    const { signed, content, receiptPath } = signContributionSnapshot(root, manifest, credits, previous?.contributions);
     try {
       await commitTokyoSnapshot(repo, [
         ...files,
@@ -545,7 +587,7 @@ export async function drainRoutePublications(root: string, repo = join(root, 'sn
               coalesce(r.before,i.before) AS before,i.line,i.item_id AS itemId FROM edit_items i
               LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
           }
-          const mirrored = await syncCrossCityMirrors(root, repo, approval, orderItems, boundaries);
+          const mirrored = await syncCrossCityMirrors(db, root, repo, approval, orderItems, boundaries);
           for (const extra of mirrored) {
             if (!cities.includes(extra)) cities.push(extra);
           }
@@ -782,7 +824,7 @@ export async function prepareRoutePublications(root: string, repo = join(root, '
               coalesce(r.before,i.before) AS before,i.line,i.item_id AS itemId FROM edit_items i
               LEFT JOIN edit_replacements r USING(order_id,item_id) WHERE i.order_id=? ORDER BY i.rowid`).all(approval.id) as Change[];
           }
-          const mirrored = await syncCrossCityMirrors(root, repo, approval, orderItems, boundaries);
+          const mirrored = await syncCrossCityMirrors(db, root, repo, approval, orderItems, boundaries);
           for (const extra of mirrored) {
             if (!cities.includes(extra)) cities.push(extra);
           }

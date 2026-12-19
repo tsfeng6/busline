@@ -69,3 +69,11 @@ test('mirrors new, modified, and deleted cross-city routes into the secondary ci
   assert.equal(removed.changed, true);
   assert.equal(removed.dataset.lines.length, 0);
 });
+
+test('loop serves intermediate cities but does not claim cities crossed without stops', () => {
+  const fs = { name: '佛山', location: { lng: 113.1214, lat: 23.0215 } };
+  const gz = { name: '广州', location: { lng: 113.2644, lat: 23.1291 } };
+  const line = { city: '佛山', path: [[113.2644, 23.1291]] as [number, number][], via_stops: [fs, gz, gz, fs] };
+  assert.deepEqual(resolveLineEndpointCities(line, boundaries), ['佛山市', '广州市']);
+  assert.deepEqual(resolveLineEndpointCities({ ...line, via_stops: [fs, fs] }, boundaries), ['佛山市']);
+});

@@ -34,26 +34,18 @@ export function deduplicateCities(cities: Array<string | null | undefined>): str
   return result;
 }
 
-/**
- * Determine which city (or two cities, if cross-city) a route belongs to
- * based on its start and end stop coordinates.
- */
+// Preserve endpoint priority and include every city served by a stop.
 export function resolveRouteEndpointCities(
-  endpoints: { start?: RouteEndpointPoint; end?: RouteEndpointPoint },
+  endpoints: { start?: RouteEndpointPoint; end?: RouteEndpointPoint; stops?: readonly RouteEndpointPoint[] },
   boundaries: CityBoundary[],
   fallbackCity?: string | null,
 ): string[] {
-  const startPoint = toPoint(endpoints.start);
-  const endPoint = toPoint(endpoints.end);
   const detected: string[] = [];
   if (boundaries.length) {
-    if (startPoint) {
-      const startCity = findMapCity(boundaries, startPoint)?.name;
-      if (startCity) detected.push(startCity);
-    }
-    if (endPoint) {
-      const endCity = findMapCity(boundaries, endPoint)?.name;
-      if (endCity) detected.push(endCity);
+    for (const value of [endpoints.start, endpoints.end, ...(endpoints.stops ?? [])]) {
+      const point = toPoint(value);
+      const city = point && findMapCity(boundaries, point)?.name;
+      if (city) detected.push(city);
     }
   }
   const unique = deduplicateCities(detected);
@@ -70,5 +62,5 @@ export function resolveLineEndpointCities(
   const path = line.path ?? [];
   const start: RouteEndpointPoint = via[0]?.location ?? path[0];
   const end: RouteEndpointPoint = via.at(-1)?.location ?? path.at(-1);
-  return resolveRouteEndpointCities({ start, end }, boundaries, fallbackCity ?? line.city);
+  return resolveRouteEndpointCities({ start, end, stops: via.slice(1, -1).map(stop => stop.location) }, boundaries, fallbackCity ?? line.city);
 }
