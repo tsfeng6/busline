@@ -1,3 +1,4 @@
+import { isDirectionId } from '../src/utils/buslineIds';
 import { routeMirrorSources } from '../src/server/routeMirrorSource';
 import { buslineDataRoot, isScriptEntry, runScript } from './scriptRuntime';
 import { createHash } from 'node:crypto';
@@ -390,7 +391,10 @@ export async function syncCrossCityMirrors(
       const event = eventFor(item);
       if (backfillCity && (!event || item.kind !== 'new')) throw Error('仅允许补录有署名的新增方向');
       if (!event) return item;
-      const line = { ...JSON.parse(item.line), id: event.directionId };
+      const line = JSON.parse(item.line) as BusLine;
+      // Historical ledgers can predate migration to stable direction IDs.
+      if (!backfillCity || isDirectionId(event.directionId)) line.id = event.directionId;
+      if (backfillCity && !isDirectionId(line.id)) throw Error('缺少已发布方向 ID');
       if (backfillCity && extraBase?.lines.some((l: BusLine) => l.id === line.id || routeKey(l) === routeKey(line))) {
         throw Error('目标方向已存在');
       }
