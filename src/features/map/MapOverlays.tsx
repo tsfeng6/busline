@@ -475,7 +475,45 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           tab={editorTab}
           onTab={setEditorTab}
           onComparison={pair => { editor.setReviewComparison(pair); editor.setReviewView('both'); }}
-          tools={editorTools}
+          showStops={editor.editorStopsOpen}
+          onShowStops={editor.setEditorStopsOpen}
+          stopCount={isDrawingMode && !isEditorDeleted ? drawnPoints.filter(point => point.isStop).length : 0}
+          stopList={
+            <Suspense fallback={null}>
+              <EditorStopList
+                key={editor.editorTarget?.draft?.localId}
+                drawnPoints={drawnPoints}
+                drawnEdges={editor.drawnEdges as DrawnEdge[]}
+                reference={editor.editorTarget?.originalPoints}
+                selectedPointIdx={editor.selectedPointIdx}
+                reversePending={editor.reversePending}
+                pendingPlatforms={editor.pendingPlatforms}
+                onSwap={editor.swapEditorStops}
+                resolvePlatform={editor.resolvePlatform}
+                handleClearStopAtIndex={editor.handleClearStopAtIndex}
+                handleDeletePointAtIndex={editor.handleDeletePointAtIndex}
+                onFocus={(index, zoom) => {
+                  const point = drawnPoints[index];
+                  if (!zoom) editor.setSelectedEdgeId(null);
+                  editor.setSelectedPointIdx(index);
+                  if (zoom) mapInstance?.setZoomAndCenter(zoom, [point.lng, point.lat]);
+                  else mapInstance?.setCenter([point.lng, point.lat]);
+                }}
+                onRename={index => {
+                  editor.setSelectedEdgeId(null);
+                  editor.setSelectedPointIdx(index);
+                  editor.editStopName(index);
+                }}
+                onConfirmDirection={() => {
+                  editor.setEditorTarget(target => {
+                    const draft = target?.draft;
+                    if (!target || !draft?.workspace) return target;
+                    return { ...target, draft: { ...draft, workspace: { ...draft.workspace, reversePending: false } } };
+                  });
+                }}
+              />
+            </Suspense>
+          }
           editing={isDrawingMode}
           editorName={editor.submitLineName}
           familyName={editor.editorFamilyName}
@@ -626,44 +664,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
               <EditorSearchBar search={search} currentCity={cityData.currentCity} />
             </Suspense>
           )}
-          {editorPage && !reviewing && isDrawingMode && !isEditorDeleted && (
-            <Suspense fallback={null}>
-              <EditorStopList
-                key={editor.editorTarget?.draft?.localId}
-                drawnPoints={drawnPoints}
-                drawnEdges={editor.drawnEdges as DrawnEdge[]}
-                reference={editor.editorTarget?.originalPoints}
-                selectedPointIdx={editor.selectedPointIdx}
-                reversePending={editor.reversePending}
-                pendingPlatforms={editor.pendingPlatforms}
-                editorStopsOpen={editor.editorStopsOpen}
-                setEditorStopsOpen={editor.setEditorStopsOpen}
-                onSwap={editor.swapEditorStops}
-                resolvePlatform={editor.resolvePlatform}
-                handleClearStopAtIndex={editor.handleClearStopAtIndex}
-                handleDeletePointAtIndex={editor.handleDeletePointAtIndex}
-                onFocus={(index, zoom) => {
-                  const point = drawnPoints[index];
-                  if (!zoom) editor.setSelectedEdgeId(null);
-                  editor.setSelectedPointIdx(index);
-                  if (zoom) mapInstance?.setZoomAndCenter(zoom, [point.lng, point.lat]);
-                  else mapInstance?.setCenter([point.lng, point.lat]);
-                }}
-                onRename={index => {
-                  editor.setSelectedEdgeId(null);
-                  editor.setSelectedPointIdx(index);
-                  editor.editStopName(index);
-                }}
-                onConfirmDirection={() => {
-                  editor.setEditorTarget(target => {
-                    const draft = target?.draft;
-                    if (!target || !draft?.workspace) return target;
-                    return { ...target, draft: { ...draft, workspace: { ...draft.workspace, reversePending: false } } };
-                  });
-                }}
-              />
-            </Suspense>
-          )}
+          {editorPage && !reviewing && editorTools}
           {isDrawingMode && editor.drawingHint && (
             <div role="status" className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 max-w-[90%] rounded-full bg-slate-900/88 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
               {editor.drawingHint}

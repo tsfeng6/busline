@@ -1,3 +1,4 @@
+import { EditorGuide } from './EditorGuide';
 import { STOP_TYPE_LABELS } from '../../utils/cityDatasetV2';
 import { UploadGate } from './UploadGate';
 import { draftIssue } from './workspaceIssue';
@@ -13,7 +14,7 @@ export type { EditorTab, RouteComparison } from '../../types/editorReview';
 import { signedContribution, contributionSources, emptyContribution, reviewerContributionNotice, type Contribution } from '../../utils/contributionAgreement';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PanelLeftClose, PanelLeftOpen, ArrowDown, ArrowUp, ArrowLeft, ClipboardList, Edit3, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
-import { routeEditFields, routeEditRequest, routeEditStates, type EditDelta, type EditItem, type EditorDraft } from '../../utils/routeEditClient';
+import { routeEditFields, routeEditRequest, routeEditStates, type EditorDraft } from '../../utils/routeEditClient';
 import { OperatingHours } from '../../components/OperatingHours';
 import { drawingRouteEndpoints } from '../../utils/routeDrawingGraph';
 import type { StationDraft, WorkspaceStep } from './workspaceSubmission';
@@ -33,7 +34,7 @@ export function RouteEditPanel(props: Parameters<typeof WorkspacePanel>[0]) {
 }
 
 function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
-  tools, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onLocateIssue, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
+  stopCount, stopList, showStops, onShowStops, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onLocateIssue, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
   importCity: string; onImportLines: (rows: EditorDraft[]) => void;
   collapsed?: boolean; onToggleWorkspace?: () => void;
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; version: number;
@@ -47,8 +48,10 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
   accountId?: string; onDeselectDraft: () => void; onEditDraft: (draft: EditorDraft) => void; onEditInfo: (draft: EditorDraft) => void; onBranchDraft: (draft: EditorDraft, reverse?: boolean) => Promise<void>;
   submitting: boolean; submitNotice: string; onSubmitDrafts: (contribution: Contribution) => Promise<void>; onRemoveDraft: (id: string) => void;
   onPreviewDrafts?: (previews: DraftPreview[]) => void;
-  tools: ReactNode; editing: boolean; editorName?: string; familyName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
+  stopCount: number; stopList: ReactNode; showStops: boolean; onShowStops: (open: boolean) => void;
+  editing: boolean; editorName?: string; familyName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
 }) {
+  const stations = showStops && stopCount > 0;
   const dialog = useRef<HTMLDialogElement>(null);
   const [drawer, setDrawer] = useState<EditorDrawer>();
   const [contributionInput, setContributionInput] = useState(emptyContribution);
@@ -71,8 +74,8 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
     else if (!drawer && modal?.open) modal.close();
   }, [drawer]);
   const {
-    user, city, setCity, orders, history, open, setOpen, clearItem, reviewDetailsHeading, reviewDetailsScroller, reviewQueueTrigger,
-    offset, listOffset, setListOffset, hasMore, kind, setKind, field, setField, item, setComparison,
+    user, setCity, orders, history, open, setOpen, clearItem, reviewDetailsHeading, reviewDetailsScroller, reviewQueueTrigger,
+    offset, listOffset, setListOffset, hasMore, kind, setKind, field, setField, item,
     comparison, message, setMessage, note, setNote, busy, setBusy, setRefresh, publishedCities,
     reviewerCredit, creditBusy, catalogError, selectedOrders, setSelectedOrders, cities, currentCity,
     ordersLoading, acceptReviewerCredit, backToReviewQueue, resetSelection, preview, detail, review, approveSelection,
@@ -208,6 +211,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
           onClick={() => { if (tab !== 'review') resetSelection(); onTab('review'); }}><ShieldCheck size={16}/>审核</button>
       </nav>
       <div className="flex min-w-0 items-center justify-end gap-1">
+        <EditorGuide auto={tab === 'draw' && !loading && !editing && !drawer} />
         <button className="workspace-control editor-navlink" onClick={onSignIn} aria-label={signedIn ? '打开个人主页' : '登录'}>
           <UserRound size={18}/><span className="hidden max-w-24 truncate sm:inline">{accountName || '登录'}</span>
         </button>
@@ -280,13 +284,15 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
           <button className={primary + ' mt-1'} onClick={() => setDrawer('application')}>申请成为审核员</button>
         </> : <p className="text-xs leading-5 text-m3-secondary">{message || '正在读取审核权限和城市…'}</p>}
       </div>
-    </aside> : <section className="editor-dock" aria-label="绘制工具">
+    </aside> : null}
+    {tab === 'draw' && message && !drawer && <p role="status" className="editor-feedback studio-message">{message}</p>}
+    {tab === 'draw' && <aside id="editor-workspace-panel" style={collapsed ? { display: 'none' } : undefined} aria-label="线路工作区" className="editor-review editor-family-directions editor-review-split workspace-enter flex flex-col">
       <div className="editor-dock-heading">
         <div className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto">
           <span className="editor-dock-icon">{loading ? <Loader2 size={19} className="animate-spin"/> : signedIn ? <PencilLine size={19}/> : <LockKeyhole size={18}/>}</span>
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-bold sm:text-base">{editing ? editorName || '新线路' : familyName || linkedRouteName || '线路绘制'}</h1>
-            <p className="truncate text-xs text-m3-secondary">{loading ? '正在检查登录…' : !signedIn ? '登录后即可绘制或提交线路。' : !mapReady ? '正在准备地图…' : editing ? '点地图添加节点，拖动查看周边。' : familyName ? '选择方向后即可编辑。' : ''}</p>
+            <p className="truncate text-xs text-m3-secondary">{loading ? '正在检查登录…' : !signedIn ? '登录后即可绘制或提交线路。' : !mapReady ? '正在准备地图…' : ''}</p>
           </div>
         </div>
         {!signedIn && !loading && <button className={primary + ' shrink-0'} onClick={onSignIn}>登录</button>}
@@ -296,10 +302,12 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
           <button className={secondary} onClick={() => { setOpen(undefined); clearItem(); setDrawer('orders'); }}><ClipboardList size={16}/>我的提交</button>
         </div>}
       </div>
-      {tools}
-      {message && !drawer && <p role="status" className="editor-feedback">{message}</p>}
-    </section>}
-    {tab === 'draw' && <aside id="editor-workspace-panel" style={collapsed ? { display: 'none' } : undefined} aria-label="线路工作区" className="editor-review editor-family-directions editor-review-split workspace-enter flex flex-col">
+      {stopCount > 0 && <div className="studio-pages">
+        <button type="button" aria-pressed={stations} onClick={() => onShowStops(true)}>站序 {stopCount}</button>
+        <button type="button" aria-pressed={!stations} onClick={() => onShowStops(false)}>工作区 {workspaceSteps.length}</button>
+      </div>}
+      {stations && stopList}
+      <div hidden={stations} className="studio-drafts min-h-0 flex-1 flex-col">
       <div className="editor-review-heading editor-workspace-heading shrink-0">
         <h2 className="flex items-center gap-2 text-sm font-bold">线路工作区
           {workspaceSteps.length > 0 && <span className="rounded-lg bg-m3-primary-container px-2 py-0.5 text-xs tabular-nums text-m3-on-primary-container">{workspaceSteps.length}</span>}
@@ -309,7 +317,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
             onClick={onDraw} disabled={!mapReady || submitting || openingDraft}><PencilLine size={15}/>绘制新线路</button>
           <DrawingImport city={importCity} drafts={drafts} disabled={!mapReady || submitting || !!openingDraft} onImport={onImportLines}/>
         </div>}
-        <p className="editor-mobile-drawing-hint w-full text-xs font-medium text-m3-secondary">建议使用电脑进行绘制操作</p>
+
       </div>
       <div className="editor-draft-list min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
         {signedIn && <>
@@ -436,6 +444,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
             </div>}
           {directions}
         </>}
+      </div>
       </div>
       {signedIn && <div className="shrink-0 space-y-2 border-t border-m3-outline-variant p-3">
         {branchNotice && <p role="status" className="editor-feedback">{branchNotice}</p>}

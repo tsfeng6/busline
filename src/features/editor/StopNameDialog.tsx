@@ -29,7 +29,7 @@ export function StopNameDialog({
   handleSaveStopName,
 }: Props) {
   return createPortal(
-    <div className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-slate-950/20 backdrop-blur-sm pointer-events-auto">
+    <div data-stop-editor={editorPage || undefined} className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-slate-950/20 backdrop-blur-sm pointer-events-auto">
       <div className={`bg-slate-900 border border-slate-700 p-6 rounded-3xl shadow-2xl w-full max-w-sm flex flex-col gap-4 text-white max-h-[85dvh] overflow-y-auto ${editorPage ? 'route-editor-dialog' : ''}`}>
         <h3 className="text-base font-black tracking-tight text-center">{inserting ? '添加站点' : '编辑站点信息'}</h3>
         <div className="flex flex-col gap-2">

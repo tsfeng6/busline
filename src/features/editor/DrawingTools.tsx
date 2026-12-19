@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
-import { GitCommit, Info, Magnet, MapPin, MousePointer2, Redo, Scissors, Trash2, Undo, X } from 'lucide-react';
+import { PenTool, Info, Magnet, MapPinPlus, MousePointer2, Redo2, Scissors, Trash2, Undo2, X } from 'lucide-react';
 import type { DrawingSubMode } from './drawingState';
 
 type LineStatus = 'normal' | 'suspended' | 'deleted';
@@ -60,12 +60,15 @@ export function DrawingTools({
   const isEditorDeleted = editorLineStatus === 'deleted';
   return <>
     <div className="editor-tool-row">
-      {/* Group 1: Draw & Select Mode */}
-      <div className={toolGroup} role="group" aria-label="绘制模式">
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'snap')} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'} {...shortcut('智能吸附', 'S')}><Magnet size={14}/><span>吸附</span></button>
-        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'straight')} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'} {...shortcut('直线连接', 'L')}><GitCommit size={14}/><span>直线</span></button>
+      <div className="studio-rail" role="group" aria-label="绘制工具">
         <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'select')} onClick={() => setDrawingSubMode('select')} disabled={isEditorDeleted || !pointCount} aria-pressed={!isEditorDeleted && drawingSubMode === 'select'} {...shortcut('选择节点或线段，长按站点可移动', 'V')}><MousePointer2 size={14}/><span>选择</span></button>
-      </div>
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'straight')} onClick={() => setDrawingSubMode('straight')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'straight'} {...shortcut('直线连接', 'L')}><PenTool size={14}/><span>直线</span></button>
+        <button type="button" className={segBtn(!isEditorDeleted && drawingSubMode === 'snap')} onClick={() => setDrawingSubMode('snap')} disabled={isEditorDeleted} aria-pressed={!isEditorDeleted && drawingSubMode === 'snap'} {...shortcut('智能吸附', 'S')}><Magnet size={14}/><span>吸附</span></button>
+      <button type="button" className={segBtn(false) + ' min-h-10 whitespace-nowrap rounded-xl border border-m3-outline-variant/70 bg-m3-surface-container-low'}
+        onClick={handleAddStopAtSelected} disabled={isEditorDeleted || editorSubmitting || selectedPointIdx === null}
+        aria-label="添加站点" {...shortcut('添加站点', 'P')}>
+        <MapPinPlus size={15}/><span>添加站点</span>
+      </button>
 
       {/* Standalone: Cut Segment */}
       <button
@@ -81,14 +84,23 @@ export function DrawingTools({
         }`}
       ><Scissors size={14}/><span>切断</span></button>
 
-      <button type="button" className={segBtn(false) + ' min-h-10 whitespace-nowrap rounded-xl border border-m3-outline-variant/70 bg-m3-surface-container-low'}
-        onClick={handleAddStopAtSelected} disabled={isEditorDeleted || editorSubmitting || selectedPointIdx === null}
-        aria-label="添加站点" {...shortcut('添加站点', 'P')}>
-        <MapPin size={15}/>添加站点
-      </button>
+      {/* Group 3: History */}
+      <div className={toolGroup} role="group" aria-label="撤销重做">
+        <button type="button" className={groupIconBtn + ' w-auto gap-1 px-2'} data-key={mac ? '⌘Z' : 'Ctrl+Z'} onClick={handleUndo} disabled={isEditorDeleted || !canUndo} aria-label="撤销" aria-keyshortcuts="Control+Z Meta+Z" title="撤销（Ctrl/⌘ + Z）"><Undo2 size={16}/></button>
+        <button type="button" className={groupIconBtn + ' w-auto gap-1 px-2'} data-key={mac ? '⇧⌘Z' : 'Ctrl+Y'} onClick={handleRedo} disabled={isEditorDeleted || !canRedo} aria-label="重做" aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z" title="重做（Ctrl + Y 或 Ctrl/⌘ + Shift + Z）"><Redo2 size={16}/></button>
+      </div>
 
-      {/* Group 2b: Explicit Delete Stop vs Delete Point */}
-      <div className={toolGroup} role="group" aria-label="删除站点或节点">
+      </div>
+      <div className="studio-actions">
+      <details className="studio-more" key={selectedEdgeId ?? selectedPointIdx}
+        hidden={showExitConfirm || (!hasExistingDirection && selectedPointIdx === null && !selectedEdgeId)}
+        onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+        onKeyDown={event => { if (event.key === 'Escape') event.currentTarget.open = false; }}>
+        <summary>
+          {isEditorDeleted ? '不存在' : editorLineStatus === 'suspended' ? '停运' : '更多'}
+        </summary>
+        <div className="studio-options">
+      <div hidden={selectedPointIdx === null && !selectedEdgeId} className={toolGroup} role="group" aria-label="删除站点或节点">
         <button
           type="button"
           onClick={() => selectedPointIdx !== null && handleClearStopAtIndex(selectedPointIdx)}
@@ -109,14 +121,8 @@ export function DrawingTools({
           className="workspace-control inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-100/80 disabled:opacity-35"
         >
           <Trash2 size={13}/>
-          <span>删除</span>
+          <span>{selectedEdgeId ? '删除线段' : '删除节点'}</span>
         </button>
-      </div>
-
-      {/* Group 3: History */}
-      <div className={toolGroup} role="group" aria-label="撤销重做">
-        <button type="button" className={groupIconBtn + ' w-auto gap-1 px-2'} data-key={mac ? '⌘Z' : 'Ctrl+Z'} onClick={handleUndo} disabled={isEditorDeleted || !canUndo} aria-label="撤销" aria-keyshortcuts="Control+Z Meta+Z" title="撤销（Ctrl/⌘ + Z）"><Undo size={16}/></button>
-        <button type="button" className={groupIconBtn + ' w-auto gap-1 px-2'} data-key={mac ? '⇧⌘Z' : 'Ctrl+Y'} onClick={handleRedo} disabled={isEditorDeleted || !canRedo} aria-label="重做" aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z" title="重做（Ctrl + Y 或 Ctrl/⌘ + Shift + Z）"><Redo size={16}/></button>
       </div>
 
       {/* Group 4: Route Status (existing route only) */}
@@ -146,7 +152,8 @@ export function DrawingTools({
         </div>
       )}
 
-      {/* Group 5: Actions */}
+        </div>
+      </details>
       <div className="ml-auto inline-flex flex-wrap items-center justify-end gap-1.5">
         <button type="button" className={groupIconBtn + ' bg-m3-surface-container-low border border-m3-outline-variant/70'} onClick={openNoticeManually} disabled={isEditorDeleted} aria-label="绘制帮助" title="绘制帮助"><Info size={16}/></button>
         <button type="button" className="workspace-control rounded-xl bg-m3-primary px-3.5 py-2 text-xs font-bold text-m3-on-primary shadow-sm disabled:opacity-40"
@@ -155,6 +162,7 @@ export function DrawingTools({
           <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={onDiscard}>放弃</button>
           <button type="button" className={editorControl + ' text-xs py-1.5'} onClick={() => setShowExitConfirm(false)}>继续</button>
         </> : <button type="button" className={groupIconBtn + ' bg-m3-surface-container-low border border-m3-outline-variant/70'} onClick={() => pointCount ? setShowExitConfirm(true) : endEditorDrawing()} aria-label="退出编辑" title="退出编辑"><X size={16}/></button>}
+      </div>
       </div>
     </div>
   </>;

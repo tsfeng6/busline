@@ -8,6 +8,7 @@ import { isEditPath, pageForPath } from './pages/pagePath';
 import { prefetchMapIndices } from './utils/indexCache';
 import './index.css';
 import './workspace.css';
+import './features/editor/studio.css';
 
 const pages = {
   map: lazy(() => import('./pages/MapView')),

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { List, ChevronDown, ChevronUp, Trash2, GripVertical, Edit3 } from 'lucide-react';
+import { Trash2, GripVertical, Edit3 } from 'lucide-react';
 import { orderDrawingStopIndices, type DrawnNode, type DrawnEdge } from '../../utils/routeDrawingGraph';
 import type { PlatformChoice } from '../../utils/reverseDirection';
 
@@ -10,8 +10,6 @@ type Props = {
   selectedPointIdx: number | null;
   reversePending?: boolean;
   pendingPlatforms: number;
-  editorStopsOpen: boolean;
-  setEditorStopsOpen: (open: boolean) => void;
   onConfirmDirection: () => void;
   onFocus: (index: number, zoom?: number) => void;
   onRename: (index: number, name: string) => void;
@@ -23,7 +21,7 @@ type Props = {
 
 export function EditorStopList({
   drawnPoints, drawnEdges, reference, selectedPointIdx, reversePending, pendingPlatforms,
-  editorStopsOpen, setEditorStopsOpen, onConfirmDirection, onFocus, onRename, onSwap,
+  onConfirmDirection, onFocus, onRename, onSwap,
   resolvePlatform, handleClearStopAtIndex, handleDeletePointAtIndex,
 }: Props) {
   const [swapSource, setSwapSource] = useState<string>();
@@ -45,38 +43,7 @@ export function EditorStopList({
   const orderedStopIndices = orderDrawingStopIndices(drawnPoints, drawnEdges, reference);
   if (!orderedStopIndices.length) return null;
   return (
-    <div
-      className="pointer-events-none absolute top-[3.65rem] bottom-3 left-3 z-20 flex flex-col"
-      onClick={e => e.stopPropagation()}
-      onMouseDown={e => e.stopPropagation()}
-    >
-      {!editorStopsOpen ? (
-        <button
-          type="button"
-          onClick={() => setEditorStopsOpen(true)}
-          className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/96 px-3 text-xs font-bold text-slate-800 shadow-md backdrop-blur-md transition hover:bg-m3-surface"
-        >
-          <List size={14} className="text-m3-primary" />
-          <span>站点 ({orderedStopIndices.length})</span>
-          <ChevronDown size={14} className="text-slate-500" />
-        </button>
-      ) : (
-        <div className="pointer-events-auto flex w-[min(calc(100vw-2rem),17.5rem)] md:w-[272px] max-h-[42dvh] md:max-h-full flex-col overflow-hidden rounded-2xl border border-m3-outline-variant/75 bg-m3-surface/96 shadow-xl backdrop-blur-md">
-          <div className="flex shrink-0 items-center justify-between border-b border-m3-outline-variant/40 px-3 py-2">
-            <div className="flex items-center gap-1.5">
-              <List size={14} className="text-m3-primary" />
-              <span className="text-xs font-extrabold text-slate-800">站点 ({orderedStopIndices.length})</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setEditorStopsOpen(false)}
-              aria-label="收起站点列表"
-              className="inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-500 transition hover:bg-m3-surface-container hover:text-slate-800"
-            >
-              <span>收起</span>
-              <ChevronUp size={13} />
-            </button>
-          </div>
+    <div className="editor-stations flex min-h-0 flex-1 flex-col">
           {(reversePending || pendingPlatforms > 0) && <button id="reverse-confirmation" type="button" className="shrink-0 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
             onClick={() => {
               const index = drawnPoints.findIndex(point => point.isStop && point.reverseChoices);
@@ -135,6 +102,8 @@ export function EditorStopList({
                           {point.reverseChoices && <span className={point.roadSuggested || point.reverseChoices.length ? 'text-amber-700' : 'text-red-600'}>{point.reviewIncomingRoad ? '核实上段 · ' : '待核实 · '}</span>}
                           {point.name || '未命名站点'}
                         </span>
+                        {point.stopType === 'timed' && <span className="shrink-0 rounded bg-amber-50 px-1 text-xs text-amber-800">限时</span>}
+                        {point.stopType === 'hail' && <span className="shrink-0 rounded bg-teal-50 px-1 text-xs text-teal-800">招呼</span>}
                       </button>
                       <button type="button" title="拖到另一站互换站名，也可依次点选两站"
                         aria-label={`选择互换站名 · ${point.name}`} aria-pressed={swapSource === point.id}
@@ -173,7 +142,7 @@ export function EditorStopList({
                       <button
                         type="button"
                         aria-label={'重命名 ' + (point.name || '站点')}
-                        title="重命名站点"
+                        title="编辑站点信息"
                         onClick={() => onRename(pointIdx, point.name || '')}
                         className="shrink-0 rounded-lg p-1.5 text-slate-500 transition hover:bg-white/80 hover:text-m3-primary"
                       >
@@ -211,8 +180,6 @@ export function EditorStopList({
               })}
             </div>
           </div>
-        </div>
-      )}
     </div>
   );
 }
