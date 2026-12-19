@@ -33,8 +33,9 @@ export function RouteEditPanel(props: Parameters<typeof WorkspacePanel>[0]) {
   return <UploadGate key={props.accountId} account={props.accountId} onBack={props.onBack}>{panel}</UploadGate>;
 }
 
-function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
+function WorkspacePanel({ map, importCity, onImportLines, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
   stopCount, stopList, showStops, onShowStops, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onLocateIssue, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
+  map: import('../../types/amap').AMapMap | null;
   importCity: string; onImportLines: (rows: EditorDraft[]) => void;
   collapsed?: boolean; onToggleWorkspace?: () => void;
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; version: number;
@@ -211,7 +212,7 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
           onClick={() => { if (tab !== 'review') resetSelection(); onTab('review'); }}><ShieldCheck size={16}/>审核</button>
       </nav>
       <div className="flex min-w-0 items-center justify-end gap-1">
-        <EditorGuide auto={tab === 'draw' && !loading && !editing && !drawer} />
+        <EditorGuide map={map} auto={tab === 'draw' && !loading && !editing && !drawer} />
         <button className="workspace-control editor-navlink" onClick={onSignIn} aria-label={signedIn ? '打开个人主页' : '登录'}>
           <UserRound size={18}/><span className="hidden max-w-24 truncate sm:inline">{accountName || '登录'}</span>
         </button>

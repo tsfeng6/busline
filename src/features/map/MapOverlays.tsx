@@ -451,6 +451,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
       {editorPage && (
         <ErrorBoundary variant="panel" name="线路工作区">
           <RouteEditPanel
+          map={mapInstance}
           importCity={cityData.currentCity}
           onImportLines={rows => {
             if (!editor.workspaceReady || editor.isRoutingRef.current || editor.editorSubmitting || editor.editorLineLoading) {

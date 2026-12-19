@@ -46,7 +46,7 @@
 .editor-dock-actions button { font-size: 12px; min-height: 34px; padding: 6px 9px; border-radius: 7px; }
 .studio-pages { display: flex; gap: 8px; padding-inline: 8px; border-bottom: var(--line); }
 .studio-drafts:not([hidden]) { display: flex; }
-.editor-stations, .studio-drafts:not([hidden]), .editor-review [tabindex="-1"], .guide-step {
+.editor-stations, .studio-drafts:not([hidden]), .editor-review [tabindex="-1"] {
   animation: studio-in 210ms var(--ease);
 }
 .editor-workspace .editor-review { animation: studio-in 230ms var(--ease); }
@@ -84,27 +84,6 @@
 .studio-actions button { border-radius: 7px; }
 .studio-actions > div:last-child { order: -1; margin-left: 0; }
 .editor-map-legend button[aria-pressed=true] { color: var(--color-m3-on-primary); background: var(--color-m3-primary); }
-.studio-guide {
-  margin: auto; padding: 22px; width: min(94vw,390px); max-height: 90dvh; overflow: auto;
-  border: 0; border-radius: 15px; color: var(--color-m3-on-surface);
-  background: var(--color-m3-surface); box-shadow: 0 18px 50px #10274833;
-}
-.guide-sample {
-  display: flex; justify-content: space-between; border-radius: 9px; font-size: 14px;
-  background: var(--color-m3-surface-container); margin-top: 16px; padding: 14px 18px;
-}
-.studio-guide::backdrop { background: #172d4647; }
-.guide-practice {
-  position: relative; margin-block: 16px; height: 148px; border-radius: 10px;
-  background: #e8eef4; color: var(--color-m3-primary);
-}
-.guide-practice svg { width: 100%; height: 100%; }
-.guide-practice button {
-  position: absolute; translate: -50% -50%; width: 36px; height: 36px;
-  border-radius: 50%; background: white; border: 2px solid currentColor; font-weight: 650;
-}
-.guide-practice button:enabled { background: var(--color-m3-primary); color: white; animation: studio-beacon 1.6s ease-out infinite; }
-.guide-practice button:disabled[data-done=false] { color: #677a91; }
 @keyframes studio-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes studio-pop { from { transform: scale(.8); } 65% { transform: scale(1.13); } }
 @keyframes studio-beacon { from { box-shadow: 0 0 0 0 #326db560; } to { box-shadow: 0 0 0 13px #326db500; } }
@@ -131,7 +110,7 @@
   .studio-rail > div { flex-direction: row; padding: 0; margin: 0; border: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .editor-workspace :is(.editor-review,.editor-map-frame,.studio-rail,.studio-actions,.editor-stations,.studio-drafts,.guide-step,.studio-guide,svg,button,.editor-review [tabindex="-1"]),
+  .editor-workspace :is(.editor-review,.editor-map-frame,.studio-rail,.studio-actions,.editor-stations,.studio-drafts,svg,button,.editor-review [tabindex="-1"]),
   .editor-workspace button::after { transition: none; animation: none; }
 }
 
@@ -161,5 +140,13 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-stop-editor=true] .route-editor-dialog, .guide-practice button:enabled { animation: none; }
+  [data-stop-editor=true] .route-editor-dialog { animation: none; }
 }
+
+.practice-invite {
+  position: absolute; top: calc(100% + 10px); right: 12px; width: min(288px,92vw);
+  padding: 16px; background: var(--color-m3-surface); border: var(--line); border-radius: 12px;
+  color: var(--color-m3-on-surface); box-shadow: var(--lift); font-size: 14px; z-index: 50;
+}
+.practice-invite p { margin: 6px 0 12px; color: var(--color-m3-secondary); }
+body > .practice-invite { top: 70px; }

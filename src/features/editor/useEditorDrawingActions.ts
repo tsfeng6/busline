@@ -717,6 +717,8 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
   useEffect(() => {
     if (!editorPage || !isDrawingMode || reviewing || editorLineStatus === 'deleted') return;
     const onDrawingKey = (event: KeyboardEvent) => {
+      const practice = document.querySelector('[data-drawing-practice]');
+      if (practice && !practice.contains(containerRef.current)) return;
       if (
         event.defaultPrevented
         || event.isComposing
@@ -745,7 +747,7 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
         else if (key === 'y' || (key === 'z' && event.shiftKey)) { event.preventDefault(); handleRedo(); }
       } else if (event.shiftKey && /^Key[A-Z]$/.test(event.code)) {
         if (event.repeat || stationMoveId.current || stationHold.current) return;
-        const button = document.querySelector<HTMLButtonElement>(
+        const button = (practice ?? document).querySelector<HTMLButtonElement>(
           `.editor-tool-row button[aria-keyshortcuts="Shift+${event.code.slice(3)}"]`,
         );
         if (!button || button.disabled) return;
