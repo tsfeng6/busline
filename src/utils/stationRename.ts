@@ -1,3 +1,4 @@
+import type { StopTags } from './stopTags';
 import type { BusLine } from '../types';
 import { isRouteEndpointAnnotation, routeAnnotations } from './contestRouteName';
 import { distanceMeters, type Point } from './localTransit';
@@ -13,10 +14,14 @@ export function stationStopMatches(stop: { name?: string; location?: { lng: numb
     && distanceMeters(location, point) <= stationGroupRadius;
 }
 
-export function renameStationOnLine(line: BusLine, indices: number[], name: string): BusLine {
+export function renameStationOnLine(line: BusLine, indices: number[], name: string, tags?: StopTags, keepName = false): BusLine {
   const old = line.via_stops ?? [];
   const selected = new Set(indices);
-  const via_stops = old.map((stop, index) => selected.has(index) ? { ...stop, name } : stop);
+  const via_stops = old.map((stop, index) => selected.has(index) ? {
+    ...stop, name: keepName ? stop.name : name,
+    ...(tags && { stopType: tags.stopType, timedNote: tags.stopType === 'timed' ? tags.timedNote : undefined }),
+  } : stop);
+  if (keepName) return { ...line, via_stops };
   const first = selected.has(0);
   const last = selected.has(old.length - 1);
   let routeName = line.name;

@@ -802,6 +802,17 @@ test('pending route edits share an edit pool and later submissions supersede old
     const info = (subject: keyof typeof users = 'author') => request(subject, lineUrl).then(r => r.json());
     const published = await info();
     assert.equal(published.fromCollected, true);
+    const tagOrder = await request('author', '/orders', 'POST', { city: '上海', mode: 'edit', revision: published.revision }).then(r => r.json());
+    const tagged = structuredClone(published.line);
+    tagged.via_stops[0].stopType = 'timed';
+    tagged.via_stops[0].timedNote = '仅早高峰';
+    const tagResult = await request('author', `/orders/${tagOrder.id}/items/${randomUUID()}`, 'PUT', {
+      line: tagged, target: published.target, base: published.baseHash,
+    }).then(r => r.json());
+    assert.ok(tagResult.fields.includes('stops'));
+    const saved = db.prepare('SELECT line FROM edit_items WHERE order_id=?').get(tagOrder.id)!;
+    assert.equal(JSON.parse(String(saved.line)).via_stops[0].timedNote, '仅早高峰');
+    await request('author', `/orders/${tagOrder.id}`, 'DELETE');
     const pause = await request('author', '/orders', 'POST', { city: '上海', mode: 'edit', revision: published.revision }).then(r => r.json());
     const paused = await request('author', `/orders/${pause.id}/items/${randomUUID()}`, 'PUT', {
       line: { ...published.line, suspended: true }, target: published.target, base: published.baseHash,

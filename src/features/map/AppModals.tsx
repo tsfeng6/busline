@@ -165,19 +165,7 @@ export function AppModals({
               {editorPage && (
                 <div className="flex flex-col gap-3 rounded-2xl border border-[#dfd9c8] bg-[#f7f4ea] p-3 text-[#162743]">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#162743]">线路标签（选填）</span>
-                    {(editor.submitBusCategory || editor.submitStopMode) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          editor.setSubmitBusCategory('');
-                          editor.setSubmitStopMode('');
-                        }}
-                        className="text-[11px] font-semibold text-slate-500 hover:text-[#162743]"
-                      >
-                        清空标签
-                      </button>
-                    )}
+                    <span className="text-xs font-bold text-[#162743]">线路标签（必选）</span>
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <span className="text-[11px] font-semibold text-[#5b6472]">巴士类别</span>
@@ -190,7 +178,7 @@ export function AppModals({
                             type="button"
                             aria-pressed={active}
                             title={BUS_CATEGORY_GUIDELINES[category]}
-                            onClick={() => editor.setSubmitBusCategory(active ? '' : category)}
+                            onClick={() => editor.setSubmitBusCategory(category)}
                             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold transition-all ${
                               active
                                 ? BUS_CATEGORY_CHIP_ACTIVE_CLASSES[category]
@@ -239,7 +227,7 @@ export function AppModals({
                             key={mode}
                             type="button"
                             aria-pressed={active}
-                            onClick={() => editor.setSubmitStopMode(active ? '' : mode)}
+                            onClick={() => editor.setSubmitStopMode(mode)}
                             className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition-all ${
                               active
                                 ? 'border-[#162743] bg-[#162743] text-white shadow-sm'

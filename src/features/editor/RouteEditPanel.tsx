@@ -1,3 +1,4 @@
+import { STOP_TYPE_LABELS } from '../../utils/cityDatasetV2';
 import { UploadGate } from './UploadGate';
 import { draftIssue } from './workspaceIssue';
 import { DrawingImport } from './DrawingImport';
@@ -330,13 +331,13 @@ function WorkspacePanel({ importCity, onImportLines, collapsed, onToggleWorkspac
                 {moveControls}
                 <div className="flex items-start gap-1">
                   <div className="min-w-0 flex-1 break-words p-1 text-sm">
-                    <strong>{draft.station.name}{draft.newName && ' → ' + draft.newName}</strong>
-                    <p className="text-xs text-m3-secondary">站名修改 · {draft.newName ? `待提交 ${remaining.reduce((sum, city) => sum + city.directions, 0)} 个方向` : '待完善'}</p>
+                    <strong>{draft.station.name}{draft.newName && draft.newName !== draft.station.name && ' → ' + draft.newName}{draft.tags && ' · ' + STOP_TYPE_LABELS[draft.tags.stopType ?? 'standard']}</strong>
+                    <p className="text-xs text-m3-secondary">站点修改 · {draft.newName ? `待提交 ${remaining.reduce((sum, city) => sum + city.directions, 0)} 个方向` : '待完善'}</p>
                     {!!draft.completedCities?.length && <p className="text-xs">已提交 · {draft.completedCities.join('、')}</p>}
                   </div>
-                  <button type="button" aria-label={`编辑站名修改 · ${draft.station.name}`} className="workspace-control p-1 text-m3-primary"
+                  <button type="button" aria-label={`编辑站点修改 · ${draft.station.name}`} className="workspace-control p-1 text-m3-primary"
                     disabled={submitting} onClick={() => onEditStation(draft)}><Edit3 size={16}/></button>
-                  <button type="button" aria-label={`移除站名修改 · ${draft.station.name}`} className="workspace-control p-1"
+                  <button type="button" aria-label={`移除站点修改 · ${draft.station.name}`} className="workspace-control p-1"
                     disabled={submitting} onClick={() => onRemoveStation(id)}><X size={16}/></button>
                 </div>
               </li>;

@@ -1,3 +1,4 @@
+import { stopTagKey, type StopTags } from '../../utils/stopTags';
 import type { BusLine } from '../../types';
 import type { EditorDraft, RouteSubmissionItem } from '../../utils/routeEditClient';
 import { renameStationOnLine, stationStopMatches, type StationToRename } from '../../utils/stationRename';
@@ -8,6 +9,7 @@ export type StationDraft = {
   localId: string;
   station: StationToRename;
   newName: string;
+  tags?: StopTags;
   reason: string;
   photos: string[];
   cities: { city: string; directions: number }[];
@@ -25,7 +27,7 @@ export type CitySubmission = {
   stepIds: Set<string>;
   stationBaselines: Map<string, BusLine>;
 };
-type Rename = { station: StationToRename; name: string; aliases: string[]; city: string; reason: string };
+type Rename = { tags?: StopTags; station: StationToRename; name: string; aliases: string[]; city: string; reason: string };
 
 const cityKey = (city: string) => city.trim().replace(/市$/, '');
 const unique = (values: string[]) => [...new Set(values)];
@@ -45,7 +47,7 @@ function renameLine(line: BusLine, rename: Rename, original?: BusLine) {
   const oldStops = original?.via_stops?.filter(stop =>
     stationStopMatches(stop, stopNameKey(rename.station.name), rename.station.location)) ?? [];
   const indices = (line.via_stops ?? []).flatMap((stop, index) => {
-    if (stop.name === rename.name) return [];
+    if (stop.name === rename.name && (!rename.tags || stopTagKey(stop) === stopTagKey(rename.tags))) return [];
     const named = keys.some(key => stationStopMatches(stop, key, rename.station.location));
     const samePosition = oldStops.some(old => distanceMeters(
       [old.location.lng, old.location.lat], [stop.location.lng, stop.location.lat],
@@ -53,7 +55,8 @@ function renameLine(line: BusLine, rename: Rename, original?: BusLine) {
     return named || samePosition ? [index] : [];
   });
   if (!indices.length) return line;
-  const updated = renameStationOnLine(line, indices, rename.name);
+  const updated = renameStationOnLine(line, indices, rename.name, rename.tags,
+    Boolean(rename.tags && rename.name === rename.station.name.replace(/[（(]公交(?:车)?站[）)]$/, '').trim()));
   if (updated.name.length > 200) throw Error(`「${line.name}」更名后超过 200 字，请缩短站名。`);
   return updated;
 }
@@ -81,7 +84,7 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
       // The API uses the source ID to lock the exact direction until approval.
       const original = workspace?.collectedOriginal;
       const coreFieldsSame = Boolean(original) && (
-        ['name', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures', 'suspended'] as const
+        ['name', 'busCategory', 'stopMode', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures', 'suspended'] as const
       ).every(key => JSON.stringify(line[key] || null) === JSON.stringify(original![key] || null));
       if (original && action !== 'delete' && !workspace.manuallyEdited && coreFieldsSame) {
         throw Error(`「${line.name}」与原网络采集数据没有实质区别（仅添加备注不予提交），请修改线路走向、站点、运营时间或状态后再提交。`);
@@ -91,6 +94,7 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
           && (line.via_stops ?? []).every((stop, i) => {
             const orig = original.via_stops?.[i];
             return orig
+              && stopTagKey(stop) === stopTagKey(orig)
               && stopNameKey(stop.name) === stopNameKey(orig.name)
               && Math.round(stop.location.lng * 1e5) === Math.round(orig.location.lng * 1e5)
               && Math.round(stop.location.lat * 1e5) === Math.round(orig.location.lat * 1e5);
@@ -141,7 +145,7 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
       const related = history.filter(rename => rename.city === cityKey(city)
         && stationStopMatches({ name: rename.station.name, location: rename.station.location },
           stopNameKey(draft.station.name), draft.station.location));
-      const rename: Rename = { station: draft.station, name: draft.newName, aliases: related.map(change => change.name), city: cityKey(city), reason: draft.reason };
+      const rename: Rename = { tags: draft.tags, station: draft.station, name: draft.newName, aliases: related.map(change => change.name), city: cityKey(city), reason: draft.reason };
       history.push(rename);
       const sourceByTarget = new Map<string, BusLine>();
       for (const entry of lines) {
@@ -166,9 +170,10 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
     group.items = group.items.filter(item => {
       const before = item.target && group.stationBaselines.get(item.target);
       return !before || before.name !== item.line.name
-        || before.via_stops?.some((stop, index) => stop.name !== item.line.via_stops?.[index]?.name);
+        || before.via_stops?.some((stop, index) => stop.name !== item.line.via_stops?.[index]?.name
+          || stopTagKey(stop) !== stopTagKey(item.line.via_stops?.[index] ?? {}));
     });
-    if (group.photos.length > 5) throw Error(`${city}的站名修改最多共用 5 张证明图片。`);
+    if (group.photos.length > 5) throw Error(`${city}的站点修改最多共用 5 张证明图片。`);
     if (group.items.some(item => item.reason.length > 2000 || (item.photos?.length ?? 0) > 5))
       throw Error(`${city}有方向合并后的理由或图片超过上限。`);
   }

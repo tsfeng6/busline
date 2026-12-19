@@ -107,3 +107,36 @@ test('public direction notes survive submission and review while local notes sta
   assert.equal(lineHash(cleared), lineHash(original));
   assert.throws(() => normalizeProposedRoute('广州', { ...original, routeNote: '字'.repeat(31) }), /30 字/);
 });
+
+import { compareLine, normalizeProposedRoute } from '../src/server/routeEditBaseline';
+import { rebuildCollectedLine } from '../src/server/collectedLine';
+import { taggedSubmission } from '../src/utils/stopTags';
+import { reviewStopDiff } from '../src/features/review/reviewStopDiff';
+import { newDrawing, projectStopsOntoPath } from '../src/features/editor/redrawRoad';
+
+test('station-only type changes survive the workspace, road planning, review and collected replacement', () => {
+  const draft = { ...station, newName: station.station.name, tags: { stopType: 'timed' as const, timedNote: '仅工作日' } };
+  const group = buildWorkspaceSubmission([{ type: 'station', draft }], plans).get('广州')!;
+  assert.equal(group.items.length, 1);
+  const line = group.items[0].line;
+  assert.equal(line.name, original.name);
+  assert.equal(line.via_stops![1].stopType, undefined);
+  assert.deepEqual(compareLine(original, line, 'target').fields, ['stops']);
+  const tagged = taggedSubmission(line);
+  assert.equal(tagged.busCategory, '城市城乡公交');
+  assert.equal(tagged.stopMode, '逢站必停');
+  assert.equal(tagged.via_stops![1].stopType, 'standard');
+  const rebuilt = rebuildCollectedLine(normalizeProposedRoute('广州', tagged), original.id, 'hash');
+  const drawing = newDrawing(rebuilt, 'copy');
+  const projected = projectStopsOntoPath(drawing.via_stops!, original.path);
+  assert.equal(projected[0].timedNote, '仅工作日');
+  const next = structuredClone(line);
+  next.via_stops![0].timedNote = '仅周末';
+  assert.deepEqual(compareLine(line, next, 'target').fields, ['stops']);
+  assert.equal(reviewStopDiff(line, next, false)[0].change, 'changed');
+  assert.equal(compareLine(next, next, 'target').kind, 'unchanged');
+  const reset = renameStationOnLine(next, [0], draft.newName, { stopType: 'standard' });
+  assert.equal(reset.via_stops![0].timedNote, undefined);
+  assert.equal(compareLine(original, reset, 'target').kind, 'unchanged');
+  assert.throws(() => taggedSubmission({ ...line, via_stops: [{ stopType: 'invalid' }] }));
+});

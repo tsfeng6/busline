@@ -100,7 +100,7 @@ export function MapSelectionCard({
 
           {routeEditorEnabled && selectedStop && selectedStop.isBusStop !== false
             && (selectedStop.location || selectionPos) && (selectedStop.city || currentCity) !== '全国' && (
-            <button type="button" aria-label="修改站名" title="修改站名"
+            <button type="button" aria-label="修改站点" title="修改站点"
               onClick={() => {
                 if (!signedIn) { openSignIn(); return; }
                 const location = selectedStop.location ? getLatLng(selectedStop.location) : selectionPos;

@@ -1,3 +1,4 @@
+import { stopTagKey } from '../utils/stopTags';
 import { normalizeRouteDepartures } from '../utils/routeDepartures';
 import { createHash } from 'node:crypto';
 import { readFile, readlink, stat } from 'node:fs/promises';
@@ -28,7 +29,11 @@ export function fingerprints(line: BusLine): Fingerprints {
   return {
     name: hash(key(line.name)),
     geometry: hash(line.path.map(([lng, lat]) => [coordinate(lng), coordinate(lat)])),
-    stops: hash((line.via_stops ?? []).map(stop => [key(stop.name || ''), coordinate(stop.location.lng), coordinate(stop.location.lat)])),
+    stops: hash((line.via_stops ?? []).map(stop => {
+      const tag = stopTagKey(stop);
+      // Preserve the existing fingerprint of standard stops.
+      return [key(stop.name || ''), coordinate(stop.location.lng), coordinate(stop.location.lat), ...(tag ? [tag] : [])];
+    })),
     schedule: hash([time(line.stime), time(line.etime), (line.scheduleDescription || '').trim(), ...(line.departures?.length ? [line.departures] : []), ...(line.serviceCalendar ? [line.serviceCalendar] : [])]),
     status: hash(line.suspended === true),
     // Keep existing baseline hashes stable for routes without a public note or tags.

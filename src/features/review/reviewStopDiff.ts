@@ -1,3 +1,4 @@
+import { stopTagKey } from '../../utils/stopTags';
 import type { BusLine } from '../../types';
 import { distanceMeters, type Point } from '../../utils/localTransit';
 import { graphFromBusLine, type LatLngPoint } from '../../utils/routeDrawingGraph';
@@ -93,6 +94,7 @@ export function reviewStopDiff(oldLine: BusLine | null, newLine: BusLine | null,
     const left = oldIndex === undefined ? undefined : { stop: before[oldIndex], index: oldIndex };
     const right = newIndex === undefined ? undefined : { stop: after[newIndex], index: newIndex };
     const change = !left ? 'added' : !right ? 'removed' : left.stop.name !== right.stop.name
+      || stopTagKey(left.stop) !== stopTagKey(right.stop)
       || distanceMeters(point(left.stop.location), point(right.stop.location)) > 2 ? 'changed' : 'same';
     const prev = rows.at(-1);
     let fromPrevious: StopChange = change === 'same' ? prev?.change ?? 'same' : change;

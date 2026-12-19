@@ -1,3 +1,4 @@
+import { taggedSubmission } from './stopTags';
 export type WorkspaceIssue = {
   message: string;
   target: 'platform' | 'direction' | 'info' | 'drawing';
@@ -92,6 +93,7 @@ export type ReturnedDraft = ReturnedSource & {
 
 export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'batch' | 'mixed',
   items: RouteSubmissionItem[], contribution: Contribution, revision?: string, signal?: AbortSignal, sharedPhotos: string[] = []) {
+  items = items.map(item => item.action === 'delete' ? item : { ...item, line: taggedSubmission(item.line) });
   const { id } = await routeEditRequest<{ id: string }>('/orders', { method: 'POST', body: { city, mode, revision } }, signal);
   try {
     const entries = items.map(({ photos, ...item }) => ({

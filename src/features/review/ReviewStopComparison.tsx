@@ -1,3 +1,8 @@
+import { STOP_TYPE_LABELS } from '../../utils/cityDatasetV2';
+import { stopTagKey, type StopTags } from '../../utils/stopTags';
+function describe(stop: StopTags) {
+  return [STOP_TYPE_LABELS[stop.stopType ?? 'standard'], stop.stopType === 'timed' && stop.timedNote].filter(Boolean).join(' · ');
+}
 import { useMemo } from 'react';
 import type { BusLine } from '../../types';
 import { reviewStopDiff, type StopChange } from './reviewStopDiff';
@@ -23,10 +28,11 @@ export function ReviewStopComparison({ before, after, checkGeometry }: {
       </span>)}
     </div>}
     <ol className="max-h-80 overflow-y-auto rounded-lg bg-m3-surface">
-      {rows.map(({ before: left, after: right, change, fromPrevious }, i) =>
-        <li key={i} className="grid min-h-8 grid-cols-[minmax(0,1fr)_1.25rem_minmax(0,1fr)] items-center gap-1 px-1.5">
+      {rows.map(({ before: left, after: right, change, fromPrevious }, i) => {
+        const changeTags = stopTagKey(left?.stop ?? {}) !== stopTagKey(right?.stop ?? {});
+        return <li key={i} className="grid min-h-8 grid-cols-[minmax(0,1fr)_1.25rem_minmax(0,1fr)] items-center gap-1 px-1.5">
           <span className="break-words py-1 text-right">
-            {left ? <><span className="text-m3-secondary">{left.index + 1}. </span>{left.stop.name}</> : '—'}
+            {left ? <><span className="text-m3-secondary">{left.index + 1}. </span>{left.stop.name}{changeTags && ' · ' + describe(left.stop)}</> : '—'}
           </span>
           <span className="relative flex h-full items-center justify-center">
             {i > 0 && <span className={`absolute bottom-1/2 top-0 w-0.5 ${styles[fromPrevious].line}`} />}
@@ -36,9 +42,10 @@ export function ReviewStopComparison({ before, after, checkGeometry }: {
             {fromPrevious === 'rerouted' && <span className="sr-only">上一区间改线</span>}
           </span>
           <span className="break-words py-1">
-            {right ? <><span className="text-m3-secondary">{right.index + 1}. </span>{right.stop.name}</> : '—'}
+            {right ? <><span className="text-m3-secondary">{right.index + 1}. </span>{right.stop.name}{changeTags && ' · ' + describe(right.stop)}</> : '—'}
           </span>
-        </li>)}
+        </li>;
+      })}
     </ol>
   </section>;
 }

@@ -1,3 +1,4 @@
+import { stopTags } from '../utils/stopTags';
 import { createHash, randomUUID } from 'node:crypto';
 import type { BusLine } from '../types';
 
@@ -8,6 +9,6 @@ export function rebuildCollectedLine(line: BusLine, originalId: string, hashes: 
   return {
     ...line, id: randomUUID(), collectedBase: { id: originalId, hash },
     sourceQueries: [], scheduleDataVersion: undefined,
-    via_stops: line.via_stops?.map(({ name, location }) => ({ name, location })),
+    via_stops: line.via_stops?.map(stop => ({ name: stop.name, location: stop.location, ...stopTags(stop) })),
   };
 }

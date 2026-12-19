@@ -1,3 +1,4 @@
+import { taggedSubmission } from '../../utils/stopTags';
 import { rebuildCollectedLine } from '../collectedLine';
 import { uploadConsents, submissionConsent } from '../uploadConsent';
 import type { Request, Router } from 'express';
@@ -126,6 +127,13 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
         assertClean(reason, '变更理由');
         if (order.mode === 'batch' && !reason) throw fail(400, '批量新增和修改每条都需要理由。');
         const line = proposed(order.city, input.line);
+        if (input.action !== 'delete' && order.mode !== 'replace' && !(line.suspended && input.target && !line.busCategory && !line.stopMode)) {
+          try {
+            const tagged = taggedSubmission(input.line as BusLine);
+            line.busCategory = tagged.busCategory;
+            line.stopMode = tagged.stopMode;
+          } catch { throw fail(400, '请检查线路和站点标签。'); }
+        }
         const requestedTarget = typeof input.target === 'string' ? input.target : undefined;
         let target = requestedTarget;
         if (requestedTarget && ['edit', 'mixed'].includes(order.mode)) {

@@ -1,3 +1,4 @@
+import { stopTags, type StopTags } from '../../utils/stopTags';
 import type { BusLine } from '../../types';
 import type { AMapNamespace } from '../../types/amap';
 import { distanceMeters, type Point } from '../../utils/localTransit';
@@ -70,7 +71,8 @@ export function roadSearch(sdk: AMapNamespace): Segment {
 // Copy only public service information and stop positions into the new drawing.
 export function newDrawing(line: BusLine, id: string): BusLine {
   const { name, city, routeNote, busCategory, stopMode, stime, etime, scheduleDescription, departures, serviceCalendar, suspended } = line;
-  const via_stops = (line.via_stops ?? []).map(({ name, location }) => ({
+  const via_stops = (line.via_stops ?? []).map(({ name, location, ...tags }) => ({
+    ...stopTags(tags),
     name, location: { lng: roundCoord(location.lng, 5), lat: roundCoord(location.lat, 5) },
   }));
   return structuredClone({
@@ -140,19 +142,20 @@ export function sampleRouteGuidePoints(
  * with human-click coordinate precision (5 decimal places, ~1.1m).
  */
 export function projectStopsOntoPath(
-  stops: ReadonlyArray<{ name: string; location: LatLngPoint }>,
+  stops: ReadonlyArray<StopTags & { name: string; location: LatLngPoint }>,
   plannedPath: readonly Point[],
-): Array<{ name: string; location: LatLngPoint }> {
+): Array<StopTags & { name: string; location: LatLngPoint }> {
   if (!stops.length) return [];
   if (plannedPath.length < 2) {
-    return stops.map(({ name, location }) => ({
+    return stops.map(({ name, location, ...tags }) => ({
+      ...stopTags(tags),
       name,
       location: { lng: roundCoord(location.lng, 5), lat: roundCoord(location.lat, 5) },
     }));
   }
 
   return orderedStopProjection(stops, plannedPath).map(({ lng, lat }, i) => ({
-    name: stops[i].name,
+    name: stops[i].name, ...stopTags(stops[i]),
     location: { lng: roundCoord(lng), lat: roundCoord(lat) },
   }));
 }

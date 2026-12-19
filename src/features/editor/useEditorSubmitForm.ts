@@ -1,3 +1,4 @@
+import { BUS_CATEGORIES, STOP_MODES } from '../../utils/routeTags';
 import { useMemo, useReducer, type Dispatch, type SetStateAction } from 'react';
 import type { BusCategory, StopMode } from '../../utils/routeTags';
 
@@ -21,8 +22,8 @@ const initialSubmitFormState: EditorSubmitFormState = {
   submitCity: '',
   submitLineName: '',
   submitLineNote: '',
-  submitBusCategory: '',
-  submitStopMode: '',
+  submitBusCategory: BUS_CATEGORIES[0],
+  submitStopMode: STOP_MODES[0],
   submitDataSourceText: '',
   submitDataSourceImages: [],
 };

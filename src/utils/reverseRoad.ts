@@ -1,3 +1,4 @@
+import { stopTags } from './stopTags';
 import type { BusLine } from '../types';
 import { stopNameKey } from './stopIdentity';
 import { distanceMeters, type Point } from './localTransit';
@@ -199,7 +200,7 @@ export function applyReverseRoad(draft: EditorDraft, road: Point[], platforms?: 
   if (!opposite || previous < road.length - 1 && length([path[path.length-1], ...road.slice(Math.floor(previous)+1)]) > 60) return false;
   draft.workspace.graph = { nodes, edges, startNodeId: nodes.at(-1)!.id };
   draft.line.path = path;
-  draft.line.via_stops = nodes.map(n => ({ name: n.name, location: n.stationLocation ?? location(point(n)) }));
+  draft.line.via_stops = nodes.map(n => ({ name: n.name, ...stopTags(n), location: n.stationLocation ?? location(point(n)) }));
   return true;
 }
 

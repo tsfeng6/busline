@@ -1,3 +1,4 @@
+import { stopTags, type StopTags } from './stopTags';
 import type { BusLine } from '../types';
 import { fullContestRouteName } from './contestRouteName';
 import { routeFamilyIdentity } from './lineIdentity';
@@ -8,7 +9,7 @@ import type { EditorDraft } from './routeEditClient';
 import { stopNameKey } from './stopIdentity';
 import { createWorkspaceBranch } from './workspaceBranch';
 
-type Stop = { name: string; location: LatLngPoint };
+type Stop = StopTags & { name: string; location: LatLngPoint };
 export type PlatformChoice = Stop & { meters: number; direction: string };
 const meters = (a: LatLngPoint, b: LatLngPoint) => distanceMeters([a.lng, a.lat], [b.lng, b.lat]);
 
@@ -47,7 +48,7 @@ export function reverseDirection(source: EditorDraft, id: string, published: Bus
   const line = draft.line;
   line.path.reverse();
   line.stops = [...(line.stops ?? [])].reverse();
-  line.via_stops = stops.map(({ name, location }) => ({ name, location: { ...location } }));
+  line.via_stops = stops.map(({ name, location, ...tags }) => ({ name, ...stopTags(tags), location: { ...location } }));
   line.start_stop = first;
   line.end_stop = last;
   let graph = graphFromBusLine(line);

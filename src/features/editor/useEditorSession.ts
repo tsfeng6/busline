@@ -1,3 +1,4 @@
+import { BUS_CATEGORIES, STOP_MODES } from '../../utils/routeTags';
 import { useMaintenance } from '../../components/MaintenanceGate';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { useRouteDirections } from '../../components/useRouteDirections';
@@ -391,8 +392,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     editorTarget.originalPoints !== drawnPoints || editorTarget.originalEdges !== drawnEdges
     || scheduleChanged(editorTarget.line)
     || (editorTarget.line.routeNote ?? '') !== submitLineNote.trim()
-    || (editorTarget.line.busCategory ?? '') !== submitBusCategory
-    || (editorTarget.line.stopMode ?? '') !== submitStopMode
+    || (editorTarget.line.busCategory ?? BUS_CATEGORIES[0]) !== submitBusCategory
+    || (editorTarget.line.stopMode ?? STOP_MODES[0]) !== submitStopMode
     || editorTarget.line.name !== submitLineName.trim()
     || editorLineStatus !== (editorTarget.draft?.action === 'delete' ? 'deleted' : editorTarget.line.suspended ? 'suspended' : 'normal')
   ));
@@ -450,8 +451,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     setSubmitCity(entry.city);
     setSubmitLineName(entry.line.name);
     setSubmitLineNote(entry.line.routeNote ?? '');
-    setSubmitBusCategory(entry.line.busCategory ?? '');
-    setSubmitStopMode(entry.line.stopMode ?? '');
+    setSubmitBusCategory(entry.line.busCategory ?? BUS_CATEGORIES[0]);
+    setSubmitStopMode(entry.line.stopMode ?? STOP_MODES[0]);
     setSubmitDataSourceText(entry.reason);
     setSubmitDataSourceImages(entry.photos ?? []);
     loadEditorSchedule(entry.line, entry.workspace?.serviceCalendarDraft);
@@ -804,8 +805,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
         setSubmitCity(draft.city);
         setSubmitLineName(draft.line.name);
         setSubmitLineNote(draft.line.routeNote ?? '');
-        setSubmitBusCategory(draft.line.busCategory ?? '');
-        setSubmitStopMode(draft.line.stopMode ?? '');
+        setSubmitBusCategory(draft.line.busCategory ?? BUS_CATEGORIES[0]);
+        setSubmitStopMode(draft.line.stopMode ?? STOP_MODES[0]);
         loadEditorSchedule(draft.line, draft.workspace?.serviceCalendarDraft);
         setSubmitDataSourceText(draft.reason);
         setSubmitDataSourceImages(draft.photos ?? []);
@@ -951,8 +952,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     setDrawingHint('');
     setShowExitConfirm(false);
     setSubmitLineNote('');
-    setSubmitBusCategory('');
-    setSubmitStopMode('');
+    setSubmitBusCategory(BUS_CATEGORIES[0]);
+    setSubmitStopMode(STOP_MODES[0]);
   };
 
   const activeWorkspace = editorTarget?.draft?.localId;

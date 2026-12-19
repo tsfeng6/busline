@@ -1,3 +1,4 @@
+import { stopTags } from '../../utils/stopTags';
 import { rebuildCollectedLine } from '../collectedLine';
 import { submissionConsent } from '../uploadConsent';
 import type { Router } from 'express';
@@ -133,7 +134,10 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
 
   router.post('/station-rename/preview', route(async (req, res) => {
     const { groups, version } = await stationPlan(req.body);
-    res.json({ version, cities: groups.map(group => ({ city: group.city, directions: group.lines.length })) });
+    const tags = groups.flatMap(group => group.lines.flatMap(({ line, indices }) =>
+      indices.map(index => stopTags(line.via_stops![index]))));
+    const mixed = tags.some(tag => JSON.stringify(tag) !== JSON.stringify(tags[0]));
+    res.json({ version, mixed, tags: mixed ? undefined : tags[0], cities: groups.map(group => ({ city: group.city, directions: group.lines.length })) });
   }));
 
   router.post('/station-rename/workspace', route(async (req, res) => {
