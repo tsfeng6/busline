@@ -1,4 +1,4 @@
-import { STOP_TYPES, STOP_TYPE_LABELS } from '../../utils/cityDatasetV2';
+import { StopTypePicker } from '../../components/StopTypePicker';
 import { stopTagKey, type StopTags } from '../../utils/stopTags';
 import { useEffect, useRef, useState } from 'react';
 import { PencilLine, X } from 'lucide-react';
@@ -68,14 +68,8 @@ export function StationRenameDialog({ station, draft, onClose, onSave }: {
         </label>
         <fieldset disabled={partiallySubmitted || !preview} className="space-y-2">
           <legend className="text-sm font-bold">站点类型</legend>
-          <div className="grid grid-cols-3 gap-2">
-            {STOP_TYPES.map(value => <button key={value} type="button" aria-pressed={type === value}
-              onClick={() => setChoice({ stopType: value, timedNote: value === 'timed' ? selected?.timedNote : undefined })}
-              className={`rounded-xl border px-2 py-2 text-sm font-bold ${type === value
-                ? 'bg-m3-primary text-white border-m3-primary' : 'border-m3-outline-variant'}`}>
-              {STOP_TYPE_LABELS[value]}
-            </button>)}
-          </div>
+          <StopTypePicker value={type} onChange={value =>
+            setChoice({ stopType: value, timedNote: value === 'timed' ? selected?.timedNote : undefined })} />
           {type === 'timed' && <input aria-label="限时停靠说明" maxLength={60} placeholder="限时停靠说明（选填）"
             className="w-full rounded-xl border border-m3-outline-variant bg-m3-surface px-3 py-2 text-sm"
             value={selected?.timedNote ?? ''} onChange={e => setChoice({ stopType: 'timed', timedNote: e.target.value })} />}
