@@ -1,3 +1,4 @@
+import { NICKNAME_LIMIT } from '../../utils/textLimits';
 import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 
 export interface UploadStore {
@@ -23,7 +24,7 @@ export const gatewaySignature = (secret: string, text: string) =>
   createHmac('sha256', secret).update(text).digest('hex');
 
 export const randomDefaultNickname = () =>
-  '巴士玩家' + Array.from({ length: 16 }, () => String(randomInt(0, 10))).join('');
+  '巴士玩家' + Array.from({ length: NICKNAME_LIMIT - '巴士玩家'.length }, () => String(randomInt(0, 10))).join('');
 
 export const publicUrl = (value: string | undefined) => {
   try {

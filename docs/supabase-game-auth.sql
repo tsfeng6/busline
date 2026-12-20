@@ -104,7 +104,11 @@ create function public.update_game_profile(p_display_name text, p_avatar_path te
 returns table (display_name text, avatar_path text, avatar_url text) language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is null then raise exception '请先登录'; end if;
-  if char_length(trim(p_display_name)) not between 2 and 24 then raise exception '昵称须为 2–24 个字'; end if;
+  if char_length(trim(p_display_name)) not between 2 and 15 and not (
+    p_avatar_path is not null and exists (
+      select 1 from public.game_profiles p where p.id = auth.uid() and p.display_name = trim(p_display_name)
+    )
+  ) then raise exception '昵称须为 2–15 个字'; end if;
   if p_avatar_path is not null and p_avatar_path !~ ('^' || auth.uid()::text || '/avatar\.(webp|jpeg)$') then raise exception '头像路径无效'; end if;
   insert into public.game_profiles (id, display_name, avatar_path) values (auth.uid(), trim(p_display_name), p_avatar_path)
   on conflict (id) do update set display_name = excluded.display_name, avatar_path = coalesce(excluded.avatar_path, public.game_profiles.avatar_path), avatar_url = case when excluded.avatar_path is null then public.game_profiles.avatar_url else null end;

@@ -1,3 +1,4 @@
+import { NICKNAME_ERROR, NICKNAME_LIMIT, nicknameSuggestion } from '../../utils/textLimits';
 import { createHash, randomBytes } from 'node:crypto';
 import { accountBackendUrl } from '../../utils/accountBackend';
 import {
@@ -121,7 +122,7 @@ export async function handleWechatGateway(
       );
       const info = await response.json();
       return {
-        nickname: String(info.nickname || '').replace(/\s/g, '').slice(0, 24) || randomDefaultNickname(),
+        nickname: nicknameSuggestion(String(info.nickname || '').replace(/\s/g, '')) || randomDefaultNickname(),
         avatarUrl: /^https:\/\//.test(String(info.headimgurl || '')) ? String(info.headimgurl) : '',
       };
     } catch {
@@ -200,18 +201,19 @@ export async function handleWechatGateway(
       if (!row) throw fail(400, '注册链接无效或已过期。');
       const rawNick = String(row.nickname || '').trim();
       return json({
-        nickname: rawNick && rawNick !== '巴士玩家' ? rawNick : randomDefaultNickname(),
+        nickname: rawNick && rawNick !== '巴士玩家' ? nicknameSuggestion(rawNick) : randomDefaultNickname(),
         avatarUrl: String(row.avatar_url || ''),
       });
     }
     if (request.method === 'POST') {
       const input = await jsonBody(request, 300000);
       const accountName = String(input.accountName || '').trim();
-      const displayName = (String(input.displayName || '').trim() || randomDefaultNickname()).slice(0, 24);
+      const displayName = String(input.displayName || '').trim() || randomDefaultNickname();
       const password = String(input.password || '');
       const avatarData = input.avatarData === undefined ? '' : String(input.avatarData);
       if (!/^1[3-9]\d{9}$/.test(accountName)) throw fail(400, '请输入有效的 11 位手机号作为登录账号。');
-      if (displayName.length < 2 || password.length < 8 || password.length > 128) {
+      if (displayName.length < 2 || displayName.length > NICKNAME_LIMIT) throw fail(400, NICKNAME_ERROR);
+      if (password.length < 8 || password.length > 128) {
         throw fail(400, '请填写昵称和至少 8 位密码。');
       }
       const rows = await admin(

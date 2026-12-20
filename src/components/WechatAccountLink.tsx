@@ -1,3 +1,4 @@
+import { NICKNAME_LIMIT, nicknameSuggestion } from '../utils/textLimits';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -177,7 +178,7 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
   };
   const chooseAvatar = (file?: File | null) => { if (!file) return; if (!file.type.startsWith('image/')) { setMessage('请选择图片文件。'); return; } setAvatar(file); setAvatarPreview(URL.createObjectURL(file)); setMessage(''); };
   useEffect(() => () => { if (avatarPreview) URL.revokeObjectURL(avatarPreview); }, [avatarPreview]);
-  useEffect(() => { if (!registrationToken) return; void fetch(`${gateway}/wechat/registration?token=${encodeURIComponent(registrationToken)}`, { credentials: 'include' }).then(async response => { const body = await response.json(); if (!response.ok) throw Error(body.error); setName(body.nickname || '巴士玩家'); }).catch((error: any) => setMessage(error.message || '注册链接无效或已过期。')); }, [registrationToken]);
+  useEffect(() => { if (!registrationToken) return; void fetch(`${gateway}/wechat/registration?token=${encodeURIComponent(registrationToken)}`, { credentials: 'include' }).then(async response => { const body = await response.json(); if (!response.ok) throw Error(body.error); setName(nicknameSuggestion(body.nickname || '巴士玩家')); }).catch((error: any) => setMessage(error.message || '注册链接无效或已过期。')); }, [registrationToken]);
 
   useEffect(() => {
     if (!account) {
@@ -327,7 +328,7 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
       </div>
       <div className="w-full space-y-2.5">
         <input aria-label="手机号" autoComplete="tel" type="tel" inputMode="numeric" maxLength={11} value={accountName} onChange={event => setAccountName(event.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="手机号（11 位，用于登录）" className={fieldClass} />
-        <input aria-label="昵称" value={name} maxLength={24} onChange={event => setName(event.target.value)} placeholder="昵称（支持中文，2–24 字）" className={fieldClass} />
+        <input aria-label="昵称" value={name} maxLength={NICKNAME_LIMIT} onChange={event => setName(event.target.value)} placeholder="昵称（支持中文，2–15 字）" className={fieldClass} />
         <input type="password" aria-label="设置密码" autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} placeholder="设置密码（至少 8 位）" className={fieldClass} />
         <input type="password" aria-label="确认密码" autoComplete="new-password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} placeholder="再次输入密码" className={fieldClass} />
         <button disabled={!!busy} onClick={() => void register()} className={primaryBtnClass}>{busyLabel('注册并登录', 'register')}</button>
@@ -389,12 +390,12 @@ export function WechatAccountLink({ account, accessToken, authLoading, hideTrigg
         </div>
         <div className="space-y-3">
           <label className="block space-y-1.5">
-            <span className="text-xs font-bold text-slate-600">展示昵称</span>
+            <span className="text-xs font-bold text-slate-600">展示昵称（2–15 字）</span>
             <input
               value={name}
               onChange={event => setName(event.target.value)}
               placeholder={account.displayName}
-              maxLength={24}
+              maxLength={NICKNAME_LIMIT}
               className={fieldClass}
             />
           </label>

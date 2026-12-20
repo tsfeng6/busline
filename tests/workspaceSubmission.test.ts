@@ -105,7 +105,9 @@ test('public direction notes survive submission and review while local notes sta
   assert.equal(cleared.routeNote, undefined);
   assert.deepEqual(compareLine(approved, cleared, 'target').fields, ['routeNote']);
   assert.equal(lineHash(cleared), lineHash(original));
-  assert.throws(() => normalizeProposedRoute('广州', { ...original, routeNote: '字'.repeat(31) }), /30 字/);
+  const fullNote = '字'.repeat(100);
+  assert.equal(normalizeProposedRoute('广州', { ...original, routeNote: fullNote }).routeNote, fullNote);
+  assert.throws(() => normalizeProposedRoute('广州', { ...original, routeNote: fullNote + '字' }), /100 字/);
 });
 
 import { compareLine, normalizeProposedRoute } from '../src/server/routeEditBaseline';

@@ -865,3 +865,27 @@ test('contest question scope, nearby choices and diagram layers follow server ru
   assert.ok(basemap?.includes('M0 314L1000 314'));
   assert.equal((basemap?.match(/M/g) ?? []).length, 12002);
 });
+
+test('nickname limit applies to new names and permits unchanged legacy names for avatar updates', async () => {
+ const {store} = fixture();
+ const accountEnv = {...env, SUPABASE_URL:'https://project.supabase.co', SUPABASE_ANON_KEY:'test-key'};
+ const id = '00000000-0000-0000-0000-000000000001';
+ const legacy = '旧'.repeat(20);
+ const upstream: typeof fetch = async (url, init) => {
+   const path = new URL(String(url)).pathname;
+   if (path.endsWith('/current_game_profile')) return Response.json([{id,display_name:legacy}]);
+   if (path.endsWith('/update_game_profile')) return Response.json([{id,display_name:JSON.parse(String(init?.body)).p_display_name}]);
+   return Response.json({id});
+ };
+ const update = async (displayName:string, avatarData?:string) => handleAccountGateway(new Request('https://gateway.example/game-profile', {
+   method:'POST', headers:{Origin:'https://busline.cc', Authorization:'Bearer test-session','Content-Type':'application/json'},
+   body:JSON.stringify({displayName,avatarData}),
+ }), accountEnv, store, upstream);
+ assert.equal((await update('字'.repeat(15))).status,200);
+ assert.equal((await update('字'.repeat(16))).status,400);
+ const avatar = 'data:image/webp;base64,' + Buffer.alloc(80).toString('base64');
+ assert.equal((await update('新'.repeat(20),avatar)).status,400);
+ assert.equal((await update(legacy,avatar)).status,200);
+ const {randomDefaultNickname} = await import('../src/server/accountGateway/httpHelpers');
+ assert.equal(randomDefaultNickname().length,15);
+});

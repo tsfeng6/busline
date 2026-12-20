@@ -1,3 +1,4 @@
+import { ROUTE_NOTE_LIMIT } from './textLimits';
 import type { BusLine } from '../types';
 import {
   isDirectionId,
@@ -267,7 +268,7 @@ export function normalizeCityDatasetV2(input: unknown): CityDatasetV2 {
       throw new Error(`v2 快照混入其他城市线路：${routeCity}`);
     }
     const routeNote = typeof item.routeNote === 'string' ? item.routeNote.trim() : '';
-    if (routeNote.length > 30) throw new Error('线路备注最多 30 字。');
+    if (routeNote.length > ROUTE_NOTE_LIMIT) throw new Error(`线路备注最多 ${ROUTE_NOTE_LIMIT} 字。`);
     const busCategory = normalizeBusCategory(item.busCategory);
     const stopMode = normalizeStopMode(item.stopMode);
     if (item.busCategory !== undefined && item.busCategory !== '' && !busCategory) throw new Error('巴士类别无效。');

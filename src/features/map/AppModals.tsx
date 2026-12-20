@@ -1,3 +1,4 @@
+import { ROUTE_NOTE_LIMIT } from '../../utils/textLimits';
 import React, { Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
@@ -255,10 +256,10 @@ export function AppModals({
 
               {editorPage && (
                 <div className="flex flex-col gap-1">
-                  <label htmlFor="route-note" className="text-[10px] font-bold text-slate-400">线路备注（选填，最多 30 字）</label>
+                  <label htmlFor="route-note" className="text-[10px] font-bold text-slate-400">线路备注（选填，最多 {ROUTE_NOTE_LIMIT} 字）</label>
                   <input
                     type="text"
-                    maxLength={30}
+                    maxLength={ROUTE_NOTE_LIMIT}
                     id="route-note"
                     aria-describedby="route-note-hint"
                     placeholder="例如：仅周末及节假日运营"

@@ -1,3 +1,4 @@
+import { NICKNAME_ERROR, NICKNAME_LIMIT } from '../../utils/textLimits';
 import { accountBackendUrl } from '../../utils/accountBackend';
 import { drawContestQuestion } from '../../utils/contestDrawing';
 import { contestPrompts, contestRules, contests } from '../../utils/contestRules';
@@ -371,13 +372,13 @@ export async function handleGameGateway(
     if (!/^\+[1-9]\d{7,14}$/.test(phone) || !/^\d{4,10}$/.test(token)) {
       throw fail(400, '手机号或验证码无效。');
     }
+    if (displayName && (displayName.length < 2 || displayName.length > NICKNAME_LIMIT)) throw fail(400, NICKNAME_ERROR);
     const data = await supabase('/auth/v1/verify', {
       method: 'POST',
       body: JSON.stringify({ phone, token, type: 'sms' }),
     });
     const auth = 'Bearer ' + data.access_token;
     if (displayName) {
-      if (displayName.length < 2 || displayName.length > 24) throw fail(400, '昵称须为 2–24 个字。');
       await transport(base + '/rest/v1/rpc/update_game_profile', {
         method: 'POST',
         headers: { apikey: env.SUPABASE_ANON_KEY!, Authorization: auth, 'Content-Type': 'application/json' },
@@ -400,7 +401,11 @@ export async function handleGameGateway(
     const input = await jsonBody(request, 300000);
     const displayName = String(input.displayName || '').trim();
     const avatarData = input.avatarData === undefined ? undefined : String(input.avatarData);
-    if (displayName.length < 2 || displayName.length > 24) throw fail(400, '昵称须为 2–24 个字。');
+    if (displayName.length < 2 || displayName.length > NICKNAME_LIMIT) {
+      // Allow an avatar-only edit for an existing legacy nickname.
+      if (!avatarData || displayName.length <= NICKNAME_LIMIT || displayName.length > 24
+        || (await authenticatedProfile(bearer)).displayName !== displayName) throw fail(400, NICKNAME_ERROR);
+    }
     const user = await supabase('/auth/v1/user', {}, true);
     let avatarPath: string | null = null;
     checkAccountBan(String(user.id));

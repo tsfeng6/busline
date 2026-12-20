@@ -1,3 +1,4 @@
+import { ROUTE_NOTE_LIMIT } from './textLimits';
 import { normalizeServiceCalendar } from './routeServiceCalendar';
 import { normalizeRouteDepartures } from './routeDepartures';
 import { normalizeBusCategory, normalizeStopMode } from './routeTags';
@@ -88,7 +89,7 @@ export function normalizeCityDataset(input: any): CityDataset {
     if (line.city && cityDataKey(line.city) !== cityDataKey(input.city)) throw new Error('快照混入其他城市线路。');
     const name = text(line.name);
     const routeNote = typeof line.routeNote === 'string' ? line.routeNote.trim() : '';
-    if (routeNote.length > 30) throw Error('线路备注最多 30 字。');
+    if (routeNote.length > ROUTE_NOTE_LIMIT) throw Error(`线路备注最多 ${ROUTE_NOTE_LIMIT} 字。`);
     const busCategory = normalizeBusCategory(line.busCategory);
     const stopMode = normalizeStopMode(line.stopMode);
     if (line.busCategory !== undefined && line.busCategory !== '' && !busCategory) throw Error('巴士类别无效。');
