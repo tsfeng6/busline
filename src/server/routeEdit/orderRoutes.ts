@@ -164,13 +164,16 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
         const source = input.source;
         if (source !== undefined) {
           const previous = returnedItem(source?.orderId, source?.itemId, user);
+          const saved = JSON.parse(previous.line);
+          const originalId = saved.collectedBase?.id ?? saved.id;
           if (
             previous.city !== order.city
             || (previous.target
-              ? baseline.findReturnedTarget(catalog, previous.target, previous.before) !== target || !target
+              ? !target || baseline.returnedDraftTarget(catalog, previous.target, previous.before, originalId,
+                { id: line.id, base: input.base }) !== target
               : Boolean(target))
           ) {
-            throw fail(409, '原线路已更新，请重新打开退回的线路。');
+            throw fail(409, '提交 #' + item.slice(0,8).toUpperCase() + '「' + line.name + '」无法匹配退回的原方向，请重新核对。工作区修改已保留。');
           }
           if (one(
             'SELECT 1 FROM edit_resubmission_items WHERE order_id=? AND source_order=? AND source_item=? AND item_id!=?',
@@ -193,11 +196,11 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
           const originalName = pool?.line.name ?? catalog.byTarget.get(delta.target)?.name;
           if (pool) {
             if (typeof input.base === 'string' && input.base !== pool.hash) {
-              throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
+              throw fail(409, '提交 #' + item.slice(0,8).toUpperCase() + '「' + line.name + '」方向版本已更新，请重新核对。工作区修改已保留。');
             }
             delta = compareLine(pool.line, line, delta.target, action);
           } else if (typeof input.base === 'string' && delta.before && input.base !== delta.before) {
-            throw fail(409, '该线路已有新的待审修改，请重新打开线路后再提交。');
+            throw fail(409, '提交 #' + item.slice(0,8).toUpperCase() + '「' + line.name + '」方向版本已更新，请重新核对。工作区修改已保留。');
           }
           if (
             order.mode !== 'batch'

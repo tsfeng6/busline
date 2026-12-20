@@ -302,7 +302,7 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
     }
     // Target identifiers depend on the published part order. Match the original
     // direction by its saved fingerprint when its identifier has moved.
-    const target = row.target ? baseline.findReturnedTarget(catalog, row.target, row.before) : undefined;
+    const target = row.target ? baseline.returnedDraftTarget(catalog, row.target, row.before, line.id) : undefined;
     const folder = join(evidenceRoot, row.order_id);
     let photos: string[] = [];
     try {
@@ -330,7 +330,9 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
       revision: target ? catalog.revision : undefined,
       reason: row.reason,
       photos,
-      rejectionReason: row.decision,
+      rejectionReason: target && base && row.before && row.before !== base
+        ? [row.decision, '原方向已更新，请核对后再提交。'].filter(Boolean).join(' · ')
+        : row.decision,
       source: { orderId: id, itemId: item },
     });
   }));

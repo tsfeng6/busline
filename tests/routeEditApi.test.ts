@@ -952,6 +952,68 @@ test('pending route edits share an edit pool and later submissions supersede old
   }
 });
 
+test('returned collected edits follow the same direction after a metadata publication moves its target', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'route-edit-mixed-revision-'));
+  const city = join(root, 'release', 'city-data', 'v2', '上海');
+  await mkdir(city, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  const original = { ...baseLine, id: 'BLD_0123456789ABCDEF' };
+  const other: BusLine = { ...baseLine, id: 'test-route-2', name: '2路(甲--乙)' };
+  await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [original, other] }));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => ({ id: ids.author, nickname: 'author' })));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const request = (path: string, method = 'GET', body?: unknown) =>
+    fetch(`http://127.0.0.1:${address.port}/route-editor${path}`, {
+      method, headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    const lineUrl = '/line?' + new URLSearchParams({ city: '上海', id: original.id, name: baseLine.name });
+    const opened = await request(lineUrl).then(r => r.json());
+    const create = async () => (await request('/orders', 'POST', {city:'上海', mode:'mixed'}).then(r => r.json())).id;
+    const rejected = await create();
+    const item = randomUUID();
+    assert.equal((await request(`/orders/${rejected}/items/${item}`, 'PUT', {
+      line: { ...opened.line, stime:'06:10' }, target:opened.target, base:opened.baseHash, roadVerified:true,
+    })).status, 200);
+    assert.equal((await request(`/orders/${rejected}/submit`, 'POST', consent)).status, 200);
+    const db = new DatabaseSync(join(root, 'route-edits.sqlite'));
+    try {
+      db.prepare("UPDATE edit_orders SET state='rejected' WHERE id=?").run(rejected);
+      db.prepare('DELETE FROM edit_pool WHERE order_id=?').run(rejected);
+    } finally { db.close(); }
+    const url = `/returned-drafts/${rejected}/${item}`;
+    const before = await request(url).then(r => r.json());
+    assert.equal(before.fromCollected, true);
+    await writeFile(join(city, 'latest.json'), JSON.stringify({city:'上海市', lines:[other, {...original, routeNote:'新备注'}]}));
+    const latest = await request(lineUrl).then(r => r.json());
+    const draft = await request(url).then(r => r.json());
+    assert.notEqual(before.target, latest.target);
+    assert.notEqual(before.base, latest.baseHash);
+    assert.equal(draft.target, latest.target);
+    assert.equal(draft.base, latest.baseHash);
+    assert.equal(draft.line.id, original.id);
+    assert.equal(draft.line.stime, '06:10');
+    const retry = await create();
+    const path = `/orders/${retry}/items/${randomUUID()}`;
+    const body = {source:draft.source, line:{...draft.line, routeNote:'新备注'}, roadVerified:true, target:draft.target};
+    assert.equal((await request(path, 'PUT', body)).status, 409);
+    assert.equal((await request(path, 'PUT', {...body, base:before.base})).status, 409);
+    const wrong = await request('/line?' + new URLSearchParams({city:'上海',id:other.id,name:other.name})).then(r => r.json());
+    assert.equal((await request(path, 'PUT', {...body, line:other, target:wrong.target, base:wrong.baseHash})).status, 409);
+    assert.equal((await request(path, 'PUT', {...body, target:before.target, base:draft.base})).status, 200);
+    assert.equal((await request(`/orders/${retry}/submit`, 'POST', consent)).status, 200);
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('mixed drafts submit after an unrelated city update using their line base', async () => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-mixed-revision-'));
   const city = join(root, 'release', 'city-data', 'v2', '上海');

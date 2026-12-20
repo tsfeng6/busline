@@ -1,3 +1,4 @@
+import { isDirectionId } from '../utils/buslineIds';
 import { stopTagKey } from '../utils/stopTags';
 import { normalizeRouteDepartures } from '../utils/routeDepartures';
 import { createHash } from 'node:crypto';
@@ -243,6 +244,21 @@ export class RouteEditBaseline {
     if (!before) return undefined;
     const candidates = [...catalog.byTarget.values()].filter(entry => entry.hashes && hash(entry.hashes) === before);
     return candidates.length === 1 ? candidates[0].target : undefined;
+  }
+
+  // A returned edit may have been reopened on a newer pending version. Publishing
+  // it can change both the shard position and the original rejection fingerprint.
+  // Only the draft flow may follow the stored direction ID across versions.
+  returnedDraftTarget(catalog: Catalog, target: string, before: string, originalId: string,
+    retry?: { id: string; base: unknown }) {
+    if (catalog.byTarget.has(target) || !isDirectionId(originalId)) {
+      return this.findReturnedTarget(catalog, target, before);
+    }
+    const matches = catalog.byId.get(originalId);
+    if (matches?.length !== 1) return undefined;
+    // writeItems checks this base against the live pool or published line.
+    if (retry && (retry.id !== originalId || typeof retry.base !== 'string' || !retry.base)) return undefined;
+    return matches[0].target;
   }
 
   findSubmittedTarget(catalog: Catalog, target: string, id: string, before: unknown): string | undefined {
