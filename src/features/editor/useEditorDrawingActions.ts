@@ -18,7 +18,7 @@ import {
   type DrawnEdge,
   type DrawnNode,
 } from '../../utils/routeDrawingGraph';
-import { bindDrawingPointerEvents, drawingNodeAt } from './drawingPointer';
+import { bindDrawingPointerEvents, drawingNodeAt, TOUCH_NODE_RADIUS } from './drawingPointer';
 import type { DrawingHistoryEntry, DrawingMenuSelection, DrawingSubMode } from './drawingState';
 import { pickStation, type MapPick } from './EditorMapPick';
 import { useDrawingLayer, type DrawingGroup } from './useDrawingLayer';
@@ -400,9 +400,30 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
     return true;
   };
 
+  // Handle near misses before the map converts a tap into a new snapped stop.
+  const touchHandledUntil = useRef(0);
   const drawingPointerActions = {
+    touchTap: (event: PointerEvent, surface: HTMLDivElement) => {
+      const map = mapRef.current;
+      if (!map || stationMoveId.current || Date.now() < suppressStationMoveClick.current) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('button, input, a, [role="button"]')) return;
+      const bounds = surface.getBoundingClientRect();
+      const points = drawnPointsRef.current;
+      const node = drawingNodeAt(points, target?.closest('[data-drawing-point]')?.getAttribute('data-drawing-point') ?? null,
+        { x: event.clientX - bounds.left, y: event.clientY - bounds.top },
+        point => map.lngLatToContainer([point.lng, point.lat]), TOUCH_NODE_RADIUS);
+      if (!node) return;
+      handleDrawingNodeClick(points.indexOf(node));
+      // Ignore both the SDK click and the browser's compatibility click for this tap only.
+      touchHandledUntil.current = Date.now() + 500;
+      suppressStationMoveClick.current = touchHandledUntil.current;
+    },
     openMenu: openDrawingContextMenu,
-    press: startStationHold,
+    press: (event: PointerEvent, surface: HTMLDivElement) => {
+      if (suppressStationMoveClick.current === touchHandledUntil.current) suppressStationMoveClick.current = 0;
+      startStationHold(event, surface);
+    },
     move: trackStationPointer,
     release: finishStationHold,
     cancel: cancelStationMove,
@@ -425,6 +446,7 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
     }
     return bindDrawingPointerEvents(window, surface, {
       openMenu: (...args) => drawingPointerActionsRef.current.openMenu(...args),
+      touchTap: (...args) => drawingPointerActionsRef.current.touchTap(...args),
       press: (...args) => drawingPointerActionsRef.current.press(...args),
       move: event => drawingPointerActionsRef.current.move(event),
       release: event => drawingPointerActionsRef.current.release(event),

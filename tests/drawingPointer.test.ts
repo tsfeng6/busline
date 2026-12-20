@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { bindDrawingPointerEvents, drawingNodeAt } from '../src/features/editor/drawingPointer';
+import { bindDrawingPointerEvents, drawingNodeAt, TOUCH_NODE_RADIUS } from '../src/features/editor/drawingPointer';
 
 function fixture() {
   const input = new EventTarget();
@@ -9,13 +9,14 @@ function fixture() {
   const outside = new EventTarget();
   const calls: string[] = [];
   const unbind = bindDrawingPointerEvents(input as unknown as Window, surface as unknown as HTMLDivElement, {
+    touchTap: () => calls.push('tap'),
     openMenu: event => { event.preventDefault(); calls.push('menu'); return true; },
     press: () => calls.push('press'), move: () => calls.push('move'), release: () => calls.push('release'),
     cancel: () => calls.push('cancel'), lost: () => calls.push('lost'), leave: () => calls.push('leave'), click: () => calls.push('click'),
   });
-  function emit(type: string, button = 2, x = 10, target = surface) {
+  function emit(type: string, button = 2, x = 10, target = surface, pointerType = "mouse", isPrimary = true) {
     const event = Object.assign(new Event(type, { cancelable: true }), {
-      button, pointerId: 1, clientX: x, clientY: 10, composedPath: () => [target, input],
+      button, pointerType, isPrimary, pointerId: isPrimary ? 1 : 2, clientX: x, clientY: 10, composedPath: () => [target, input],
     });
     input.dispatchEvent(event);
     return event;
@@ -94,5 +95,36 @@ test('a second right-click at the same location still opens the menu after a fal
     emit('contextmenu');
   }
   assert.deepEqual(calls, ['menu', 'menu']);
+  unbind();
+});
+
+test('touch picks the nearest existing drawing node without merging same-name platforms', () => {
+  const nodes = [0, 36].map(x => ({ id: String(x), lng: x, lat: 0, name: '青岛大学', isStop: true }));
+  const at = (x: number, marker: string | null = null) => drawingNodeAt(nodes, marker, { x, y: 0 },
+    node => ({ x: node.lng, y: node.lat }), TOUCH_NODE_RADIUS);
+  assert.equal(at(-21), nodes[0]);
+  assert.equal(at(19), nodes[1]);
+  assert.equal(at(19, '0'), nodes[0]);
+  assert.equal(at(59), undefined);
+});
+
+test('only a single finger tap triggers touch picking, not pan, pinch, cancel or pen', () => {
+  const { emit, calls, unbind } = fixture();
+  const touch = (type: string, x = 10, primary = true) => emit(type, 0, x, undefined, 'touch', primary);
+  touch('pointerdown');
+  touch('pointerup', 15);
+  assert.equal(calls.filter(call => call === 'tap').length, 1);
+  touch('pointerdown');
+  touch('pointermove', 40);
+  touch('pointerup');
+  touch('pointerdown');
+  touch('pointerdown', 20, false);
+  touch('pointerup');
+  touch('pointerdown');
+  touch('pointercancel');
+  touch('pointerup');
+  emit('pointerdown', 0, 10, undefined, 'pen');
+  emit('pointerup', 0, 10, undefined, 'pen');
+  assert.equal(calls.filter(call => call === 'tap').length, 1);
   unbind();
 });

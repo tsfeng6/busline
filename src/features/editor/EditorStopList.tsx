@@ -83,11 +83,11 @@ export function EditorStopList({
                         }}
                       />
                     )}
-                    <div className="flex items-center gap-2 px-2 py-2 md:py-1.5">
+                    <div className="flex items-center gap-2 px-2 py-2 md:py-1.5 pointer-coarse:gap-0 pointer-coarse:py-0">
                       <button
                         type="button"
                         onClick={() => onFocus(pointIdx)}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left pointer-coarse:min-h-11"
                       >
                         <span
                           className={`relative z-10 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 text-[9px] font-black transition ${
@@ -107,7 +107,7 @@ export function EditorStopList({
                       </button>
                       <button type="button" title="拖到另一站互换站名，也可依次点选两站"
                         aria-label={`选择互换站名 · ${point.name}`} aria-pressed={swapSource === point.id}
-                        className="workspace-control touch-none shrink-0 cursor-grab rounded-lg p-1.5 text-slate-500 hover:bg-white/80 active:cursor-grabbing"
+                        className="workspace-control touch-none shrink-0 pointer-coarse:grid pointer-coarse:size-11 pointer-coarse:place-items-center cursor-grab rounded-lg p-1.5 text-slate-500 hover:bg-white/80 active:cursor-grabbing"
                         onPointerDown={event => {
                           if (event.button !== 0 || !event.isPrimary) return;
                           stopDrag.current = { id: point.id, x: event.clientX, y: event.clientY, moved: false };
@@ -144,7 +144,7 @@ export function EditorStopList({
                         aria-label={'重命名 ' + (point.name || '站点')}
                         title="编辑站点信息"
                         onClick={() => onRename(pointIdx, point.name || '')}
-                        className="shrink-0 rounded-lg p-1.5 text-slate-500 transition hover:bg-white/80 hover:text-m3-primary"
+                        className="shrink-0 pointer-coarse:grid pointer-coarse:size-11 pointer-coarse:place-items-center rounded-lg p-1.5 text-slate-500 transition hover:bg-white/80 hover:text-m3-primary"
                       >
                         <Edit3 size={13} />
                       </button>
