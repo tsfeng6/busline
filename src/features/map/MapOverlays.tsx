@@ -450,7 +450,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
 
       {editorPage && (
         <ErrorBoundary variant="panel" name="线路工作区">
-          <RouteEditPanel
+          <RouteEditPanel directionReference={editor.editorTarget?.directionReference}
           map={mapInstance}
           importCity={cityData.currentCity}
           onImportLines={rows => {
@@ -485,7 +485,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
                 key={editor.editorTarget?.draft?.localId}
                 drawnPoints={drawnPoints}
                 drawnEdges={editor.drawnEdges as DrawnEdge[]}
-                reference={editor.editorTarget?.originalPoints}
+                reference={editor.editorTarget?.directionReference}
                 selectedPointIdx={editor.selectedPointIdx}
                 reversePending={editor.reversePending}
                 pendingPlatforms={editor.pendingPlatforms}

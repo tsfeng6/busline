@@ -1,3 +1,4 @@
+import { directionConflict } from '../../utils/routeDirectionGuard';
 import { EditorGuide } from './EditorGuide';
 import { STOP_TYPE_LABELS } from '../../utils/cityDatasetV2';
 import { UploadGate } from './UploadGate';
@@ -33,8 +34,9 @@ export function RouteEditPanel(props: Parameters<typeof WorkspacePanel>[0]) {
   return <UploadGate key={props.accountId} account={props.accountId} onBack={props.onBack}>{panel}</UploadGate>;
 }
 
-function WorkspacePanel({ map, importCity, onImportLines, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
+function WorkspacePanel({ directionReference, map, importCity, onImportLines, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
   stopCount, stopList, showStops, onShowStops, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onLocateIssue, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
+  directionReference?: import('../../utils/routeDrawingGraph').DrawnNode[];
   map: import('../../types/amap').AMapMap | null;
   importCity: string; onImportLines: (rows: EditorDraft[]) => void;
   collapsed?: boolean; onToggleWorkspace?: () => void;
@@ -161,12 +163,29 @@ function WorkspacePanel({ map, importCity, onImportLines, collapsed, onToggleWor
       </label>}
       {item?.item_id === row.item_id && comparison && <details key={row.item_id} open className="rounded-xl bg-m3-surface-container p-2 text-xs">
         <summary className="cursor-pointer font-bold">线路信息</summary>
+        {directionConflict(comparison.old, comparison.proposed) && <div role="alert" className="my-2 rounded-lg bg-amber-50 p-2 text-amber-900">
+          <strong>疑似方向反转，请核对首末站和走向。</strong>
+          {tab === 'review' && open.canReview !== false && open.order.state === 'pending' && row.kind === 'modified' &&
+            <button className={secondary + ' mt-2'} disabled={busy} onClick={async () => {
+              if (!window.confirm('将按原方向修正待审站序与轨迹。修正后仍需审核，是否继续？')) return;
+              setBusy(true); setMessage('');
+              try {
+                await routeEditRequest('/orders/' + open.order.id + '/items/' + row.item_id + '/direction', {
+                  method: 'PUT', body: { revision: comparison.revision },
+                });
+                await preview(open.order, row);
+                setMessage('已修正方向，请复核后再批准。');
+              } catch (error) { setMessage(errorMessage(error)); }
+              finally { setBusy(false); }
+            }}>修正方向</button>}
+        </div>}
         {comparison.baselineChanged && <p className="mt-1">城市基准已更新。</p>}
         <div className="grid grid-cols-2 gap-4">
           {([['修改前', comparison.old], ['修改后', comparison.proposed]] as const).map(([caption, route]) =>
             <div key={caption} className="mt-2 min-w-0 break-words">
               <strong>{caption}</strong>
               {route ? <><p>{route.name} · {route.via_stops?.length ?? 0} 站{route.suspended ? ' · 停运线路' : ''}</p>
+                {!!route.via_stops?.length && <p>{route.via_stops[0].name} → {route.via_stops.at(-1)?.name}</p>}
                 <OperatingHours align="left" first={route.stime} last={route.etime}
                   description={route.scheduleDescription} departures={route.departures} serviceCalendar={route.serviceCalendar} />
                 {(route.busCategory || route.stopMode) && <p>线路标签：{[route.busCategory, route.stopMode].filter(Boolean).join(' · ')}</p>}
@@ -355,8 +374,8 @@ function WorkspacePanel({ map, importCity, onImportLines, collapsed, onToggleWor
             const active = activeDraftId === draft.localId;
             const issue = draftIssue(draft);
             const changed = draft.workspace?.changed ?? true;
-            const endpoints = draft.workspace?.graph
-              ? drawingRouteEndpoints(draft.workspace.graph)
+            const endpoints = draft.workspace?.graph && (active || draft.workspace.incomplete)
+              ? drawingRouteEndpoints(draft.workspace.graph, active ? directionReference : draft.workspace.directionReference)
               : { start: draft.line.via_stops?.[0]?.name?.trim(), end: draft.line.via_stops?.at(-1)?.name?.trim() };
             const previewId = 'd:' + draft.localId;
             const preview = previews.some(entry => entry.id === previewId);

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { BUS_CATEGORIES } from '../src/utils/routeTags';
 import { formatOperatingTime } from '../src/utils/operatingHours';
 import type { CityDataset } from '../src/utils/cityDataset';
 import {
@@ -146,7 +147,9 @@ export class TransitTilePublisher {
         for (const [key, paths] of tileRoutePaths(line.path, z)) {
           const record = [0, data.city, line.id ?? '', line.name, line.stime ?? '', line.etime ?? '', paths];
           const flags = (line.suspended ? 1 : 0) | (line.departures?.length || line.serviceCalendar?.mode === 'fixed' ? 2 : 0)
-            | (line.serviceCalendar ? 4 : 0);
+            | (line.serviceCalendar ? 4 : 0)
+            // Bits 3..5 are stable category codes, zero for legacy or untagged data.
+            | ((line.busCategory ? BUS_CATEGORIES.indexOf(line.busCategory) + 1 : 0) << 3);
           if (flags) record.push(flags);
           add(key, record);
         }

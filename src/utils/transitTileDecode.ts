@@ -1,3 +1,4 @@
+import { BUS_CATEGORIES } from './routeTags';
 import { MAX_TRANSIT_TILE_BYTES, TRANSIT_TILE_EXTENT, type TransitTileData } from './transitTiles';
 
 /** Bound decoded input and release each JSON record as soon as its packed geometry is copied. */
@@ -28,6 +29,7 @@ export async function decodeTransitTile(stream: ReadableStream<Uint8Array>, sign
         city, id, name,
         ...(rawStart ? { stime: rawStart } : {}),
         ...(rawEnd ? { etime: rawEnd } : {}),
+        ...(flags & 56 ? { busCategory: BUS_CATEGORIES[((flags >> 3) & 7) - 1] } : {}),
         ...(flags & 1 ? { suspended: true } : {}),
         ...(flags & 2 ? { fixedSchedule: true } : {}),
         ...(flags & 4 ? { datedSchedule: true } : {}),

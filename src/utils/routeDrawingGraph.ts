@@ -1,3 +1,4 @@
+import { reversedStops } from './routeDirectionGuard';
 import { orderedStopProjection } from './orderedStopProjection';
 import type { BusLine } from '../types';
 import { normalizeStopType, normalizeTimedNote, type StopType } from './cityDatasetV2';
@@ -267,6 +268,12 @@ export function cutBetweenNodes(
 function runsAgainstReference(nodes: readonly DrawnNode[], reference: readonly DrawnNode[], loop = false) {
   const ranks = new Map(reference.map((node, index) => [node.id, index]));
   const positions = nodes.flatMap(node => ranks.get(node.id) ?? []);
+  if (!loop && reference.length && positions.length < 2) {
+    const original = reference.filter(node => node.isStop);
+    const current = nodes.filter(node => node.isStop);
+    if (reversedStops(original, current)) return true;
+    if (reversedStops(original, current.slice().reverse())) return false;
+  }
   return positions.slice(1).reduce((score, position, index) => {
     const step = position - positions[index];
     if (!loop) return score + Math.sign(step);

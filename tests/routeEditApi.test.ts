@@ -823,6 +823,29 @@ test('pending route edits share an edit pool and later submissions supersede old
     assert.equal(published.line.stime, '06:00');
     assert.equal(typeof published.baseHash, 'string');
 
+    // Simulate a pending community correction written by a legacy client.
+    const wrong = { ...published.line, stime:'06:05', path:published.line.path.slice().reverse(),
+      via_stops:published.line.via_stops.slice().reverse() };
+    const oid = randomUUID(), iid = randomUUID();
+    db.prepare("INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,'上海','edit',?,'pending',1,1)")
+      .run(oid,users.author,published.revision);
+    db.prepare("INSERT INTO edit_items(order_id,item_id,target,name,kind,fields,before,reason,line) VALUES(?,?,?,?,'modified','[]',?,'',?)")
+      .run(oid,iid,published.target,wrong.name,published.baseHash,JSON.stringify(wrong));
+    db.prepare("INSERT INTO edit_pool(id,city,target,name,action,line,order_id,item_id,author,created) VALUES(?,'上海',?,?,'modified',?,?,?,?,1)")
+      .run(randomUUID(),published.target,wrong.name,JSON.stringify(wrong),oid,iid,users.author);
+    const fix = '/orders/'+oid+'/items/'+iid+'/direction';
+    const body = {revision:published.revision};
+    assert.equal((await request('tagged',fix,'PUT',body)).status,403);
+    assert.equal((await request('reviewer',fix,'PUT',{revision:'stale'})).status,409);
+    assert.equal((await request('reviewer',fix,'PUT',body)).status,200);
+    assert.equal((await request('reviewer',fix,'PUT',body)).status,409);
+    const corrected = await info();
+    assert.equal(corrected.line.via_stops[0].name,'甲');
+    assert.equal(corrected.line.stime,'06:05');
+    assert.equal(db.prepare('SELECT state FROM edit_orders WHERE id=?').get(oid)?.state,'pending');
+    db.prepare('DELETE FROM edit_pool WHERE order_id=?').run(oid);
+    db.prepare('DELETE FROM edit_orders WHERE id=?').run(oid);
+
     const orderA = (await request('author', '/orders', 'POST', { city: '上海', mode: 'edit', revision: published.revision }).then(r => r.json())).id;
     assert.equal((await request('author', `/orders/${orderA}/items/${randomUUID()}`, 'PUT', {
       line: { ...published.line, stime: '06:10' }, target: published.target, base: published.baseHash, roadVerified: true, reason: 'A 调整首班',

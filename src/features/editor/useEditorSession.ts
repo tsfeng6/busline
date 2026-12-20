@@ -45,6 +45,7 @@ export type EditorTargetState = (Omit<EditableLine, 'target' | 'revision'> & {
   revision?: string;
   base?: string;
   draft?: EditorDraft;
+  directionReference: DrawnNode[];
   originalPoints: DrawnNode[];
   originalEdges: DrawnEdge[];
 }) | null;
@@ -442,6 +443,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       ...entry,
       draft: entry,
       siblings: target?.siblings ?? entry.workspace?.siblings,
+      directionReference: entry.workspace?.directionReference ?? initialGraph.nodes,
       originalPoints: initialGraph.nodes,
       originalEdges: initialGraph.edges,
     });
@@ -500,7 +502,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       nodes: drawnPoints,
       edges: drawnEdges,
       startNodeId: selectedPointIdx !== null ? drawnPoints[selectedPointIdx]?.id ?? null : null,
-    }, editorTarget?.originalPoints, editorPage);
+    }, editorTarget?.directionReference, editorPage);
     if ('error' in res) return res.error;
     if (res.stops.some(stop => !stop.name.trim())) return '请补齐未命名站点。';
     if (res.stops.length < 2) return '请至少设置两个站点后再提交。';
@@ -529,7 +531,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
 
   const editorRouteEndpoints = useMemo(() => {
     if (editorPage && isDrawingMode && drawnPoints.length) {
-      return drawingRouteEndpoints({ nodes: drawnPoints, edges: drawnEdges }, editorTarget?.originalPoints ?? []);
+      return drawingRouteEndpoints({ nodes: drawnPoints, edges: drawnEdges }, editorTarget?.directionReference ?? []);
     }
     const via = editorTarget?.line.via_stops ?? [];
     const path = editorTarget?.line.path ?? [];
@@ -579,7 +581,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       startNodeId: selectedPointIdx === null ? null : drawnPoints[selectedPointIdx]?.id ?? null,
     };
     const action = editorLineStatus === 'deleted' && (entry.target || entry.missingTarget) ? 'delete' : undefined;
-    const serialized = graphChanged && !action ? serializeDrawingGraph(graph, editorTarget.originalPoints, true) : undefined;
+    const serialized = graphChanged && !action ? serializeDrawingGraph(graph, editorTarget.directionReference, true) : undefined;
     const line: BusLine = {
       ...original,
       ...editedSchedule(original),
@@ -594,9 +596,9 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       line.path = serialized.polyline.map(point => [point.lng, point.lat]);
       line.via_stops = serialized.stops;
       const imported = entry.workspace?.importedName;
+      line.start_stop = serialized.stops[0]?.name;
+      line.end_stop = serialized.stops.at(-1)?.name;
       if (imported) {
-        line.start_stop = serialized.stops[0]?.name;
-        line.end_stop = serialized.stops.at(-1)?.name;
         if (line.name === imported.temporary && line.start_stop && line.end_stop) {
           line.name = imported.base + '(' + line.start_stop + '--' + line.end_stop + ')';
         }
@@ -612,6 +614,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       photos: submitDataSourceImages,
       workspace: {
         ...entry.workspace,
+        directionReference: entry.target && graphChanged ? editorTarget.directionReference : entry.workspace?.directionReference,
         manuallyEdited: entry.workspace?.manuallyEdited || graphChanged,
         graph: graphChanged || entry.workspace?.graph ? graph : undefined,
         serviceCalendarDraft: editorDatedSchedule && !editorCalendar ? serviceCalendarDraft : undefined,
@@ -849,8 +852,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     if (!submitLineName.trim()) { alert('请填写线路名称。'); return; }
     if (!submitCity.trim() || submitCity.trim() === '全国') { alert('暂未识别到线路所属城市，请先在地图上标出始末站点。'); return; }
     const sameDirection = (draft: EditorDraft) => {
-      const endpoints = draft.workspace?.graph
-        ? drawingRouteEndpoints(draft.workspace.graph)
+      const endpoints = draft.workspace?.graph && draft.workspace.incomplete
+        ? drawingRouteEndpoints(draft.workspace.graph, draft.workspace.directionReference)
         : { start: draft.line.via_stops?.[0]?.name?.trim(), end: draft.line.via_stops?.at(-1)?.name?.trim() };
       return (endpoints.start || '') === (editorRouteEndpoints.start || '')
         && (endpoints.end || '') === (editorRouteEndpoints.end || '');

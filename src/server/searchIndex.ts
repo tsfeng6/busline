@@ -739,6 +739,13 @@ export class NationalSearchService {
     };
   }
 
+  categoryOverrides(city: string) {
+    const db = this.open();
+    if (!db) return [];
+    return db.prepare("SELECT line_id AS id, name, bus_category AS category FROM lines WHERE city_key=? AND bus_category!=''")
+      .all(cityDataKey(city)) as { id: string; name: string; category: string }[];
+  }
+
   getDirections(city: string, name: string): RouteDirection[] {
     const db = this.open();
     if (!db) return [];

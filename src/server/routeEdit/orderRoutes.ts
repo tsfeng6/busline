@@ -1,3 +1,4 @@
+import { mountDirectionCorrection } from './directionCorrection';
 import { taggedSubmission } from '../../utils/stopTags';
 import { rebuildCollectedLine } from '../collectedLine';
 import { uploadConsents, submissionConsent } from '../uploadConsent';
@@ -36,6 +37,7 @@ type WriteItemInput = {
 };
 
 export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
+  mountDirectionCorrection(router, ctx);
   const {
     routeAttribution,
     baseline,

@@ -339,3 +339,41 @@ test('Qingyuan Road keeps elevated and surface routes distinct even through long
     assert.equal(mergeTransitRoadStrokes([{ ...first, id: '0' }, second], tile).size, 0);
   }
 });
+
+import { TransitTilePublisher } from '../scripts/transit-tiles';
+import { BUS_CATEGORIES, BUS_CATEGORY_DRAW_ORDER } from '../src/utils/routeTags';
+import { createTileCategoryResolver } from '../src/utils/tileCategory';
+
+test('all explicit categories survive compact packs even for names suggesting ordinary buses', async t => {
+  const rows = new Map<string,string>();
+  const lines = BUS_CATEGORIES.map((busCategory,i) => ({
+    id:String(i),name:'微醺巴士夜间都市线',busCategory,path:[[120,36],[120.001,36.001]],stime:'06:00',etime:'20:00',
+  }));
+  const city = normalizeCityDataset({schemaVersion:1,city:'青岛市',scope:'city',capturedAt:new Date().toISOString(),
+    filtered:false,retrievalComplete:false,coverage:'observed',lines,stops:[{name:'甲',location:[120,36]}]});
+  const dir = mkdtempSync(join(tmpdir(),'bus-tag-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  new TransitTilePublisher(dir).add(city,(key,data)=>rows.set(key,data));
+  for (const z of [10,13,15]) {
+    const row = [...rows].find(([key])=>key.startsWith(z+'/'));
+    assert.ok(row);
+    const decoded = await decodeTransitTile(new Response(row[1]).body!,new AbortController().signal);
+    assert.deepEqual(decoded.routes.map(r=>r.busCategory),BUS_CATEGORIES);
+  }
+  assert.deepEqual(new Set(BUS_CATEGORY_DRAW_ORDER),new Set(BUS_CATEGORIES));
+});
+
+test('old tiles resolve category by direction and repaint once per city', async t => {
+  const route = {city:'青岛市',id:'a',name:'微醺巴士夜间都市线'};
+  let done!: () => void;
+  const notify = new Promise<void>(resolve=>{done=resolve;});
+  const request = t.mock.method(globalThis,'fetch',async ()=>Response.json([['a','旅游专线']]));
+  const category = createTileCategoryResolver(new AbortController().signal,done);
+  assert.equal(category(route),'城市城乡公交');
+  category(route);
+  await notify;
+  assert.equal(category(route),'旅游专线');
+  assert.equal(category({...route,id:'b'}),'城市城乡公交');
+  assert.equal(category({...route,busCategory:'其他'}),'其他');
+  assert.equal(request.mock.callCount(),1);
+});

@@ -1,3 +1,4 @@
+import { reversedStops } from '../../utils/routeDirectionGuard';
 import { stopTagKey, type StopTags } from '../../utils/stopTags';
 import type { BusLine } from '../../types';
 import type { EditorDraft, RouteSubmissionItem } from '../../utils/routeEditClient';
@@ -80,6 +81,10 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
       if (workspace?.reversePending || workspace?.graph?.nodes.some(node => node.isStop && node.reverseChoices))
         throw Error('请先核实反向交路。');
       const { city, line, target, action, base, reason, photos, source, localId } = step.draft;
+      if (target && !action && workspace?.directionReference &&
+        reversedStops(workspace.directionReference.filter(node => node.isStop), line.via_stops ?? [])) {
+        throw Error('「' + line.name + '」站序与原方向相反，请核对首末站。');
+      }
       const group = getCity(city);
       // The API uses the source ID to lock the exact direction until approval.
       const original = workspace?.collectedOriginal;

@@ -78,3 +78,25 @@ test('graphFromBusLine splits long straight segments cleanly at stop projections
   assert.equal(leftEdge.path.at(-1)?.lng, 116.03);
   assert.equal(rightEdge.path[0]?.lng, 116.07);
 });
+
+import { directionConflict, restoreDirection } from '../src/utils/routeDirectionGuard';
+import { orderDrawingStopIndices } from '../src/utils/routeDrawingGraph';
+
+test('rebuilt nodes with new ids keep the original stop order, path, tags and hours', () => {
+  const original = reverseDirection();
+  const reversed = { ...original, via_stops: via_stops.toReversed().map((s,i) => ({...s,id:'new'+i,stopType:'timed'})), path:path.toReversed() };
+  assert.ok(directionConflict(original,reversed));
+  const graph = graphFromBusLine(reversed);
+  const reference = graphFromBusLine(original).nodes;
+  assert.deepEqual(orderDrawingStopIndices(graph.nodes,graph.edges,reference),[2,1,0]);
+  const saved = serializeDrawingGraph(graph,reference);
+  assert.ok('stops' in saved);
+  assert.deepEqual(saved.stops.map(s=>s.name),via_stops.map(s=>s.name));
+  const fixed = restoreDirection(reversed);
+  assert.equal(fixed.via_stops?.[0].stopType,'timed');
+  assert.equal(fixed.stime,original.stime);
+  assert.deepEqual(fixed.path,path);
+  assert.deepEqual(restoreDirection({...reversed,path}).path,path);
+  assert.ok(!directionConflict(original,fixed));
+  assert.ok(!directionConflict(original,{...reversed,via_stops:[...reversed.via_stops,reversed.via_stops[0]]}));
+});

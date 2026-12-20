@@ -78,6 +78,7 @@ export type EditorDraft = RouteSubmissionItem & {
   fromCollected?: boolean;
   localId: string; city: string; revision?: string; rejectionReason?: string; missingTarget?: boolean; note?: string;
   workspace?: {
+    directionReference?: DrawingGraph['nodes'];
     collectedOriginal?: BusLine;
     manuallyEdited?: boolean;
     importedName?: { base: string; temporary: string };

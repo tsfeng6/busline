@@ -1,3 +1,4 @@
+import { inferBusCategory } from '../../utils/autoRouteTags';
 import type { Router } from 'express';
 import { contestRouteEndpoints } from '../../utils/contestRouteName';
 import { orientPublishedRoute } from '../../utils/routeDirectionOrder';
@@ -25,6 +26,16 @@ export function mountSearchRoutes(router: Router, ctx: RouteEditContext) {
     } catch (error) {
       next(error);
     }
+  });
+
+  // Old packs have no category bits. Only send exceptions to the name heuristic.
+  router.get('/search/categories', (req, res, next) => {
+    try {
+      const rows = searchService.categoryOverrides(cityKey(req.query.city));
+      res.set('Cache-Control', 'public, max-age=120').json(rows
+        .filter(row => row.id && row.category !== (inferBusCategory(row.name) ?? '城市城乡公交'))
+        .map(row => [row.id, row.category]));
+    } catch (error) { next(error); }
   });
 
   router.get('/search/directions', async (req, res, next) => {
