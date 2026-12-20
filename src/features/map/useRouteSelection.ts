@@ -1,4 +1,4 @@
-import { loadSegmentDirections, segmentKey } from './segmentDirections';
+import { loadSegmentDirections, segmentKey, uniqueCardDirections } from './segmentDirections';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { ViewportRoute, ViewportStop, ViewportTransitSelection } from '../../components/ViewportTransitLayer';
 import type { TransitSource } from '../../data/transitSource';
@@ -942,7 +942,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
       }
     }
     const groups = new Map<string, { key: string; name: string; city: string; directions: Direction[] }>();
-    for (const direction of directions.values()) {
+    for (const direction of uniqueCardDirections(directions.values(), selectedStop?.city || currentCity)) {
       const name = fullContestRouteName(direction.line) || direction.info.name;
       const city = direction.route?.city || direction.saved?.city || selectedStop?.city || currentCity;
       const key = JSON.stringify([city.trim().replace(/市$/, ''), routeFamilyIdentity(name)]);
