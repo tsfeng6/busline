@@ -88,13 +88,17 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
       const group = getCity(city);
       // The API uses the source ID to lock the exact direction until approval.
       const original = workspace?.collectedOriginal;
+      const sharedOnly = original && workspace.routeBase && !workspace.manuallyEdited && !action &&
+        ['name', 'routeNote', 'busCategory', 'stopMode'].some(k => line[k as keyof BusLine] !== original[k as keyof BusLine])
+        && (['stime','etime','departures','serviceCalendar','scheduleDescription','suspended'] as const)
+          .every(k => JSON.stringify(line[k] || null) === JSON.stringify(original[k] || null));
       const coreFieldsSame = Boolean(original) && (
         ['name', 'busCategory', 'stopMode', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures', 'suspended'] as const
       ).every(key => JSON.stringify(line[key] || null) === JSON.stringify(original![key] || null));
-      if (original && action !== 'delete' && !workspace.manuallyEdited && coreFieldsSame) {
+      if (original && !sharedOnly && action !== 'delete' && !workspace.manuallyEdited && coreFieldsSame) {
         throw Error(`「${line.name}」与原网络采集数据没有实质区别（仅添加备注不予提交），请修改线路走向、站点、运营时间或状态后再提交。`);
       }
-      if (original && action !== 'delete' && coreFieldsSame) {
+      if (original && !sharedOnly && action !== 'delete' && coreFieldsSame) {
         const sameStops = (line.via_stops ?? []).length === (original.via_stops ?? []).length
           && (line.via_stops ?? []).every((stop, i) => {
             const orig = original.via_stops?.[i];
@@ -115,8 +119,9 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
       const statusOnly = original && !workspace.manuallyEdited && (action === 'delete' || (line.suspended &&
         (['name', 'routeNote', 'busCategory', 'stopMode', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures'] as const)
           .every(key => JSON.stringify(line[key] || null) === JSON.stringify(original[key] || null))));
-      const preparedRoad = Boolean(original && !statusOnly);
-      let next = statusOnly ? { ...original, suspended: line.suspended }
+      const preparedRoad = Boolean(original && !statusOnly && !sharedOnly);
+      let next = sharedOnly && original ? { ...original, name: line.name, routeNote: line.routeNote, busCategory: line.busCategory, stopMode: line.stopMode }
+        : statusOnly ? { ...original, suspended: line.suspended }
         : original ? { ...line, id: original.id } : line;
       const reasons = [reason];
       if (action !== 'delete') {
@@ -135,9 +140,9 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
         if (item.base !== base) throw Error(`「${line.name}」的两步修改使用了不同版本，请重新打开该方向。`);
         if (item.target && !group.stationBaselines.delete(item.target))
           throw Error(`「${line.name}」有两份线路草稿，请合成一份后再提交。`);
-        group.items[previous] = { line: next, target, action, base, ...(preparedRoad && { preparedRoad }), reason: unique([...reasons, item.reason].filter(Boolean)).join('\n'),
+        group.items[previous] = { submissionId: step.draft.submissionId ?? localId, line: next, target, action, base, ...(preparedRoad && { preparedRoad }), reason: unique([...reasons, item.reason].filter(Boolean)).join('\n'),
           photos: unique([...(item.photos ?? []), ...(photos ?? [])]), source };
-      } else group.items.push({ line: next, target, action, base, ...(preparedRoad && { preparedRoad }), reason: unique(reasons.filter(Boolean)).join('\n'), photos, source });
+      } else group.items.push({ submissionId: step.draft.submissionId ?? localId, line: next, target, action, base, ...(preparedRoad && { preparedRoad }), reason: unique(reasons.filter(Boolean)).join('\n'), photos, source });
       group.stepIds.add(localId);
       continue;
     }
@@ -158,7 +163,7 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
           || Boolean(item.target && item.base === entry.base && item.line.id && item.line.id === entry.line.id));
         sourceByTarget.set(item?.target ?? entry.target, entry.line);
         if (item) continue;
-        group.items.push({ line: entry.line, target: entry.target, base: entry.base, reason: '' });
+        group.items.push({ submissionId: draft.localId, line: entry.line, target: entry.target, base: entry.base, reason: '' });
         group.stationBaselines.set(entry.target, entry.line);
       }
       group.items = group.items.map(item => {
@@ -197,7 +202,7 @@ export function additionalDirections(workspace: EditorDraft[], selected: EditorD
         && cityKey(entry.city) === cityKey(city))) continue;
       if (!draft.action && Boolean(sibling.line.suspended) === suspended) continue;
       additions.push({
-        localId: crypto.randomUUID(), city, target: sibling.target, revision: sibling.revision ?? draft.revision,
+        localId: crypto.randomUUID(), submissionId: draft.submissionId ?? draft.localId, city, target: sibling.target, revision: sibling.revision ?? draft.revision,
         base: sibling.baseHash, line: { ...sibling.line, city, suspended: suspended || undefined },
         action: draft.action, reason: draft.reason, photos: draft.photos,
       });

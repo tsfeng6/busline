@@ -266,7 +266,7 @@ export function AppModals({
                     onChange={event => editor.setSubmitLineNote(event.target.value)}
                     className="px-3 py-1.5 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-emerald-500 text-[11px] font-bold placeholder:text-slate-500 w-full"
                   />
-                  <p id="route-note-hint" className="text-[11px] text-slate-400">审核通过后，备注将在该方向的线路详情中公开。</p>
+                  <p id="route-note-hint" className="text-[11px] text-slate-400">名称、备注和线路标签适用于全部方向，班次按方向设置。</p>
                 </div>
               )}
 

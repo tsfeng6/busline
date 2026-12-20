@@ -1,3 +1,5 @@
+import { submissionGroups, submissionCode } from './routeWorkspace';
+import { fullContestRouteName } from '../../utils/contestRouteName';
 import { directionConflict } from '../../utils/routeDirectionGuard';
 import { EditorGuide } from './EditorGuide';
 import { STOP_TYPE_LABELS } from '../../utils/cityDatasetV2';
@@ -35,13 +37,14 @@ export function RouteEditPanel(props: Parameters<typeof WorkspacePanel>[0]) {
 }
 
 function WorkspacePanel({ directionReference, map, importCity, onImportLines, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
-  stopCount, stopList, showStops, onShowStops, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onLocateIssue, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, directions }: {
+  stopCount, stopList, showStops, onShowStops, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onLocateIssue, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, onOpenDirection, directions }: {
   directionReference?: import('../../utils/routeDrawingGraph').DrawnNode[];
   map: import('../../types/amap').AMapMap | null;
   importCity: string; onImportLines: (rows: EditorDraft[]) => void;
   collapsed?: boolean; onToggleWorkspace?: () => void;
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
+  onOpenDirection: (direction: { city: string; id: string; name: string }) => void;
   drafts: EditorDraft[]; activeDraftId?: string; directions?: ReactNode;
   onLocateIssue: (draft: EditorDraft) => void;
   workspaceSteps: WorkspaceStep[]; workspaceBlocked: boolean; readyCount: number;
@@ -54,6 +57,7 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
   stopCount: number; stopList: ReactNode; showStops: boolean; onShowStops: (open: boolean) => void;
   editing: boolean; editorName?: string; familyName?: string; accountName?: string; mapReady: boolean; linkedRouteName?: string | null;
 }) {
+  const submissions = submissionGroups(workspaceSteps);
   const stations = showStops && stopCount > 0;
   const dialog = useRef<HTMLDialogElement>(null);
   const [drawer, setDrawer] = useState<EditorDrawer>();
@@ -131,7 +135,7 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
         onClick={async () => {
           setBusy(true); setMessage('');
           try { await preview(open.order, row); } catch (error) { setMessage(errorMessage(error)); } finally { setBusy(false); }
-        }}>{row.fromCollected ? '基于采集数据修改' : row.kind === 'new' ? '新增' : row.kind === 'deleted' ? '删除' : '修改'} · {row.name}
+        }}><span className="font-mono text-xs">#{submissionCode(row.item_id)}</span> · {row.fromCollected ? '基于采集数据修改' : row.kind === 'new' ? '新增' : row.kind === 'deleted' ? '删除' : '修改'} · {row.name}
         {row.kind === 'deleted' && <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">不存在线路</span>}
         {!!row.sameName && <span className="block text-xs font-normal">已有同名线路，请核对方向</span>}
         {!!row.fields.length && <span className="block text-xs font-normal">{row.fields.map(f => routeEditFields[f]).join('、')}</span>}
@@ -324,13 +328,13 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
       </div>
       {stopCount > 0 && <div className="studio-pages">
         <button type="button" aria-pressed={stations} onClick={() => onShowStops(true)}>站序 {stopCount}</button>
-        <button type="button" aria-pressed={!stations} onClick={() => onShowStops(false)}>工作区 {workspaceSteps.length}</button>
+        <button type="button" aria-pressed={!stations} onClick={() => onShowStops(false)}>工作区 {submissions.length}</button>
       </div>}
       {stations && stopList}
       <div hidden={stations} className="studio-drafts min-h-0 flex-1 flex-col">
       <div className="editor-review-heading editor-workspace-heading shrink-0">
         <h2 className="flex items-center gap-2 text-sm font-bold">线路工作区
-          {workspaceSteps.length > 0 && <span className="rounded-lg bg-m3-primary-container px-2 py-0.5 text-xs tabular-nums text-m3-on-primary-container">{workspaceSteps.length}</span>}
+          {submissions.length > 0 && <span className="rounded-lg bg-m3-primary-container px-2 py-0.5 text-xs tabular-nums text-m3-on-primary-container">{submissions.length}</span>}
         </h2>
         {signedIn && <div className="grid w-full grid-cols-2 gap-1.5">
           <button type="button" className="workspace-control editor-primary inline-flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-bold disabled:opacity-40"
@@ -341,15 +345,17 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
       </div>
       <div className="editor-draft-list min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
         {signedIn && <>
-          {!!workspaceSteps.length && <h3 className="text-xs font-bold text-m3-secondary">提交树</h3>}
+          {!!submissions.length && <h3 className="text-xs font-bold text-m3-secondary">提交树</h3>}
           <ol className="space-y-2">
-          {workspaceSteps.map((step, index) => {
+          {submissions.map((group, index) => {
+            const step = group[0];
+            const code = submissionCode(step.type === 'route' ? step.draft.submissionId ?? step.draft.localId : step.draft.localId);
             const id = step.draft.localId;
             const moveControls = <div className="relative z-20 flex items-center gap-1 px-1 text-m3-secondary group-data-[active=true]:text-m3-on-primary-container">
-              <span className="mr-auto rounded-md bg-m3-surface-container px-1.5 py-0.5 text-xs font-semibold tabular-nums group-data-[active=true]:bg-m3-primary group-data-[active=true]:text-white">第 {index + 1} 步</span>
-              <button type="button" aria-label={`上移第 ${index + 1} 步`} disabled={submitting || index === 0}
+              <span className="mr-auto rounded-md bg-m3-surface-container px-1.5 py-0.5 text-xs font-semibold tabular-nums group-data-[active=true]:bg-m3-primary group-data-[active=true]:text-white">提交 #{code}</span>
+              <button type="button" aria-label={`上移提交 #${code}`} disabled={submitting || index === 0}
                 className="workspace-control rounded-md p-1.5 hover:bg-m3-primary-container disabled:opacity-40" onClick={() => onMoveStep(id, -1)}><ArrowUp size={14}/></button>
-              <button type="button" aria-label={`下移第 ${index + 1} 步`} disabled={submitting || index === workspaceSteps.length - 1}
+              <button type="button" aria-label={`下移提交 #${code}`} disabled={submitting || index === submissions.length - 1}
                 className="workspace-control rounded-md p-1.5 hover:bg-m3-primary-container disabled:opacity-40" onClick={() => onMoveStep(id, 1)}><ArrowDown size={14}/></button>
             </div>;
             if (step.type === 'station') {
@@ -370,7 +376,26 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
                 </div>
               </li>;
             }
-            const draft = step.draft;
+            const primary = group.find(row => row.draft.localId === activeDraftId) ?? step;
+            const owner = primary.type === 'route' ? primary.draft : step.draft;
+            const shared = owner.line;
+            const missing = (group.flatMap(row => row.type === 'route' ? row.draft.workspace?.siblings ?? [] : []))
+              .filter((s, i, list) => list.findIndex(item => item.target === s.target) === i &&
+                !group.some(row => row.type === 'route' && (row.draft.target === s.target ||
+                  (row.draft.workspace?.collectedOriginal ?? row.draft.line).id === s.line.id)));
+            return <li key={code + id} className="editor-workspace-card rounded-xl border border-m3-outline-variant bg-m3-surface p-2">
+              {moveControls}
+              <div className="px-1 py-1 text-xs text-m3-secondary">
+                <strong className="break-words text-sm text-m3-on-surface">{fullContestRouteName(shared.name)}</strong>
+                <span className="ml-2">{group.length + missing.length} 个方向</span>
+                <button type="button" className="workspace-control float-right px-1 font-semibold text-m3-primary"
+                  disabled={!mapReady || submitting || openingDraft} onClick={() => onEditInfo(owner)}>线路信息</button>
+                {(shared.busCategory || shared.stopMode) && <p>{[shared.busCategory, shared.stopMode].filter(Boolean).join(' · ')}</p>}
+                {shared.routeNote && <p className="break-words">{shared.routeNote}</p>}
+              </div>
+              {group.map(direction => {
+            if (direction.type !== 'route') return null;
+            const draft = direction.draft;
             const active = activeDraftId === draft.localId;
             const issue = draftIssue(draft);
             const changed = draft.workspace?.changed ?? true;
@@ -379,15 +404,14 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
               : { start: draft.line.via_stops?.[0]?.name?.trim(), end: draft.line.via_stops?.at(-1)?.name?.trim() };
             const previewId = 'd:' + draft.localId;
             const preview = previews.some(entry => entry.id === previewId);
-            return <li key={draft.localId} data-active={active}
-              className="editor-workspace-card group relative rounded-xl border border-m3-outline-variant p-2 transition-colors bg-m3-surface data-[active=false]:hover:border-morandi-400 data-[active=true]:border-m3-primary data-[active=true]:bg-morandi-50 data-[active=true]:text-m3-on-primary-container">
+            return <div key={draft.localId} data-active={active}
+              className="mt-1 group relative rounded-xl border border-m3-outline-variant p-2 transition-colors bg-m3-surface data-[active=false]:hover:border-morandi-400 data-[active=true]:border-m3-primary data-[active=true]:bg-morandi-50 data-[active=true]:text-m3-on-primary-container">
               <button type="button" className="workspace-control absolute inset-0 z-10 cursor-pointer rounded-xl text-m3-primary"
                 title={active ? '取消选中，查看线路图' : '切换编辑'}
                 aria-label={`${active ? '取消选中' : '切换编辑'} · ${draft.line.name}`} aria-pressed={active} disabled={!mapReady || submitting || openingDraft}
                 onClick={() => active ? onDeselectDraft() : reopenDraft(draft)} />
-              {moveControls}
               <div className="flex items-start justify-between gap-1">
-                <strong className="min-w-0 flex-1 break-words p-1 text-sm">{draft.line.name}</strong>
+                <strong className="min-w-0 flex-1 break-words p-1 text-sm">{endpoints.start || '—'} → {endpoints.end || '—'}</strong>
                 <button type="button" className="workspace-control relative z-20 shrink-0 rounded-lg p-1.5 hover:bg-m3-primary-container text-m3-primary group-data-[active=true]:text-m3-on-primary-container"
                   aria-label={`编辑线路信息 · ${draft.line.name}`} title="线路信息与证明材料"
                   disabled={!mapReady || submitting || openingDraft} onClick={() => { removePreview(previewId); onEditInfo(draft); }}><Edit3 size={16}/></button>
@@ -399,13 +423,6 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
                 <div className="editor-workspace-card-hours w-full">
                   <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription} departures={draft.line.departures} serviceCalendar={draft.line.serviceCalendar} compact/>
                 </div>
-                {(endpoints.start || endpoints.end) && <p className="w-full px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary-container">
-                  {endpoints.start || '—'} → {endpoints.end || '—'}
-                </p>}
-                {(draft.line.busCategory || draft.line.stopMode) && (
-                  <p className="w-full break-words px-1 text-xs">线路标签：{[draft.line.busCategory, draft.line.stopMode].filter(Boolean).join(' · ')}</p>
-                )}
-                {draft.line.routeNote && <p className="w-full break-words px-1 text-xs">线路备注：{draft.line.routeNote}</p>}
                 {draft.note && <p className="w-full break-words px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary-container">
                   本地备注：{draft.note}
                 </p>}
@@ -423,6 +440,15 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
                     onClick={() => { removePreview(previewId); onLocateIssue(draft); }}>{issue.message}</button>
                 : draft.action === 'delete' ? <p className="px-1 text-xs text-m3-error group-data-[active=true]:text-red-700">申请删除</p>
                 : changed && <p className="px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary-container">{draft.fromCollected && !draft.line.suspended ? '基于采集数据修改 · 待核实走向' : '待提交'}</p>}
+            </div>;
+              })}
+              {missing.map(({ line, target }) => <button key={target} type="button"
+                className="workspace-control mt-1 flex w-full items-center justify-between gap-2 rounded-lg border border-dashed border-m3-outline-variant px-2 py-2 text-left text-xs text-m3-secondary"
+                disabled={!mapReady || submitting || openingDraft}
+                onClick={() => onOpenDirection({ city: owner.city, name: line.name, id: line.id })}>
+                <span>{line.via_stops?.[0]?.name || line.start_stop || '—'} → {line.via_stops?.at(-1)?.name || line.end_stop || '—'}</span>
+                <span className="shrink-0 text-m3-primary">编辑方向</span>
+              </button>)}
             </li>;
           })}</ol>
           <ul className="space-y-2">
@@ -455,7 +481,7 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
               <button type="button" className="font-bold text-m3-primary" onClick={() => setPreviews([])}>清除预览</button>
             </div>}
             {!returnedPage && !returnedError && <p role="status" className="editor-feedback">正在读取退回线路…</p>}
-            {returnedPage && !returnedPage.drafts.length && !workspaceSteps.length && <p className="editor-empty">搜索线路或绘制新线路。</p>}
+            {returnedPage && !returnedPage.drafts.length && !submissions.length && <p className="editor-empty">搜索线路或绘制新线路。</p>}
             {returnedError && <p role="alert" className="editor-feedback">{returnedError}</p>}
             {(returnedOffset > 0 || returnedPage?.next != null) && <div className="flex gap-2">
               <button className={secondary} disabled={!returnedOffset || openingDraft} onClick={() => setReturnedOffset(Math.max(0, returnedOffset - 30))}>上一页退回线路</button>

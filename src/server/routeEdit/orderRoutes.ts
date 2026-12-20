@@ -25,6 +25,10 @@ import {
 } from './auth';
 import type { RouteEditContext } from './context';
 
+function metadataOnly(fields: string[]) {
+  return fields.length > 0 && fields.every(field => ['name','routeNote','routeTags'].includes(field));
+}
+
 type WriteItemInput = {
   id: unknown;
   reason?: unknown;
@@ -94,6 +98,19 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
     if (order.mode !== 'mixed' && catalog.revision !== order.revision) {
       throw fail(409, '城市数据已更新，请重新比对。');
     }
+    const originals = new Map<string, BusLine>();
+    if (order.mode === 'mixed' || order.mode === 'edit') {
+      const parts = new Map<number, { lines: BusLine[] }>();
+      for (const input of items) {
+        if (typeof input?.target !== 'string') continue;
+        const target = baseline.findSubmittedTarget(catalog, input.target, (input.line as BusLine)?.id, input.base);
+        const entry = target && catalog.byTarget.get(target);
+        if (!entry) continue;
+        const part = parts.get(entry.part) ?? await catalog.readPart(entry.part);
+        parts.set(entry.part, part);
+        originals.set(entry.target, part.lines[entry.index]);
+      }
+    }
     draftOf(req, user);
     if (readRole(user.id).suspended) throw fail(403, '该账号已暂停线路编辑。');
     const newDirectionKey = (line: BusLine) => {
@@ -128,7 +145,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
         const reason = cleanReason(input.reason ?? '');
         assertClean(reason, '变更理由');
         if (order.mode === 'batch' && !reason) throw fail(400, '批量新增和修改每条都需要理由。');
-        const line = proposed(order.city, input.line);
+        let line = proposed(order.city, input.line);
         if (input.action !== 'delete' && order.mode !== 'replace' && !(line.suspended && input.target && !line.busCategory && !line.stopMode)) {
           try {
             const tagged = taggedSubmission(input.line as BusLine);
@@ -141,7 +158,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
         if (requestedTarget && ['edit', 'mixed'].includes(order.mode)) {
           target = baseline.findSubmittedTarget(catalog, requestedTarget, line.id, input.base);
           if (!target || (target !== requestedTarget && poolFor(order.city, requestedTarget))) {
-            throw fail(409, '该方向的版本已更新，请重新打开线路后再提交。工作区里的修改仍会保留。');
+            throw fail(409, '提交 #' + item.slice(0,8).toUpperCase() + '「' + line.name + '」原方向已更新，请重新核对。工作区修改已保留。');
           }
         }
         const source = input.source;
@@ -211,13 +228,15 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
         if (delta.target && one('SELECT item_id FROM edit_items WHERE order_id=? AND target=? AND item_id!=?', order.id, delta.target, item)) {
           throw fail(409, '一次提交只能修改同一方向一次。');
         }
-        const isCollectedTarget = Boolean(delta.target && routeAttribution.collected(catalog, delta.target));
-        if (isCollectedTarget && delta.kind === 'modified' && delta.fields.every(field => field === 'routeNote')) {
-          throw fail(400, '基于网络采集数据修改时，仅添加或修改备注不予提交。');
+        const existing = delta.target && originals.get(delta.target);
+        if (existing && delta.target && delta.kind === 'modified' && metadataOnly(delta.fields) && !poolFor(order.city, delta.target)) {
+          // Metadata edits must not replace station IDs, source attribution or geometry.
+          line = { ...existing, name: line.name, routeNote: line.routeNote, busCategory: line.busCategory, stopMode: line.stopMode };
         }
+        const isCollectedTarget = Boolean(delta.target && routeAttribution.collected(catalog, delta.target));
         const redraw = delta.kind === 'modified' && delta.target
           && !(line.suspended && delta.fields.length === 1 && delta.fields[0] === 'status')
-          && isCollectedTarget;
+          && isCollectedTarget && (!metadataOnly(delta.fields) || Boolean(poolFor(order.city, delta.target)));
         if (redraw && input.roadVerified === true) Object.assign(line, { roadVerified: true });
         write.run(
           order.id,
@@ -359,7 +378,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
           const verified = proposedLine.roadVerified === true;
           delete proposedLine.roadVerified;
           const suspensionOnly = proposedLine.suspended && item.fields === '["status"]';
-          if (!suspensionOnly && routeAttribution.collected(catalog, String(item.target))) {
+          if (!suspensionOnly && (pool || !metadataOnly(JSON.parse(String(item.fields)))) && routeAttribution.collected(catalog, String(item.target))) {
             if (!verified) throw fail(409, '请刷新绘制页并核实重新规划的走向。');
             const original = catalog.byTarget.get(String(item.target))!;
             const replacement = rebuildCollectedLine(proposedLine, original.id, original.hashes!);

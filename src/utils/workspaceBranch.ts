@@ -26,7 +26,7 @@ export function createWorkspaceBranch(source: EditorDraft, localId: string, name
   const line = structuredClone(source.line);
   return {
     localId, city: source.city,
-    line: { ...line, id: localId, name, sourceQueries: undefined, creatorNickname: undefined, isUserSubmitted: undefined, communityAdded: undefined },
+    line: { ...line, id: localId, name, v2RouteId: undefined, sourceQueries: undefined, creatorNickname: undefined, isUserSubmitted: undefined, communityAdded: undefined },
     reason: '',
     workspace: {
       graph: source.workspace?.graph ? structuredClone(source.workspace.graph) : undefined,

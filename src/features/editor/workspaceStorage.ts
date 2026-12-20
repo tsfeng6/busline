@@ -1,3 +1,4 @@
+import { syncRoutes } from './routeWorkspace';
 import type { EditorDraft } from '../../utils/routeEditClient';
 import type { StationDraft } from './workspaceSubmission';
 
@@ -12,7 +13,7 @@ export type Workspace = {
 export function captureWorkspace(routes: EditorDraft[], stations: StationDraft[], order: string[], search: string, live?: EditorDraft): Workspace {
   const active = live && routes.some(row => row.localId === live.localId) ? live : undefined;
   return {
-    routes: active ? routes.map(row => row.localId === active.localId ? active : row) : routes,
+    routes: active ? syncRoutes(routes, active) : routes,
     stations, order, search, active: active?.localId,
   };
 }

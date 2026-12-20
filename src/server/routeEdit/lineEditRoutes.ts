@@ -68,7 +68,9 @@ export function mountLineEditRoutes(router: Router, ctx: RouteEditContext) {
   router.get('/line', route(async (req, res) => {
     const city = cityKey(req.query.city);
     const catalog = await baseline.get(city, { needHashes: false });
-    const result = await baseline.route(catalog, String(req.query.id ?? ''), String(req.query.name ?? ''));
+    const id = String(req.query.id ?? '');
+    const candidates = req.query.byId === '1' && id ? catalog.byId.get(id) : undefined;
+    const result = await baseline.route(catalog, id, candidates?.length === 1 ? candidates[0].name : String(req.query.name ?? ''));
     if (!result) throw fail(404, '无法确定要编辑的线路方向。');
     const overlay = (line: BusLine, target: string, lineCity: string) => {
       const pool = poolFor(lineCity, target);

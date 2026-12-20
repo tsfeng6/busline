@@ -38,6 +38,7 @@ import { useEditorSchedule } from './useEditorSchedule';
 import { useEditorSubmitForm } from './useEditorSubmitForm';
 import { draftIssue, issuePoint, workspaceIssue } from './workspaceIssue';
 import { captureWorkspace, openWorkspace } from './workspaceStorage';
+import { syncRoutes, expandRoutes, routeInfo, submissionGroups } from './routeWorkspace';
 import { additionalDirections, orderedWorkspaceSteps, type StationDraft } from './workspaceSubmission';
 
 export type EditorTargetState = (Omit<EditableLine, 'target' | 'revision'> & {
@@ -427,6 +428,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
         revision: target?.revision,
         reason: '',
         workspace: {
+          routeBase: target ? routeInfo(collectedOriginal ?? target.line) : undefined,
           collectedOriginal,
           changed: !target || Boolean(report) || Boolean(collectedOriginal),
           incomplete: !target,
@@ -436,9 +438,13 @@ export function useEditorSession(options: UseEditorSessionOptions) {
         },
       };
     }
+    const openingId = entry.localId;
+    const prior = editorDrafts.filter(item => item.localId !== openingId);
+    const synced = syncRoutes([...prior, entry], workspaceSnapshot());
+    entry = synced[synced.length - 1];
     if (entry.target && !entry.workspace?.collectedOriginal) entry = { ...entry, line: orientPublishedRoute(entry.line) };
     const initialGraph = entry.workspace?.graph ?? graphFromBusLine(entry.line);
-    setEditorDrafts(drafts => drafts.some(item => item.localId === entry.localId) ? drafts : [...drafts, entry]);
+    setEditorDrafts(drafts => syncRoutes(drafts.some(item => item.localId === entry.localId) ? drafts : [...drafts, entry]));
     setEditorTarget({
       ...entry,
       draft: entry,
@@ -629,7 +635,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
 
   const saveActiveWorkspace = () => {
     const next = workspaceSnapshot();
-    if (next) setEditorDrafts(drafts => drafts.map(draft => draft.localId === next.localId ? next : draft));
+    if (next) setEditorDrafts(drafts => syncRoutes(drafts, next));
     return next;
   };
 
@@ -960,7 +966,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   };
 
   const activeWorkspace = editorTarget?.draft?.localId;
-  const workspaceRows = editorDrafts.map(draft => draft.localId !== activeWorkspace ? draft : {
+  const liveRows = editorDrafts.map(draft => draft.localId !== activeWorkspace ? draft : {
     ...draft,
     line: { ...draft.line, ...editedSchedule(draft.line), routeNote: submitLineNote.trim() || undefined, busCategory: submitBusCategory || undefined, stopMode: submitStopMode || undefined, name: submitLineName, suspended: editorLineStatus === 'suspended' },
     action: editorLineStatus === 'deleted' ? 'delete' as const : undefined,
@@ -978,6 +984,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     },
   });
 
+  const workspaceRows = syncRoutes(liveRows, liveRows.find(d => d.localId === activeWorkspace));
   const workspaceSteps = orderedWorkspaceSteps(workspaceRows, stationDrafts, workspaceOrder);
   const pendingWorkspaceRows = workspaceRows.filter(draft => draft.workspace?.changed ?? true);
   const readyWorkspaceRows = pendingWorkspaceRows.filter(draft => !draft.workspace?.incomplete && !draft.missingTarget);
@@ -985,11 +992,11 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     || stationDrafts.some(draft => !draft.newName.trim() || !draft.reason.trim());
 
   const moveWorkspaceStep = (id: string, offset: -1 | 1) => {
-    const order = workspaceSteps.map(step => step.draft.localId);
-    const index = order.indexOf(id);
+    const order = submissionGroups(workspaceSteps).map(group => group.map(step => step.draft.localId));
+    const index = order.findIndex(group => group.includes(id));
     if (index < 0 || index + offset < 0 || index + offset >= order.length) return;
     [order[index], order[index + offset]] = [order[index + offset], order[index]];
-    setWorkspaceOrder(order);
+    setWorkspaceOrder(order.flat());
   };
 
   const beginWorkspaceLine = () => {
@@ -1034,6 +1041,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
         dataset?.lines ?? [],
         [...local.map(item => item.line), ...(source.workspace?.siblings ?? []).map(item => item.line)],
       );
+      branch.submissionId = source.submissionId ?? source.localId;
       if (!applyPublishedReverse(branch, dataset?.lines ?? [])) {
         setEditorLineLoading(true);
         try {
@@ -1094,17 +1102,34 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   const sendEditorDrafts = async (contribution: Contribution) => {
     if (workspaceBlocked || editorSubmitting || !gameAccount || isRoutingRef.current) return;
     const fresh = saveActiveWorkspace();
-    const workspace = editorDrafts.map(draft => draft.localId === fresh?.localId ? fresh : draft);
+    const workspace = syncRoutes(editorDrafts, fresh);
     const selected = workspace.filter(draft => draft.workspace?.changed ?? true);
     if (selected.some(draft => draft.workspace?.incomplete || draft.missingTarget) || (!selected.length && !stationDrafts.length)) return;
     setEditorSubmitting(true);
     setEditorSubmitNotice('');
-    const additions = additionalDirections(workspace, selected);
-    if (additions.length) setEditorDrafts(drafts => [...drafts, ...additions]);
-    const steps = orderedWorkspaceSteps([...selected, ...additions], stationDrafts, workspaceOrder);
+
     let sentCount = 0;
     try {
       const { submitWorkspace } = await import('./submitWorkspace');
+      // Hydrate pre-upgrade and returned drafts without rebasing a stale edit.
+      const hydrated = [];
+      for (const draft of selected) {
+        if (!draft.target || draft.action || draft.workspace?.routeBase) {
+          hydrated.push(draft);
+          continue;
+        }
+        const original = draft.workspace?.collectedOriginal ?? draft.line;
+        const data = await routeEditRequest<EditableLine>('/line?' + new URLSearchParams({
+          city: draft.city, id: original.id, name: original.name, byId: '1',
+        }));
+        if (data.line.id !== original.id || !draft.base || data.baseHash !== draft.base)
+          throw Error('「' + draft.line.name + '」原方向已更新，请核对后再提交。');
+        hydrated.push({ ...draft, workspace: { ...draft.workspace, changed: true, incomplete: false,
+          routeBase: routeInfo(data.line), siblings: data.siblings } });
+      }
+      const additions = additionalDirections(workspace, hydrated);
+      const routes = expandRoutes(syncRoutes([...hydrated, ...additions]));
+      const steps = submissionGroups(orderedWorkspaceSteps(routes, stationDrafts, workspaceOrder)).flat();
       await submitWorkspace(workspaceGateway, steps, contribution, (city, group) => {
         setEditorDrafts(current => current.filter(draft => !group.stepIds.has(draft.localId)));
         setStationDrafts(current => current.flatMap(draft => {

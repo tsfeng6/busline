@@ -802,6 +802,16 @@ test('pending route edits share an edit pool and later submissions supersede old
     const info = (subject: keyof typeof users = 'author') => request(subject, lineUrl).then(r => r.json());
     const published = await info();
     assert.equal(published.fromCollected, true);
+    const shared = await request('author', '/orders', 'POST', { city: '上海', mode: 'mixed' }).then(r=>r.json());
+    const infoResult = await request('author', '/orders/'+shared.id+'/items/'+randomUUID(), 'PUT', {
+      line:{...published.line, routeNote:'全线备注'},target:published.target,base:published.baseHash,
+    }).then(r=>r.json());
+    assert.equal(infoResult.redraw,false);
+    assert.equal((await request('author', '/orders/'+shared.id+'/submit', 'POST', consent)).status,200);
+    assert.equal((await info()).line.routeNote,'全线备注');
+    assert.equal(db.prepare('SELECT kind FROM edit_items WHERE order_id=?').get(shared.id)?.kind,'modified');
+    db.prepare('DELETE FROM edit_pool WHERE order_id=?').run(shared.id);
+    db.prepare('DELETE FROM edit_orders WHERE id=?').run(shared.id);
     const tagOrder = await request('author', '/orders', 'POST', { city: '上海', mode: 'edit', revision: published.revision }).then(r => r.json());
     const tagged = structuredClone(published.line);
     tagged.via_stops[0].stopType = 'timed';

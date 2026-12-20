@@ -547,7 +547,10 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           onBranchDraft={editor.branchWorkspaceLine}
           onRemoveDraft={editor.removeWorkspaceLine}
           onPreviewDrafts={editor.setDraftPreviews}
-          directions={editor.editorFamilyName && (
+          onOpenDirection={direction => void editor.openWorkspaceDirection(direction)}
+          directions={editor.editorFamilyName && (editor.editorDirections.error || !editor.editorDirections.directions ||
+            editor.editorDirections.directions.some(direction => !editor.editedDraft(direction) &&
+              !editor.workspaceRows.some(row => row.workspace?.siblings?.some(s => s.line.id === direction.id)))) && (
             <div className="space-y-2 border-t border-m3-outline-variant pt-2">
               <h3 className="truncate text-xs font-bold text-m3-secondary">{editor.editorFamilyName} · 可添加方向</h3>
               {editor.editorDirections.error && (
@@ -558,7 +561,8 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
               {!editor.editorDirections.directions && !editor.editorDirections.error && (
                 <p role="status" className="text-xs">正在读取方向…</p>
               )}
-              {editor.editorDirections.directions?.filter(direction => !editor.editedDraft(direction)).map(direction => (
+              {editor.editorDirections.directions?.filter(direction => !editor.editedDraft(direction) &&
+                !editor.workspaceRows.some(row => row.workspace?.siblings?.some(s => s.line.id === direction.id))).map(direction => (
                 <button
                   type="button"
                   key={directionKey(direction)}

@@ -330,14 +330,13 @@ export class RouteEditBaseline {
     const line = (await read(part)).lines[index];
     const baseName = lineBaseIdentity(line.name);
     const sameBase = (catalog.byBaseName.get(baseName) ?? [])
-      .filter(entry => entry.target !== target)
-      .slice(0, 16);
+      .filter(entry => entry.target !== target && routeFamilyIdentity(entry.name) === routeFamilyIdentity(line.name));
     const siblings: { line: BusLine; target: string; city?: string; revision?: string }[] = await Promise.all(
       sameBase.map(async entry => ({
         line: (await read(entry.part)).lines[entry.index],
         target: entry.target,
       })),
     );
-    return { line, target, siblings };
+    return { line, target, siblings: siblings.filter(s => s.line.v2RouteId === line.v2RouteId) };
   }
 }

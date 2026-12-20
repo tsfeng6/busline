@@ -73,11 +73,12 @@ export function* routeEditChunks<T>(items: T[]) {
 }
 
 type ReturnedSource = { orderId: string; itemId: string };
-export type RouteSubmissionItem = { preparedRoad?: boolean; line: BusLine; target?: string; action?: 'delete'; base?: string; reason: string; photos?: string[]; source?: ReturnedSource };
+export type RouteSubmissionItem = { submissionId?: string; preparedRoad?: boolean; line: BusLine; target?: string; action?: 'delete'; base?: string; reason: string; photos?: string[]; source?: ReturnedSource };
 export type EditorDraft = RouteSubmissionItem & {
   fromCollected?: boolean;
   localId: string; city: string; revision?: string; rejectionReason?: string; missingTarget?: boolean; note?: string;
   workspace?: {
+    routeBase?: Pick<BusLine, 'name' | 'busCategory' | 'stopMode' | 'routeNote' | 'v2RouteId'>;
     directionReference?: DrawingGraph['nodes'];
     collectedOriginal?: BusLine;
     manuallyEdited?: boolean;
@@ -97,8 +98,10 @@ export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'bat
   items = items.map(item => item.action === 'delete' ? item : { ...item, line: taggedSubmission(item.line) });
   const { id } = await routeEditRequest<{ id: string }>('/orders', { method: 'POST', body: { city, mode, revision } }, signal);
   try {
-    const entries = items.map(({ photos, ...item }) => ({
-      item: { ...item, id: crypto.randomUUID(), confirmedRenameFrom: undefined as string | undefined }, photos,
+    const confirmed = new Set<string>();
+    const entries = items.map(({ photos, submissionId, ...item }) => ({
+      item: { ...item, id: submissionId && /^[a-f0-9]{8}-/i.test(submissionId.split(':').at(-1)!)
+        ? submissionId.split(':').at(-1)!.slice(0,8) + crypto.randomUUID().slice(8) : crypto.randomUUID(), confirmedRenameFrom: undefined as string | undefined }, photos,
     }));
     for (const batch of routeEditChunks(entries.map(entry => entry.item))) {
       for (;;) {
@@ -120,8 +123,11 @@ export async function submitRouteEdit(city: string, mode: 'draw' | 'edit' | 'bat
         } catch (error) {
           const rename = (error as { routeRename?: RouteRename })?.routeRename;
           const item = rename && batch.find(entry => entry.id === rename.item);
-          if (!rename || !item || item.confirmedRenameFrom !== undefined
-            || !window.confirm(`此操作会修改「${rename.from}」，并将其改名为「${rename.to}」。\n\n如果要保留原线路，请取消后选择「基于此线路新建」。继续修改原线路？`)) throw error;
+          if (!rename || !item || item.confirmedRenameFrom !== undefined) throw error;
+          const change = JSON.stringify([item.id.slice(0,8),rename.from,rename.to]);
+          if (!confirmed.has(change)
+            && !window.confirm(`此操作会修改「${rename.from}」，并将其改名为「${rename.to}」。\n\n如果要保留原线路，请取消后选择「基于此线路新建」。继续修改原线路？`)) throw error;
+          confirmed.add(change);
           item.confirmedRenameFrom = rename.from;
         }
       }
