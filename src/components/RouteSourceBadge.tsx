@@ -4,6 +4,18 @@ import { routeEditRequest, type RouteDataSource } from '../utils/routeEditClient
 
 const mapBase = { type: 'map_base' } as const;
 
+function ChangeTime({ updatedAt }: { updatedAt?: number }) {
+  if (!updatedAt || updatedAt < 0) return null;
+  const date = new Date(updatedAt);
+  if (!Number.isFinite(date.getTime())) return null;
+  const text = date.toLocaleString('sv-SE', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  return <time dateTime={date.toISOString()} title="最近更改（北京时间）"
+    className="whitespace-nowrap text-[11px] font-normal text-m3-on-surface-variant">{text} 更新</time>;
+}
+
 function ContributorAvatar({ avatarUrl }: { avatarUrl?: string }) {
   const [failed, setFailed] = useState(false);
   return avatarUrl && !failed
@@ -37,8 +49,13 @@ export function RouteSourceBadge({ city, id, name, lookup, legacyCreator }: {
       </span>
       <span>网络综合数据</span>
     </> : <>
-      <ContributorAvatar key={displayed.avatarUrl} avatarUrl={displayed.avatarUrl} />
-      <span className="truncate" aria-label={`最近编辑者 ${displayed.name}`} title={`最近编辑者 · ${displayed.name}`}>{displayed.name}</span>
+      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ContributorAvatar key={displayed.avatarUrl} avatarUrl={displayed.avatarUrl} />
+          <span className="truncate" aria-label={`最近编辑者 ${displayed.name}`} title={`最近编辑者 · ${displayed.name}`}>{displayed.name}</span>
+        </span>
+        <ChangeTime updatedAt={displayed.updatedAt} />
+      </span>
     </>}
   </p>;
 }

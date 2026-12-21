@@ -745,19 +745,19 @@ test('public attribution identifies the latest contributor to the currently publ
     add(older, 40, { ...edited, stime: '06:20' });
     assert.deepEqual(await source(opposite), { type: 'map_base' });
     const credit = { type: 'contributor', name: '当前昵称', avatarUrl: '/account-gateway/storage/v1/object/public/game-avatars/' + profileId + '/avatar.webp' };
-    assert.deepEqual(await source(edited), credit);
-    assert.deepEqual(await source(edited), credit);
+    assert.deepEqual(await source(edited), { ...credit, updatedAt: 20 });
+    assert.deepEqual(await source(edited), { ...credit, updatedAt: 20 });
     add(profileId, 21, {...edited,name:'9路',id:'legacy-9'});
     add(older, 22, {...edited,name:'9路',id:'legacy-9',stime:'06:30'});
     add(older, 23, {...edited,name:'9路',id:reverse.id});
     add(profileId, 24, {...edited,name:'10路',id:'legacy-10'});
-    assert.deepEqual(await source(migrated),credit);
+    assert.deepEqual(await source(migrated), { ...credit, updatedAt: 21 });
     assert.deepEqual(await source(reverse),{type:'map_base'});
     assert.deepEqual(await source(twins[0]),{type:'map_base'});
     db.prepare("INSERT INTO route_amap_attribution_overrides VALUES('上海','legacy-9',21)").run();
     assert.deepEqual(await source(migrated),{type:'map_base'});
     add(profileId, 25, {...edited,name:'9路(甲--乙)',id:'legacy-9'});
-    assert.deepEqual(await source(migrated),credit);
+    assert.deepEqual(await source(migrated), { ...credit, updatedAt: 25 });
     assert.equal(profileCalls, 1);
     db.prepare("INSERT INTO edit_orders(id,author,city,mode,revision,state,created,updated) VALUES(?,?,'上海','replace','revision','published',50,50)")
       .run(randomUUID(), older);

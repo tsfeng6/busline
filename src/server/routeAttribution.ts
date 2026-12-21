@@ -90,7 +90,7 @@ export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBase
           const through = override.get(city, lineId)?.through;
           if (through !== undefined && Number(row.updated) <= Number(through)) return undefined;
         }
-        return { author: String(row.author), name: String(row.nickname || row.submittedName || '线路贡献者'), migrated };
+        return { updatedAt: Number(row.updated), author: String(row.author), name: String(row.nickname || row.submittedName || '线路贡献者'), migrated };
       }
     }
   }
@@ -120,7 +120,7 @@ export function createRouteAttribution(db: DatabaseSync, baseline: RouteEditBase
     }
     if (!contributor) return mapBase;
     const publicProfile = await profile(contributor.author);
-    return { type: 'contributor', name: publicProfile.name || contributor.name, avatarUrl: publicProfile.avatarUrl };
+    return { type: 'contributor', updatedAt: contributor.updatedAt, name: publicProfile.name || contributor.name, avatarUrl: publicProfile.avatarUrl };
   };
   return Object.assign(source, { collected });
 }
