@@ -115,13 +115,8 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
     if (readRole(user.id).suspended) throw fail(403, '该账号已暂停线路编辑。');
     const newDirectionKey = (line: BusLine) => {
       const fp = fingerprints(line);
-      const via = line.via_stops ?? [];
-      const start = nameKey(line.start_stop || via[0]?.name || '');
-      const end = nameKey(line.end_stop || via.at(-1)?.name || '');
-      if (start && end && start !== end) {
-        return `${fp.name}\0${start}\0${end}`;
-      }
-      return `${fp.name}\0${fp.stops}\0${fp.geometry}`;
+      // Match publication rules: variants can share both endpoints and differ only mid-route.
+      return `${fp.name}\0${fp.geometry}\0${fp.stops}`;
     };
     const write = db.prepare(`INSERT INTO edit_items(order_id,item_id,target,name,kind,fields,before,reason,line) VALUES(?,?,?,?,?,?,?,?,?)
       ON CONFLICT(order_id,item_id) DO UPDATE SET target=excluded.target,name=excluded.name,kind=excluded.kind,

@@ -1014,6 +1014,56 @@ test('returned collected edits follow the same direction after a metadata public
   }
 });
 
+test('mixed drafts allow four return-trip variants with shared endpoints but reject duplicates', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'route-edit-mixed-variants-'));
+  const city = join(root, 'release', 'city-data', 'v2', '上海');
+  await mkdir(city, { recursive: true });
+  await symlink('release', join(root, 'current'));
+  const other: BusLine = { ...baseLine, id: 'test-route-2', name: '2路(甲--乙)' };
+  await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine, other] }));
+  const app = express();
+  app.use('/route-editor', createRouteEditApi(root, {}, async () => ({ id: ids.author, nickname: 'author' })));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const request = (path: string, method = 'GET', body?: unknown) =>
+    fetch(`http://127.0.0.1:${address.port}/route-editor${path}`, {
+      method, headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    const { id } = await request('/orders', 'POST', { city: '上海', mode: 'mixed' }).then(r => r.json());
+    const batch = `/orders/${id}/items`;
+    const items = [31.25, 31.251].flatMap(lat => [false, true].map(reverse => {
+      const via = [...baseLine.via_stops!];
+      const path: BusLine['path'] = [baseLine.path[0], [121.45, lat], baseLine.path[1]];
+      if (reverse) {
+        via.reverse();
+        path.reverse();
+      }
+      const line = { ...baseLine, id: randomUUID(), name: '7路', path, via_stops: via,
+        start_stop: via[0].name, end_stop: via[1].name };
+      return { id: randomUUID(), line, reason: '两种走向各有往返' };
+    }));
+    const saved = await request(batch, 'PUT', { items });
+    assert.equal(saved.status, 200, await saved.text());
+    const duplicate = { ...items[0], id: randomUUID(), line: { ...items[0].line, id: randomUUID(), stime: '07:00' } };
+    const conflict = await request(batch, 'PUT', { items: [duplicate] });
+    assert.equal(conflict.status, 409);
+    assert.match(await conflict.text(), /同一方向不能重复提交/);
+    const submit = await request(`/orders/${id}/submit`, 'POST', consent);
+    assert.equal(submit.status, 200, await submit.text());
+    const submitted = await request(`/orders/${id}`).then(r => r.json());
+    assert.equal(submitted.order.state, 'pending');
+    assert.equal(submitted.total, 4);
+  } finally {
+    server.close();
+    await once(server, 'close');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('mixed drafts submit after an unrelated city update using their line base', async () => {
   const root = await mkdtemp(join(tmpdir(), 'route-edit-mixed-revision-'));
   const city = join(root, 'release', 'city-data', 'v2', '上海');
