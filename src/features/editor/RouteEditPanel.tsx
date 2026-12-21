@@ -16,7 +16,7 @@ import type { EditorDrawer, EditorTab, RouteComparison } from '../../types/edito
 export type { EditorTab, RouteComparison } from '../../types/editorReview';
 import { signedContribution, contributionSources, emptyContribution, reviewerContributionNotice, type Contribution } from '../../utils/contributionAgreement';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { PanelLeftClose, PanelLeftOpen, ArrowDown, ArrowUp, ArrowLeft, ClipboardList, Edit3, Eye, FileUp, Loader2, LockKeyhole, PencilLine, ShieldCheck, UserRound, X } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen, ArrowDown, ArrowUp, ArrowLeft, ClipboardList, Edit3, Eye, FileUp, Loader2, LockKeyhole, PencilLine, Plus, ShieldCheck, UserRound, X } from 'lucide-react';
 import { routeEditFields, routeEditRequest, routeEditStates, type EditorDraft } from '../../utils/routeEditClient';
 import { OperatingHours } from '../../components/OperatingHours';
 import { drawingRouteEndpoints } from '../../utils/routeDrawingGraph';
@@ -42,7 +42,7 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
   map: import('../../types/amap').AMapMap | null;
   importCity: string; onImportLines: (rows: EditorDraft[]) => void;
   collapsed?: boolean; onToggleWorkspace?: () => void;
-  signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: () => void; version: number;
+  signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: (source?: EditorDraft) => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
   onOpenDirection: (direction: { city: string; id: string; name: string }) => void;
   drafts: EditorDraft[]; activeDraftId?: string; directions?: ReactNode;
@@ -338,7 +338,7 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
         </h2>
         {signedIn && <div className="grid w-full grid-cols-2 gap-1.5">
           <button type="button" className="workspace-control editor-primary inline-flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-bold disabled:opacity-40"
-            onClick={onDraw} disabled={!mapReady || submitting || openingDraft}><PencilLine size={15}/>绘制新线路</button>
+            onClick={() => onDraw()} disabled={!mapReady || submitting || openingDraft}><PencilLine size={15}/>绘制新线路</button>
           <DrawingImport city={importCity} drafts={drafts} disabled={!mapReady || submitting || !!openingDraft} onImport={onImportLines}/>
         </div>}
 
@@ -449,6 +449,12 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
                 <span>{line.via_stops?.[0]?.name || line.start_stop || '—'} → {line.via_stops?.at(-1)?.name || line.end_stop || '—'}</span>
                 <span className="shrink-0 text-m3-primary">编辑方向</span>
               </button>)}
+              {!owner.target && !owner.fromCollected && !owner.missingTarget && !owner.action && (
+                <button type="button" className="workspace-control mt-2 flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-m3-primary text-sm font-semibold text-m3-primary hover:bg-m3-primary-container disabled:opacity-50"
+                  disabled={!mapReady || submitting || openingDraft || creatingBranch} onClick={() => onDraw(owner)}>
+                  <Plus size={16}/>添加其他方向
+                </button>
+              )}
             </li>;
           })}</ol>
           <ul className="space-y-2">

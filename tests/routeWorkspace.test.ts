@@ -3,7 +3,7 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import type { BusLine } from '../src/types';
 import type { EditorDraft } from '../src/utils/routeEditClient';
-import { routeInfo, expandRoutes, syncRoutes, submissionGroups, submissionCode } from '../src/features/editor/routeWorkspace';
+import { blankDirection, routeInfo, expandRoutes, syncRoutes, submissionGroups, submissionCode } from '../src/features/editor/routeWorkspace';
 import { buildWorkspaceSubmission, orderedWorkspaceSteps } from '../src/features/editor/workspaceSubmission';
 import { captureWorkspace } from '../src/features/editor/workspaceStorage';
 import { createWorkspaceBranch } from '../src/utils/workspaceBranch';
@@ -61,4 +61,24 @@ test('a shared note on a collected line keeps the original path instead of a pre
   const items=buildWorkspaceSubmission(orderedWorkspaceSteps(expandRoutes([one]),[],[]),new Map()).get('青岛')!.items;
   assert.deepEqual(items[0].line,{...a,routeNote:'仅周末'});
   assert.equal(items[1].line.routeNote,'仅周末');
+});
+
+test('blank directions share route details and submission through restore without copying trips', () => {
+  const first: EditorDraft = { localId: randomUUID(), city: '青岛', reason: '原方向', line: { ...a, v2RouteId: undefined } };
+  const second = blankDirection(first, randomUUID());
+  assert.equal(second.workspace?.incomplete, true);
+  assert.equal(second.line.id, second.localId);
+  assert.equal(second.line.stime, undefined);
+  assert.deepEqual(second.line.path, []);
+  assert.deepEqual(second.line.via_stops, []);
+  assert.deepEqual(routeInfo(second.line), routeInfo(first.line));
+  const third = blankDirection(second, randomUUID());
+  const saved = captureWorkspace([first, second, third], [], [], '', {
+    ...second, line: { ...second.line, name: '新307路', routeNote: '新备注' },
+  });
+  const rows = syncRoutes(structuredClone(saved.routes));
+  assert.equal(submissionGroups(orderedWorkspaceSteps(rows, [], [])).length, 1);
+  assert.ok(rows.every(row => row.submissionId === first.localId && row.line.name === '新307路' && row.line.routeNote === '新备注'));
+  assert.deepEqual(rows[0].line.path, a.path);
+  assert.equal(rows[0].line.stime, '06:00');
 });

@@ -8,6 +8,17 @@ export type RouteInfo = Pick<BusLine, 'name' | 'busCategory' | 'stopMode' | 'rou
 export function routeInfo({ name, busCategory, stopMode, routeNote, v2RouteId }: RouteInfo): RouteInfo {
   return { name, busCategory, stopMode, routeNote, v2RouteId };
 }
+export function blankDirection(source: EditorDraft, localId: string): EditorDraft {
+  return {
+    localId, submissionId: source.submissionId ?? source.localId, city: source.city, reason: '',
+    line: {
+      ...routeInfo(source.line), name: fullContestRouteName(source.line.name),
+      id: localId, city: source.city, path: [], stops: [], via_stops: [],
+    },
+    workspace: { changed: true, incomplete: true },
+  };
+}
+
 const cityKey = (city: string) => city.trim().replace(/市$/, '');
 const origin = (d: EditorDraft) => d.workspace?.routeBase ?? d.workspace?.collectedOriginal ?? d.line;
 function key(d: EditorDraft) {

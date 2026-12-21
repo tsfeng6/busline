@@ -38,7 +38,7 @@ import { useEditorSchedule } from './useEditorSchedule';
 import { useEditorSubmitForm } from './useEditorSubmitForm';
 import { draftIssue, issuePoint, workspaceIssue } from './workspaceIssue';
 import { captureWorkspace, openWorkspace } from './workspaceStorage';
-import { syncRoutes, expandRoutes, routeInfo, submissionGroups } from './routeWorkspace';
+import { blankDirection, syncRoutes, expandRoutes, routeInfo, submissionGroups } from './routeWorkspace';
 import { additionalDirections, orderedWorkspaceSteps, type StationDraft } from './workspaceSubmission';
 
 export type EditorTargetState = (Omit<EditableLine, 'target' | 'revision'> & {
@@ -857,7 +857,10 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     }
     if (!submitLineName.trim()) { alert('请填写线路名称。'); return; }
     if (!submitCity.trim() || submitCity.trim() === '全国') { alert('暂未识别到线路所属城市，请先在地图上标出始末站点。'); return; }
+    const current = editorTarget?.draft;
     const sameDirection = (draft: EditorDraft) => {
+      // Directions in one submission can share terminals. Submission checks the full path and stops.
+      if (current && (draft.submissionId ?? draft.localId) === (current.submissionId ?? current.localId)) return false;
       const endpoints = draft.workspace?.graph && draft.workspace.incomplete
         ? drawingRouteEndpoints(draft.workspace.graph, draft.workspace.directionReference)
         : { start: draft.line.via_stops?.[0]?.name?.trim(), end: draft.line.via_stops?.at(-1)?.name?.trim() };
@@ -999,10 +1002,11 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     setWorkspaceOrder(order.flat());
   };
 
-  const beginWorkspaceLine = () => {
-    if (isRoutingRef.current || editorSubmitting) return;
-    saveActiveWorkspace();
-    startEditorDrawing();
+  const beginWorkspaceLine = (source?: EditorDraft) => {
+    if (isRoutingRef.current || editorSubmitting || editorLineLoading) return;
+    const fresh = saveActiveWorkspace();
+    const owner = fresh && fresh.localId === source?.localId ? fresh : source;
+    startEditorDrawing(undefined, undefined, owner && blankDirection(owner, crypto.randomUUID()));
   };
 
   const branchToOpen = useRef<string | undefined>(undefined);
