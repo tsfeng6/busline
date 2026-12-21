@@ -9,6 +9,8 @@ import urllib.request
 ATLAS = "https://geo.datav.aliyun.com/areas_v3/bound"
 CITY_EQUIVALENTS = {110000, 120000, 310000, 500000, 710000, 810000, 820000}
 TOLERANCE = 0.00035
+TAIWAN_COUNTIES = set("台北市 新北市 基隆市 桃园市 新竹市 新竹县 苗栗县 台中市 彰化县 南投县 "
+                      "云林县 嘉义市 嘉义县 台南市 高雄市 屏东县 宜兰县 花莲县 台东县 澎湖县".split())
 
 
 def read_features(code):
@@ -96,6 +98,12 @@ def main():
     for features in children:
         entries.extend(city_entry(feature) for feature in features)
     output = pathlib.Path(__file__).resolve().parents[1] / "public" / "city-boundaries-v1.json"
+    # Keep the county layer documented in split-taiwan.ts when refreshing the mainland atlas.
+    counties = [row for row in json.loads(output.read_text(encoding="utf-8"))
+                if row[0] in TAIWAN_COUNTIES]
+    if len(counties) != len(TAIWAN_COUNTIES):
+        raise ValueError("Missing Taiwan county boundaries")
+    entries = [row for row in entries if row[0] != "台湾省"] + counties
     rows = (json.dumps(entry, ensure_ascii=False, separators=(",", ":")) for entry in entries)
     output.write_text("[\n" + ",\n".join(rows) + "\n]\n", encoding="utf-8")
     print(f"{len(entries)} administrative areas, {output.stat().st_size} bytes")
