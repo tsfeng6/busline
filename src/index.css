@@ -247,31 +247,8 @@
   }
 }
 
-/* Use the map's own width: the editor can be narrower than the viewport. */
 #busline-map-container {
   position: relative;
   isolation: isolate;
   z-index: 0;
-  container-name: busline-map;
-  container-type: inline-size;
-}
-
-#busline-map-container::after {
-  content: "巴士线路图数据来自网络采集和社区贡献，仅供参考，限于个人学习和兴趣研究使用。如有侵权或投诉请发送至 hextyrz@gmail.com";
-  position: absolute;
-  left: 10px;
-  bottom: 26px;
-  z-index: 2005;
-  max-width: calc(100cqw - 20px);
-  color: #475569;
-  font: 400 11px/16px system-ui, sans-serif;
-  text-shadow: 0 0 2px white, 0 0 4px white, 0 0 6px white;
-  pointer-events: none;
-}
-
-@container busline-map (max-width: 900px) {
-  #busline-map-container::after {
-    white-space: normal;
-    text-wrap: balance;
-  }
 }
