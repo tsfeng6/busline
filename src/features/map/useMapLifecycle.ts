@@ -2,6 +2,7 @@ import { useEffect, type RefObject } from 'react';
 import type { AMapEvent, AMapMap, AMapNamespace } from '../../types/amap';
 import { findMapCity, loadMapCityBoundaries } from '../../utils/mapCityBoundaries';
 import { getLatLng } from '../../utils/mapGeometry';
+import { mapStartupMessage, type StartupStage } from './mapStartupError';
 import { loadTencentMapSdk } from './tencentEngine/mapEngine';
 
 type MapClickEvent = AMapEvent;
@@ -43,11 +44,14 @@ export function useMapLifecycle({
     let map: LifecycleMap;
     let disposed = false;
 
+    let stage: StartupStage = 'config';
     const configController = new AbortController();
     const configTimeout = window.setTimeout(() => configController.abort(), 12000);
     void mapKeyForPage(configController.signal).then(async key => {
       window.clearTimeout(configTimeout);
       if (disposed) return null;
+      if (!key) throw Error('地图配置不可用');
+      stage = 'sdk';
       const sdk = await loadTencentMapSdk(key);
       if (disposed) return null;
       window.AMap = sdk;
@@ -69,6 +73,7 @@ export function useMapLifecycle({
       const savedZoom = localStorage.getItem('map_zoom');
       const zoom = savedZoom ? parseFloat(savedZoom) : initialZoom;
 
+      stage = 'map';
       map = new sdk.Map(containerRef.current as HTMLElement, {
         center: initialCenter,
         zoom,
@@ -78,6 +83,7 @@ export function useMapLifecycle({
         lang: 'zh_cn'
       });
 
+      stage = 'layers';
       mapRef.current = map;
       setMapInstance(map);
 
@@ -130,9 +136,10 @@ export function useMapLifecycle({
       map.on('click', defaultClickHandler);
     }).catch(e => {
       if (disposed) return;
-      console.error('Tencent map engine init error:', e);
+      window.clearTimeout(configTimeout);
+      console.error('Tencent map engine init error:', stage, e);
       setLoading(false);
-      setApiErrorNotification('腾讯地图服务暂时不可用，请稍后刷新。');
+      setApiErrorNotification(mapStartupMessage(stage, e, configController.signal.aborted));
     });
 
     return () => {

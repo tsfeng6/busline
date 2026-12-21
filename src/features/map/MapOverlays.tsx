@@ -313,7 +313,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
       )}
 
       <AnimatePresence>
-        {modals.apiErrorNotification && (
+        {(modals.mapStartupError || modals.apiErrorNotification) && (
           <motion.div
             role="status"
             aria-live="polite"
@@ -324,13 +324,13 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           >
             <div className="flex items-center gap-2.5 flex-1 min-w-0">
               <AlertTriangle className="w-5 h-5 shrink-0 text-amber-200" />
-              <span className="text-xs font-bold leading-tight">{modals.apiErrorNotification}</span>
+              <span className="text-sm font-semibold leading-5">{modals.mapStartupError || modals.apiErrorNotification}</span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 aria-label="关闭提示"
-                onClick={() => { modals.setApiErrorNotification(null); }}
+                onClick={() => { if (modals.mapStartupError) modals.setMapStartupError(null); else modals.setApiErrorNotification(null); }}
                 className="p-1 hover:bg-white/20 rounded-lg transition-all cursor-pointer"
               >
                 <X className="w-4 h-4" />

@@ -421,7 +421,7 @@ export default function App({
     setCurrentCity: cityData.setCurrentCity, setZoomLevel: cityData.setZoomLevel, markerGroupRef, lineGroupRef,
     priorityCoverageRef: coverage.priorityCoverageRef, satelliteLayerRef, roadNetLayerRef,
     syncVisibleStopsRef: cityData.syncVisibleStopsRef, defaultMapClickHandlerRef, mapClickHandlerRef,
-    mapKeyForPage, setApiErrorNotification: modals.setApiErrorNotification,
+    mapKeyForPage, setApiErrorNotification: modals.setMapStartupError,
     onMapClick: (e, map) => {
       if (gamePage || game.isMinigameActiveRef.current) return;
       if (isDrawingModeRef.current) { editor.setEditorPick(undefined); editor.handleDrawingMapClick(e); return; }

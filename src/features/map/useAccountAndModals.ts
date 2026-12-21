@@ -21,6 +21,7 @@ export function useAccountAndModals({ adminGatewayUrl, setLoading }: UseAccountA
   const [showAdminLogin, setShowAdminLogin] = useState(false);
   const [adminPassword, setAdminPassword] = useState('');
   const [connectivityToast, setConnectivityToast] = useState<string | null>(null);
+  const [mapStartupError, setMapStartupError] = useState<string | null>(null);
   const [apiErrorNotification, setApiErrorNotification] = useState<string | null>(null);
 
   // Check on mount if an API fallback notification was queued
@@ -130,6 +131,7 @@ export function useAccountAndModals({ adminGatewayUrl, setLoading }: UseAccountA
     setAdminPassword,
     connectivityToast,
     setConnectivityToast,
+    mapStartupError, setMapStartupError,
     apiErrorNotification,
     setApiErrorNotification,
     handleFooterClick,

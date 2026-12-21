@@ -57,11 +57,17 @@ function injectTMapScriptOnce(key: string): Promise<TMapGlobal> {
     script.dataset.buslineTmap = '1';
     script.async = true;
     script.src = `https://map.qq.com/api/gljs?v=1.exp&key=${encodeURIComponent(key)}`;
+    const timeout = window.setTimeout(() => {
+      script.remove();
+      reject(new Error('腾讯地图 GL SDK 加载超时'));
+    }, 15000);
     script.onload = () => {
+      window.clearTimeout(timeout);
       if (window.TMap) resolve(window.TMap);
       else reject(new Error('腾讯地图 GL SDK 初始化失败'));
     };
     script.onerror = () => {
+      window.clearTimeout(timeout);
       reject(new Error('腾讯地图 GL SDK 加载失败'));
     };
     document.head.appendChild(script);
