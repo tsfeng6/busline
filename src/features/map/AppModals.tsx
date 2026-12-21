@@ -1,3 +1,4 @@
+import { UploadRulesButton } from '../../components/UploadRules';
 import { ROUTE_NOTE_LIMIT } from '../../utils/textLimits';
 import React, { Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
@@ -485,6 +486,7 @@ export function AppModals({
               </a>
             </div>
           </div>
+          <UploadRulesButton />
           <section className="mt-2 w-full max-w-sm select-text border-t border-m3-outline-variant/60 pt-4 text-sm leading-6 text-m3-secondary">
             <h4 className="mb-1 font-bold text-m3-on-surface">数据来源与使用说明</h4>
             <p>巴士线路图数据来自网络采集和社区贡献，仅供参考，限于个人学习和兴趣研究使用。</p>

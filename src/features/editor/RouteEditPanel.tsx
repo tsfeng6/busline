@@ -1,3 +1,4 @@
+import { UploadRulesButton } from '../../components/UploadRules';
 import { submissionGroups, submissionCode } from './routeWorkspace';
 import { fullContestRouteName } from '../../utils/contestRouteName';
 import { directionConflict } from '../../utils/routeDirectionGuard';
@@ -235,6 +236,7 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
           onClick={() => { if (tab !== 'review') resetSelection(); onTab('review'); }}><ShieldCheck size={16}/>审核</button>
       </nav>
       <div className="flex min-w-0 items-center justify-end gap-1">
+        <UploadRulesButton compact />
         <EditorGuide map={map} auto={tab === 'draw' && !loading && !editing && !drawer} />
         <button className="workspace-control editor-navlink" onClick={onSignIn} aria-label={signedIn ? '打开个人主页' : '登录'}>
           <UserRound size={18}/><span className="hidden max-w-24 truncate sm:inline">{accountName || '登录'}</span>

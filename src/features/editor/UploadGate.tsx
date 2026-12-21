@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import documentText from '../../content/route-upload.md?raw';
+import { UploadRulesText } from '../../components/UploadRules';
 import { uploadVersion } from '../../utils/contributionAgreement';
 import { routeEditRequest } from '../../utils/routeEditClient';
 
@@ -7,18 +7,6 @@ type Receipt = { account: string; version: string; acceptedAt: number | null };
 const path = '/upload-consent';
 // Only cache successful responses within this page. The server checks the database on submission.
 const signedAccounts = new Set<string>();
-
-// Render the bundled document as text, never as uploaded HTML.
-const paragraphs = documentText.split('\n').map((raw, index) => {
-  const line = raw.trim();
-  if (!line || line.startsWith('# ') || line.startsWith('```')) return null;
-  if (line.startsWith('## ')) return <h3 key={index} className="mt-6 border-t border-m3-outline-variant pt-4 text-base font-bold text-m3-primary">{line.slice(3)}</h3>;
-  if (line.startsWith('### ')) return <h4 key={index} className="mt-4 font-bold">{line.slice(4)}</h4>;
-  const text = line.replace(/^> /, '').replace(/^- \[ \] /, '□ ').replace(/^- /, '• ');
-  return <p key={index} className={raw.startsWith('     ') ? 'pl-10' : raw.startsWith(' ') ? 'pl-5' : ''}>
-    {text.split('**').map((part, i) => i % 2 ? <strong key={i}>{part}</strong> : part)}
-  </p>;
-});
 
 export function UploadGate({ account, onBack, children }: {
   account: string; onBack?: () => void; children: ReactNode;
@@ -76,7 +64,7 @@ export function UploadGate({ account, onBack, children }: {
         <h2 id="upload-title" className="text-lg font-bold">线路上传规范</h2>
         <p className="text-xs text-m3-secondary">含《贡献者协议》 · 同一账号每个版本只需签署一次</p>
       </header>
-      {reading && <article tabIndex={0} className="min-h-0 select-text space-y-2 overflow-y-auto overscroll-contain border-y border-m3-outline-variant px-5 py-4 text-sm leading-6">{paragraphs}</article>}
+      {reading && <UploadRulesText />}
       <footer className="space-y-3 p-5 text-sm">
         {error && <p role="alert" className="text-red-600">{error}</p>}
         {reading && <label className="flex items-start gap-2">
