@@ -3,8 +3,9 @@ import { distanceMeters, metric } from './localTransit';
 import { stopNameKey } from './stopIdentity';
 import { TRANSIT_TILE_EXTENT, tileLngLat, type PlatformRoad, type TileRoute, type TileStop, type TransitTile } from './transitTiles';
 
+const COLOCATED_BUS_STOP_METERS = 3;
 const STATION_PLATFORM_RADIUS_METERS = 26;
-type PlatformStop = { name: string; location: { lng: number; lat: number }; road?: PlatformRoad };
+type PlatformStop = { name: string; location: { lng: number; lat: number }; lines?: readonly string[]; road?: PlatformRoad };
 
 export function platformRoad(tile: TransitTile, stop: TileStop, routes: readonly TileRoute[]): PlatformRoad | undefined {
   const world = (x: number, y: number) => tileLngLat([
@@ -36,6 +37,12 @@ export function platformRoad(tile: TransitTile, stop: TileStop, routes: readonly
   return road;
 }
 
+function colocatedBusStops(left: PlatformStop, right: PlatformStop): boolean {
+  if (distanceMeters([left.location.lng, left.location.lat], [right.location.lng, right.location.lat]) > COLOCATED_BUS_STOP_METERS) return false;
+  const rail = (stop: PlatformStop) => stop.road?.rail ?? stop.lines?.some(isRailRoute);
+  return !rail(left) && !rail(right);
+}
+
 function samePlatform(left: PlatformStop, right: PlatformStop): boolean {
   const a = left.road, b = right.road;
   if (!a || !b || a.rail !== b.rail || a.east * b.east + a.north * b.north < 0.94) return false;
@@ -45,14 +52,31 @@ function samePlatform(left: PlatformStop, right: PlatformStop): boolean {
 }
 
 export function groupTransitPlatforms<T extends PlatformStop>(stops: Iterable<T>): T[][] {
+  // Resolve coincident bus stops before fitting them to roads. Otherwise a
+  // nearby stop matched first can split identical coordinates at a junction.
   const byName = new Map<string, T[][]>();
   for (const stop of stops) {
     const name = stopNameKey(stop.name);
     const platforms = byName.get(name) ?? [];
-    const platform = name ? platforms.find(group => group.every(member => samePlatform(member, stop))) : undefined;
+    const platform = name ? platforms.find(group => group.every(member => colocatedBusStops(member, stop))) : undefined;
     if (platform) platform.push(stop);
     else platforms.push([stop]);
     byName.set(name, platforms);
   }
-  return [...byName.values()].flat();
+  const result: T[][] = [];
+  for (const [name, clusters] of byName) {
+    if (!name || clusters.length === 1) {
+      result.push(...clusters);
+      continue;
+    }
+    const platforms: T[][] = [];
+    for (const cluster of clusters) {
+      // Keep the road checks pairwise so a chain cannot bridge opposite sides.
+      const platform = platforms.find(group => group.every(member => cluster.every(stop => samePlatform(member, stop))));
+      if (platform) platform.push(...cluster);
+      else platforms.push(cluster);
+    }
+    result.push(...platforms);
+  }
+  return result;
 }

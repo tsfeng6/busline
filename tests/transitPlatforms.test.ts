@@ -146,3 +146,23 @@ test('opposite platforms on the same road stay distinct even within 26 metres', 
   const b = { ...a, location: { lng: 116.00024, lat: 40 }, road: { ...road, east: -1 } };
   assert.deepEqual(groupTransitPlatforms([a, b]), [[a], [b]]);
 });
+
+test('coincident bus stops take precedence over conflicting road projections at 前湾综保区西门', () => {
+  const name = '前湾综保区西门';
+  const point: [number, number] = [120.17289, 35.98367];
+  const road = { point, east: 1, north: 0, rail: false };
+  const a = { name, location: { lng: point[0], lat: point[1] }, road, lines: ['1058路'] };
+  const neighbor = { ...a, location: { ...a.location, lng: 120.173 }, lines: ['1001路'] };
+  const b = { ...a, location: { ...a.location, lng: 120.172893 }, road: { ...road, east: -1 }, lines: ['1308路', '1822路'] };
+  assert.deepEqual(groupTransitPlatforms([a, neighbor, b]), [[a, b], [neighbor]]);
+  assert.deepEqual(groupTransitPlatforms([b, neighbor, a]), [[b, a], [neighbor]]);
+  const offset = { ...b, road: { ...road, point: [120.17289, 35.98372] as [number, number] } };
+  assert.deepEqual(groupTransitPlatforms([a, offset]), [[a, offset]]);
+});
+
+test('the three-metre fallback does not bridge a street, names or rail stops', () => {
+  const stop = (metres: number) => ({ name: '西门', location: { lng: 120, lat: 36 + metres / 111195 }, lines: ['1路'] });
+  const a = stop(0), b = stop(2.99), c = stop(3.01);
+  const rail = { ...a, lines: ['地铁1号线'] }, other = { ...a, name: '西门东' };
+  assert.deepEqual(groupTransitPlatforms([a, b, c, rail, other]), [[a, b], [c], [rail], [other]]);
+});
