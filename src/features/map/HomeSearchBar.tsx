@@ -1,3 +1,4 @@
+import { routeSearchSummary } from '../../utils/buslineSearch';
 import { MapSearchInput, SearchScopeButton } from './MapSearchInput';
 import { Search, X, Route } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -108,12 +109,12 @@ export function HomeSearchBar({
                     </span>
                   )}
                 </div>
-                <span className="truncate text-xs text-m3-secondary">
+                <span className={tip.type === 'busline' ? 'break-words text-xs text-m3-secondary' : 'truncate text-xs text-m3-secondary'}>
                   {tip.type === 'city'
                     ? `${tip.lineCount.toLocaleString()} 条线路 · ${tip.stopCount.toLocaleString()} 个站点 · 点击跳转`
                     : tip.type === 'busstop'
                       ? (tip.sampleLines ? `途经 ${tip.sampleLines}${tip.lineCount && tip.lineCount > 5 ? ` 等 ${tip.lineCount} 条线路` : ''}` : tip.city)
-                      : [tip.startStop && tip.endStop ? `${tip.startStop} → ${tip.endStop}` : '', tip.stime && tip.etime ? `${tip.stime}–${tip.etime}` : ''].filter(Boolean).join(' · ') || tip.city}
+                      : routeSearchSummary(tip) || tip.city}
                 </span>
               </button>
             ))}

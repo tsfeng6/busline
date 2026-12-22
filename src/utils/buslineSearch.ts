@@ -1,3 +1,4 @@
+import { formatOperatingTime } from './operatingHours';
 import { routeNumber, rankRouteHits } from './routeSearchRank';
 import type { BusLine } from '../types';
 import type { CityDataset } from './cityDataset';
@@ -36,6 +37,16 @@ export type BuslineSearchResult =
       lineCount?: number;
       sampleLines?: string;
     };
+
+export function routeSearchSummary(tip: Extract<BuslineSearchResult, { type: 'busline' }>): string {
+  const line = tip.line;
+  const stops = line?.via_stops;
+  const start = tip.startStop || line?.start_stop || stops?.[0]?.name;
+  const end = tip.endStop || line?.end_stop || stops?.at(-1)?.name;
+  const first = formatOperatingTime(tip.stime || line?.stime);
+  const last = formatOperatingTime(tip.etime || line?.etime);
+  return [start && end ? `${start} → ${end}` : '', first && last ? `${first}–${last}` : ''].filter(Boolean).join(' · ');
+}
 
 const normalize = (name: string) => name.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 const stationName = (name: string) => normalize(name).replace(/公交(?:车)?站$/, '');

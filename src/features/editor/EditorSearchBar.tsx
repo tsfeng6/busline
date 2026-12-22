@@ -1,5 +1,5 @@
 import { Search, X } from 'lucide-react';
-import type { BuslineSearchResult } from '../../utils/buslineSearch';
+import { routeSearchSummary, type BuslineSearchResult } from '../../utils/buslineSearch';
 import type { useMapSearch } from '../map/useMapSearch';
 import { MapSearchInput, SearchScopeButton } from '../map/MapSearchInput';
 
@@ -48,9 +48,10 @@ export function EditorSearchBar({ search, currentCity }: {
           {!suggestionsLoading && suggestions.length === 0 && <p role="status" className="px-4 py-2.5 text-xs text-slate-500">{suggestionsError || '暂无匹配线路或站点。'}</p>}
           {suggestions.filter((tip): tip is Extract<BuslineSearchResult, { type: 'busstop' | 'busline' }> => tip.type !== 'city').map(tip => (
             <button
-              key={'ed:' + tip.type + ':' + tip.city + ':' + tip.name + ':' + (tip.type === 'busstop' ? tip.location.join(',') : tip.id || '')}
+              key={'ed:' + tip.type + ':' + tip.city + ':' + tip.name + ':' + (tip.type === 'busstop' ? tip.location.join(',') : tip.id || tip.line?.id || '')}
               type="button"
               role="option"
+              title={tip.type === 'busline' ? '加入工作区' : undefined}
               aria-selected={false}
               onMouseDown={e => e.preventDefault()}
               onClick={() => void selectBuslineSearchResult(tip)}
@@ -69,8 +70,8 @@ export function EditorSearchBar({ search, currentCity }: {
                   </span>
                 )}
               </div>
-              <span className="truncate text-[10px] font-medium text-slate-500">
-                {tip.type === 'busline' ? [tip.city, '加入工作区'].filter(Boolean).join(' · ')
+              <span className={tip.type === 'busline' ? 'break-words text-xs text-m3-secondary' : 'truncate text-[10px] font-medium text-slate-500'}>
+                {tip.type === 'busline' ? routeSearchSummary(tip) || [tip.city, '加入工作区'].filter(Boolean).join(' · ')
                   : tip.sampleLines ? `途经 ${tip.sampleLines}` : tip.city}
               </span>
             </button>
