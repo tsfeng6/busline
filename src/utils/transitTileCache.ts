@@ -51,6 +51,10 @@ export class TransitTileCache {
         controller.abort();
       }
     }
+    if (!this.wanted.size) {
+      this.entries.clear();
+      this.totalBytes = 0;
+    }
     this.pump();
   }
 
@@ -91,10 +95,14 @@ export class TransitTileCache {
           this.defer(key);
           return;
         }
+        const foreground = this.visible.includes(key);
         while (this.totalBytes + tile.bytes > this.budget) {
-          const candidate = [...this.entries.keys()].find(key => !this.visible.includes(key));
+          // Prefetch may evict old views, never another requested neighbor:
+          // otherwise pump immediately requests the evicted tile again.
+          const candidate = [...this.entries.keys()].find(k => foreground ? !this.visible.includes(k) : !this.wanted.has(k));
           if (candidate === undefined) {
-            this.defer(key);
+            if (foreground) this.defer(key);
+            else this.idle = false;
             return;
           }
           this.totalBytes -= this.entries.get(candidate)!.bytes;
@@ -102,7 +110,8 @@ export class TransitTileCache {
         }
         this.totalBytes += tile.bytes;
         this.entries.set(key, tile);
-        this.changed();
+        // An ancestor can cover a missing visible cell, otherwise prefetch is invisible.
+        if (foreground || this.visible.some(k => !this.has(k))) this.changed();
       }).catch(() => {
         if (this.active.get(key) === controller) this.defer(key);
       }).finally(() => {

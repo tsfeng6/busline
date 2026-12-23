@@ -162,6 +162,18 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
         const settings = options.current;
         const { editorPage } = settings;
         const timelineMinute = settings.timelineMinute;
+        if (timelineMinute === undefined && map.getZoom() < CITY_DETAIL_ZOOM && (!interacting || !canvas.width)) {
+          if (canvas.width) {
+            canvas.width = canvas.height = 0;
+            visibleStops = [];
+            visiblePlatforms = [];
+            settings.onDetailReady(false);
+          }
+          lastView = '';
+          lastTimelineStats = '';
+          paintDirty = false;
+          return;
+        }
         const maxRatio = timelineMinute !== undefined ? (lowMemory ? 1.5 : 2) : (lowMemory ? 1.5 : 2);
         const ratio = Math.min(devicePixelRatio || 1, maxRatio);
         const center = map.getCenter();
@@ -461,6 +473,10 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
       function end(event?: unknown) {
         interacting = false;
         snapshotBounds = null;
+        if (snapshotCanvas && tileLevel() === null) {
+          snapshotCanvas.width = snapshotCanvas.height = 0;
+          snapshotCanvas = null;
+        }
         paintDirty = true;
         requestTimelineSummary();
         schedulePaint();

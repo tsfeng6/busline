@@ -1,3 +1,4 @@
+import { OverviewCache } from './overviewCache';
 import type {
   AMapBounds,
   AMapEvent,
@@ -875,7 +876,11 @@ class QqCustomTileLayer implements AMapTileLayer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D | null;
   private options: Record<string, unknown>;
-  private cache = new Map<string, HTMLImageElement | 'loading' | 'error'>();
+  private lastView = '';
+  private cache = new OverviewCache(() => {
+    this.lastView = '';
+    this.scheduleDraw();
+  });
   private opacity = 1;
   private visible = true;
   private raf = 0;
@@ -891,6 +896,10 @@ class QqCustomTileLayer implements AMapTileLayer {
     if (this.map === next) return;
     if (this.map) {
       cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      this.lastView = '';
+      this.cache.clear();
+      this.canvas.width = this.canvas.height = 0;
       this.map._removeTileCanvasLayer(this);
       this.canvas.remove();
     }
@@ -913,17 +922,25 @@ class QqCustomTileLayer implements AMapTileLayer {
   }
   show() { this.visible = true; this.canvas.style.display = ''; this.scheduleDraw(); }
   hide() { this.visible = false; this.canvas.style.display = 'none'; }
-  reload() { this.cache.clear(); this.scheduleDraw(); }
+  reload() { this.lastView = ''; this.cache.clear(); this.scheduleDraw(); }
   scheduleDraw() {
-    cancelAnimationFrame(this.raf);
-    this.raf = requestAnimationFrame(() => this.draw());
+    if (!this.raf) this.raf = requestAnimationFrame(() => this.draw());
   }
   draw() {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
     if (!this.map || !this.ctx || !this.visible || this.opacity <= 0) return;
     const getTileUrl = this.options.getTileUrl as ((x: number, y: number, z: number) => string) | undefined;
     if (!getTileUrl) return;
     const size = this.map.getSize();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const bounds = this.map.getBounds();
+    const sw = bounds.getSouthWest();
+    const ne = bounds.getNorthEast();
+    const zoom = this.map.getZoom();
+    const view = [size.width, size.height, dpr, zoom, sw.lng, sw.lat, ne.lng, ne.lat].join('/');
+    if (view === this.lastView) return;
+    this.lastView = view;
     const w = Math.max(1, Math.round(size.width * dpr));
     const h = Math.max(1, Math.round(size.height * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -937,12 +954,9 @@ class QqCustomTileLayer implements AMapTileLayer {
     ctx.clearRect(0, 0, size.width, size.height);
 
     const dataZooms = this.options.dataZooms as [number, number] | undefined;
-    const rawZ = Math.floor(this.map.getZoom());
+    const rawZ = Math.floor(zoom);
     const z = dataZooms ? Math.max(dataZooms[0], Math.min(dataZooms[1], rawZ)) : Math.max(2, Math.min(18, rawZ));
     const n = 2 ** z;
-    const bounds = this.map.getBounds();
-    const sw = bounds.getSouthWest();
-    const ne = bounds.getNorthEast();
 
     const lngToTileX = (lng: number) => Math.floor(((lng + 180) / 360) * n);
     const latToTileY = (lat: number) => {
@@ -960,27 +974,20 @@ class QqCustomTileLayer implements AMapTileLayer {
     const minY = Math.max(0, latToTileY(ne.lat));
     const maxY = Math.min(n - 1, latToTileY(sw.lat));
 
+    this.cache.beginFrame();
     for (let x = minX; x <= maxX; x++) {
       for (let y = minY; y <= maxY; y++) {
         const key = `${z}/${x}/${y}`;
         const url = getTileUrl(x, y, z);
         if (!url || url.startsWith('data:image/gif')) continue;
-        const entry = this.cache.get(key);
-        if (!entry) {
-          this.cache.set(key, 'loading');
-          const img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.onload = () => { this.cache.set(key, img); this.scheduleDraw(); };
-          img.onerror = () => { this.cache.set(key, 'error'); };
-          img.src = url;
-          continue;
-        }
-        if (entry === 'loading' || entry === 'error') continue;
+        const entry = this.cache.get(key, url);
+        if (!entry) continue;
         const tl = this.map._project([tileXToLng(x), tileYToLat(y)]);
         const br = this.map._project([tileXToLng(x + 1), tileYToLat(y + 1)]);
         ctx.drawImage(entry, tl[0], tl[1], br[0] - tl[0], br[1] - tl[1]);
       }
     }
+    this.cache.endFrame();
   }
 }
 
@@ -1535,6 +1542,12 @@ export class QqMap extends EventEmitter implements AMapMap {
 
   private _drawVectors() {
     if (this.destroyed || !this.vectorCtx) return;
+    if (!this.vectorOverlays.size) {
+      if (this.vectorCanvas.width) this.vectorCanvas.width = this.vectorCanvas.height = 0;
+      this.vectorSnapshotCanvas = this.vectorSnapshotCtx = null;
+      this._invalidateVectorSnapshot();
+      return;
+    }
     const size = this.getSize();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(1, Math.round(size.width * dpr));
@@ -1549,7 +1562,6 @@ export class QqMap extends EventEmitter implements AMapMap {
     const ctx = this.vectorCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.width, size.height);
-    if (!this.vectorOverlays.size) return;
 
     if (
       this.isGesturing
@@ -1749,6 +1761,7 @@ export class QqMap extends EventEmitter implements AMapMap {
     this.destroyed = true;
     cancelAnimationFrame(this.vectorRaf);
     this.resizeObserver?.disconnect();
+    for (const layer of this.tileCanvasLayers) layer.setMap(null);
     this.overlayRoot.remove();
     try { this.tmap.destroy?.(); } catch {}
   }
