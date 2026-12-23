@@ -19,7 +19,7 @@ import { RouteRenderIndex } from '../../utils/routeRenderIndex';
 import type { StationCoverageDepth } from '../../utils/stationCoverage';
 import { stationGroupRadius, stopNameKey } from '../../utils/stopIdentity';
 import { createRouteHighlight } from './createRouteHighlight';
-import { createRouteCardActions } from './routeCardActions';
+import { createRouteCardActions, familyForLine } from './routeCardActions';
 import type { RouteFamily } from './RouteFamilyWindow';
 import { selectStationPlatforms, stationPlatformsAt } from './selectionCards';
 import { useBoxSelection } from './useBoxSelection';
@@ -183,7 +183,9 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
   const [selectedSegmentName, setSelectedSegmentName] = useState<string | null>(null);
   const [selectedSegmentAddress, setSelectedSegmentAddress] = useState<string | null>(null);
   const [viewportDetailReady, setViewportDetailReady] = useState(false);
-  const [routeFamily, setRouteFamily] = useState<RouteFamily>();
+  const [openedFamily, setRouteFamily] = useState<RouteFamily>();
+  const routeFamily = useMemo(() => openedFamily ?? (activeBusLine ? familyForLine(activeBusLine, currentCity) : undefined),
+    [openedFamily, activeBusLine, currentCity]);
   const [topCard, setTopCard] = useState<'stop' | 'line'>('stop');
 
   const {
@@ -600,7 +602,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
         const targetCity = local.city || currentCity;
         const cachedLocal = fetchedLinesCache.current.get(local.name);
         if (
-          cachedLocal
+          cachedLocal && (!local.id || cachedLocal.id === local.id)
           && (!targetCity || targetCity === '全国' || cachedLocal.city?.replace(/市$/, '') === targetCity.replace(/市$/, ''))
         ) {
           renderBusLine({ ...cachedLocal, buslineOnly: true }, AMap, map);
@@ -608,7 +610,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
         }
         const peekedLocal = transit.peekCity(targetCity);
         const peekedSaved = peekedLocal?.lines.find(line => local.id && line.id === local.id && line.name === local.name)
-          || peekedLocal?.lines.find(line => line.name === local.name)
+          || peekedLocal?.lines.find(line => !local.id && line.name === local.name)
           || peekedLocal?.lines.find(line => local.id && line.id === local.id);
         if (peekedSaved) {
           fetchedLinesCache.current.set(peekedSaved.name, peekedSaved);
@@ -636,7 +638,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
         const dataset = await transit.loadCity(targetCity).catch(() => null);
         if (version !== searchVersionRef.current || map !== mapRef.current || isMinigameActiveRef.current) return;
         const saved = dataset?.lines.find(line => local.id && line.id === local.id && line.name === local.name)
-          || dataset?.lines.find(line => line.name === local.name)
+          || dataset?.lines.find(line => !local.id && line.name === local.name)
           || dataset?.lines.find(line => local.id && line.id === local.id);
         if (saved) renderBusLine({ ...saved, buslineOnly: true }, AMap, map);
         else setApiErrorNotification('暂时无法读取所选线路。');
@@ -883,17 +885,12 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     const map = mapRef.current;
     const AMap = window.AMap;
     if (!map || !AMap) return;
+    // Keep the same window mounted while the map highlight switches directions.
+    if (!openedFamily && routeFamily) setRouteFamily(routeFamily);
     renderBusLine(line, AMap, map);
   };
 
-  const { backFromRouteFamily, closeRouteCards } = createRouteCardActions({
-    initialDirection: routeFamily?.initial,
-    activeDirection: activeBusLine,
-    clearFamily: () => setRouteFamily(undefined),
-    closeActiveLine,
-    closeStopOrSegment,
-    previewRouteDirection,
-  });
+  const { backFromRouteFamily, closeRouteCards } = createRouteCardActions({ closeActiveLine, closeStopOrSegment });
 
   const routeFamilyMapSelection = JSON.stringify([selectedStop?.key, selectedSegmentLines, selectionPos]);
   useEffect(() => { setRouteFamily(undefined); }, [routeFamilyMapSelection]);

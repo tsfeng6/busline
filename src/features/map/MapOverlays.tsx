@@ -33,7 +33,6 @@ import type { DrawnEdge, DrawnNode } from '../../utils/routeDrawingGraph';
 import { sharedCityDataEnabled } from '../../utils/sharedCityClient';
 import type { EditorTab } from '../editor/RouteEditPanel';
 import type { useEditorSession } from '../editor/useEditorSession';
-import { ActiveRouteCard } from './ActiveRouteCard';
 import { AppModals } from './AppModals';
 import { HomeSearchBar } from './HomeSearchBar';
 import { t } from './mapConfig';
@@ -999,14 +998,14 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
         {!editorPage && !routeSel.plannerMapMode && !isAnswering && !stationConnectivityCard && routeSel.routeFamily && (
           <Suspense fallback={null}>
             <RouteFamilyWindow
-              key={routeSel.routeFamily.city + ':' + routeSel.routeFamily.name}
+              key={JSON.stringify([routeSel.routeFamily.city, routeSel.routeFamily.name, routeSel.routeFamily.initial?.id, routeSel.routeFamily.initial?.name])}
               family={routeSel.routeFamily}
               signedIn={Boolean(gameAccount)}
               onPreview={routeSel.previewRouteDirection}
               renderStops={renderDirectionStops}
               onClose={routeSel.closeRouteCards}
-              onBack={routeSel.routeFamily.initial || routeSel.selectedStop || routeSel.selectedSegmentLines ? routeSel.backFromRouteFamily : undefined}
-              onSignIn={() => { routeSel.setRouteFamily(undefined); modals.openSignIn(); }}
+              onBack={routeSel.selectedStop || routeSel.selectedSegmentLines ? routeSel.backFromRouteFamily : undefined}
+              onSignIn={() => { routeSel.closeActiveLine(); modals.openSignIn(); }}
               onEdit={routeEditorEnabled && routeSel.routeFamily.city !== '全国'
                 ? event => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -1033,21 +1032,6 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           connectivityToast={modals.connectivityToast}
           executeStationConnectivity={coverage.executeStationConnectivity}
           isSearching={cityData.isSearching}
-        />
-
-        <ActiveRouteCard
-          visible={!editorPage && !routeSel.routeFamily && !routeSel.plannerMapMode && !isAnswering && !stationConnectivityCard}
-          activeBusLine={activeBusLine}
-          parseLineInfo={routeSel.parseLineInfo}
-          hasBackList={Boolean(routeSel.selectedStop || routeSel.selectedSegmentLines)}
-          currentCity={cityData.currentCity}
-          enterEditor={editor.enterEditor}
-          setTopCard={routeSel.setTopCard}
-          closeActiveLine={routeSel.closeActiveLine}
-          setRouteFamily={routeSel.setRouteFamily}
-          closeRouteCards={routeSel.closeRouteCards}
-          routeEditorEnabled={routeEditorEnabled}
-          renderDirectionStops={renderDirectionStops}
         />
 
         <MapControls
