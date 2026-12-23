@@ -121,7 +121,7 @@ export async function fetchVersionedIndexJson<T = unknown>(
 export function prefetchMapIndices(baseUrl: string): void {
   if (typeof window === 'undefined') return;
   void getPublicationCommit(baseUrl);
-  void fetchVersionedIndexJson(baseUrl, 'overview-map.json', { query: '?v=local-games-v1' }).catch(() => {
+  void fetchVersionedIndexJson(baseUrl, 'overview-map.json', { query: '?v=local-games-v2' }).catch(() => {
     // Fallback will be handled by loadPublishedOverview
   });
   try {

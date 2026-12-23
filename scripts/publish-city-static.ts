@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { errorMessage, isScriptEntry, runScript } from './scriptRuntime';
 import { isCityParts, validateCityPart, CITY_FILE_BYTES } from '../src/utils/cityStorage';
 import { cityDataKey } from '../src/utils/cityDataset';
-import {CityOverviewTiles,LOW_ZOOM_MAX,TILE_MIN_ZOOM,TILE_MAX_ZOOM,TILE_PIXEL_RATIO,serializeTileRecords,tileZoom} from './city-overview-tiles';
+import {overviewCategory,CityOverviewTiles,LOW_ZOOM_MAX,TILE_MIN_ZOOM,TILE_MAX_ZOOM,TILE_PIXEL_RATIO,serializeTileRecords,tileZoom} from './city-overview-tiles';
 import {cityOverviewPNG} from './city-overview-png';
 import { cityThumbnail, overviewTileLocation, validTileIndex, type CityOverview } from '../src/utils/cityOverview';
 import { contributionPath, visitContributionChain, type SignedContributionManifest } from './city-contributions';
@@ -421,7 +421,10 @@ export async function mirrorCitySnapshots(ref: string, output = 'public', repo =
         groupHashes.set(group, hash);
       } : undefined);
       const geometryHash = publicationCacheDir ? createHash('sha256') : undefined;
-      if (geometryHash) for (const line of latest.lines) geometryHash.update(JSON.stringify(line.path ?? [])).update(line.suspended ? ':s\n' : '\n');
+      // An unchanged path can change colour through a tag edit or a renamed route.
+      if (geometryHash) for (const line of latest.lines) {
+        geometryHash.update(JSON.stringify(line.path ?? [])).update(line.suspended ? ':s\n' : ':' + overviewCategory(line) + '\n');
+      }
       const geometryDigest = geometryHash?.digest('hex');
       const thumbnailPath = `city-data/v2/thumbnails/${city}-geo-v4.png`;
       const reuseGeometry = Boolean(restored && geometryDigest && previous?.geometryDigest === geometryDigest &&

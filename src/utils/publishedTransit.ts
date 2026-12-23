@@ -19,11 +19,11 @@ export function loadPublishedOverview(refresh=false):Promise<PublishedOverview>{
      value = await fetchVersionedIndexJson<{ cities?: unknown[]; schemaVersion?: number; tiles?: OverviewTileIndex }>(
       import.meta.env.BASE_URL,
       file,
-      { query: '?v=local-games-v1', signal: controller.signal, forceRefresh: refresh },
+      { query: '?v=local-games-v2', signal: controller.signal, forceRefresh: refresh },
      );
     } else {
      const base = !import.meta.env.BASE_URL || import.meta.env.BASE_URL === './' ? '/' : import.meta.env.BASE_URL;
-     const response = await globalThis.fetch(`${base}city-data/v2/${file}?v=local-games-v1`,
+     const response = await globalThis.fetch(`${base}city-data/v2/${file}?v=local-games-v2`,
       { cache: 'no-cache', redirect: 'error', signal: controller.signal });
      if (!response.ok) throw Error('暂时无法读取已收录城市，请稍后重试。');
      value = await response.json();

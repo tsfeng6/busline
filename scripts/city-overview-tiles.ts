@@ -6,6 +6,10 @@ import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {createGzip,createGunzip,gzipSync,gunzipSync} from 'node:zlib';
 import {Readable} from 'node:stream';
 import {dirname,join} from 'node:path';
+export function overviewCategory(line: {name?: string; busCategory?: BusCategory}): BusCategory {
+ return line.busCategory ?? inferBusCategory(line.name) ?? '城市城乡公交';
+}
+
 export const TILE_MIN_ZOOM=2,TILE_MAX_ZOOM=13,TILE_SIZE=256,TILE_PIXEL_RATIO=3;
 export const LOW_ZOOM_MAX=7;
 export const OVERVIEW_RASTER_SIZE=TILE_SIZE*TILE_PIXEL_RATIO;
@@ -93,7 +97,7 @@ export class CityOverviewTiles{
    const support=Math.ceil(radius+.5);
    for(const line of data.lines||[]){
    const suspended=line.suspended===true;
-   const category:BusCategory=line.busCategory??inferBusCategory(line.name)??'城市城乡公交';
+   const category=overviewCategory(line);
    const catIdx=Math.max(1,BUS_CATEGORY_DRAW_ORDER.indexOf(category)+1);
    let prev:[number,number]|null=null;
    for(const point of line.path||[]){

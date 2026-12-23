@@ -203,6 +203,17 @@ test('single publication merges Beijing, Baoding and Langfang from BVPK1, legacy
     const decoded = await decodeTransitTile(new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new DecompressionStream('gzip')), new AbortController().signal);
     assert.deepEqual(decoded.routes.map(route => route.city).sort(), cities.map(name => name + '市').sort());
     assert.ok(decoded.routes.some(route => route.city === '保定市' && route.name === '2路' && route.stime === '06:00'));
+
+    const repaint = async (name: string, busCategory?: string) => {
+      Object.assign(baoding.lines[0], {name, busCategory});
+      writeFileSync(baodingPath, JSON.stringify(baoding));
+      git('add', 'city-data/v2/保定/latest.json'); git('commit', '-m', 'change route style');
+      return (await mirrorCitySnapshots('HEAD', out, root, layers, publicationCache)).recomputed.overviewTiles;
+    };
+    assert.ok(await repaint('2路', '城乡客运班线') > 0, 'an explicit tag recolours existing geometry');
+    assert.equal(await repaint('机场巴士', '城乡客运班线'), 0, 'explicit tag takes precedence');
+    assert.ok(await repaint('机场巴士') > 0, 'removing a tag restores inference');
+    assert.ok(await repaint('2路') > 0, 'rename can change the inferred category');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
