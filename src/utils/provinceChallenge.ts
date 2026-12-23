@@ -295,9 +295,14 @@ export function challengeScore(run: Run, correct: number) {
 }
 
 // Monday 00:00 UTC+8. The week containing Jan 1, 1970 began on Dec 29.
+export const WEEK_MS = 7 * 86400000;
+export function challengeWeekStart(time: number) {
+  const offset = (72 + 8) * 3600000;
+  return Math.floor((time + offset) / WEEK_MS) * WEEK_MS - offset;
+}
+
 export function weeklyConflict(candidate: Pick<Challenge, 'start' | 'labels'>, items: Challenge[], excludeId?: string) {
   if (!candidate.labels?.includes('周度挑战')) return;
-  const week = (time: number) => Math.floor((time + (72 + 8) * 3600000) / 604800000);
   return items.find(item => item.id !== excludeId && item.labels?.includes('周度挑战')
-    && week(item.start) === week(candidate.start));
+    && challengeWeekStart(item.start) === challengeWeekStart(candidate.start));
 }

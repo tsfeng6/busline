@@ -27,6 +27,7 @@ export function groupChallenges(items: Challenge[], clock: number, filter: strin
     entries.push(c);
     groups.set(name,entries);
   }
+  groups.get('即将开始')?.sort((a,b)=>a.start-b.start);
   const names = [...new Set([...categories,...groups.keys()])].filter(k=>groups.has(k)&&k!=='历史档案'&&k!=='即将开始');
   return {weekly,groups,names};
 }

@@ -1,3 +1,5 @@
+import { WeeklyPlanner } from './WeeklyPlanner';
+import { weeklyDefaults } from '../../utils/weeklyPlanner';
 import {lobbyLabels} from '../../utils/lobbyGroups';
 import {ChallengeLabels} from './ChallengeLabels';
 import {ChallengeLibrary,libraryRequest,type Entry} from './ChallengeLibrary';
@@ -16,7 +18,7 @@ import {
   startingTags,
   cover,
   freshDesign,
-  validChallenge, weeklyConflict,
+  validChallenge, weeklyConflict, challengeWeekStart,
   challengeProvinces,
   type Design,
   type Policy,
@@ -28,6 +30,7 @@ const localDate = (days: number) => dateText(Date.now() + days * 86400000).repla
 export function AdminChallenges() {
   const [items, setItems] = useState<Challenge[]>([]);
   const [error, setError] = useState('');
+  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(true);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -35,7 +38,7 @@ export function AdminChallenges() {
     routeEditRequest<List>('/challenges', undefined, controller.signal)
       .then((r) => setItems(r.challenges))
       .catch(() => {
-        if (!controller.signal.aborted) setError('读取挑战失败，请刷新。');
+        if (!controller.signal.aborted) setLoadFailed(true);
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);
@@ -62,7 +65,8 @@ export function AdminChallenges() {
     }
   }
   const [draft, edit] = useState<Challenge>();
-  const [section,show]=useState<'published'|'draft'|'template'>('published');
+  const [week,setWeek] = useState(() => challengeWeekStart(Date.now()));
+  const [section,show]=useState<'weekly'|'published'|'draft'|'template'>('published');
   const [entry,selectEntry]=useState<Entry>();
   const [saved,markSaved]=useState<Challenge>();
   const [message,notify]=useState('');
@@ -73,7 +77,9 @@ export function AdminChallenges() {
   const [tab, setTab] = useState(0);
   const current = items.find((c) => c.id === draft?.id);
   const locked = !!current && phase(current, now) !== '未开始';
-  function open(c?: Challenge, copy = false, source?:Entry, reuse=false) {
+  function open(c?: Challenge, options: {copy?: boolean; source?: Entry; plannedWeek?: number} = {}) {
+    const {copy, source, plannedWeek} = options;
+    const reuse = copy && source;
     selectEntry(reuse?undefined:source);
     setCheck(undefined);
     notify('');
@@ -97,6 +103,7 @@ export function AdminChallenges() {
       ...(copy ? { id: '', name: (c!.name + ' 副本').slice(0, 48), ended: false, start: base.start, end: base.end } : {}),
       ...(reuse&&source?.kind==='template'?{name:source.config.name}:{}),
     };
+    if (plannedWeek !== undefined) Object.assign(initial, weeklyDefaults(plannedWeek, Date.now(), c));
     edit(initial);
     markSaved(initial);
     setError('');
@@ -109,9 +116,9 @@ export function AdminChallenges() {
   const chip = (on: boolean) =>
     'rounded-lg px-3 py-2 text-sm font-semibold transition-colors ' +
     (on ? 'bg-[#245ca1] text-white' : 'bg-slate-100 text-slate-600 hover:bg-blue-100');
-  const notice = error && (
+  const notice = (loadFailed || error) && (
     <p role="alert" className="text-sm text-red-700">
-      {error}
+      {loadFailed ? '读取挑战失败，请刷新。' : error}
     </p>
   );
   if (!draft)
@@ -124,12 +131,16 @@ export function AdminChallenges() {
           </button>
         </header>
         <nav className="flex flex-wrap gap-2" aria-label="挑战分类">
-          {(['published','draft','template'] as const).map((key,i)=>
+          {(['published','weekly','draft','template'] as const).map((key,i)=>
             <button key={key} className={chip(section===key)} aria-pressed={section===key} onClick={()=>{show(key);setError('')}}>
-              {['已发布','我的草稿','我的模板'][i]}
+              {['已发布','周度排期','我的草稿','我的模板'][i]}
             </button>)}
         </nav>
-        {section!=='published'?<ChallengeLibrary kind={section} open={(source,reuse)=>open(source.config,reuse,source,reuse)}/>:<>
+        {section==='weekly'?<>
+          {notice}
+          <WeeklyPlanner items={items} now={now} busy={busy||loadFailed} week={week} jump={setWeek}
+            arrange={(start,source)=>open(source,{plannedWeek:start})} manage={c=>open(c)} />
+        </>:section!=='published'?<ChallengeLibrary kind={section} open={(source,reuse)=>open(source.config,{copy:reuse,source})}/>:<>
         <div className="flex flex-wrap items-center gap-2">
           {statuses.map((x) => (
             <button key={x} className={chip(filter === x)} onClick={() => setFilter(x)}>
@@ -173,7 +184,7 @@ export function AdminChallenges() {
                 <button className={button} disabled={busy} onClick={() => open(c)}>
                   编辑
                 </button>
-                <button className={button} disabled={busy} onClick={() => open(c, true)}>
+                <button className={button} disabled={busy} onClick={() => open(c, {copy:true})}>
                   复制
                 </button>
                 {phase(c, now) !== '已结束' && (
@@ -262,7 +273,8 @@ export function AdminChallenges() {
     }
     if (await update(current ? 'edit' : 'create', current?.id, draft)) {
       edit(undefined);
-      show('published');
+      if (section==='weekly' && draft.labels?.includes('周度挑战')) setWeek(challengeWeekStart(draft.start));
+      else show('published');
       search('');
       setFilter('全部');
     }
