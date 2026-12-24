@@ -15,7 +15,7 @@ import { loadGameCity } from '../../utils/publishedTransit';
 import type { LatLngPoint } from '../../utils/routeDrawingGraph';
 import { offsetRoutePath, RouteRenderIndex } from '../../utils/routeRenderIndex';
 import { sharedCityDataEnabled } from '../../utils/sharedCityClient';
-import { stopNameKey } from '../../utils/stopIdentity';
+import { platformNameKey } from '../../utils/stopIdentity';
 
 export interface UseCityDataStateOptions {
   transit: TransitSource;
@@ -307,7 +307,7 @@ export function useCityDataState(options: UseCityDataStateOptions) {
     if (!name) return '';
     const cached = stopNameNormalizeCache.get(name);
     if (cached !== undefined) return cached;
-    const res = stopNameKey(name);
+    const res = platformNameKey(name);
     stopNameNormalizeCache.set(name, res);
     return res;
   }, [stopNameNormalizeCache]);

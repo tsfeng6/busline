@@ -1,6 +1,6 @@
 import { isRailRoute } from './lineIdentity';
 import { distanceMeters, metric } from './localTransit';
-import { stopNameKey } from './stopIdentity';
+import { platformNameKey } from './stopIdentity';
 import { TRANSIT_TILE_EXTENT, tileLngLat, type PlatformRoad, type TileRoute, type TileStop, type TransitTile } from './transitTiles';
 
 const COLOCATED_BUS_STOP_METERS = 3;
@@ -56,7 +56,7 @@ export function groupTransitPlatforms<T extends PlatformStop>(stops: Iterable<T>
   // nearby stop matched first can split identical coordinates at a junction.
   const byName = new Map<string, T[][]>();
   for (const stop of stops) {
-    const name = stopNameKey(stop.name);
+    const name = platformNameKey(stop.name);
     const platforms = byName.get(name) ?? [];
     const platform = name ? platforms.find(group => group.every(member => colocatedBusStops(member, stop))) : undefined;
     if (platform) platform.push(stop);

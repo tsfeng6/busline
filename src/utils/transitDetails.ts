@@ -3,7 +3,7 @@ import type { ViewportPlatform } from '../components/ViewportTransitLayer';
 import { fullContestRouteName } from './contestRouteName';
 import { distanceMeters } from './localTransit';
 import { isAutoHailStopName } from './hailStop';
-import { stationGroupRadius, stopNameKey } from './stopIdentity';
+import { stationGroupRadius, platformNameKey } from './stopIdentity';
 import type { TileRoute, TransitPoint as Point } from './transitTiles';
 
 type Anchor = { x: number; y: number; angle: number; labels: Set<string>; suspended: boolean };
@@ -12,7 +12,7 @@ type Box = { x: number; y: number; halfWidth: number; halfHeight: number };
 export function stationRelations(platforms: ViewportPlatform[]) {
   const byName = new Map<string, ViewportPlatform[][]>();
   for (const platform of platforms) {
-    const key = stopNameKey(platform.name);
+    const key = platformNameKey(platform.name);
     if (!key) continue;
     const groups = byName.get(key) ?? [];
     const { lng, lat } = platform.location;

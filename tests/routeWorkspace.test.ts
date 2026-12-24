@@ -3,7 +3,7 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import type { BusLine } from '../src/types';
 import type { EditorDraft } from '../src/utils/routeEditClient';
-import { blankDirection, routeInfo, expandRoutes, syncRoutes, submissionGroups, submissionCode } from '../src/features/editor/routeWorkspace';
+import { blankDirection, restoreLoopArrival, routeInfo, expandRoutes, syncRoutes, submissionGroups, submissionCode } from '../src/features/editor/routeWorkspace';
 import { buildWorkspaceSubmission, orderedWorkspaceSteps } from '../src/features/editor/workspaceSubmission';
 import { captureWorkspace } from '../src/features/editor/workspaceStorage';
 import { createWorkspaceBranch } from '../src/utils/workspaceBranch';
@@ -81,4 +81,21 @@ test('blank directions share route details and submission through restore withou
   assert.ok(rows.every(row => row.submissionId === first.localId && row.line.name === '新307路' && row.line.routeNote === '新备注'));
   assert.deepEqual(rows[0].line.path, a.path);
   assert.equal(rows[0].line.stime, '06:00');
+});
+
+test('a saved closed draft regains the missing final visit exactly once', () => {
+  const entry = draft(a, b);
+  const nodes = [...a.via_stops!.map(stop => ({...stop.location, name:stop.name, id:stop.name, isStop:true})),
+    { lng:121, lat:36, name:'', id:'bend', isStop:false }];
+  const edges = nodes.map((from, index) => {
+    const to = nodes[(index+1)%nodes.length];
+    return { id:from.id, fromId:from.id, toId:to.id, path:[from,to] };
+  });
+  entry.workspace!.graph = { nodes, edges, startNodeId:null };
+  const fixed = restoreLoopArrival(entry);
+  assert.deepEqual(fixed.line.via_stops?.map(stop => stop.name), ['甲','乙','甲']);
+  assert.equal(restoreLoopArrival(fixed), fixed);
+  assert.equal(entry.line.via_stops?.length, 2);
+  nodes[0].name = '其他站';
+  assert.equal(restoreLoopArrival(entry), entry);
 });

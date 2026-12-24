@@ -320,7 +320,9 @@ export function serializeDrawingGraph(
     return { error: '线路存在未连接的断点，请先将断点重新连接后再提交。' };
   }
 
-  const loopStart = endpoints.length === 0 && reference.find(node => adj.get(node.id)?.length);
+  const closed = endpoints.length === 0;
+  const stopIds = new Set(activeNodes.filter(node => node.isStop).map(node => node.id));
+  const loopStart = closed && reference.find(node => stopIds.has(node.id));
   const startNode = endpoints[0] ?? (loopStart ? activeNodes.find(node => node.id === loopStart.id) : undefined)
     ?? activeNodes.find(n => n.isStop) ?? activeNodes[0];
   const nodeById = new Map(nodes.map(n => [n.id, n]));
@@ -366,12 +368,15 @@ export function serializeDrawingGraph(
   }
 
   // Retain the direction given by the original nodes, even when a terminal has moved.
-  const againstReference = runsAgainstReference(orderedNodes, reference, Boolean(loopStart));
+  const againstReference = runsAgainstReference(orderedNodes, reference, closed);
   if (againstReference) {
     orderedNodes.reverse();
-    if (loopStart) orderedNodes.unshift(orderedNodes.pop()!);
+    if (closed) orderedNodes.unshift(orderedNodes.pop()!);
   }
   const stopNodes = orderedNodes.filter(node => node.isStop);
+  // The closing edge revisits the departure node. Count the arrival as a
+  // separate visit without duplicating an editable node or a segment.
+  if (closed && stopNodes.length >= 2) stopNodes.push(stopNodes[0]);
   let validPath = polyline;
   if (trimTerminalTails && endpoints.length === 2 && stopNodes.length >= 2) {
     const first = indexByNode.get(stopNodes[0].id)!;
@@ -466,7 +471,22 @@ export function swapDrawingStopNames(nodes: DrawnNode[], firstId: string, second
     : node === second ? { ...node, name: first.name } : node);
 }
 
-/** Return indices of stop nodes ordered along the drawn path from top to bottom. */
+export function isClosedDrawing(nodes: DrawnNode[], edges: DrawnEdge[]) {
+  if (nodes.length < 3 || edges.length !== nodes.length) return false;
+  const adjacent = new Map(nodes.map(node => [node.id, [] as string[]]));
+  for (const edge of edges) {
+    adjacent.get(edge.fromId)?.push(edge.toId);
+    adjacent.get(edge.toId)?.push(edge.fromId);
+  }
+  const reached = new Set([nodes[0].id]);
+  for (const id of reached) {
+    const neighbors = adjacent.get(id);
+    if (neighbors?.length !== 2) return false;
+    for (const neighbor of neighbors) reached.add(neighbor);
+  }
+  return reached.size === nodes.length;
+}
+
 export function drawingRouteEndpoints(
   graph: Pick<DrawingGraph, 'nodes' | 'edges'>, reference: readonly DrawnNode[] = [],
 ) {
@@ -475,10 +495,10 @@ export function drawingRouteEndpoints(
     .filter((node): node is DrawnNode => Boolean(node));
   const stops = ordered.filter(node => node.isStop && node.name?.trim());
   const firstStop = stops[0] ?? ordered[0];
-  const lastStop = stops.at(-1) ?? ordered.at(-1);
+  const lastStop = isClosedDrawing(graph.nodes, graph.edges) ? firstStop : stops.at(-1) ?? ordered.at(-1);
   return {
     start: stops[0]?.name.trim(),
-    end: stops.at(-1)?.name.trim(),
+    end: lastStop?.name.trim() || undefined,
     startLocation: firstStop ? { lng: firstStop.lng, lat: firstStop.lat } : undefined,
     endLocation: lastStop ? { lng: lastStop.lng, lat: lastStop.lat } : undefined,
   };
@@ -531,7 +551,9 @@ export function orderDrawingStopIndices(nodes: DrawnNode[], edges: DrawnEdge[], 
         if (indexById.has(nextId)) component.add(nextId);
       }
     }
-    const loopStart = !firstEnd && reference.find(original => component.has(original.id));
+    const isStop = (id: string) => component.has(id) && nodes[indexById.get(id)!].isStop;
+    const loopStart = !firstEnd && (reference.find(original => isStop(original.id)) ??
+      nodes.find(candidate => isStop(candidate.id)));
     const indices = walkFrom(firstEnd ?? (loopStart ? loopStart.id : node.id));
     if (runsAgainstReference(indices.map(index => nodes[index]), reference, Boolean(loopStart))) {
       indices.reverse();

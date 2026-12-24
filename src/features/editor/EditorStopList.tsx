@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Trash2, GripVertical, Edit3 } from 'lucide-react';
-import { orderDrawingStopIndices, type DrawnNode, type DrawnEdge } from '../../utils/routeDrawingGraph';
+import { isClosedDrawing, orderDrawingStopIndices, type DrawnNode, type DrawnEdge } from '../../utils/routeDrawingGraph';
 import type { PlatformChoice } from '../../utils/reverseDirection';
 
 type Props = {
@@ -42,6 +42,7 @@ export function EditorStopList({
 
   const orderedStopIndices = orderDrawingStopIndices(drawnPoints, drawnEdges, reference);
   if (!orderedStopIndices.length) return null;
+  const closed = orderedStopIndices.length >= 2 && isClosedDrawing(drawnPoints, drawnEdges);
   return (
     <div className="editor-stations flex min-h-0 flex-1 flex-col">
           {(reversePending || pendingPlatforms > 0) && <button id="reverse-confirmation" type="button" className="shrink-0 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
@@ -178,6 +179,10 @@ export function EditorStopList({
                   </div>
                 );
               })}
+              {closed && <button type="button" className="min-h-10 px-3 text-left text-xs font-semibold text-m3-primary"
+                onClick={() => onFocus(orderedStopIndices[0], 17)}>
+                终点 · 返回{drawnPoints[orderedStopIndices[0]].name}
+              </button>}
             </div>
           </div>
     </div>

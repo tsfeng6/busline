@@ -1,5 +1,5 @@
 import { distanceMeters, type Point } from '../../utils/localTransit';
-import { stationGroupRadius, stopNameKey } from '../../utils/stopIdentity';
+import { stationGroupRadius, platformNameKey } from '../../utils/stopIdentity';
 import type { ViewportPlatform, ViewportRoute } from '../../components/ViewportTransitLayer';
 import type { BusLine } from '../../types';
 import type { LatLngPoint } from '../../utils/routeDrawingGraph';
@@ -67,9 +67,9 @@ export function orderStationPlatforms(platforms: readonly StationPlatform[]) {
 }
 
 export function stationPlatformsAt(name: string, origin: Point, visible: readonly ViewportPlatform[], selectedKey?: string) {
-  const station = stopNameKey(name);
+  const station = platformNameKey(name);
   const platforms: StationPlatform[] = visible
-    .filter(platform => stopNameKey(platform.name) === station &&
+    .filter(platform => platformNameKey(platform.name) === station &&
       distanceMeters([platform.location.lng, platform.location.lat], origin) <= stationGroupRadius)
     .map(({ key, members, lines }) => ({
       key, locations: members.map(({ location: { lng, lat } }): Point => [lng, lat]), lines,
@@ -95,7 +95,7 @@ export function splitPlatformLines(stop: MapSelectedStop, groups: readonly Route
   const platforms = [...(stop.platforms ?? [])];
   const selectedPlatform = platforms.find(platform => platform.selected) ?? platforms[0];
   const origin = selectedPlatform?.locations[0];
-  const name = stopNameKey(stop.name);
+  const name = platformNameKey(stop.name);
   const assigned = new Map<string, Map<string, RouteCardGroup>>();
   const tileLines = new Map<string, string[]>();
   const unlocated = new Map<string, RouteCardGroup>();
@@ -112,7 +112,7 @@ export function splitPlatformLines(stop: MapSelectedStop, groups: readonly Route
       const platformKeys = new Set<string>();
       const route = direction.saved ?? stop.platformRoutes?.get(direction.line);
       if (origin) for (const station of route?.via_stops ?? []) {
-        if (stopNameKey(station.name) !== name) continue;
+        if (platformNameKey(station.name) !== name) continue;
         const point: Point = [station.location.lng, station.location.lat];
         if (!point.every(Number.isFinite) || distanceMeters(point, origin) > stationGroupRadius) continue;
         let platform = closestPlatform(point, platforms);

@@ -1,3 +1,4 @@
+import { platformStopName } from '../../utils/stopIdentity';
 import React, { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import type { ViewportTransitSelection } from '../../components/ViewportTransitLayer';
 import { CITY_DETAIL_ZOOM } from '../../utils/cityOverview';
@@ -497,7 +498,7 @@ export function useEditorDrawingActions(options: UseEditorDrawingActionsOptions)
         const distance = Math.hypot(pixel.x - where.x, pixel.y - where.y);
         if (distance < nearest) {
           nearest = distance;
-          snappedStop = { name: stopName, lng: stopLng, lat: stopLat };
+          snappedStop = { name: platformStopName(stopName), lng: stopLng, lat: stopLat };
         }
       }
     }

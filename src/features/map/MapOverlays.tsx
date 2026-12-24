@@ -29,7 +29,7 @@ import { ViewportTransitLayer, type ViewportTransitSelection } from '../../compo
 import type { BusLine } from '../../types';
 import type { AMapMap } from '../../types/amap';
 import { getLatLng } from '../../utils/mapGeometry';
-import type { DrawnEdge, DrawnNode } from '../../utils/routeDrawingGraph';
+import { isClosedDrawing, type DrawnEdge, type DrawnNode } from '../../utils/routeDrawingGraph';
 import { sharedCityDataEnabled } from '../../utils/sharedCityClient';
 import type { EditorTab } from '../editor/RouteEditPanel';
 import type { useEditorSession } from '../editor/useEditorSession';
@@ -184,6 +184,8 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
     && new URLSearchParams(window.location.search).has('debugGeometry');
   const isEditorDeleted = editor.editorLineStatus === 'deleted';
 
+  const drawnStopCount = isDrawingMode && !isEditorDeleted ? drawnPoints.filter(point => point.isStop).length : 0;
+  const includesArrival = drawnStopCount >= 2 && isClosedDrawing(drawnPoints, editor.drawnEdges);
   const renderDirectionStops = (line: BusLine & { buslineOnly?: boolean }) => (
     <div className="relative flex flex-col pl-1">
       <div className="absolute left-[9.5px] top-4 bottom-4 w-0.5 bg-m3-primary-container" />
@@ -477,7 +479,7 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           onComparison={pair => { editor.setReviewComparison(pair); editor.setReviewView('both'); }}
           showStops={editor.editorStopsOpen}
           onShowStops={editor.setEditorStopsOpen}
-          stopCount={isDrawingMode && !isEditorDeleted ? drawnPoints.filter(point => point.isStop).length : 0}
+          stopCount={drawnStopCount + Number(includesArrival)}
           stopList={
             <Suspense fallback={null}>
               <EditorStopList

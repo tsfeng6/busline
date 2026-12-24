@@ -271,3 +271,23 @@ test('a qualified stop name does not merge, and an off-route match is ignored', 
   assert.equal(destination.mergeNodeId, undefined);
   assert.equal(destination.stationLocation, undefined);
 });
+
+test('closed drawing returns to the same stop even with an initial waypoint', () => {
+  const graph = sampleGraph();
+  const [a,b,c] = graph.nodes;
+  graph.edges.push({ id: 'close', fromId: c.id, toId: a.id, path: [c,a] });
+  for (const waypoint of [false,true]) {
+    a.isStop = !waypoint;
+    const first = waypoint ? b : a;
+    const result = serializeDrawingGraph(graph, graph.nodes, true);
+    assert.ok('stops' in result);
+    assert.deepEqual(result.stops.map(stop => stop.name), (waypoint ? [b,c,b] : [a,b,c,a]).map(node => node.name));
+    assert.equal(result.polyline[0].lng, first.lng);
+    assert.deepEqual(result.polyline.at(-1), result.polyline[0]);
+    assert.equal(drawingRouteEndpoints(graph, graph.nodes).end, first.name);
+    assert.equal(graph.nodes.length, 3);
+  }
+  b.isStop = false;
+  const single = serializeDrawingGraph(graph);
+  assert.ok('stops' in single && single.stops.length === 1);
+});

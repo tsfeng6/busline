@@ -1,3 +1,4 @@
+import { isClosedDrawing, serializeDrawingGraph } from '../../utils/routeDrawingGraph';
 import type { BusLine } from '../../types';
 import { fullContestRouteName } from '../../utils/contestRouteName';
 import { routeFamilyIdentity } from '../../utils/lineIdentity';
@@ -107,4 +108,19 @@ export function submissionGroups(steps: WorkspaceStep[]) {
     else groups.set(id, [step]);
   }
   return [...groups.values()];
+}
+
+// Older workspaces saved the closing edge but omitted its final visit.
+// Only repair an exact match, never replace an unrelated saved stop list.
+export function restoreLoopArrival(draft: EditorDraft): EditorDraft {
+  const graph = draft.workspace?.graph;
+  const via = draft.line.via_stops;
+  if (draft.action || !graph || !via?.length || !isClosedDrawing(graph.nodes, graph.edges)) return draft;
+  const result = serializeDrawingGraph(graph, draft.workspace?.directionReference);
+  if ('error' in result || result.stops.length !== via.length + 1) return draft;
+  if (!via.every(({name, location}, index) => {
+    const stop = result.stops[index];
+    return name === stop.name && location.lng === stop.location.lng && location.lat === stop.location.lat;
+  })) return draft;
+  return { ...draft, line: { ...draft.line, end_stop: via[0].name, via_stops: [...via, { ...via[0] }] } };
 }

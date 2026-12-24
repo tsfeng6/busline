@@ -1,3 +1,4 @@
+import { platformStopName, stopNameKey } from '../src/utils/stopIdentity';
 import { createTransitDetails, stationRelations } from '../src/utils/transitDetails';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -165,4 +166,15 @@ test('the three-metre fallback does not bridge a street, names or rail stops', (
   const a = stop(0), b = stop(2.99), c = stop(3.01);
   const rail = { ...a, lines: ['地铁1号线'] }, other = { ...a, name: '西门东' };
   assert.deepEqual(groupTransitPlatforms([a, b, c, rail, other]), [[a, b], [c], [rail], [other]]);
+});
+
+test('辽源市第五中学 shares a platform across ordinary and short-turn services', () => {
+  const ordinary = { name: '市第五中学', location: { lng: 125.13466089963913, lat: 42.84953096586795 }, lines: ['16路'] };
+  const interval = { name: '市第五中学（区间）', location: { lng: 125.13466, lat: 42.84953 }, lines: ['6路', '12路'] };
+  const other = { ...ordinary, name: '市第五中学（东门）' };
+  assert.deepEqual(groupTransitPlatforms([ordinary, interval, other]), [[ordinary, interval], [other]]);
+  assert.equal(platformStopName(interval.name), ordinary.name);
+  assert.equal(platformStopName('市第五中学(区间站)'), ordinary.name);
+  assert.equal(platformStopName('市场（区间临时站）'), '市场（区间临时站）');
+  assert.notEqual(stopNameKey(interval.name), stopNameKey(ordinary.name));
 });

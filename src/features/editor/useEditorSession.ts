@@ -38,7 +38,7 @@ import { useEditorSchedule } from './useEditorSchedule';
 import { useEditorSubmitForm } from './useEditorSubmitForm';
 import { draftIssue, issuePoint, workspaceIssue } from './workspaceIssue';
 import { captureWorkspace, openWorkspace } from './workspaceStorage';
-import { blankDirection, syncRoutes, expandRoutes, routeInfo, submissionGroups } from './routeWorkspace';
+import { blankDirection, restoreLoopArrival, syncRoutes, expandRoutes, routeInfo, submissionGroups } from './routeWorkspace';
 import { additionalDirections, orderedWorkspaceSteps, type StationDraft } from './workspaceSubmission';
 
 export type EditorTargetState = (Omit<EditableLine, 'target' | 'revision'> & {
@@ -1106,7 +1106,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   const sendEditorDrafts = async (contribution: Contribution) => {
     if (workspaceBlocked || editorSubmitting || !gameAccount || isRoutingRef.current) return;
     const fresh = saveActiveWorkspace();
-    const workspace = syncRoutes(editorDrafts, fresh);
+    const workspace = syncRoutes(editorDrafts, fresh).map(restoreLoopArrival);
     const selected = workspace.filter(draft => draft.workspace?.changed ?? true);
     if (selected.some(draft => draft.workspace?.incomplete || draft.missingTarget) || (!selected.length && !stationDrafts.length)) return;
     setEditorSubmitting(true);
@@ -1125,7 +1125,10 @@ export function useEditorSession(options: UseEditorSessionOptions) {
         const original = draft.workspace?.collectedOriginal ?? draft.line;
         const data = await routeEditRequest<EditableLine>('/line?' + new URLSearchParams({
           city: draft.city, id: original.id, name: original.name, byId: '1',
-        }));
+        })).catch(error => {
+          if (error?.status !== 404) throw error;
+          throw Error('「' + draft.city + ' · ' + original.name + '」无法匹配原方向，请在工作区核对或重新导入该方向。草稿已保留。');
+        });
         if (data.line.id !== original.id || !draft.base || data.baseHash !== draft.base)
           throw Error('「' + draft.line.name + '」原方向已更新，请核对后再提交。');
         hydrated.push({ ...draft, workspace: { ...draft.workspace, changed: true, incomplete: false,

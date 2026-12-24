@@ -17,7 +17,7 @@ import { getLatLng } from '../../utils/mapGeometry';
 import { pickPlannerMapSelection } from '../../utils/plannerMapSelection';
 import { RouteRenderIndex } from '../../utils/routeRenderIndex';
 import type { StationCoverageDepth } from '../../utils/stationCoverage';
-import { stationGroupRadius, stopNameKey } from '../../utils/stopIdentity';
+import { stationGroupRadius, platformNameKey } from '../../utils/stopIdentity';
 import { createRouteHighlight } from './createRouteHighlight';
 import { createRouteCardActions, familyForLine } from './routeCardActions';
 import type { RouteFamily } from './RouteFamilyWindow';
@@ -259,8 +259,8 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     city: string,
     publishedOnly: boolean | BusLine = false,
   ): Promise<any> => {
-    const cleanStopName = stopNameKey(name);
-    const matchesStop = (stop: any) => stopNameKey(stop?.name) === cleanStopName
+    const cleanStopName = platformNameKey(name);
+    const matchesStop = (stop: any) => platformNameKey(stop?.name) === cleanStopName
       && distanceMeters(getLatLng(stop.location), location) <= stationGroupRadius;
 
     const visiblePlatforms = viewportSelectionRef.current?.platforms() ?? [];
@@ -270,7 +270,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     if (publishedOnly) {
       for (const candidate of visiblePlatforms) {
         if (
-          stopNameKey(candidate.name) !== cleanStopName
+          platformNameKey(candidate.name) !== cleanStopName
           || distanceMeters(getLatLng(candidate.location), location) > stationGroupRadius
         ) continue;
         for (const member of candidate.members) cityNames.add(member.city);
