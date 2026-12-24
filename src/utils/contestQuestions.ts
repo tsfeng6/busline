@@ -74,16 +74,14 @@ export function createNetworkContestQuestion(
   return { ...question, isFillIn: rules.fill, options: rules.fill ? [] : question.options };
 }
 
-export function createLocalContestQuestion(
-  mode: 'line' | 'station' | 'accessibility', data: CityDataset, rules: ContestRules, polygons: Polygon[], previous: string, random = Math.random,
-): OfflineQuestion {
+export function createUrbanCheck(polygons: Polygon[]) {
   const checks = polygons.map(([ring, ...holes]) => {
     const bounds = ring.reduce(([w,s,e,n], [x,y]) => [Math.min(w,x), Math.min(s,y), Math.max(e,x), Math.max(n,y)],
       [Infinity,Infinity,-Infinity,-Infinity]);
     return { ring, holes, bounds };
   });
   const urbanCache = new Map<string, boolean>();
-  const urban = (point: Point) => {
+  return (point: Point) => {
     const key = point.join(',');
     let included = urbanCache.get(key);
     if (included === undefined) {
@@ -94,6 +92,12 @@ export function createLocalContestQuestion(
     }
     return included;
   };
+}
+
+export function createLocalContestQuestion(
+  mode: 'line' | 'station' | 'accessibility', data: CityDataset, rules: ContestRules, polygons: Polygon[], previous: string, random = Math.random,
+): OfflineQuestion {
+  const urban = createUrbanCheck(polygons);
   const unlimited = mode === 'line' && rules.range === 'unlimited';
   const answerName = unlimited ? fullContestRouteName : routeName;
   const drawableLines = data.lines.filter(line => line.path?.length >= 2);

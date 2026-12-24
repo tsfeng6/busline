@@ -195,9 +195,9 @@ function MemorySetup(props: LobbyProps) {
     <CityControls {...props} />
     <div className="grid grid-cols-2 gap-3 text-xs">
       <div className="rounded-xl bg-m3-surface-container-low p-3"><strong className="text-sm text-m3-primary">走向 60 分</strong>
-        <p className="mt-1 leading-relaxed">沿行驶方向比较整条轨迹，转弯点不计入站数。</p></div>
+        <p className="mt-1 leading-relaxed">按行驶方向和轨迹评分。</p></div>
       <div className="rounded-xl bg-m3-surface-container-low p-3"><strong className="text-sm text-m3-primary">站点 40 分</strong>
-        <p className="mt-1 leading-relaxed">按顺序匹配，多画或漏画会扣分。偏移 100 米内满分，300 米起不计分。</p></div>
+        <p className="mt-1 leading-relaxed">按站序、数量和位置评分。</p></div>
     </div>
     {props.catalogLoading && <p role="status">正在读取城市…</p>}
     {props.error && <p role="alert" className="text-sm text-m3-error">{props.error}</p>}

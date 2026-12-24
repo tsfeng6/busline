@@ -9,7 +9,9 @@ const sketch = path.map(point=>({point,stop:true}));
 function gradeMemoryRoute(answer: typeof route, points: typeof sketch) {
   return grade(answer,{path:points.map(p=>p.point),stops:points.filter(p=>p.stop).map(p=>p.point)});
 }
-const line = {name:'1路(甲--乙)',id:'a',path,via_stops:path.map(([lng,lat],i)=>({name:String(i),location:{lng,lat}}))};
+const urban: Point[][][] = [[[[115,38],[117,38],[117,40],[115,40]]]];
+const longPath: Point[] = [...path,[116.1,39.02]];
+const line = {name:'1路(甲--乙)',id:'a',path:longPath,via_stops:longPath.map(([lng,lat],i)=>({name:String(i),location:{lng,lat}}))};
 
 test('one round lasts fifteen minutes, including time away from the tab',()=>{
   assert.equal(roundSeconds,900);
@@ -52,7 +54,7 @@ test('loop arrival requires a second visit, not reuse of the departure',()=>{
 
 test('city pool groups directions, ignores suspended or incomplete routes and avoids immediate repeat',()=>{
   const pool=memoryPool([line,{...line,id:'b',name:'1路(乙--甲)'},{...line,name:'2路'},
-    {...line,name:'3路',suspended:true},{...line,name:'4路',via_stops:[]},{...line,name:'地铁5号线'}]);
+    {...line,name:'3路',suspended:true},{...line,name:'4路',via_stops:[]},{...line,name:'地铁5号线'}],urban);
   assert.equal(pool.size,2);
   assert.equal(pool.get('1路')?.length,2);
   assert.equal(drawMemoryRoute(pool,'1路').name,'2路');
@@ -66,4 +68,26 @@ test('editor road geometry and station positions are scored independently',()=>{
   assert.equal(grade(route,drawing).pathScore,60);
   assert.equal(drawing.stops.length,2);
   assert.ok(readMemorySketch({...graph,edges:[]}).error);
+});
+
+test('memory rounds require numeric names, urban stops and 8–40 km of road geometry',()=>{
+  const outside = {name:'郊区',location:{lng:114,lat:39}};
+  const pool=memoryPool([
+    ...['12','８路','K1路','6路区间','3路(快车)','9路内环'].map(name=>({...line,name})),
+    {...line,name:'2路',path},
+    {...line,name:'4路',path:[...longPath,[116.6,39]]},
+    {...line,name:'5路',via_stops:[line.via_stops[0],outside,line.via_stops[2]]},
+    {...line,name:'7路',path:[...longPath,longPath[0]]},
+  ],urban);
+  assert.deepEqual([...pool.keys()],['12','８路','7路']);
+  assert.equal(memoryPool([line],[]).size,0);
+});
+
+test('memory route length limits are exclusive',()=>{
+  const bounds: Point[][][] = [[[[-1,-1],[1,-1],[1,1],[-1,1]]]];
+  const lines = [8000,8001,39999,40000].map(meters=>{
+    const path: Point[] = [[0,0],[0,meters/(Math.PI/180*6371008.8)]];
+    return {...line,name:String(meters),path,via_stops:path.map(([lng,lat],i)=>({name:String(i),location:{lng,lat}}))};
+  });
+  assert.deepEqual([...memoryPool(lines,bounds).keys()],['8001','39999']);
 });

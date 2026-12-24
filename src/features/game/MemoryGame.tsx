@@ -1,3 +1,7 @@
+import { GameLoading } from './GameLoading';
+import { contestLineDataset } from '../../utils/contestLineDataset';
+import { gameUrbanArea } from '../../utils/gameUrbanArea';
+import { motion } from 'motion/react';
 import { DrawingRail } from '../editor/DrawingTools';
 import { DrawingContextMenu } from '../editor/DrawingContextMenu';
 import { StopNameDialog } from '../editor/StopNameDialog';
@@ -5,7 +9,7 @@ import { EditorStopList } from '../editor/EditorStopList';
 import { usePracticeDrawing } from '../editor/usePracticeDrawing';
 import { EMPTY_DRAWING_GRAPH, type DrawingGraph } from '../../utils/routeDrawingGraph';
 import { useEffect, useState, useMemo, useLayoutEffect, useRef } from 'react';
-import { Check, Clock3, LocateFixed, ListOrdered, Minus, Plus, X } from 'lucide-react';
+import { Check, Clock3, PenTool, LocateFixed, ListOrdered, Minus, Plus, X } from 'lucide-react';
 import type { AMapMap } from '../../types/amap';
 import { loadGameCity } from '../../utils/publishedTransit';
 import { formatGameTime } from '../../utils/gameTimer';
@@ -34,20 +38,31 @@ export function MemoryGame({city,map,exit}: {city:string; map:AMapMap|null; exit
   useEffect(() => {
     let cancelled = false;
     setError('');
-    loadGameCity(request.city).then(data => {
+    Promise.all([
+      loadGameCity(request.city).then(contestLineDataset),
+      gameUrbanArea(request.city).catch(() => { throw Error('暂时无法读取城市范围，请重试或更换城市。'); }),
+    ]).then(([data,polygons]) => {
       if (cancelled) return;
-      const choices = memoryPool(data.lines);
+      const choices = memoryPool(data.lines,polygons);
       setRoute(drawMemoryRoute(choices));
       setPool(choices);
     }).catch(reason => { if (!cancelled) setError(reason.message); });
     return () => { cancelled = true; };
   },[request]);
-  if (!map || !pool || !route) return <div className={panel+' top-1/2 -translate-y-1/2 space-y-4 text-center'}>
-    <h2 className="font-black">凭记忆画线路 · {city}</h2>
-    <p role="status" className="text-sm">{error || (!map && mapSlow ? '地图尚未就绪，请检查网络或浏览器的硬件加速设置。' : !map ? '正在准备地图…' : '正在抽取线路…')}</p>
-    <div className="flex justify-center gap-2"><button className={secondary} onClick={exit}>返回大厅</button>
-      {error && <button className={primary} onClick={()=>retry({city})}>重试</button>}</div>
-  </div>;
+  if (!map || !pool || !route) return (
+    <motion.div initial={{opacity:0}} animate={{opacity:1}}
+      className="fixed inset-0 z-[120] flex flex-col items-center justify-center gap-3 bg-slate-950/80 text-white backdrop-blur-md pointer-events-auto">
+      {error ? <div className="mx-4 max-w-sm rounded-2xl border border-white/15 bg-slate-900/90 p-6 text-center shadow-2xl">
+        <p role="alert" className="text-sm font-bold">{error}</p>
+        <div className="mt-4 flex justify-center gap-2">
+          <button className={secondary} onClick={exit}>返回大厅</button>
+          <button className={primary} onClick={()=>retry({city})}>重试</button>
+        </div>
+      </div> : <GameLoading icon={PenTool} exit={exit} label={!map && mapSlow
+        ? '地图尚未就绪，请检查网络或浏览器的硬件加速设置。'
+        : route ? '正在加载底图' : '正在出题'}/>}
+    </motion.div>
+  );
   return <MemoryRound key={round} route={route} city={city} map={map} exit={exit} again={()=>{
     setRoute(drawMemoryRoute(pool,route.name));
     setRound(n=>n+1);

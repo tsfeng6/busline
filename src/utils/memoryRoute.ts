@@ -1,6 +1,6 @@
 import type { BusLine } from '../types';
 import { fullContestRouteName } from './contestRouteName';
-import { isRailRoute } from './lineIdentity';
+import { createUrbanCheck } from './contestQuestions';
 import { distanceMeters, type Point } from './localTransit';
 
 import { serializeDrawingGraph, type DrawingGraph } from './routeDrawingGraph';
@@ -28,15 +28,21 @@ function valid(point: Point) {
 }
 
 // Sample a line first, so routes with more variants do not get extra chances.
-export function memoryPool(lines: BusLine[]) {
+export function memoryPool(lines: BusLine[], polygons: Point[][][]) {
+  const urban = createUrbanCheck(polygons);
   const pool = new Map<string, BusLine[]>();
   for (const line of lines) {
     const name = fullContestRouteName(line.name);
     const stops = line.via_stops;
-    if (!name || line.suspended || isRailRoute(name) || !stops || stops.length < 2 ||
+    if (!/^\d+路?$/.test(name.normalize('NFKC')) || line.suspended || !stops || stops.length < 2 ||
         stops.length > maxSketchPoints || line.path?.length < 2 || !line.path?.every(valid) ||
-        !line.path.some(p => p[0] !== line.path[0][0] || p[1] !== line.path[0][1]) ||
         !stops.every(s => s?.name && valid([s.location?.lng, s.location?.lat]))) continue;
+    let meters = 0;
+    for (let i = 1; i < line.path.length && meters < 40000; i++) {
+      meters += distanceMeters(line.path[i - 1], line.path[i]);
+    }
+    if (meters <= 8000 || meters >= 40000) continue;
+    if (!stops.every(({location}) => urban([location.lng, location.lat]))) continue;
     const group = pool.get(name) ?? [];
     group.push(line);
     pool.set(name, group);
