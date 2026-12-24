@@ -10,7 +10,7 @@ import { TRANSIT_STOP_RADIUS } from '../../utils/cityOverview';
 import { contestRouteEndpoints, fullContestRouteName } from '../../utils/contestRouteName';
 import { clearStopMarkerGroup, type lazyStopMarker } from '../../utils/lazyStopMarker';
 import { saveLinesToCache } from '../../utils/lineCache';
-import { isValidBusLineName, matchesReturnedLine, routeFamilyIdentity } from '../../utils/lineIdentity';
+import { isValidBusLineName, lineBaseIdentity, matchesReturnedLine, routeFamilyIdentity } from '../../utils/lineIdentity';
 import { distanceMeters, type Point } from '../../utils/localTransit';
 import { findMapCity, loadMapCityBoundaries } from '../../utils/mapCityBoundaries';
 import { getLatLng } from '../../utils/mapGeometry';
@@ -683,9 +683,13 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
           if (!details) return;
           setSelectedStop((previous: any) => {
             if (!previous || previous.key !== stopKey) return previous;
+            // Search samples are abbreviated. Keep unmatched hints, not a
+            // second directionless card for a resolved route variant.
+            const resolved = new Set((details.lines ?? []).map(lineBaseIdentity));
+            const remaining = lineMap.size ? previous.lines : initialLines.filter(name => !resolved.has(lineBaseIdentity(name)));
             return {
               ...previous,
-              lines: Array.from(new Set([...(details.lines || []), ...(previous.lines || [])])),
+              lines: Array.from(new Set([...(details.lines || []), ...remaining])),
               publishedRoutes: details.publishedRoutes,
               cardRoutes: details.cardRoutes,
             };
