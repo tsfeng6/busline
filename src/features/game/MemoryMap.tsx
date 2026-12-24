@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react';
 import type { AMapMap } from '../../types/amap';
 import type { Point } from '../../utils/localTransit';
-import type { MemoryRoute, SketchPoint } from '../../utils/memoryRoute';
+import type { MemoryRoute, MemorySketch } from '../../utils/memoryRoute';
 
-export function fitSketch(map: AMapMap, route: MemoryRoute, extra: SketchPoint[] = []) {
+export function fitSketch(map: AMapMap, route: MemoryRoute, extra: Point[] = []) {
   let west = 180, south = 90, east = -180, north = -90;
   function include([lng, lat]: Point) {
     west = Math.min(west, lng);
@@ -12,7 +12,7 @@ export function fitSketch(map: AMapMap, route: MemoryRoute, extra: SketchPoint[]
     north = Math.max(north, lat);
   }
   route.path.forEach(include);
-  extra.forEach(item => include(item.point));
+  extra.forEach(include);
   const Bounds = window.AMap?.Bounds;
   if (!Bounds) return;
   const h = map.getSize().height;
@@ -20,8 +20,8 @@ export function fitSketch(map: AMapMap, route: MemoryRoute, extra: SketchPoint[]
     [Math.min(h * .24, 125), Math.min(h * .37, extra.length ? 215 : 180), 45, 84]);
 }
 
-export function MemoryMap({map, route, sketch, reveal}: {
-  map: AMapMap; route: MemoryRoute; sketch: SketchPoint[]; reveal: boolean;
+export function MemoryMap({map, route, sketch}: {
+  map: AMapMap; route: MemoryRoute; sketch: MemorySketch;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -54,7 +54,7 @@ export function MemoryMap({map, route, sketch, reveal}: {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      function dot(point: Point, color: string, r: number, label?: string) {
+      function dot(point: Point, color: string, r: number) {
         const {x,y} = map.lngLatToContainer(point);
         if (x < -20 || y < -20 || x > w+20 || y > h+20) return;
         ctx.beginPath();
@@ -64,30 +64,11 @@ export function MemoryMap({map, route, sketch, reveal}: {
         ctx.strokeStyle='white';
         ctx.lineWidth=1.6;
         ctx.stroke();
-        if (label) {
-          ctx.font='bold 11px sans-serif';
-          ctx.textAlign='center';
-          ctx.textBaseline='middle';
-          ctx.fillStyle='white';
-          ctx.fillText(label,x,y,19);
-        }
       }
-      if (reveal) {
-        line(route.path,'#c24b0b',7);
-        for (const stop of route.stops) dot(stop.point,'#c24b0b',6);
-      }
-      const blue = '#215eaf';
-      const points = sketch.map(item => item.point);
-      if (!reveal) line(points,'white',7);
-      line(points,blue,4,reveal);
-      let index=0;
-      for (const item of sketch) {
-        if (item.stop) {
-          index++;
-          const number = !reveal && (map.getZoom() >= 14 || index === 1 || item === sketch.at(-1));
-          dot(item.point,blue,number ? 11 : 4,number ? String(index) : undefined);
-        } else if (!reveal) dot(item.point,'#64748b',3);
-      }
+      line(route.path,'#c24b0b',7);
+      for (const stop of route.stops) dot(stop.point,'#c24b0b',6);
+      line(sketch.path,'#215eaf',4,true);
+      for (const stop of sketch.stops) dot(stop,'#215eaf',4);
     };
     const update = () => { if (!frame) frame = requestAnimationFrame(render); };
     const events = ['mapmove','zoomchange','moveend','zoomend','resize'];
@@ -97,6 +78,6 @@ export function MemoryMap({map, route, sketch, reveal}: {
       for (const event of events) map.off(event,update);
       cancelAnimationFrame(frame);
     };
-  },[map,route,sketch,reveal]);
+  },[map,route,sketch]);
   return <canvas ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 h-full w-full"/>;
 }

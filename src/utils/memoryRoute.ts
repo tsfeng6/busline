@@ -3,7 +3,18 @@ import { fullContestRouteName } from './contestRouteName';
 import { isRailRoute } from './lineIdentity';
 import { distanceMeters, type Point } from './localTransit';
 
-export type SketchPoint = { point: Point; stop: boolean };
+import { serializeDrawingGraph, type DrawingGraph } from './routeDrawingGraph';
+
+export type MemorySketch = { path: Point[]; stops: Point[]; error?: string };
+
+export function readMemorySketch(graph: DrawingGraph): MemorySketch {
+  const data = serializeDrawingGraph(graph);
+  if ('error' in data) return { path: [], stops: [], error: data.error };
+  return {
+    path: data.polyline.map(p => [p.lng,p.lat]),
+    stops: data.stops.map(({location:p}) => [p.lng,p.lat]),
+  };
+}
 export type MemoryRoute = { name: string; path: Point[]; stops: { name: string; point: Point }[] };
 export const roundSeconds = 15 * 60;
 export function remainingSeconds(deadline: number, now: number) {
@@ -59,9 +70,7 @@ function samples(path: Point[]) {
   });
 }
 
-export function gradeMemoryRoute(route: MemoryRoute, sketch: SketchPoint[]) {
-  const points = sketch.map(p => p.point);
-  const stops = sketch.filter(p => p.stop);
+export function gradeMemoryRoute(route: MemoryRoute, {path:points, stops}: MemorySketch) {
   if (points.length < 2 || !points.some(p => distanceMeters(p, points[0]) > 1)) {
     return { pathScore: 0, stopScore: 0, total: 0, matched: 0 };
   }
@@ -79,7 +88,7 @@ export function gradeMemoryRoute(route: MemoryRoute, sketch: SketchPoint[]) {
     let diagonal = 0, count = 0;
     for (let j = 1; j < scores.length; j++) {
       const old = scores[j], oldCount = counts[j];
-      const meters = distanceMeters(stop.point, route.stops[j-1].point);
+      const meters = distanceMeters(stop, route.stops[j-1].point);
       const weight = Math.min(1, (300 - meters) / 200);
       if (scores[j-1] > old) {
         scores[j] = scores[j-1];

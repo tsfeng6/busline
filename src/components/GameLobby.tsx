@@ -191,7 +191,7 @@ function MemorySetup(props: LobbyProps) {
       <h2 className="text-base font-black">凭记忆画线路</h2>
       <span className="rounded-full bg-m3-primary-container px-3 py-1 text-xs font-bold text-m3-primary">每局 1 题 · 15 分钟</span>
     </div>
-    <p className="text-xs leading-relaxed text-slate-600">随机抽取一条线路。根据线路名和起终站依次点出各站，用转弯点补全走向。环线需在终点再次落站。时间到自动交卷。</p>
+    <p className="text-xs leading-relaxed text-slate-600">随机抽取一条线路。根据线路名和起终站用直线或吸附绘制走向，选中节点添加站点。站名不计分。时间到自动交卷。</p>
     <CityControls {...props} />
     <div className="grid grid-cols-2 gap-3 text-xs">
       <div className="rounded-xl bg-m3-surface-container-low p-3"><strong className="text-sm text-m3-primary">走向 60 分</strong>
