@@ -1,3 +1,4 @@
+import { MemoryGame } from '../features/game/MemoryGame';
 import { useMaintenance } from '../components/MaintenanceGate';
 import { useState } from 'react';
 import { TimeGame } from '../features/game/TimeGame';
@@ -24,13 +25,16 @@ export default function GameView({
   gameAuthLoading, gameDataError, showSettings, setShowSettings, setGameAccount, setGameAccessToken, setGameAuthLoading,
 }: GameViewProps) {
   const { blocked } = useMaintenance();
+  const [memoryCity, setMemoryCity] = useState<string>();
   const [timeCity, setTimeCity] = useState('');
   return <div className="relative h-dvh w-full overflow-hidden bg-m3-surface-container-low">
-    <div ref={containerRef} aria-hidden={(gameState === 'menu' && !timeCity) || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="busline-map-container" />
+    <div ref={containerRef} aria-hidden={(gameState === 'menu' && !timeCity && !memoryCity) || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="busline-map-container" />
     {isAnswering && gameDrawing && amapGameDrawing !== gameDrawing && <RankedGameDrawing key={gameQuestionNum} drawing={gameDrawing} />}
-    {gameState === 'menu' && (timeCity
+    {gameState === 'menu' && (memoryCity
+      ? <MemoryGame city={memoryCity} map={mapInstance} exit={() => setMemoryCity('')} />
+      : timeCity
       ? <TimeGame city={timeCity} map={mapInstance} exit={() => setTimeCity('')} />
-      : <GameLobby {...lobby} onTimeGame={setTimeCity} />)}
+      : <GameLobby {...lobby} returnToMemory={memoryCity === ''} onMemoryGame={setMemoryCity} onTimeGame={setTimeCity} />)}
       <AnimatePresence>
         {(gameState !== 'menu' || gameLoading) && (
           <>
