@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Point } from '../src/utils/localTransit';
-import { drawMemoryRoute, freehandEndpoints, gradeFreehand, gradeMemoryRoute as grade, readMemorySketch, memoryPool, remainingSeconds, roundSeconds } from '../src/utils/memoryRoute';
+import { drawMemoryRoute, freehandEndpoints, freehandExtentMeters, freehandScaleBar, gradeFreehand, gradeMemoryRoute as grade, readMemorySketch, memoryPool, remainingSeconds, roundSeconds } from '../src/utils/memoryRoute';
 
 const path: Point[] = [[116,39],[116.02,39],[116.02,39.02],[116.04,39.02]];
 const route = { name:'1路', path, stops:path.map((point,i)=>({name:String(i),point})) };
@@ -116,4 +116,14 @@ test('freehand hints use only the two stops in the north-up answer frame',()=>{
   assert.deepEqual(freehandEndpoints({...route,stops:[stops[1],stops[2]]}),[[0,.25],[1,.25]]);
   const loop=freehandEndpoints({...route,stops:[...stops,stops[0]]});
   assert.deepEqual(loop[0],loop[1]);
+});
+
+test('freehand scale bar matches route ground extent and formats m/km cleanly',()=>{
+  const extent=freehandExtentMeters([[116,40],[116,40.09]]);
+  assert.ok(Math.abs(extent-10008)<30);
+  const km=freehandScaleBar(10000,500,112);
+  assert.deepEqual(km,{meters:2000,width:100,label:'2 km'});
+  const m=freehandScaleBar(2000,400,112);
+  assert.deepEqual(m,{meters:500,width:100,label:'500 m'});
+  assert.equal(freehandScaleBar(0,400),null);
 });

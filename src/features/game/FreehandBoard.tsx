@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { Point } from '../../utils/localTransit';
-import { freehandEndpoints, type MemoryRoute, type gradeFreehand } from '../../utils/memoryRoute';
+import { freehandEndpoints, freehandExtentMeters, freehandScaleBar, type MemoryRoute, type gradeFreehand } from '../../utils/memoryRoute';
 
 type Props = {
   route: MemoryRoute;
@@ -19,6 +19,7 @@ function EndpointHints({route,frame,review}:{route:MemoryRoute;frame?:Point;revi
   const container=useRef<HTMLDivElement>(null);
   const [[width,height],resize]=useState<Point>([0,0]);
   const [start,finish]=useMemo(()=>freehandEndpoints(route),[route]);
+  const extentMeters=useMemo(()=>freehandExtentMeters(route.path),[route]);
   useLayoutEffect(()=>{
     const el=container.current!;
     const measure=()=>resize([el.clientWidth,el.clientHeight]);
@@ -31,6 +32,7 @@ function EndpointHints({route,frame,review}:{route:MemoryRoute;frame?:Point;revi
   const [w,h]=frame ?? [width,height];
   const extent=review ? Math.min(width,height)/(1+2*reviewPadding)
     : Math.max(0,Math.min(w,h)-84)*Math.min(width/w,height/h);
+  const scaleBar=width>0 && height>0 ? freehandScaleBar(extentMeters,extent,Math.min(112,width*.28)) : null;
   function marker([x,y]:Point,label:string,color:string,above:boolean) {
     return <span className="absolute" style={{left:width/2+(x-.5)*extent,top:height/2+(y-.5)*extent}}>
       <i className="absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-sm" style={{backgroundColor:color}}/>
@@ -46,6 +48,12 @@ function EndpointHints({route,frame,review}:{route:MemoryRoute;frame?:Point;revi
         {marker(start,'起点','#047857',start[1]<=finish[1])}
         {marker(finish,'终点','#be374d',start[1]>finish[1])}
       </>)}
+    {scaleBar && (
+      <div className="absolute bottom-3 left-3.5 flex flex-col items-start rounded-lg bg-white/80 px-2 py-1 backdrop-blur-[2px]" aria-label={`比例尺 ${scaleBar.label}`}>
+        <span className="mb-0.5 text-[11px] font-bold leading-none tabular-nums text-slate-600">{scaleBar.label}</span>
+        <span className="block h-1.5 border-b-[2px] border-l-[2px] border-r-[2px] border-slate-500" style={{width:scaleBar.width}}/>
+      </div>
+    )}
   </div>;
 }
 

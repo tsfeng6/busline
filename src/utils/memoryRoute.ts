@@ -127,11 +127,41 @@ function unitShape(points: Point[], targets = points) {
   return targets.map(([x,y]):Point=>[.5+(x-(left+right)/2)/size,.5+(y-(top+bottom)/2)/size]);
 }
 
+const METERS_PER_DEGREE = (Math.PI * 6_371_000) / 180;
+const SCALE_STEPS = [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
+
 function projectRoute(path: Point[], targets?: Point[]) {
   const [lng,lat]=path[0];
   const scale=Math.cos(lat*Math.PI/180);
   const project=([x,y]:Point):Point=>[(x-lng)*scale,lat-y];
   return unitShape(path.map(project), targets?.map(project));
+}
+
+export function freehandExtentMeters(path: Point[]) {
+  if (!path.length) return 0;
+  const [lng,lat]=path[0];
+  const scale=Math.cos(lat*Math.PI/180);
+  let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
+  for (const [x,y] of path) {
+    const px=(x-lng)*scale, py=lat-y;
+    left=Math.min(left,px); top=Math.min(top,py);
+    right=Math.max(right,px); bottom=Math.max(bottom,py);
+  }
+  const size=Math.max(right-left,bottom-top);
+  return size>0 ? size*METERS_PER_DEGREE : 0;
+}
+
+export function freehandScaleBar(extentMeters: number, extentPx: number, maxPx = 112) {
+  if (!(extentMeters>0) || !(extentPx>0) || !(maxPx>0)) return null;
+  const maxMeters=(extentMeters/extentPx)*maxPx;
+  let meters=SCALE_STEPS[0];
+  for (const step of SCALE_STEPS) {
+    if (step<=maxMeters) meters=step;
+    else break;
+  }
+  const width=Math.round((meters/extentMeters)*extentPx);
+  if (!(width>=16)) return null;
+  return { meters, width, label: meters>=1000 ? `${meters/1000} km` : `${meters} m` };
 }
 
 // Locate the actual stops in the same north-up frame as the answer. A platform
