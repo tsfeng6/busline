@@ -1200,6 +1200,7 @@ export class QqMap extends EventEmitter implements AMapMap {
   private vectorRaf = 0;
   private baseOpacity = 1;
   private featuresVisible = true;
+  private unlabelledVector = false;
   private pointLabelsVisible = true;
   private satelliteVisible = false;
   private roadnetVisible = false;
@@ -1618,7 +1619,7 @@ export class QqMap extends EventEmitter implements AMapMap {
   private _syncBaseMap() {
     if (this.destroyed) return;
     try {
-      if (this.satelliteVisible) {
+      if (this.satelliteVisible && !this.unlabelledVector) {
         this._setBaseDomStyle('1', 'none');
         this.tmap.setBaseMap(
           this.roadnetVisible
@@ -1627,11 +1628,11 @@ export class QqMap extends EventEmitter implements AMapMap {
         );
         return;
       }
-      const showBase = this.featuresVisible && this.baseOpacity > 0;
+      const showBase = this.unlabelledVector || (this.featuresVisible && this.baseOpacity > 0);
       const monoFilter = 'grayscale(92%) brightness(1.06) contrast(0.9)';
-      this._setBaseDomStyle(showBase ? String(this.baseOpacity) : '0', showBase ? monoFilter : 'none');
+      this._setBaseDomStyle(this.unlabelledVector ? '1' : showBase ? String(this.baseOpacity) : '0', showBase ? monoFilter : 'none');
       if (showBase) {
-        const features = this.pointLabelsVisible
+        const features = !this.unlabelledVector && this.pointLabelsVisible
           ? ['base', 'building2d', 'label', 'point']
           : ['base', 'building2d'];
         this.tmap.setBaseMap({ type: 'vector', features });
@@ -1731,6 +1732,10 @@ export class QqMap extends EventEmitter implements AMapMap {
         this._syncBaseMap();
       },
     }];
+  }
+  setUnlabelledVector(enabled: boolean) {
+    this.unlabelledVector = enabled;
+    this._syncBaseMap();
   }
   setFeatures(features: string[]) {
     this.featuresVisible = Array.isArray(features) && features.length > 0;

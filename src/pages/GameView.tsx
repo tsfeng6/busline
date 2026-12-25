@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { TimeGame } from '../features/game/TimeGame';
 import { ChevronLeft, ChevronRight, History, Loader2, Map as MapIcon, MapPin, Pause, Play, Route, Shield, Sparkles, Trophy, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { GameLobby } from '../components/GameLobby';
+import { GameLobby, type DrawingMode } from '../components/GameLobby';
 import { RankedGameDrawing } from '../components/RankedGameDrawing';
 import { WechatAccountLink } from '../components/WechatAccountLink';
 import type { GameViewProps } from '../types/gameView';
@@ -25,16 +25,17 @@ export default function GameView({
   gameAuthLoading, gameDataError, showSettings, setShowSettings, setGameAccount, setGameAccessToken, setGameAuthLoading,
 }: GameViewProps) {
   const { blocked } = useMaintenance();
+  const [drawingMode,setDrawingMode] = useState<DrawingMode>();
   const [memoryCity, setMemoryCity] = useState<string>();
   const [timeCity, setTimeCity] = useState('');
   return <div className="relative h-dvh w-full overflow-hidden bg-m3-surface-container-low">
-    <div ref={containerRef} aria-hidden={(gameState === 'menu' && !timeCity && !memoryCity) || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="busline-map-container" />
+    <div ref={containerRef} aria-hidden={(gameState === 'menu' && !timeCity && (!memoryCity || drawingMode === 'freehand')) || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="busline-map-container" />
     {isAnswering && gameDrawing && amapGameDrawing !== gameDrawing && <RankedGameDrawing key={gameQuestionNum} drawing={gameDrawing} />}
     {gameState === 'menu' && (memoryCity
-      ? <MemoryGame city={memoryCity} map={mapInstance} exit={() => setMemoryCity('')} />
+      ? <MemoryGame city={memoryCity} freehand={drawingMode === 'freehand'} center={lobby.catalog.find(c=>c.city===memoryCity)?.center} map={mapInstance} exit={() => setMemoryCity('')} />
       : timeCity
       ? <TimeGame city={timeCity} map={mapInstance} exit={() => setTimeCity('')} />
-      : <GameLobby {...lobby} returnToMemory={memoryCity === ''} onMemoryGame={setMemoryCity} onTimeGame={setTimeCity} />)}
+      : <GameLobby {...lobby} returnToMemory={drawingMode} onMemoryGame={(city,mode)=>{setDrawingMode(mode);setMemoryCity(city);}} onTimeGame={setTimeCity} />)}
       <AnimatePresence>
         {(gameState !== 'menu' || gameLoading) && (
           <>

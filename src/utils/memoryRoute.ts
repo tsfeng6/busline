@@ -62,9 +62,9 @@ export function drawMemoryRoute(pool: ReturnType<typeof memoryPool>, previous?: 
 }
 
 // Compare points at equal fractions of the distance travelled, not vertex indices.
-function samples(path: Point[]) {
+function samples(path: Point[], distance = distanceMeters) {
   const lengths = [0];
-  for (let i = 1; i < path.length; i++) lengths.push(lengths[i-1] + distanceMeters(path[i-1], path[i]));
+  for (let i = 1; i < path.length; i++) lengths.push(lengths[i-1] + distance(path[i-1], path[i]));
   const total = lengths.at(-1)!;
   let j = 1;
   return Array.from({length: 201}, (_, i): Point => {
@@ -111,4 +111,33 @@ export function gradeMemoryRoute(route: MemoryRoute, {path:points, stops}: Memor
   const pathScore = Math.round(60 * similarity);
   const stopScore = Math.round(80 * scores.at(-1)! / (route.stops.length + stops.length));
   return { pathScore, stopScore, total: pathScore + stopScore, matched: counts.at(-1)! };
+}
+
+const planarDistance = (a:Point,b:Point) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+
+// Keep north up and preserve proportions. Both paths share a unit square for review.
+function unitShape(points: Point[]) {
+  let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
+  for (const [x,y] of points) {
+    left=Math.min(left,x); top=Math.min(top,y);
+    right=Math.max(right,x); bottom=Math.max(bottom,y);
+  }
+  const size=Math.max(right-left,bottom-top);
+  if (!(size>0)) return [];
+  return points.map(([x,y]):Point=>[.5+(x-(left+right)/2)/size,.5+(y-(top+bottom)/2)/size]);
+}
+
+export function gradeFreehand(path:Point[], ink:Point[]) {
+  const [lng,lat]=path[0];
+  const scale=Math.cos(lat*Math.PI/180);
+  const answer=unitShape(path.map(([x,y])=>[(x-lng)*scale,lat-y]));
+  const drawn=unitShape(ink);
+  if (!drawn.length || !answer.length) return {total:0,answer,drawn};
+  const a=samples(answer,planarDistance), b=samples(drawn,planarDistance);
+  // Match in travel order, allowing either endpoint as the starting point.
+  const similarity=(reverse:boolean)=>a.reduce((sum,p,i)=>{
+    const d=planarDistance(p,b[reverse ? b.length-1-i : i]);
+    return sum + 1/(1+(d/.14)**2);
+  },0)/a.length;
+  return {total:Math.round(100*Math.max(similarity(false),similarity(true))),answer,drawn};
 }

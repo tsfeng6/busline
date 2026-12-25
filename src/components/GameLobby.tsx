@@ -19,9 +19,10 @@ import { GameModeVisual } from './GameModeVisual';
 type Contest = (typeof contests)[number];
 export type ContestRegionId = (typeof contestRegions)[number]['id'];
 
+export type DrawingMode = 'memory' | 'freehand';
 type LobbyProps = {
-  onMemoryGame?: (city: string) => void;
-  returnToMemory?: boolean;
+  onMemoryGame?: (city: string, mode: DrawingMode) => void;
+  returnToMemory?: DrawingMode;
   onTimeGame?: (city: string) => void;
   division: 'contest' | 'simulation';
   onDivision: (division: 'contest' | 'simulation') => void;
@@ -185,29 +186,35 @@ function CityControls(props: LobbyProps) {
       </div>);
 }
 
-function MemorySetup(props: LobbyProps) {
+function MemorySetup(props: LobbyProps & {drawingMode: DrawingMode}) {
+  const freehand = props.drawingMode === 'freehand';
   return <section className="workspace-enter space-y-4 rounded-2xl border border-m3-outline-variant/30 bg-m3-surface p-4 sm:p-5">
     <div className="flex items-center justify-between gap-2">
-      <h2 className="text-base font-black">凭记忆画线路</h2>
+      <h2 className="text-base font-black">{freehand ? '记忆手绘' : '记忆默绘'}</h2>
       <span className="rounded-full bg-m3-primary-container px-3 py-1 text-xs font-bold text-m3-primary">每局 1 题 · 15 分钟</span>
     </div>
-    <p className="text-xs leading-relaxed text-slate-600">随机抽取一条线路。根据线路名和起终站用直线或吸附绘制走向，选中节点添加站点。站名不计分。时间到自动交卷。</p>
+    <p className="text-xs leading-relaxed text-slate-600">{freehand
+      ? '在空白画板上画出线路走向，北向朝上。可分笔续画，时间到自动交卷。'
+      : '在无文字地图上绘制走向，选中节点添加站点。站名不计分，时间到自动交卷。'}</p>
     <CityControls {...props} />
-    <div className="grid grid-cols-2 gap-3 text-xs">
+    {freehand ? <div className="rounded-xl bg-m3-surface-container-low p-3 text-xs">
+      <strong className="text-sm text-m3-primary">走向 100 分</strong>
+      <p className="mt-1">只比较形状和朝向，大小、位置和起笔方向不限。</p>
+    </div> : <div className="grid grid-cols-2 gap-3 text-xs">
       <div className="rounded-xl bg-m3-surface-container-low p-3"><strong className="text-sm text-m3-primary">走向 60 分</strong>
         <p className="mt-1 leading-relaxed">按行驶方向和轨迹评分。</p></div>
       <div className="rounded-xl bg-m3-surface-container-low p-3"><strong className="text-sm text-m3-primary">站点 40 分</strong>
         <p className="mt-1 leading-relaxed">按站序、数量和位置评分。</p></div>
-    </div>
+    </div>}
     {props.catalogLoading && <p role="status">正在读取城市…</p>}
     {props.error && <p role="alert" className="text-sm text-m3-error">{props.error}</p>}
     <button type="button" className="workspace-control rounded-xl bg-m3-primary px-5 py-2.5 text-sm font-bold text-m3-on-primary disabled:opacity-50"
-      disabled={!props.cities.includes(props.city) || props.catalogLoading} onClick={() => props.onMemoryGame?.(props.city)}>开始模拟</button>
+      disabled={!props.cities.includes(props.city) || props.catalogLoading} onClick={() => props.onMemoryGame?.(props.city,props.drawingMode)}>开始模拟</button>
   </section>;
 }
 
 export function GameLobby(props: LobbyProps) {
-  const [extra, setExtra] = useState<'time' | 'memory' | null>(props.returnToMemory ? 'memory' : null);
+  const [extra, setExtra] = useState<'time' | DrawingMode | null>(props.returnToMemory ?? null);
   const timeMode = extra === 'time';
   const { closed } = useMaintenance();
   const feature = extra ?? props.mode;
@@ -332,14 +339,18 @@ export function GameLobby(props: LobbyProps) {
           </button>
           <button type="button" onClick={() => setExtra('memory')} aria-pressed={extra === 'memory'}
             className={choice(extra === 'memory') + ' flex items-center gap-2 text-left'}>
-            <GameModeVisual mode="memory" active={extra === 'memory'} />凭记忆画线路
+            <GameModeVisual mode="memory" active={extra === 'memory'} />记忆默绘
+          </button>
+          <button type="button" onClick={() => setExtra('freehand')} aria-pressed={extra === 'freehand'}
+            className={choice(extra === 'freehand') + ' flex items-center gap-2 text-left'}>
+            <GameModeVisual mode="freehand" active={extra === 'freehand'} />记忆手绘
           </button>
           {!extra && <p className="px-2 text-xs text-slate-600">本机最佳 {props.bestScore} 分</p>}
           {!extra && props.reviewCount > 0 && <button type="button" onClick={props.onReview} className={choice(false) + ' flex items-center gap-2'}>
             <History size={16} />复盘上局
           </button>}
         </section>
-        {closed.includes(feature) ? <MaintenanceNotice feature={feature}/> : extra === 'memory' ? <MemorySetup {...props} /> : timeMode && props.onTimeGame ? <TimeGameSetup city={props.city} start={props.onTimeGame} /> : <GameOptions {...props} competitive={false} />}
+        {closed.includes(feature) ? <MaintenanceNotice feature={feature}/> : extra && extra !== 'time' ? <MemorySetup {...props} drawingMode={extra} /> : timeMode && props.onTimeGame ? <TimeGameSetup city={props.city} start={props.onTimeGame} /> : <GameOptions {...props} competitive={false} />}
       </div>}
 
     </div>

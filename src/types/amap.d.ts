@@ -116,6 +116,7 @@ export interface AMapMap {
   resize(): void;
   getContainer(): HTMLElement | null;
   getLayers(): AMapTileLayer[];
+  setUnlabelledVector?(enabled: boolean): void;
   setFeatures(features: string[]): void;
   setMapStyle(style: string): void;
   setStatus(status: Record<string, unknown>): void;

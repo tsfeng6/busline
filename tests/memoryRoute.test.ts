@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Point } from '../src/utils/localTransit';
-import { drawMemoryRoute, gradeMemoryRoute as grade, readMemorySketch, memoryPool, remainingSeconds, roundSeconds } from '../src/utils/memoryRoute';
+import { drawMemoryRoute, gradeFreehand, gradeMemoryRoute as grade, readMemorySketch, memoryPool, remainingSeconds, roundSeconds } from '../src/utils/memoryRoute';
 
 const path: Point[] = [[116,39],[116.02,39],[116.02,39.02],[116.04,39.02]];
 const route = { name:'1路', path, stops:path.map((point,i)=>({name:String(i),point})) };
@@ -90,4 +90,19 @@ test('memory route length limits are exclusive',()=>{
     return {...line,name:String(meters),path,via_stops:path.map(([lng,lat],i)=>({name:String(i),location:{lng,lat}}))};
   });
   assert.deepEqual([...memoryPool(lines,bounds).keys()],['8001','39999']);
+});
+
+test('freehand compares shape without stations, independent of canvas scale, translation and stroke direction',()=>{
+  const path: Point[]=[[0,0],[0,1],[2,1]];
+  const ink: Point[]=[[10,80],[10,60],[10,30],[110,30]];
+  assert.equal(gradeFreehand(path,ink).total,100);
+  assert.equal(gradeFreehand(path,[[20,10],[0,10],[0,20]]).total,100);
+  assert.ok(gradeFreehand(path,[[0,0],[0,20],[40,20]]).total<70);
+  assert.ok(gradeFreehand(path,[[0,0],[20,0],[20,40]]).total<70);
+  assert.equal(gradeFreehand(path,[]).total,0);
+  assert.equal(gradeFreehand(path,[[1,1],[1,1]]).total,0);
+});
+
+test('freehand accounts for longitude scale at the selected latitude',()=>{
+  assert.equal(gradeFreehand([[110,60],[112,60],[112,61]],[[0,100],[100,100],[100,0]]).total,100);
 });

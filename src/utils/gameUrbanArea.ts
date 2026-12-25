@@ -7,6 +7,10 @@ type District = [string, Point, string[][]];
 const index = centers as unknown as Record<string, [string, Point]>;
 let last: { city: string; polygons: Point[][][] } | undefined;
 
+export function gameCityCenter(name: string): Point | undefined {
+  return (index[name] ?? index[name + '市'])?.[1];
+}
+
 export async function gameUrbanArea(name: string): Promise<Point[][][]> {
   const city = [name, name + '市'].find(key => hasContestDistricts(key) || Object.hasOwn(index, key));
   if (!city) throw Error('暂无该城市的市区边界，请勾选“加入郊区”后重试。');

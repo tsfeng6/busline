@@ -1,10 +1,14 @@
 import type { GameMode } from '../utils/offlineGame';
 
-export function GameModeVisual({ mode, active }: { mode: GameMode | 'time' | 'memory'; active?: boolean }) {
+export function GameModeVisual({ mode, active }: { mode: GameMode | 'time' | 'memory' | 'freehand'; active?: boolean }) {
   return (
     <span aria-hidden="true" className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-m3-primary transition-colors ${active ? 'bg-m3-surface' : 'bg-m3-surface-container-low'}`}>
       <svg viewBox="0 0 32 32" className="h-8 w-8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        {mode === 'memory' && <>
+        {mode === 'freehand' && <>
+          <path d="M4 10c9-10 13-5 6 3C0 24 10 28 17 20s13-4 10 4l-2 4"/>
+          <path d="m21 23 4 5 5-3"/>
+        </>}
+        {mode === 'memory'  && <>
           <path strokeDasharray="3 3" d="M6 23V12a5 5 0 0 1 5-5h6"/>
           <circle cx="6" cy="25" r="2"/>
           <path d="m12 24 1-5L25 7l4 4-12 12-5 1Zm10-14 4 4"/>
