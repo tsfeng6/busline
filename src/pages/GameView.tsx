@@ -32,7 +32,7 @@ export default function GameView({
     <div ref={containerRef} aria-hidden={(gameState === 'menu' && !timeCity && (!memoryCity || drawingMode === 'freehand')) || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="busline-map-container" />
     {isAnswering && gameDrawing && amapGameDrawing !== gameDrawing && <RankedGameDrawing key={gameQuestionNum} drawing={gameDrawing} />}
     {gameState === 'menu' && (memoryCity
-      ? <MemoryGame city={memoryCity} freehand={drawingMode === 'freehand'} center={lobby.catalog.find(c=>c.city===memoryCity)?.center} map={mapInstance} exit={() => setMemoryCity('')} />
+      ? <MemoryGame city={memoryCity} freehand={drawingMode === 'freehand'} map={mapInstance} exit={() => setMemoryCity('')} />
       : timeCity
       ? <TimeGame city={timeCity} map={mapInstance} exit={() => setTimeCity('')} />
       : <GameLobby {...lobby} returnToMemory={drawingMode} onMemoryGame={(city,mode)=>{setDrawingMode(mode);setMemoryCity(city);}} onTimeGame={setTimeCity} />)}

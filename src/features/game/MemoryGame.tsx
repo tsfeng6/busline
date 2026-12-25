@@ -25,8 +25,8 @@ const secondary = control + ' bg-m3-surface-container text-m3-primary';
 const primary = control + ' bg-m3-primary text-m3-on-primary';
 const icon = secondary + ' w-10 shrink-0 px-0';
 
-export function MemoryGame({city,map,exit,freehand,center}: {freehand:boolean; center?:Point; city:string; map:AMapMap|null; exit:()=>void}) {
-  const [origin,setOrigin] = useState<Point>();
+export function MemoryGame({city,map,exit,freehand}: {freehand:boolean; city:string; map:AMapMap|null; exit:()=>void}) {
+  const origin = gameCityCenter(city);
   const [pool,setPool] = useState<ReturnType<typeof memoryPool>>();
   const [route,setRoute] = useState<MemoryRoute>();
   const [error,setError] = useState('');
@@ -48,17 +48,15 @@ export function MemoryGame({city,map,exit,freehand,center}: {freehand:boolean; c
       if (cancelled) return;
       const choices = memoryPool(data.lines,polygons);
       setRoute(drawMemoryRoute(choices));
-      const ring=polygons[0]?.[0];
-      setOrigin(gameCityCenter(request.city) ?? center ?? ring?.reduce<Point>(([x,y],[lng,lat])=>[x+lng/ring.length,y+lat/ring.length],[0,0]));
       setPool(choices);
     }).catch(reason => { if (!cancelled) setError(reason.message); });
     return () => { cancelled = true; };
-  },[request,center]);
+  },[request]);
   if ((!freehand && !map) || !pool || !route || !origin) return (
     <motion.div initial={{opacity:0}} animate={{opacity:1}}
       className="fixed inset-0 z-[120] flex flex-col items-center justify-center gap-3 bg-slate-950/80 text-white backdrop-blur-md pointer-events-auto">
-      {error ? <div className="mx-4 max-w-sm rounded-2xl border border-white/15 bg-slate-900/90 p-6 text-center shadow-2xl">
-        <p role="alert" className="text-sm font-bold">{error}</p>
+      {error || !origin ? <div className="mx-4 max-w-sm rounded-2xl border border-white/15 bg-slate-900/90 p-6 text-center shadow-2xl">
+        <p role="alert" className="text-sm font-bold">{error || '暂无该城市的中心坐标，请更换城市。'}</p>
         <div className="mt-4 flex justify-center gap-2">
           <button className={secondary} onClick={exit}>返回大厅</button>
           <button className={primary} onClick={()=>retry({city})}>重试</button>

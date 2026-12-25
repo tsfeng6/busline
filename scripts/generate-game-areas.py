@@ -50,8 +50,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(5) as pool:
         for city, parts in zip(properties, pool.map(select, properties)):
             name = city['name']
-            if name in existing:
-                continue
+            # Predefined district polygons still need a city center for the game map.
             province = str(city['adcode'])[:2]
             if parts:
                 groups.setdefault(province, {})[name] = [atlas['city_entry'](f) for f in parts]
