@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Point } from '../src/utils/localTransit';
-import { drawMemoryRoute, gradeFreehand, gradeMemoryRoute as grade, readMemorySketch, memoryPool, remainingSeconds, roundSeconds } from '../src/utils/memoryRoute';
+import { drawMemoryRoute, freehandEndpoints, gradeFreehand, gradeMemoryRoute as grade, readMemorySketch, memoryPool, remainingSeconds, roundSeconds } from '../src/utils/memoryRoute';
 
 const path: Point[] = [[116,39],[116.02,39],[116.02,39.02],[116.04,39.02]];
 const route = { name:'1路', path, stops:path.map((point,i)=>({name:String(i),point})) };
@@ -105,4 +105,15 @@ test('freehand compares shape without stations, independent of canvas scale, tra
 
 test('freehand accounts for longitude scale at the selected latitude',()=>{
   assert.equal(gradeFreehand([[110,60],[112,60],[112,61]],[[0,100],[100,100],[100,0]]).total,100);
+});
+
+test('freehand hints use only the two stops in the north-up answer frame',()=>{
+  const path: Point[]=[[0,0],[0,1],[2,1],[2,0]];
+  const stops=path.map((point,i)=>({name:String(i),point}));
+  const route={name:'1路',path,stops};
+  const answer=gradeFreehand(path,[]).answer;
+  assert.deepEqual(freehandEndpoints(route),[answer[0],answer.at(-1)]);
+  assert.deepEqual(freehandEndpoints({...route,stops:[stops[1],stops[2]]}),[[0,.25],[1,.25]]);
+  const loop=freehandEndpoints({...route,stops:[...stops,stops[0]]});
+  assert.deepEqual(loop[0],loop[1]);
 });

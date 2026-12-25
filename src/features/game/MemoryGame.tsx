@@ -123,10 +123,10 @@ function MemoryRound({city,map,route,exit,again,freehand,origin}: {
 
   return <>
     {freehand ? <>
-      <FreehandBoard strokes={strokes} active={active} result={result && 'answer' in result ? result : undefined}
+      <FreehandBoard route={route} strokes={strokes} active={active} result={result && 'answer' in result ? result : undefined}
         blocked={!!confirm} onStroke={stroke=>{setStrokes(prev=>[...prev,stroke]);setRedo([]);}}/>
       {!result && <section className={panel+' bottom-[max(12px,env(safe-area-inset-bottom))] space-y-2'}>
-        <p className="text-center text-xs">{strokes.length?'继续画会自动连到上一笔末端':'北向朝上，按住画板拖动绘制'}</p>
+        <p className="text-center text-xs">{strokes.length?'继续画会自动连到上一笔末端':'上北下南，按住拖动绘制'}</p>
         <div className="flex gap-2">
           <button className={icon} aria-label="撤销" disabled={!strokes.length} onClick={()=>{
             setRedo([...redo,strokes.at(-1)!]);setStrokes(strokes.slice(0,-1));

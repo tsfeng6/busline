@@ -116,7 +116,7 @@ export function gradeMemoryRoute(route: MemoryRoute, {path:points, stops}: Memor
 const planarDistance = (a:Point,b:Point) => Math.hypot(a[0]-b[0],a[1]-b[1]);
 
 // Keep north up and preserve proportions. Both paths share a unit square for review.
-function unitShape(points: Point[]) {
+function unitShape(points: Point[], targets = points) {
   let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
   for (const [x,y] of points) {
     left=Math.min(left,x); top=Math.min(top,y);
@@ -124,13 +124,26 @@ function unitShape(points: Point[]) {
   }
   const size=Math.max(right-left,bottom-top);
   if (!(size>0)) return [];
-  return points.map(([x,y]):Point=>[.5+(x-(left+right)/2)/size,.5+(y-(top+bottom)/2)/size]);
+  return targets.map(([x,y]):Point=>[.5+(x-(left+right)/2)/size,.5+(y-(top+bottom)/2)/size]);
+}
+
+function projectRoute(path: Point[], targets?: Point[]) {
+  const [lng,lat]=path[0];
+  const scale=Math.cos(lat*Math.PI/180);
+  const project=([x,y]:Point):Point=>[(x-lng)*scale,lat-y];
+  return unitShape(path.map(project), targets?.map(project));
+}
+
+// Locate the actual stops in the same north-up frame as the answer. A platform
+// can be a few metres outside the road geometry, so keep hints inside the board.
+export function freehandEndpoints({path,stops}:MemoryRoute): Point[] {
+  const ends=projectRoute(path,[stops[0].point,stops[stops.length-1].point]);
+  const clamp=(value:number)=>Math.max(0,Math.min(1,value));
+  return ends.map(([x,y])=>[clamp(x),clamp(y)]);
 }
 
 export function gradeFreehand(path:Point[], ink:Point[]) {
-  const [lng,lat]=path[0];
-  const scale=Math.cos(lat*Math.PI/180);
-  const answer=unitShape(path.map(([x,y])=>[(x-lng)*scale,lat-y]));
+  const answer=projectRoute(path);
   const drawn=unitShape(ink);
   if (!drawn.length || !answer.length) return {total:0,answer,drawn};
   const a=samples(answer,planarDistance), b=samples(drawn,planarDistance);

@@ -194,7 +194,7 @@ function MemorySetup(props: LobbyProps & {drawingMode: DrawingMode}) {
       <span className="rounded-full bg-m3-primary-container px-3 py-1 text-xs font-bold text-m3-primary">每局 1 题 · 15 分钟</span>
     </div>
     <p className="text-xs leading-relaxed text-slate-600">{freehand
-      ? '在空白画板上画出线路走向，北向朝上。可分笔续画，时间到自动交卷。'
+      ? '参考起终点位置画出线路走向，北向朝上。可分笔续画，时间到自动交卷。'
       : '在无文字地图上绘制走向，选中节点添加站点。站名不计分，时间到自动交卷。'}</p>
     <CityControls {...props} />
     {freehand ? <div className="rounded-xl bg-m3-surface-container-low p-3 text-xs">
