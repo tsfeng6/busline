@@ -37,11 +37,11 @@ export function RouteEditPanel(props: Parameters<typeof WorkspacePanel>[0]) {
   return <UploadGate key={props.accountId} account={props.accountId} onBack={props.onBack}>{panel}</UploadGate>;
 }
 
-function WorkspacePanel({ directionReference, map, importCity, onImportLines, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
+function WorkspacePanel({ directionReference, map, importCity, onImportLines, onExportLine, collapsed, onToggleWorkspace, signedIn, loading, onSignIn, onBack, onDraw, version, tab, onTab, onComparison,
   stopCount, stopList, showStops, onShowStops, editing, editorName, familyName, accountName, mapReady, linkedRouteName, drafts, submitting, submitNotice, onSubmitDrafts, onRemoveDraft, onEditDraft, onDeselectDraft, onLocateIssue, onEditInfo, onBranchDraft, accountId, onPreviewDrafts, activeDraftId, workspaceSteps, workspaceBlocked, readyCount, onMoveStep, onEditStation, onRemoveStation, onOpenDirection, directions }: {
   directionReference?: import('../../utils/routeDrawingGraph').DrawnNode[];
   map: import('../../types/amap').AMapMap | null;
-  importCity: string; onImportLines: (rows: EditorDraft[]) => void;
+  importCity: string; onImportLines: (rows: EditorDraft[], replaceId?: string) => void; onExportLine: (draft: EditorDraft) => Promise<void>;
   collapsed?: boolean; onToggleWorkspace?: () => void;
   signedIn: boolean; loading: boolean; onSignIn: () => void; onBack?: () => void; onDraw: (source?: EditorDraft) => void; version: number;
   tab: EditorTab; onTab: (tab: EditorTab) => void; onComparison: (pair: RouteComparison | null) => void;
@@ -418,6 +418,7 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, co
                   aria-label={`编辑线路信息 · ${draft.line.name}`} title="线路信息与证明材料"
                   disabled={!mapReady || submitting || openingDraft} onClick={() => { removePreview(previewId); onEditInfo(draft); }}><Edit3 size={16}/></button>
                 <WorkspaceRouteMenu name={draft.line.name} disabled={submitting || openingDraft || creatingBranch}
+                  onExport={() => void onExportLine(draft).catch(error => setBranchNotice(error.message || '导出失败。'))}
                   onOpen={() => setBranchNotice('')} onCreate={reverse => void createBranch(draft, reverse)}
                   onRemove={() => { removePreview(previewId); onRemoveDraft(draft.localId); }}/>
               </div>

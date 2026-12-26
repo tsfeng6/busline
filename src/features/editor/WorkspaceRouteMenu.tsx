@@ -9,10 +9,11 @@ type Props = {
   disabled: boolean;
   onOpen: () => void;
   onCreate: (reverse: boolean) => void;
+  onExport: () => void;
   onRemove: () => void;
 };
 
-export function WorkspaceRouteMenu({ name, disabled, onOpen, onCreate, onRemove }: Props) {
+export function WorkspaceRouteMenu({ name, disabled, onOpen, onCreate, onExport, onRemove }: Props) {
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -66,6 +67,7 @@ export function WorkspaceRouteMenu({ name, disabled, onOpen, onCreate, onRemove 
       className="fixed z-[205] max-h-[calc(100dvh-12px)] min-w-40 overflow-y-auto rounded-xl border border-m3-outline-variant bg-m3-surface p-1 text-m3-on-surface shadow-lg">
       <button className={item} type="button" disabled={disabled} onClick={() => run(() => onCreate(true))}>生成反向交路</button>
       <button className={item} type="button" disabled={disabled} onClick={() => run(() => onCreate(false))}>基于此线路新建</button>
+      <button className={item} type="button" disabled={disabled} onClick={() => run(onExport)}>导出 CSV</button>
       <button className={item + ' text-red-700'} type="button" disabled={disabled} onClick={() => run(onRemove)}>从工作区移除</button>
     </div>, document.body)}
   </>;

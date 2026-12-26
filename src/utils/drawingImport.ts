@@ -1,5 +1,7 @@
+import { orientPublishedRoute } from './routeDirectionOrder';
 import { cityDataKey } from './cityDataset';
-import type { DrawingGraph } from './routeDrawingGraph';
+import { fullContestRouteName } from './contestRouteName';
+import { graphFromBusLine, type DrawingGraph } from './routeDrawingGraph';
 import type { EditorDraft } from './routeEditClient';
 
 const text = (v: unknown) => typeof v === 'string' ? v.trim() : '';
@@ -84,4 +86,46 @@ export function drawingDrafts(file: ReturnType<typeof parseDrawingFile>, existin
       start_stop, end_stop, stime, etime }, workspace: { graph, changed: true, incomplete: via.some(s => !s.name),
         importedName: pendingEndpoints ? { base, temporary: name } : undefined } };
   });
+}
+
+function needsDrawingPreparation(draft: EditorDraft) {
+  const original = draft.workspace?.collectedOriginal;
+  return Boolean((draft.fromCollected || original) && (!original || !draft.line.id || draft.line.id === original.id));
+}
+
+export async function prepareDrawingCopy(draft: EditorDraft) {
+  if (!needsDrawingPreparation(draft)) return draft;
+  const { verifyRedraw } = await import('../features/editor/verifyRedraw');
+  const line = await verifyRedraw(orientPublishedRoute(draft.line), undefined, 'prepare');
+  return { ...draft, line, workspace: { ...draft.workspace, graph: graphFromBusLine(line),
+    collectedOriginal: draft.line, changed: true, incomplete: false } };
+}
+
+export function checkDrawingSource(draft: EditorDraft) {
+  if (needsDrawingPreparation(draft)) throw Error('请先完成采集线路的自动绘制。');
+  if (draft.action || draft.workspace?.reversePending) throw Error('请先恢复线路或核实反向交路。');
+}
+
+export function updateDrawingDraft(source: EditorDraft, imported: EditorDraft): EditorDraft {
+  checkDrawingSource(source);
+  if (source.city.replace(/市$/, '') !== imported.city.replace(/市$/, '')) throw Error('不能跨城市替换方向。');
+  const { path, via_stops, start_stop, end_stop, stime, etime } = imported.line;
+  const { line, workspace } = source;
+  const advanced = line.serviceCalendar || line.departures?.length;
+  if (advanced && (stime || etime)) throw Error('定班车和分日期运营时间请在绘制页修改。');
+  const changed = path.length !== line.path.length || path.some(([x,y],i) => x !== line.path[i][0] || y !== line.path[i][1])
+    || via_stops?.length !== line.via_stops?.length || via_stops?.some((s,i) => {
+      const old = line.via_stops?.[i];
+      return !old || old.name !== s.name || old.location.lng !== s.location.lng || old.location.lat !== s.location.lat
+        || (old.stopType || 'standard') !== (s.stopType || 'standard') || (old.timedNote || '') !== (s.timedNote || '');
+    });
+  return {
+    ...source,
+    line: { ...line, ...(changed && { path, via_stops, start_stop, end_stop }), stime, etime,
+      scheduleDescription: (line.stime || '') === (stime || '') && (line.etime || '') === (etime || '') ? line.scheduleDescription : undefined,
+      name: !changed || line.name === fullContestRouteName(line.name) ? line.name : imported.line.name },
+    workspace: { ...workspace, graph: changed ? imported.workspace?.graph : workspace?.graph, issue: undefined, changed: true,
+      incomplete: Boolean(imported.workspace?.incomplete), manuallyEdited: workspace?.manuallyEdited || changed,
+      directionReference: workspace?.directionReference ?? workspace?.graph?.nodes ?? graphFromBusLine(line).nodes },
+  };
 }

@@ -1,3 +1,5 @@
+import { updateDrawingDraft } from '../../utils/drawingImport';
+import { restoreLoopArrival } from '../editor/routeWorkspace';
 import { useMaintenance } from '../../components/MaintenanceGate';
 import React, { Suspense, lazy } from 'react';
 import { STOP_TYPE_LABELS, normalizeStopType } from '../../utils/cityDatasetV2';
@@ -454,11 +456,28 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           <RouteEditPanel directionReference={editor.editorTarget?.directionReference}
           map={mapInstance}
           importCity={cityData.currentCity}
-          onImportLines={rows => {
+          onExportLine={async draft => {
+            if (!editor.workspaceReady || editor.isRoutingRef.current || editor.editorSubmitting || editor.editorLineLoading)
+              throw Error('请等待当前操作完成。');
+            const fresh = editor.saveActiveWorkspace();
+            const source = fresh?.localId === draft.localId ? fresh : draft;
+            const { downloadDrawingCsv } = await import('../../utils/drawingCsv');
+            await downloadDrawingCsv(restoreLoopArrival(source));
+          }}
+          onImportLines={(rows, replaceId) => {
             if (!editor.workspaceReady || editor.isRoutingRef.current || editor.editorSubmitting || editor.editorLineLoading) {
               throw Error('请等待当前操作完成。');
             }
-            editor.saveActiveWorkspace();
+            const fresh = editor.saveActiveWorkspace();
+            if (replaceId) {
+              const source = fresh?.localId === replaceId ? fresh : editor.workspaceRows.find(row => row.localId === replaceId);
+              if (!source || rows.length !== 1) throw Error('原方向已变更，请重新导入。');
+              const updated = updateDrawingDraft(source, rows[0]);
+              editor.endEditorDrawing();
+              editor.branchToOpen.current = replaceId;
+              editor.setEditorDrafts(current => current.map(row => row.localId === replaceId ? updated : row));
+              return;
+            }
             editor.branchToOpen.current = rows[0].localId;
             editor.setEditorDrafts(current => [...current, ...rows]);
           }}

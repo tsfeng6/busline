@@ -1,3 +1,4 @@
+import { prepareDrawingCopy } from '../../utils/drawingImport';
 import { BUS_CATEGORIES, STOP_MODES } from '../../utils/routeTags';
 import { useMaintenance } from '../../components/MaintenanceGate';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
@@ -1021,10 +1022,11 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   const branchWorkspaceLine = async (draft: EditorDraft, reverse = false) => {
     if (editorSubmitting || !gameAccount || isRoutingRef.current) return;
     const fresh = saveActiveWorkspace();
-    const source = fresh?.localId === draft.localId ? fresh : draft;
+    let source = fresh?.localId === draft.localId ? fresh : draft;
     if (source.workspace?.reversePending || source.workspace?.graph?.nodes.some(n => n.isStop && n.reverseChoices)) {
       throw Error('请先核实反向交路。');
     }
+    source = await prepareDrawingCopy(source);
     const base = workspaceBranchBase(source.line.name);
     if (!base || !source.city.trim() || source.city === '全国') {
       throw Error('请先填写原线路的名称和城市。');
