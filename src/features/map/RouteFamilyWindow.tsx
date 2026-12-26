@@ -22,11 +22,12 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack,
   const preview = useRef(onPreview);
   useEffect(() => { preview.current = onPreview; }, [onPreview]);
   const heading = useRef<HTMLHeadingElement>(null);
-  const { directions: published, error, retry } = useRouteDirections(family.city, family.name);
+  const { directions: published, error, retry } = useRouteDirections(family.city, family.name, true);
   const available = published?.length ? [
     ...published,
     ...family.local.filter(local => !published.some(direction => local.id ? direction.id === local.id : direction.name === local.name)),
   ] : family.local;
+  const loadedDetails = useRef(new Map<string, BusLine>());
   const [selected, setSelected] = useState<RouteDirection>();
   const [detail, setDetail] = useState<BusLine | undefined>(family.initial);
   const active = detail && directionForLine(detail, family.city);
@@ -57,9 +58,11 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack,
 
   useEffect(() => {
     if (!selected) return;
-    if (family.initial && directionKey(selected) === directionKey(family.initial)) {
-      setDetail(family.initial);
-      preview.current(family.initial);
+    const key = directionKey(selected);
+    const saved = family.initial && key === directionKey(family.initial) ? family.initial : loadedDetails.current.get(key);
+    if (saved) {
+      setDetail(saved);
+      preview.current(saved);
       return;
     }
     const controller = new AbortController();
@@ -68,6 +71,7 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack,
       .then(({ line }) => {
         if (controller.signal.aborted) return;
         const direction = { ...line, buslineOnly: true };
+        loadedDetails.current.set(key, direction);
         setDetail(direction);
         preview.current(direction);
       })

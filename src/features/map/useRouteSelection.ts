@@ -1,3 +1,4 @@
+import { preloadMapDirections } from '../../utils/mapDirections';
 import { loadSegmentDirections, segmentKey, uniqueCardDirections } from './segmentDirections';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { ViewportRoute, ViewportStop, ViewportTransitSelection } from '../../components/ViewportTransitLayer';
@@ -594,6 +595,8 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
         return;
       }
       if (local.type === 'busline') {
+        preloadMapDirections(local.line?.city || local.city || currentCity, local.line?.name || local.name);
+        void import('./RouteFamilyWindow').catch(() => {});
         if (local.line) {
           fetchedLinesCache.current.set(local.line.name, local.line);
           renderBusLine({ ...local.line, buslineOnly: true }, AMap, map);
@@ -709,6 +712,8 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     }
 
     const city = item.sourceCity || currentCity;
+    preloadMapDirections(item.lineData?.city || city, item.lineData?.name || item.name);
+    void import('./RouteFamilyWindow').catch(() => {});
     const findLineInDataset = (dataset: { lines: BusLine[] } | null | undefined) =>
       item.routeId?.startsWith('BLD_') ? dataset?.lines.find(line => line.id === item.routeId)
       : dataset?.lines.find(line => item.routeId && line.id === item.routeId && line.name === item.name)

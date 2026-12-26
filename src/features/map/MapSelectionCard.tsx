@@ -1,3 +1,4 @@
+import { preloadMapDirections } from '../../utils/mapDirections';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { X, Edit3, Flag, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -207,6 +208,7 @@ export function MapSelectionCard({
                       className="workspace-control flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left route-family-group-heading"
                       onClick={() => {
                         const city = group.city;
+                        preloadMapDirections(city, group.name);
                         const local = group.directions.map(({ route, saved, info, line }) => ({
                           city, id: route?.id || saved?.id || '', name: line, startStop: info.start === '-' ? undefined : info.start,
                           endStop: info.end === '-' ? undefined : info.end, stime: route?.stime || saved?.stime,
