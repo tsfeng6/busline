@@ -1,4 +1,4 @@
-import { dailyPaper, dailyStore } from './dailyChallenge';
+import { dailyPaper, dailyConfig } from './dailyChallenge';
 import {challengeLibrary} from './challengeLibrary';
 import type { Router } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -26,13 +26,7 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
     CREATE TABLE IF NOT EXISTS province_runs (player TEXT PRIMARY KEY, token TEXT, challenge TEXT, settings TEXT, started INTEGER);
     CREATE TABLE IF NOT EXISTS province_scores (challenge TEXT, player TEXT, score REAL, achieved INTEGER, PRIMARY KEY(challenge,player));
   `);
-  const today = dailyStore(db, day=>dailyPaper(baseline,day));
-  router.get('/challenges/daily',async (_req,res,next)=>{
-    try {
-      if (db.prepare("SELECT 1 FROM maintenance_flags WHERE feature IN ('game','line')").get()) throw fail(503,'猜线路正在维护。');
-      res.set('Cache-Control','no-store').json(await today(Date.now()));
-    } catch(error) { next(error); }
-  });
+  db.exec('CREATE TABLE IF NOT EXISTS daily_plans(id TEXT PRIMARY KEY, plan TEXT NOT NULL, paper TEXT NOT NULL)');
   const library = challengeLibrary(db);
   const find = (id: string): Challenge => {
     const row = db.prepare('SELECT config FROM province_challenges WHERE id=? AND deleted=0').get(id);
@@ -53,9 +47,32 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
   router.get('/challenges', (_req, res) => res.set('Cache-Control', 'no-store').json(list()));
   router.post(
     '/admin/challenges',
-    route((req, res, user) => {
+    route(async (req, res, user) => {
       if (!isManager(req, user)) throw fail(403, '请先验证管理员密钥。');
       const { action, id, config } = req.body ?? {};
+      if (action==='dailyRead') {
+        const row=db.prepare('SELECT plan FROM daily_plans WHERE id=?').get(id);
+        return res.json({plan:row?JSON.parse(String(row.plan)):null});
+      }
+      if (action==='dailyPublish') {
+        const daily=dailyConfig(config);
+        const check=()=>{
+          const existing=db.prepare('SELECT id,deleted FROM province_challenges WHERE id=?').get(daily.id);
+          if (existing && (daily.start<=Date.now() || (!existing.deleted && id!==daily.id)))
+            throw fail(409,'当日挑战已发布，请刷新后查看排期。');
+          if (daily.end<=Date.now()) throw fail(409,'该日期已过。');
+        };
+        check();
+        const paper=await dailyPaper(baseline,config);
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          check();
+          db.prepare('INSERT OR REPLACE INTO daily_plans VALUES(?,?,?)').run(daily.id,JSON.stringify(config),JSON.stringify(paper));
+          db.prepare('INSERT OR REPLACE INTO province_challenges(id,config,deleted) VALUES(?,?,0)').run(daily.id,JSON.stringify(daily));
+          db.exec('COMMIT');
+        } catch(error) {db.exec('ROLLBACK');throw error;}
+        return res.json(list());
+      }
       if (action === 'library') return res.json({entries:library.list(user.id)});
       if (action === 'saveEntry') return res.json(library.save(user.id,config));
       if (action === 'removeEntry') {
@@ -93,6 +110,8 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
       } else {
         if (typeof id !== 'string') throw fail(400, '请选择挑战。');
         const current = find(id);
+        if (current.dailyCity && action!=='delete' && action!=='end') throw fail(400,'请在每日排期中编辑。');
+        if (current.dailyCity && action==='delete' && current.start<=Date.now()) throw fail(409,'已开始的每日挑战只能结束。');
         if (action === 'delete') {
           db.prepare('UPDATE province_challenges SET deleted=1 WHERE id=?').run(id);
         } else {
@@ -177,6 +196,13 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
       const multiplier = challengeMultiplier(challenge, { tags, excluded });
       if (req.body.expectedMultiplier !== undefined && req.body.expectedMultiplier !== multiplier)
         throw fail(409, '计分规则已更新，请刷新后重新选择。');
+      if (challenge.dailyCity && req.body.dailyVersion!==2) throw fail(409,'请刷新后参加每日挑战。');
+      let dailyQuestions: unknown;
+      if (challenge.dailyCity) {
+        const paperRow = db.prepare('SELECT paper FROM daily_plans WHERE id=?').get(challenge.id);
+        if (!paperRow?.paper) throw fail(404, '今日题目未就绪，请稍后再试。');
+        dailyQuestions = JSON.parse(String(paperRow.paper));
+      }
       const token = randomUUID();
       db.prepare('INSERT OR REPLACE INTO province_runs VALUES(?,?,?,?,?)').run(
         user.id,
@@ -185,7 +211,7 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
         JSON.stringify({ tags, excluded, multiplier, design: challenge.design }),
         Date.now(),
       );
-      res.json({ challenge, token, tags, excluded, multiplier });
+      res.json({ challenge, token, tags, excluded, multiplier, dailyQuestions });
     }),
   );
   router.post(

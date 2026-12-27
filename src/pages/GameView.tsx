@@ -2,7 +2,8 @@ import { gameCityCenter } from '../utils/gameUrbanArea';
 import { challengeNames } from '../utils/provinceChallenge';
 import { MemoryRound, MemoryGame } from '../features/game/MemoryGame';
 import { useMaintenance } from '../components/MaintenanceGate';
-import { useState } from 'react';
+import { AnswerSearch } from '../components/AnswerSearch';
+import { useMemo, useState } from 'react';
 import { TimeGame } from '../features/game/TimeGame';
 import { ChevronLeft, ChevronRight, History, Loader2, Map as MapIcon, MapPin, Pause, Play, Route, Shield, Sparkles, Trophy, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -30,6 +31,8 @@ export default function GameView({
   const [drawingMode,setDrawingMode] = useState<DrawingMode>();
   const [memoryCity, setMemoryCity] = useState<string>();
   const [timeCity, setTimeCity] = useState('');
+  const localAnswers=useMemo(()=>gameMode==='city'?lobby.catalog.map(c=>c.city):gameMode==='county'?
+    lobby.catalog.flatMap(c=>c.countySeats.map(seat=>seat.name)):undefined,[gameMode,lobby.catalog]);
   const drawing = gameState==='playing' && !gameLoading && gameQuestionData?.drawing;
   return <div className="relative h-dvh w-full overflow-hidden bg-m3-surface-container-low">
     <div ref={containerRef} aria-hidden={(gameState === 'menu' && !timeCity && (!memoryCity || drawingMode === 'freehand')) || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="busline-map-container" />
@@ -40,7 +43,7 @@ export default function GameView({
       ? <TimeGame city={timeCity} map={mapInstance} exit={() => setTimeCity('')} />
       : <GameLobby {...lobby} returnToMemory={drawingMode} onMemoryGame={(city,mode)=>{setDrawingMode(mode);setMemoryCity(city);}} onTimeGame={setTimeCity} />)}
       {drawing && <MemoryRound key={gameQuestionNum} {...drawing} map={mapInstance} exit={returnToMinigameMenu}
-        origin={gameCityCenter(drawing.city)!} challenge={{number:gameQuestionNum,remaining:Math.min(gameTimeLeft??Infinity,contestTimeLeft??Infinity),submit:handleMinigameSubmit}} />}
+        origin={gameCityCenter(drawing.city)!} challenge={{daily:gameQuestionData?.daily,number:gameQuestionNum,remaining:Math.min(gameTimeLeft??Infinity,contestTimeLeft??Infinity),submit:handleMinigameSubmit}} />}
       <AnimatePresence>
         {!drawing && (gameState !== 'menu' || gameLoading) && (
           <>
@@ -86,7 +89,7 @@ export default function GameView({
                         {gameMode && gameNames[gameMode]}
                       </span>
                       <span className="text-[11px] font-bold text-slate-500 shrink-0">
-                        第 {gameQuestionNum} 题
+                        第 {gameQuestionNum}{gameQuestionData.daily?"/5":""} 题
                       </span>
                       <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50/90 border border-amber-200/70 text-amber-900 text-[11px] font-bold min-w-0 truncate">
                         <Shield className="w-3.5 h-3.5 text-amber-600 shrink-0" />
@@ -225,27 +228,11 @@ export default function GameView({
                   ) : (
                     <div className="flex items-center gap-2">
                       <span className="hidden sm:inline text-[11px] font-bold text-slate-500 shrink-0">填空作答:</span>
-                      <input
-                        type="text"
-                        disabled={gameFeedback !== null}
-                        placeholder={
-                          gameMode === 'county'
-                            ? '输入县城名称（如：桐庐 / 桐庐县）'
-                            : gameMode === 'city'
-                            ? '输入城市名称（如：北京 / 北京市）'
-                            : gameMode === 'station' || gameMode === 'accessibility'
-                            ? '输入站点名称（如：西单）'
-                            : '输入线路名称（如：1路 / 环一线外环）'
-                        }
-                        value={gameUserInput}
-                        onChange={(e) => setGameUserInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && gameUserInput.trim()) {
-                            handleMinigameSubmit(gameUserInput);
-                          }
-                        }}
-                        className="flex-1 px-3.5 py-2 rounded-xl bg-m3-surface border border-m3-outline-variant/30 text-xs font-bold text-slate-800 outline-none focus:border-m3-primary"
-                      />
+                      <AnswerSearch key={gameQuestionNum} city={gameQuestionData.city??''} local={localAnswers}
+                        stop={gameMode==='station'||gameMode==='accessibility'} label="填写答案"
+                        disabled={gameFeedback!==null} value={gameUserInput} change={setGameUserInput}
+                        submit={handleMinigameSubmit} placeholder={gameMode==='county'?'输入县城名称':gameMode==='city'?'输入城市名称':
+                          gameMode==='line'?'输入线路名称':'输入站点名称'}/>
                       <button
                         type="button"
                         disabled={gameFeedback !== null || !gameUserInput.trim()}

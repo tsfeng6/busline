@@ -1,3 +1,4 @@
+import { dailyModes,dailySeconds,type DailyQuestion } from './dailyPlan';
 import {validScope,type Scope} from './challengeScope';
 import { contestRules, gameNames } from './contestRules';
 import { MAX_MULTIPLIER } from './scoreLimit';
@@ -12,6 +13,7 @@ export const drawingPass = 60;
 export const quizMode = (mode:Mode)=>isDrawing(mode)?'line':mode;
 export type Mode = (typeof modes)[number];
 export type Challenge = {
+  dailyCity?: string;
   labels?: string[];
   design?: Design;
   // Visual edits to pre-editor challenges must preserve their scoring contract.
@@ -27,7 +29,7 @@ export type Challenge = {
   ended: boolean;
 };
 export type Settings = { tags: string[]; excluded: string[] };
-export type Run = Settings & { challenge: Challenge; token: string; multiplier?: number };
+export type Run = Settings & { challenge: Challenge; dailyQuestions?: DailyQuestion[]; token: string; multiplier?: number };
 export const names = (c: Challenge) => c.modes.map((mode) => challengeNames[mode]).join(' · ');
 export const phase = (c: Challenge, now = Date.now()) => (c.ended || now >= c.end ? '已结束' : now < c.start ? '未开始' : '进行中');
 export const dateText = (time: number) => new Date(time + 28800000).toISOString().slice(0, 16).replace('T', ' ');
@@ -47,7 +49,8 @@ export function challengeProvinceLabel(c: Pick<Challenge, 'province' | 'province
   return challengeProvinces(c).join('、');
 }
 
-export function challengeCities(c: Pick<Challenge, 'province' | 'provinces' | 'design'>): string[] {
+export function challengeCities(c: Pick<Challenge, 'province' | 'provinces' | 'design' | 'dailyCity'>): string[] {
+  if (c.dailyCity) return [c.dailyCity];
   const seen = new Set<string>();
   const result: string[] = [];
   for (const province of challengeProvinces(c)) {
@@ -102,7 +105,7 @@ export const groups = [
   },
   { label: '答题方式', tags: [tag('nearby', '混淆选项', 2, local), tag('fill', '填空题', 3, local)] },
 ];
-export const availableGroups = (c: Challenge) =>
+export const availableGroups = (c: Challenge) => c.dailyCity ? [] :
   groups
     .map((g) => ({
       ...g,
@@ -177,6 +180,7 @@ export function challengeRules(mode: Mode, s: Settings, c?: Challenge, totalCiti
 
 // Both ends derive the same shuffled rounds from a server-issued run ID.
 export function roundMode(run: Run, index: number) {
+  if (run.challenge.dailyCity) return dailyModes[index];
   const order = [...run.challenge.modes];
   let seed = Math.floor(index / order.length) + 1;
   for (const ch of run.token) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
@@ -279,6 +283,10 @@ export function stageAt(c: Challenge, s: Settings, num: number) {
 }
 
 export function questionRules(run: Run, num: number) {
+  if (run.challenge.dailyCity) {
+    const tags = [ ['fill','no-base','unlimited'], ['fill','network-only'], ['fill'], [], [] ];
+    return {...contestRules(quizMode(dailyModes[num-1]),tags[num-1]),multiplier:1,perQuestion:true,timeLimit:dailySeconds[num-1]};
+  }
   const current = stageAt(run.challenge, run, num);
   return {
     ...challengeRules(roundMode(run, num - 1), { ...run, tags: current.tags }, run.challenge),

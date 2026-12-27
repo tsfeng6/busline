@@ -7,16 +7,21 @@ export function prefixText(c: Challenge) {
   const scope = c.design?.scope;
   return scope?.custom ? [...new Set(Object.values(scope.prefixes ?? {}).flat())].join('、') : '';
 }
-export const categories = ['周度挑战','月度挑战','专项挑战','长期挑战'];
+export const categories = ['每日挑战','周度挑战','月度挑战','专项挑战','长期挑战'];
 export function groupChallenges(items: Challenge[], clock: number, filter: string, search: string) {
   const groups = new Map<string, Challenge[]>();
   const needle = search.trim().toLowerCase();
+  let daily: Challenge | undefined;
   let weekly: Challenge | undefined;
   for (const c of [...items].sort((a,b)=>b.start-a.start)) {
     const labels = lobbyLabels(c.labels);
     if (filter && !labels.includes(filter)) continue;
     if (needle && ![c.name,challengeProvinceLabel(c),...labels,prefixText(c)].join(' ').toLowerCase().includes(needle)) continue;
     const status = phase(c,clock);
+    if (c.dailyCity) {
+      if(status==='进行中') daily=c;
+      continue;
+    }
     if (status==='进行中' && labels.includes('周度挑战') && !weekly) {
       weekly = c;
       continue;
@@ -29,5 +34,5 @@ export function groupChallenges(items: Challenge[], clock: number, filter: strin
   }
   groups.get('即将开始')?.sort((a,b)=>a.start-b.start);
   const names = [...new Set([...categories,...groups.keys()])].filter(k=>groups.has(k)&&k!=='历史档案'&&k!=='即将开始');
-  return {weekly,groups,names};
+  return {daily,weekly,groups,names};
 }

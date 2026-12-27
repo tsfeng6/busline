@@ -188,6 +188,7 @@ export function useGameSession({
     if (gameState === 'gameover') saveContestResult();
   }, [gameState, saveContestResult]);
 
+  const advanceDaily = useRef<()=>void>(()=>{});
   const finishGameOnTimeout = useCallback((contestExpired = false) => {
     if (gameTimedOutRef.current) return;
     const question = currentGameQuestionRef.current;
@@ -195,6 +196,11 @@ export function useGameSession({
     currentGameQuestionRef.current = null;
     recordQuestionTime(Date.now(), contestExpired ? contestDeadlineRef.current : gameDeadlineRef.current);
     if (question) setGameHistory(previous => [...previous, { ...question, userAnswer: '', isCorrect: false, timedOut: true }]);
+    if (!contestExpired && question && activeContestRef.current?.run.challenge.dailyCity && question.questionNum<5) {
+      gameDeadlineRef.current=null;
+      advanceDaily.current();
+      return;
+    }
     gameTimedOutRef.current = true;
     questionAbortRef.current?.abort();
     gameTimeRemainingMsRef.current = 0;
@@ -398,7 +404,9 @@ export function useGameSession({
     resetQuestionMap();
     try {
       const contest = activeContestRef.current;
-      const catalog = runData.catalog ?? await loadPublishedCities();
+      const daily = run?.challenge.dailyCity;
+      if (daily) loadedDrawContestQuestion=(await import('../../utils/contestDrawing')).drawContestQuestion;
+      const catalog = runData.catalog ?? (daily ? [] : await loadPublishedCities());
       controller.signal.throwIfAborted();
       runData.catalog = catalog;
       const province = run ? '' : (mode === 'county' ? contest?.scope ?? provinceOverride ?? gameCountyProvince : gameProvince);
@@ -416,9 +424,10 @@ export function useGameSession({
         ? drawingQuestion(target,load,controller.signal,prevAnswer ?? '',run?.challenge.design?.scope)
         : createSimulationQuestion(mode,target,province,rules,prevAnswer ?? '',pool,load,controller.signal,Math.random,
         mode === 'city' ? item => loadGameCityImage(item, controller.signal) : undefined, run?.challenge.design?.scope);
-      const question = run ? await challengeQuestion(run, mode as Mode, catalog, controller.signal, draw)
+      const question = daily ? run?.dailyQuestions?.[qNum-1] : run ? await challengeQuestion(run, mode as Mode, catalog, controller.signal, draw)
         : await draw(contest?.scope ?? city,catalog);
       if (gameSessionIdRef.current !== sessionId) return;
+      if(!question)throw Error('每日题目不完整，请重新开始。');
       const { contextPaths, networkImage, sourceRevision, options, isFillIn, route, ...review } = question as OfflineQuestion & {route?:import('../../utils/memoryRoute').MemoryRoute};
       if (mode === 'accessibility') accessibilityContextRef.current = contextPaths;
       const drawing = drawingMode ? null : drawContestQuestion(mode === 'accessibility' ? { ...question, contextPaths: undefined } : question, mode);
@@ -441,7 +450,7 @@ export function useGameSession({
       const prefix = stage || nextStage
         ? `${stage?.name ?? '起步'} · ${rules.multiplier}×${nextStage ? ' · 距下一阶段 '+(nextStage.from-qNum)+' 题' : ''}　`
         : '';
-      setGameQuestionData({ drawing: route ? {route,city:question.targetCity,freehand:drawingMode==='freehand'} : undefined, options, isFillIn, promptText: prefix+(question.promptText || contestPrompts[mode]) });
+      setGameQuestionData({ daily:!!daily,city:question.targetCity,drawing: route ? {route,city:question.targetCity,freehand:drawingMode==='freehand'} : undefined, options, isFillIn, promptText: prefix+(question.promptText || contestPrompts[mode]) });
     } catch(error:any) {
       if (gameSessionIdRef.current === sessionId) {
         if (contestExpired()) finishGameOnTimeout(true);
@@ -461,6 +470,14 @@ export function useGameSession({
         }
       }
     } finally {if(gameSessionIdRef.current===sessionId)setGameLoading(false);}
+  };
+
+  advanceDaily.current=()=>{
+    setGameFeedback(null);
+    setGameUserInput('');
+    const next=gameQuestionNum+1;
+    setGameQuestionNum(next);
+    void generateQuestion('line','',next);
   };
 
   const handleMinigameSubmit = (answer: string) => {
@@ -503,7 +520,9 @@ export function useGameSession({
         return updated;
       });
 
-      setGameFeedback({ correct: true, msg: '回答正确！即将进入下一题...' });
+    }
+    if (isCorrect || activeContestRef.current?.run.challenge.dailyCity) {
+      setGameFeedback(isCorrect ? { correct: true, msg: '回答正确！' } : {correct:false,msg:'正确答案是：'+rawCorrect});
       setTimeout(() => {
         if (gameSessionIdRef.current !== submittedSessionId || gameTimedOutRef.current) return;
         setGameFeedback(null);
@@ -516,7 +535,7 @@ export function useGameSession({
         const nextNum = gameQuestionNum + 1;
         setGameQuestionNum(nextNum);
         generateQuestion(gameMode!, gameCity, nextNum, rawCorrect);
-      }, question.drawingMode ? 3000 : 450);
+      }, question.drawingMode ? 3000 : isCorrect?450:1500);
     } else {
       setGameFeedback({ correct: false, msg: `回答错误！正确答案是：${rawCorrect}` });
       setTimeout(() => {

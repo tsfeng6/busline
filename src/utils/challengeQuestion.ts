@@ -5,6 +5,7 @@ import { challengeCities, challengeProvinces, cityLabel, type Run, type Mode } f
 import type { OfflineQuestion } from './offlineGame';
 
 export function scopedCatalog(c: Run['challenge'], catalog: PublishedCity[]) {
+  if (c.dailyCity) return catalog.filter(row=>canonicalCity(row.city)===canonicalCity(c.dailyCity!));
   const provinces = challengeProvinces(c);
   const scope = c.design?.scope;
   const cities = challengeCities(c);

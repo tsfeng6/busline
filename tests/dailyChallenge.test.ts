@@ -1,44 +1,115 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
-import { dailyDay,dailyPaper,dailyStore } from '../src/server/routeEdit/dailyChallenge';
-import { validChallenge,validSettings,questionRules, type Challenge } from '../src/utils/provinceChallenge';
+import { dailyConfig, dailyPaper } from '../src/server/routeEdit/dailyChallenge';
+import { dailyModes, dailySeconds, type DailyPlan } from '../src/utils/dailyPlan';
+import { groupChallenges } from '../src/utils/lobbyGroups';
+import { validChallenge, validSettings, questionRules, roundMode, type Challenge, type Run } from '../src/utils/provinceChallenge';
 
-test('daily orders are shared across requests and restarts until Beijing midnight',async()=>{
-  const db = new DatabaseSync(':memory:');
-  try {
-    const time = Date.parse('2026-12-31T15:59:59.999Z');
-    assert.equal(dailyDay(time)+1,dailyDay(time+1));
-    let calls=0;
-    const generate=async(day:number)=>{
-      calls++;
-      const lines = Array.from({length:18},(_,i)=>({name:(i%9+1)+'路',suspended:i%9===8,
-        path:Array.from({length:6},(_,j)=>[116+j/100,40]),
-        via_stops:Array.from({length:6},(_,j)=>({name:'站'+j,location:{lng:116+j/100,lat:40}}))}));
-      const catalog = {byTarget:new Map(lines.map((l,index)=>[String(index),{...l,part:0,index}])),readPart:async()=>({lines})};
-      return dailyPaper({get:async()=>catalog} as unknown as Parameters<typeof dailyPaper>[0],day);
-    };
-    const get=dailyStore(db,generate);
-    const [a,b]=await Promise.all([get(time),get(time)]);
-    assert.deepEqual(a,b);
-    assert.deepEqual(await dailyStore(db,generate)(time),a);
-    assert.equal(calls,1);
-    assert.equal(a.questions.length,5);
-    assert.equal(new Set(a.questions.map(q=>q.name)).size,5);
-    for (const q of a.questions) {
-      assert.equal(new Set(q.options).size,4);
-      assert.ok(q.options.includes(q.name)&&!q.options.includes('9路'));
-      assert.ok(q.drawing.path.length && q.drawing.stops.length);
-    }
-    assert.notEqual((await get(time+1)).city,a.city);
-    assert.equal(calls,2);
-  } finally { db.close(); }
+test('dailyConfig and dailyPaper resolve all five fixed-mode picks and enforce validation', async () => {
+  const now = Date.parse('2026-12-27T04:00:00Z'); // 2026-12-27 12:00 +08:00
+  const lines = [1, 2, 3].map((n) => ({
+    id: 'line-' + n,
+    name: `${n}路(起点${n}--终点${n})`,
+    suspended: false,
+    path: Array.from({ length: 6 }, (_, j) => [116.38 + j * 0.005, 39.9 + n * 0.002] as [number, number]),
+    via_stops: Array.from({ length: 6 }, (_, j) => ({
+      name: j === 2 ? '西单' : `站${n}-${j}`,
+      location: { lng: 116.38 + j * 0.005, lat: 39.9 + n * 0.002 },
+    })),
+  }));
+  const catalog = {
+    byTarget: new Map(lines.map((l, index) => [l.id, { ...l, part: 0, index }])),
+    readPart: async () => ({ lines }),
+  };
+  const linePick = (n: number): DailyPlan['picks'][number] => ({
+    type: 'busline',
+    id: 'line-' + n,
+    name: lines[n - 1].name,
+    baseName: `${n}路`,
+    city: '北京市',
+    startStop: `起点${n}`,
+    endStop: `终点${n}`,
+    stime: '05:30',
+    etime: '23:00',
+    suspended: false,
+  });
+  const stopPick = (lat: number): DailyPlan['picks'][number] => ({
+    type: 'busstop',
+    name: '西单',
+    city: '北京市',
+    location: [116.39, lat],
+    lineCount: 2,
+    sampleLines: '1路、2路',
+  });
+  const plan: DailyPlan = {
+    date: '2026-12-27',
+    city: '北京市',
+    picks: [
+      linePick(1),
+      stopPick(39.902),
+      stopPick(39.904),
+      linePick(2),
+      linePick(3),
+    ],
+  };
+
+  const cfg = dailyConfig(plan, now);
+  assert.equal(cfg.id, 'daily-2026-12-27');
+  assert.equal(cfg.dailyCity, '北京市');
+  assert.equal(cfg.province, '北京市');
+  assert.deepEqual(cfg.modes, [...dailyModes]);
+  assert.equal(cfg.design?.limit, 5);
+  assert.equal(cfg.design?.minutes, 46);
+
+  // Reject past dates
+  assert.throws(() => dailyConfig({ ...plan, date: '2026-12-26' }, now));
+  // Reject wrong pick type on station slot
+  assert.throws(() => dailyConfig({ ...plan, picks: [plan.picks[0], plan.picks[0], plan.picks[2], plan.picks[3], plan.picks[4]] }, now));
+
+  const paper = await dailyPaper({ get: async () => catalog } as unknown as Parameters<typeof dailyPaper>[0], plan);
+  assert.equal(paper.length, 5);
+  // Q1: guess line, no basemap, fill-in
+  assert.equal(paper[0].isFillIn, true);
+  assert.equal(paper[0].showBasemap, false);
+  assert.equal(paper[0].showStops, true);
+  assert.equal(paper[0].route, undefined);
+  assert.equal(paper[0].lineInfos?.length, 1);
+  // Q2: guess station, network context only, no basemap, no stops, fill-in
+  assert.equal(paper[1].isFillIn, true);
+  assert.equal(paper[1].showBasemap, false);
+  assert.equal(paper[1].showStops, false);
+  assert.equal(paper[1].correctAnswer, '西单');
+  assert.ok((paper[1].contextPaths?.length ?? 0) > 0);
+  // Q3: accessibility guess station, fill-in
+  assert.equal(paper[2].isFillIn, true);
+  assert.equal(paper[2].showStops, true);
+  assert.ok((paper[2].lineInfos?.length ?? 0) >= 1);
+  // Q4 & Q5: memory and freehand drawing routes
+  assert.equal(paper[3].isFillIn, false);
+  assert.equal(paper[3].showBasemap, true);
+  assert.ok(paper[3].route && paper[3].route.stops.length >= 2);
+  assert.equal(paper[4].isFillIn, false);
+  assert.equal(paper[4].showBasemap, false);
+  assert.ok(paper[4].route && paper[4].route.stops.length >= 2);
+
+  // Verify fixed round modes, timers, and lobby grouping
+  const run: Run = { challenge: cfg, token: 't', tags: [], excluded: [], dailyQuestions: paper };
+  for (let i = 0; i < 5; i++) {
+    assert.equal(roundMode(run, i), dailyModes[i]);
+    const rules = questionRules(run, i + 1);
+    assert.equal(rules.timeLimit, dailySeconds[i]);
+    assert.equal(rules.multiplier, 1);
+  }
+  const grouped = groupChallenges([cfg], now, '', '');
+  assert.equal(grouped.daily?.id, cfg.id);
+  assert.equal(grouped.weekly, undefined);
 });
-test('drawing-only challenges respect timers and exclude quiz-only bonuses',()=>{
-  const challenge:Challenge={name:'绘制',type:'province',province:'北京市',id:'draw',modes:['memory','freehand'],start:1,end:2,ended:false};
+
+test('drawing-only challenges respect timers and exclude quiz-only bonuses', () => {
+  const challenge: Challenge = { name: '绘制', type: 'province', province: '北京市', id: 'draw', modes: ['memory', 'freehand'], start: 1, end: 2, ended: false };
   assert.ok(validChallenge(challenge));
-  assert.equal(validSettings(challenge,{tags:['hints-0'],excluded:[]}),false);
-  const rules=questionRules({challenge,token:'x',tags:[],excluded:[]},1);
-  assert.equal(rules.timeLimit,300);
+  assert.equal(validSettings(challenge, { tags: ['hints-0'], excluded: [] }), false);
+  const rules = questionRules({ challenge, token: 'x', tags: [], excluded: [] }, 1);
+  assert.equal(rules.timeLimit, 300);
   assert.ok(rules.showBasemap);
 });

@@ -140,3 +140,21 @@
 @keyframes lg-fill{from{transform:scaleX(0)}}
 @keyframes lg-rise{from{opacity:0;transform:translateY(6px)}}
 }
+
+.lg-featured{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.lg-featured .lg-week{display:flex;flex-direction:column}
+.lg-featured .lg-week .lg-enter{padding:24px;min-height:215px}
+.lg-featured .lg-week strong{font-size:clamp(23px,2.3vw,32px)}
+.lg-featured .lg-week .lg-modes{font-size:13px;line-height:1.55}
+.lg-featured .lg-week .lg-action{gap:12px;margin-top:16px}
+.lg-featured .lg-week .lg-play{font-size:14px;padding:10px 14px}
+.lg-featured .lg-week .lg-board{padding:14px 24px 18px;gap:10px}
+.lg-featured .lg-week .lg-podium{font-size:14px;gap:5px;min-height:72px}
+.lg-featured .lg-pending .lg-enter{background:#315988}
+.lg-featured .lg-pending .lg-modes{width:90%}
+@media(max-width:700px){
+  .lg-featured{grid-template-columns:minmax(0,1fr);gap:12px}
+  .lg-featured .lg-week .lg-enter{min-height:170px;padding:18px}
+  .lg-featured .lg-week .lg-board{padding:12px 18px}
+  .lg-featured .lg-pending .lg-enter{min-height:125px}
+}

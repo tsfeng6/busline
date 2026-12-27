@@ -1,4 +1,5 @@
 import { isDrawing, drawingPass, challengeNames as gameNames } from '../utils/provinceChallenge';
+import { dailyTitles,dailySeconds } from '../utils/dailyPlan';
 import { LobbyGrid } from './LobbyGrid';
 import {ChallengeBoard} from './ChallengeBoard';
 import {scopedCatalog} from '../utils/challengeQuestion';
@@ -93,7 +94,7 @@ function ChallengeSetup({
     setBusy(true);
     setError('');
     try {
-      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: { ...settings, drawingVersion:1,rulesVersion:1, scopeVersion:1,prefixVersion:1, expectedMultiplier: totalMultiplier } });
+      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: { ...settings, dailyVersion:2,drawingVersion:1,rulesVersion:1, scopeVersion:1,prefixVersion:1, expectedMultiplier: totalMultiplier } });
       if (run.multiplier !== totalMultiplier) throw Error('计分规则已更新，请刷新后重新选择。');
       onStart(run);
     } catch (e) {
@@ -125,7 +126,7 @@ function ChallengeSetup({
             </motion.button>
           )}
           <div className="min-w-0">
-            <h2 className="truncate text-lg font-black tracking-tight text-[#162743] sm:text-xl">{item.name}</h2>
+            <h2 className="truncate text-lg font-black tracking-tight text-[#162743] sm:text-xl">{item.dailyCity?'每日挑战 · ':''}{item.name}</h2>
           </div>
           <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${
             open ? 'bg-[#2b5fa3] text-white' : 'bg-slate-200 text-slate-600'
@@ -176,7 +177,7 @@ function ChallengeSetup({
           <ChallengeRegionMap
             provinces={provinces}
             catalog={pool}
-            allowedCities={item.design?.scope ? allCities : undefined}
+            allowedCities={item.dailyCity || item.design?.scope ? allCities : undefined}
             excluded={settings.excluded}
             variant="detail"
             open={open}
@@ -232,10 +233,12 @@ function ChallengeSetup({
                         <Clock size={12} />
                         每局 {item.design?.minutes ?? 30} 分钟
                       </span>
-                      <span>每题 {item.design?.seconds ?? 300} 秒{item.design?.limit ? ` · 共 ${item.design.limit} 题` : null}</span>
-                      <span>答错或超时结束</span>
+                      {item.dailyCity?<span>共 5 题 · 答错或单题超时继续</span>:<><span>每题 {item.design?.seconds ?? 300} 秒{item.design?.limit ? ` · 共 ${item.design.limit} 题` : null}</span>
+                      <span>答错或超时结束</span></>}
                     </div>
 
+                    {item.dailyCity&&<ol className="grid gap-1 text-sm">{dailyTitles.map((title,i)=>
+                      <li key={title} className="flex justify-between gap-3"><span>{i+1}. {title}</span><span>{dailySeconds[i]/60} 分钟</span></li>)}</ol>}
                     {!!item.design?.stages.length && <div className="grid gap-2 text-xs text-slate-600">
                       <strong>难度推进 · 阶段指定标签不重复加倍</strong>
                       {item.design.stages.map(s=><div key={s.from}>第 {s.from} 题起　{s.name} · {s.seconds} 秒 · {stageAt(item,settings,s.from).multiplier}×　{availableGroups(item).flatMap(g=>g.tags).filter(t=>s.force.includes(t.id)).map(t=>t.label).join('、')}</div>)}
@@ -337,7 +340,7 @@ function ChallengeSetup({
                         type="button"
                         whileHover={reducedMotion ? undefined : { scale: 1.015 }}
                         whileTap={reducedMotion ? undefined : { scale: 0.98 }}
-                        disabled={busy || !cities.length || missingCounty}
+                        disabled={busy || (!item.dailyCity&&!cities.length) || missingCounty}
                         onClick={start}
                         className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#2b5fa3] px-6 py-3.5 text-sm font-black text-white shadow-[0_12px_28px_-10px_rgba(43,95,163,0.65)] transition hover:bg-[#234f89] disabled:opacity-50"
                       >

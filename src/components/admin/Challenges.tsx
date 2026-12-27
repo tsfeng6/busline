@@ -1,4 +1,5 @@
 import { isDrawing, drawingPass, challengeNames as gameNames } from '../../utils/provinceChallenge';
+import { DailyPlanner } from './DailyPlanner';
 import { WeeklyPlanner } from './WeeklyPlanner';
 import { weeklyDefaults } from '../../utils/weeklyPlanner';
 import {lobbyLabels} from '../../utils/lobbyGroups';
@@ -67,7 +68,7 @@ export function AdminChallenges() {
   }
   const [draft, edit] = useState<Challenge>();
   const [week,setWeek] = useState(() => challengeWeekStart(Date.now()));
-  const [section,show]=useState<'weekly'|'published'|'draft'|'template'>('published');
+  const [section,show]=useState<'daily'|'weekly'|'published'|'draft'|'template'>('published');
   const [entry,selectEntry]=useState<Entry>();
   const [saved,markSaved]=useState<Challenge>();
   const [message,notify]=useState('');
@@ -112,7 +113,7 @@ export function AdminChallenges() {
   }
   const statuses = ['全部', '进行中', '未开始', '已结束'];
   const shown = items
-    .filter((c) => (filter === '全部' || phase(c, now) === filter) && (c.name + challengeProvinceLabel(c) + lobbyLabels(c.labels).join(' ')).includes(query.trim()))
+    .filter((c) => !c.dailyCity && (filter === '全部' || phase(c, now) === filter) && (c.name + challengeProvinceLabel(c) + lobbyLabels(c.labels).join(' ')).includes(query.trim()))
     .sort((a, b) => statuses.indexOf(phase(a, now)) - statuses.indexOf(phase(b, now)) || b.start - a.start);
   const chip = (on: boolean) =>
     'rounded-lg px-3 py-2 text-sm font-semibold transition-colors ' +
@@ -132,12 +133,12 @@ export function AdminChallenges() {
           </button>
         </header>
         <nav className="flex flex-wrap gap-2" aria-label="挑战分类">
-          {(['published','weekly','draft','template'] as const).map((key,i)=>
+          {(['published','daily','weekly','draft','template'] as const).map((key,i)=>
             <button key={key} className={chip(section===key)} aria-pressed={section===key} onClick={()=>{show(key);setError('')}}>
-              {['已发布','周度排期','我的草稿','我的模板'][i]}
+              {['已发布','每日排期','周度排期','我的草稿','我的模板'][i]}
             </button>)}
         </nav>
-        {section==='weekly'?<>
+        {section==='daily'?<>{notice}<DailyPlanner items={items} now={now} busy={busy||loadFailed} update={update}/></>:section==='weekly'?<>
           {notice}
           <WeeklyPlanner items={items} now={now} busy={busy||loadFailed} week={week} jump={setWeek}
             arrange={(start,source)=>open(source,{plannedWeek:start})} manage={c=>open(c)} />
