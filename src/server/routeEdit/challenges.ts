@@ -1,3 +1,4 @@
+import { dailyPaper, dailyStore } from './dailyChallenge';
 import {challengeLibrary} from './challengeLibrary';
 import type { Router } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -16,7 +17,7 @@ import {
 import { fail } from './auth';
 import type { RouteEditContext } from './context';
 
-export function mountChallenges(router: Router, { db, route, isManager }: RouteEditContext) {
+export function mountChallenges(router: Router, { db, route, isManager, baseline }: RouteEditContext) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS province_challenges (id TEXT PRIMARY KEY, config TEXT NOT NULL, deleted INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS province_best_details (
@@ -25,6 +26,13 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
     CREATE TABLE IF NOT EXISTS province_runs (player TEXT PRIMARY KEY, token TEXT, challenge TEXT, settings TEXT, started INTEGER);
     CREATE TABLE IF NOT EXISTS province_scores (challenge TEXT, player TEXT, score REAL, achieved INTEGER, PRIMARY KEY(challenge,player));
   `);
+  const today = dailyStore(db, day=>dailyPaper(baseline,day));
+  router.get('/challenges/daily',async (_req,res,next)=>{
+    try {
+      if (db.prepare("SELECT 1 FROM maintenance_flags WHERE feature IN ('game','line')").get()) throw fail(503,'猜线路正在维护。');
+      res.set('Cache-Control','no-store').json(await today(Date.now()));
+    } catch(error) { next(error); }
+  });
   const library = challengeLibrary(db);
   const find = (id: string): Challenge => {
     const row = db.prepare('SELECT config FROM province_challenges WHERE id=? AND deleted=0').get(id);
@@ -152,6 +160,7 @@ export function mountChallenges(router: Router, { db, route, isManager }: RouteE
     route((req, res, user) => {
       const challenge = find(String(req.params.id));
       if (phase(challenge) !== '进行中') throw fail(409, '挑战未开放。');
+      if (challenge.modes.some(m=>m==='memory'||m==='freehand') && req.body?.drawingVersion!==1) throw fail(409,'请刷新后参加绘制挑战。');
       if (challenge.design?.scope?.custom && Object.keys(challenge.design.scope.prefixes??{}).length && req.body?.prefixVersion!==1) throw fail(409,'请刷新页面以加载线路前缀规则。');
       if (challenge.design?.scope && req.body?.scopeVersion!==1) throw fail(409,'请刷新页面以加载新版题库。');
       if (challenge.design && req.body?.rulesVersion !== 1) throw fail(409, '请刷新页面后再参加新版挑战。');

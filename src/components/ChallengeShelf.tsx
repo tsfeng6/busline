@@ -1,10 +1,11 @@
+import { isDrawing, drawingPass, challengeNames as gameNames } from '../utils/provinceChallenge';
 import { LobbyGrid } from './LobbyGrid';
 import {ChallengeBoard} from './ChallengeBoard';
 import {scopedCatalog} from '../utils/challengeQuestion';
 import { ArrowLeft, ArrowUpRight, Clock, SlidersHorizontal, Trophy } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { gameNames, testChallenge } from '../utils/contestRules';
+import { testChallenge } from '../utils/contestRules';
 import {
   availableGroups, startingTags, stageAt,
   challengeCities,
@@ -92,7 +93,7 @@ function ChallengeSetup({
     setBusy(true);
     setError('');
     try {
-      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: { ...settings, rulesVersion:1, scopeVersion:1,prefixVersion:1, expectedMultiplier: totalMultiplier } });
+      const run = await routeEditRequest<Run>('/challenges/' + item.id + '/start', { method: 'POST', body: { ...settings, drawingVersion:1,rulesVersion:1, scopeVersion:1,prefixVersion:1, expectedMultiplier: totalMultiplier } });
       if (run.multiplier !== totalMultiplier) throw Error('计分规则已更新，请刷新后重新选择。');
       onStart(run);
     } catch (e) {
@@ -196,7 +197,7 @@ function ChallengeSetup({
                 transition={{ duration: 0.2 }}
                 className="space-y-4"
               >
-                {/* Compact header summary */}
+                {item.modes.some(isDrawing) && <p className="text-xs font-bold text-m3-primary">绘制题达到 {drawingPass} 分过关</p>}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-1">
                     <p className="text-xs font-semibold text-slate-500">{provinceText} · {shortDate(item.end)} 截止</p>

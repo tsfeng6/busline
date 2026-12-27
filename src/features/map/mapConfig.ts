@@ -1,3 +1,4 @@
+import { quizMode } from '../../utils/provinceChallenge';
 import type { GameViewProps } from '../../types/gameView';
 import { gameAccountEnabled } from '../../utils/gameAccount';
 
@@ -188,7 +189,7 @@ export function buildGameViewProps(params: {
     accountEnabled: gameAccountEnabled,
     boardRevision: game.contestBoardRevision,
     onAccount: modals.openSignIn,
-    onChallenge: run => game.startMinigame(run.challenge.modes[0], '', run.challenge.province, true, run),
+    onChallenge: run => game.startMinigame(quizMode(run.challenge.modes[0]), '', run.challenge.province, true, run),
     onStart: launchSelectedGame,
     reviewCount: game.gameHistory.length,
     onReview: game.startMinigameReview,

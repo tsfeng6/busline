@@ -1,3 +1,4 @@
+import { DailyChallenge } from '../features/game/DailyChallenge';
 import { ChallengeShelf } from './ChallengeShelf';
 import type { Run } from '../utils/provinceChallenge';
 import { MaintenanceNotice, useMaintenance } from './MaintenanceGate';
@@ -270,6 +271,7 @@ export function GameLobby(props: LobbyProps) {
           </button>}
         </div>
       </header>
+      {competitive && !region && !closed.includes('line') && <DailyChallenge/>}
       {competitive ? <ChallengeShelf loggedIn={!!accountName} catalog={props.catalog} login={props.onAccount}
         error={props.error} archive={!!region} onStart={props.onChallenge} review={props.reviewCount ? props.onReview : undefined}>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">

@@ -34,7 +34,7 @@ test('mixed challenge uses unified 1x base multiplier, even exclusion discount (
   assert.equal(challengeMultiplier(challenge, settings), expected);
 
   const run = { challenge, ...settings, token: 'random' };
-  for (let i = 0; i < 16; i += 4) assert.deepEqual(new Set(modes.map((_, j) => roundMode(run, i + j))), new Set(modes));
+  for (let i = 0; i < 16; i += modes.length) assert.deepEqual(new Set(modes.map((_, j) => roundMode(run, i + j))), new Set(modes));
   modes.forEach(m => {
     const r = challengeRules(m, settings, challenge);
     assert.equal(r.timeLimit, 300);

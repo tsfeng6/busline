@@ -1,10 +1,11 @@
+import { challengeNames as gameNames } from '../utils/provinceChallenge';
 import './lobbyGrid.css';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { ArrowUpRight, Search } from 'lucide-react';
 import { ChallengeRegionMap } from './ChallengeRegionMap';
 import { categories, groupChallenges, lobbyLabels, prefixText } from '../utils/lobbyGroups';
-import { gameNames, testChallenge } from '../utils/contestRules';
+import { testChallenge } from '../utils/contestRules';
 import { challengeCities, challengeProvinces, dateText, phase, type Challenge } from '../utils/provinceChallenge';
 import type { PublishedCity } from '../utils/localTransit';
 import { routeEditRequest } from '../utils/routeEditClient';

@@ -1,4 +1,6 @@
-import { gameNames } from './contestRules';
+import { drawingQuestion } from './drawingQuestion';
+import { isDrawing, challengeNames as gameNames } from './provinceChallenge';
+
 import { scopedCatalog } from './challengeQuestion';
 import { challengeCities, questionRules, startingTags, type Challenge } from './provinceChallenge';
 import { loadPublishedCities, loadGameCity } from './publishedTransit';
@@ -32,7 +34,8 @@ export async function preflight(c: Challenge, signal: AbortSignal, progress: (te
         progress('试出题 · ' + label + ' · ' + row.city);
         signal.throwIfAborted();
         try {
-          await createSimulationQuestion(mode, row.city, '', rules, '', pool, load, signal, () => 0.5, undefined, c.design?.scope);
+          if (isDrawing(mode)) await drawingQuestion(row.city,load,signal,'',c.design?.scope);
+          else await createSimulationQuestion(mode, row.city, '', rules, '', pool, load, signal, () => 0.5, undefined, c.design?.scope);
           ok = true;
           break;
         } catch (err) {

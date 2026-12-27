@@ -1,3 +1,4 @@
+import { drawingPass } from '../../utils/provinceChallenge';
 import { FreehandBoard } from './FreehandBoard';
 import type { Point } from '../../utils/localTransit';
 import { GameLoading } from './GameLoading';
@@ -72,14 +73,16 @@ export function MemoryGame({city,map,exit,freehand}: {freehand:boolean; city:str
   }}/>;
 }
 
-function MemoryRound({city,map,route,exit,again,freehand,origin}: {
-  city:string; map:AMapMap|null; route:MemoryRoute; freehand:boolean; origin:Point; exit:()=>void; again:()=>void;
+export function MemoryRound({city,map,route,exit,again,freehand,origin,challenge}: {
+  challenge?:{number:number;remaining:number;submit:(score:string)=>void};
+  city:string; map:AMapMap|null; route:MemoryRoute; freehand:boolean; origin:Point; exit:()=>void; again?:()=>void;
 }) {
   const [graph,setGraph] = useState(EMPTY_DRAWING_GRAPH);
   const sketch = useMemo(()=>readMemorySketch(graph),[graph]);
   const [confirm,setConfirm] = useState<'exit'|'submit'|'clear'>();
   const [deadline] = useState(()=>Date.now()+roundSeconds*1000);
-  const [seconds,setSeconds] = useState(roundSeconds);
+  const [practiceTime,setSeconds] = useState(roundSeconds);
+  const seconds = challenge?.remaining ?? practiceTime;
   const [strokes,setStrokes]=useState<Point[][]>([]);
   const [redo,setRedo]=useState<Point[][]>([]);
   const active=useRef<Point[]>([]);
@@ -98,7 +101,7 @@ function MemoryRound({city,map,route,exit,again,freehand,origin}: {
     };
   },[map,origin,freehand]);
   useEffect(()=>{
-    if (reveal) return;
+    if (reveal || challenge) return;
     const tick = ()=>setSeconds(remainingSeconds(deadline,Date.now()));
     tick();
     const timer = window.setInterval(tick,250);
@@ -107,19 +110,17 @@ function MemoryRound({city,map,route,exit,again,freehand,origin}: {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange',tick);
     };
-  },[deadline,reveal]);
+  },[deadline,reveal,challenge]);
   const finish = useCallback(()=>{
     setConfirm(undefined);
-    if (freehand) {
-      setResult(gradeFreehand(route.path,strokes.flat().concat(active.current)));
-    } else if (map) {
-      setResult(gradeMemoryRoute(route,sketch));
-      fitSketch(map,route,sketch.path);
-    }
-  },[route,sketch,map,freehand,strokes]);
+    const grade = freehand ? gradeFreehand(route.path,strokes.flat().concat(active.current)) : gradeMemoryRoute(route,sketch);
+    setResult(grade);
+    if (!freehand && map) fitSketch(map,route,sketch.path);
+    challenge?.submit(String(grade.total));
+  },[route,sketch,map,freehand,strokes,challenge]);
   useEffect(()=>{
-    if (!seconds && !reveal) finish();
-  },[seconds,reveal,finish]);
+    if (!challenge && !seconds && !reveal) finish();
+  },[seconds,reveal,finish,challenge]);
 
   return <>
     {freehand ? <>
@@ -142,13 +143,13 @@ function MemoryRound({city,map,route,exit,again,freehand,origin}: {
       <MemoryEditor map={map} update={setGraph} blocked={!!confirm} error={sketch.error} count={count} submit={()=>setConfirm('submit')}/>)}
     <header className={panel+' top-3 flex items-center gap-3'}>
       <div className="min-w-0 flex-1">
-        <p className="text-xs font-bold text-m3-primary">{city} · {freehand?'记忆手绘':'记忆默绘'}</p>
+        <p className="text-xs font-bold text-m3-primary">{challenge && '第 '+challenge.number+' 题 · '}{city} · {freehand?'记忆手绘':'记忆默绘'}</p>
         <h2 className="truncate text-lg font-black" title={route.name}>{route.name}</h2>
         {!freehand && <p className="line-clamp-2 break-words text-xs font-semibold">{route.stops[0].name} → {route.stops.at(-1)!.name}</p>}
       </div>
       {!result && <span role="timer" className={'flex items-center gap-1 font-black tabular-nums '+(seconds<=60?'text-m3-error':'text-m3-primary')}>
         <Clock3 size={16}/>{formatGameTime(seconds)}</span>}
-      <button className={icon} aria-label="退出练习" onClick={()=>result || !(freehand?strokes.length:graph.nodes.length) ? exit() : setConfirm('exit')}><X size={18}/></button>
+      {(!challenge || !result) && <button className={icon} aria-label={challenge?'退出挑战':'退出练习'} onClick={()=>!challenge && (result || !(freehand?strokes.length:graph.nodes.length)) ? exit() : setConfirm('exit')}><X size={18}/></button>}
     </header>
     {!freehand && map && <div className="fixed right-3 top-[42%] z-[120] grid gap-1 rounded-2xl bg-m3-surface p-1 shadow-lg max-[520px]:top-[34%]">
       <button className={icon} aria-label="放大" onClick={()=>map.zoomIn()}><Plus size={18}/></button>
@@ -169,14 +170,14 @@ function MemoryRound({city,map,route,exit,again,freehand,origin}: {
           <span className="flex items-center gap-2"><i className="w-6 border-t-4 border-dashed border-[#215eaf]"/>我的走向</span>
           <span className="flex items-center gap-2"><i className="w-6 border-t-4 border-[#c24b0b]"/>实际走向</span>
         </div>
-        <div className="grid grid-cols-2 gap-2"><button className={secondary} onClick={exit}>返回大厅</button><button className={primary} onClick={again}>再来一局</button></div>
+        {challenge ? <p className="text-center text-sm font-bold">{result.total>=drawingPass?'本题通过':'未达到 '+drawingPass+' 分，挑战结束'}</p> : <div className="grid grid-cols-2 gap-2"><button className={secondary} onClick={exit}>返回大厅</button><button className={primary} onClick={again}>再来一局</button></div>}
     </section>}
     {confirm && !result && <div className="fixed inset-0 z-[130] grid place-items-center bg-slate-950/40">
       <div role="dialog" aria-modal="true" aria-label="确认操作" className="w-80 max-w-[94vw] space-y-4 rounded-3xl bg-m3-surface p-5 shadow-xl">
         <p className="font-bold">{confirm==='exit' ? '退出后将放弃本局画稿。' : confirm==='clear' ? '清空画板重新绘制吗？' : freehand ? '确认交卷吗？' : '已画 '+count+' 站，确认交卷吗？'}</p>
         <div className="grid grid-cols-2 gap-2"><button className={secondary} onClick={()=>setConfirm(undefined)}>继续绘制</button>
           <button className={primary} onClick={()=>{
-            if (Date.now() >= deadline) { setSeconds(0); return; }
+            if (!challenge && Date.now() >= deadline) { setSeconds(0); return; }
             if (confirm==='exit') { exit(); return; }
             if (confirm==='clear') { setConfirm(undefined);setStrokes([]);setRedo([]);return; }
             finish();

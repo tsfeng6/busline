@@ -4,7 +4,12 @@ import { MAX_MULTIPLIER } from './scoreLimit';
 import { PROVINCE_CITIES } from '../data/provinceCities';
 
 export const CHALLENGE_TOTAL_TIME_SECONDS = 30 * 60;
-export const modes = ['line', 'station', 'accessibility', 'county'] as const;
+const quizModes = ['line', 'station', 'accessibility', 'county'] as const;
+export const modes = [...quizModes, 'memory', 'freehand'] as const;
+export const challengeNames = {...gameNames,memory:'记忆默绘',freehand:'记忆手绘'};
+export const isDrawing = (mode:Mode):mode is 'memory'|'freehand'=>mode==='memory'||mode==='freehand';
+export const drawingPass = 60;
+export const quizMode = (mode:Mode)=>isDrawing(mode)?'line':mode;
 export type Mode = (typeof modes)[number];
 export type Challenge = {
   labels?: string[];
@@ -23,7 +28,7 @@ export type Challenge = {
 };
 export type Settings = { tags: string[]; excluded: string[] };
 export type Run = Settings & { challenge: Challenge; token: string; multiplier?: number };
-export const names = (c: Challenge) => c.modes.map((mode) => gameNames[mode]).join(' · ');
+export const names = (c: Challenge) => c.modes.map((mode) => challengeNames[mode]).join(' · ');
 export const phase = (c: Challenge, now = Date.now()) => (c.ended || now >= c.end ? '已结束' : now < c.start ? '未开始' : '进行中');
 export const dateText = (time: number) => new Date(time + 28800000).toISOString().slice(0, 16).replace('T', ' ');
 export const municipality = (province: string) => ['北京市', '天津市', '上海市', '重庆市'].includes(province);
@@ -93,7 +98,7 @@ export const groups = [
   { label: '站点', tags: [tag('no-stops', '无站点', 1.5, ['line', 'accessibility'])] },
   {
     label: '提示次数',
-    tags: [tag('hints-5', '5 个提示', 1.2, modes), tag('hints-3', '3 个提示', 1.5, modes), tag('hints-0', '无提示', 2, modes)],
+    tags: [tag('hints-5', '5 个提示', 1.2, quizModes), tag('hints-3', '3 个提示', 1.5, quizModes), tag('hints-0', '无提示', 2, quizModes)],
   },
   { label: '答题方式', tags: [tag('nearby', '混淆选项', 2, local), tag('fill', '填空题', 3, local)] },
 ];
@@ -151,7 +156,7 @@ export function challengeMultiplier(c: Challenge, s: Settings, totalCities = cha
 export function challengeRules(mode: Mode, s: Settings, c?: Challenge, totalCities?: number) {
   const selected = groups.flatMap((g) => g.tags).filter((t) => t.applies.includes(mode) && s.tags.includes(t.id));
   const mapped = selected.map((t) => (t.id === 'expand' ? (mode === 'line' ? 'special' : 'medium-stops') : t.id));
-  const rules = contestRules(mode, mode === 'county' ? [] : mapped);
+  const rules = contestRules(quizMode(mode), mode === 'county' ? [] : mapped);
   const multiplier = c
     ? challengeMultiplier(c, s, totalCities)
     : Math.min(

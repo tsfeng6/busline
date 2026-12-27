@@ -1,4 +1,6 @@
-import { MemoryGame } from '../features/game/MemoryGame';
+import { gameCityCenter } from '../utils/gameUrbanArea';
+import { challengeNames } from '../utils/provinceChallenge';
+import { MemoryRound, MemoryGame } from '../features/game/MemoryGame';
 import { useMaintenance } from '../components/MaintenanceGate';
 import { useState } from 'react';
 import { TimeGame } from '../features/game/TimeGame';
@@ -28,6 +30,7 @@ export default function GameView({
   const [drawingMode,setDrawingMode] = useState<DrawingMode>();
   const [memoryCity, setMemoryCity] = useState<string>();
   const [timeCity, setTimeCity] = useState('');
+  const drawing = gameState==='playing' && !gameLoading && gameQuestionData?.drawing;
   return <div className="relative h-dvh w-full overflow-hidden bg-m3-surface-container-low">
     <div ref={containerRef} aria-hidden={(gameState === 'menu' && !timeCity && (!memoryCity || drawingMode === 'freehand')) || (isAnswering && amapGameDrawing !== gameDrawing)} className="relative isolate h-full w-full bg-white" id="busline-map-container" />
     {isAnswering && gameDrawing && amapGameDrawing !== gameDrawing && <RankedGameDrawing key={gameQuestionNum} drawing={gameDrawing} />}
@@ -36,8 +39,10 @@ export default function GameView({
       : timeCity
       ? <TimeGame city={timeCity} map={mapInstance} exit={() => setTimeCity('')} />
       : <GameLobby {...lobby} returnToMemory={drawingMode} onMemoryGame={(city,mode)=>{setDrawingMode(mode);setMemoryCity(city);}} onTimeGame={setTimeCity} />)}
+      {drawing && <MemoryRound key={gameQuestionNum} {...drawing} map={mapInstance} exit={returnToMinigameMenu}
+        origin={gameCityCenter(drawing.city)!} challenge={{number:gameQuestionNum,remaining:Math.min(gameTimeLeft??Infinity,contestTimeLeft??Infinity),submit:handleMinigameSubmit}} />}
       <AnimatePresence>
-        {(gameState !== 'menu' || gameLoading) && (
+        {!drawing && (gameState !== 'menu' || gameLoading) && (
           <>
             {(gameState === 'menu' || gameState === 'gameover' || gameLoading) && (
               <motion.div
@@ -368,7 +373,7 @@ export default function GameView({
                     end: reviewedLine.end_stop || reviewedLine.via_stops?.at(-1)?.name,
                   })
                   : null;
-                const modeLabel = gameNames[item.mode];
+                const modeLabel = item.drawingMode ? challengeNames[item.drawingMode] : gameNames[item.mode];
 
                 return (
                   <div className="px-4 py-3 flex flex-col gap-2.5 bg-m3-surface">

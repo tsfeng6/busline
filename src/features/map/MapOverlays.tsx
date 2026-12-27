@@ -7,6 +7,7 @@ import { visibleStopName } from '../../utils/hailStop';
 import {
   AlertTriangle,
   BoxSelect,
+  CalendarDays,
   Bus,
   Edit3,
   Eye,
@@ -405,6 +406,10 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
                   <Edit3 size={18} />
                 </a>
               )}
+              <a href="/game/?daily=1" aria-label="每日挑战" title="每日挑战"
+                className="workspace-control pointer-events-auto inline-flex h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-m3-primary-container px-2.5 text-xs font-bold text-m3-on-primary-container md:px-3">
+                <CalendarDays size={16}/><span className="hidden min-[370px]:inline md:hidden lg:inline">每日挑战</span>
+              </a>
               <a
                 href="/game"
                 className="workspace-control pointer-events-auto inline-flex h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-m3-primary px-3.5 text-[12px] font-extrabold text-white transition hover:bg-[#285489] active:scale-95 md:gap-2 md:px-4 md:text-[13px]"

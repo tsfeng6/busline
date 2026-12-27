@@ -1,3 +1,4 @@
+import { isDrawing, drawingPass, challengeNames as gameNames } from '../../utils/provinceChallenge';
 import { WeeklyPlanner } from './WeeklyPlanner';
 import { weeklyDefaults } from '../../utils/weeklyPlanner';
 import {lobbyLabels} from '../../utils/lobbyGroups';
@@ -8,7 +9,7 @@ import {validScope} from '../../utils/challengeScope';
 import {challengeCities} from '../../utils/provinceChallenge';
 import { useEffect, useState } from 'react';
 import { PROVINCE_CITIES } from '../../data/provinceCities';
-import { gameNames } from '../../utils/contestRules';
+
 import { challengeProvinceLabel, dateText, modes, names, phase, type Challenge } from '../../utils/provinceChallenge';
 import { routeEditRequest } from '../../utils/routeEditClient';
 import { ChallengeRegionMap } from '../ChallengeRegionMap';
@@ -395,6 +396,7 @@ export function AdminChallenges() {
           {tab === 1 && (
             <fieldset disabled={locked} className="space-y-4">
               <strong>游戏模式 · 可多选</strong>
+              {draft.modes.some(isDrawing) && <p className="text-xs">绘制题达到 {drawingPass} 分过关，时限沿用挑战设置。</p>}
               <div className="flex flex-wrap gap-2">
                 {modes.map((m) => (
                   <button

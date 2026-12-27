@@ -1,4 +1,5 @@
-import { CHALLENGE_TOTAL_TIME_SECONDS, challengeCities, challengeExclusionFactor, challengeProvinceLabel, questionRules, stageAt, availableGroups, roundMode, rounded, type Run, type Mode } from '../../utils/provinceChallenge';
+import { drawingQuestion } from '../../utils/drawingQuestion';
+import { isDrawing, quizMode, drawingPass, CHALLENGE_TOTAL_TIME_SECONDS, challengeCities, challengeExclusionFactor, challengeProvinceLabel, questionRules, stageAt, availableGroups, roundMode, rounded, type Run, type Mode } from '../../utils/provinceChallenge';
 import { challengeQuestion } from '../../utils/challengeQuestion';
 import { routeEditRequest } from '../../utils/routeEditClient';
 import { useGameCatalog } from './useGameCatalog';
@@ -113,7 +114,7 @@ export function useGameSession({
   const [adminQuizAnswer, setAdminQuizAnswer] = useState('');
   const handleGameHint = () => {
     const question = currentGameQuestionRef.current;
-    if (!question || gameState !== 'playing' || gameLoading || gameFeedback
+    if (!question || question.drawingMode || gameState !== 'playing' || gameLoading || gameFeedback
       || gameHints.remaining <= 0 || gameHint?.complete || gameTimedOutRef.current) return;
     const used = gameHints.usedOnQuestion + 1;
     if (question.mode === 'accessibility') {
@@ -366,13 +367,15 @@ export function useGameSession({
     qNum: number, prevAnswer?: string, provinceOverride?: string
   ) => {
     const run = activeContestRef.current?.run;
+    const selected = run && roundMode(run,qNum-1);
+    const drawingMode = selected && isDrawing(selected) ? selected : undefined;
     if (run) {
-      mode = roundMode(run,qNum-1);
+      mode = quizMode(roundMode(run,qNum-1));
       setGameMode(mode);
       gameRulesRef.current = questionRules(run,qNum);
       const limit = gameRulesRef.current.hintLimit;
       setGameHints(prev => ({...prev,remaining: Math.min(limit,prev.remaining)}));
-      setMapMode(gameRulesRef.current.showBasemap ? 'normal' : 'blank');
+      setMapMode(drawingMode || gameRulesRef.current.showBasemap ? 'normal' : 'blank');
     }
     const rules = gameRulesRef.current;
     const runData = gameRunDataRef.current;
@@ -399,8 +402,7 @@ export function useGameSession({
       controller.signal.throwIfAborted();
       runData.catalog = catalog;
       const province = run ? '' : (mode === 'county' ? contest?.scope ?? provinceOverride ?? gameCountyProvince : gameProvince);
-      const draw = (target: string, pool: PublishedCity[]) => createSimulationQuestion(mode, target, province, rules, prevAnswer ?? '', pool,
-        async targetCity => {
+      const load = async (targetCity:string) => {
           // Large snapshots can exceed the shared map cache budget. Keep only
           // the most recent city for this run so consecutive questions can reuse it.
           if (runData.snapshot?.city === targetCity) return runData.snapshot.data;
@@ -409,14 +411,17 @@ export function useGameSession({
           controller.signal.throwIfAborted();
           runData.snapshot = { city: targetCity, data };
           return data;
-        }, controller.signal, Math.random,
+        };
+      const draw = (target: string, pool: PublishedCity[]) => drawingMode
+        ? drawingQuestion(target,load,controller.signal,prevAnswer ?? '',run?.challenge.design?.scope)
+        : createSimulationQuestion(mode,target,province,rules,prevAnswer ?? '',pool,load,controller.signal,Math.random,
         mode === 'city' ? item => loadGameCityImage(item, controller.signal) : undefined, run?.challenge.design?.scope);
       const question = run ? await challengeQuestion(run, mode as Mode, catalog, controller.signal, draw)
         : await draw(contest?.scope ?? city,catalog);
       if (gameSessionIdRef.current !== sessionId) return;
-      const { contextPaths, networkImage, sourceRevision, options, isFillIn, ...review } = question;
+      const { contextPaths, networkImage, sourceRevision, options, isFillIn, route, ...review } = question as OfflineQuestion & {route?:import('../../utils/memoryRoute').MemoryRoute};
       if (mode === 'accessibility') accessibilityContextRef.current = contextPaths;
-      const drawing = drawContestQuestion(mode === 'accessibility' ? { ...question, contextPaths: undefined } : question, mode);
+      const drawing = drawingMode ? null : drawContestQuestion(mode === 'accessibility' ? { ...question, contextPaths: undefined } : question, mode);
       if (contestExpired()) {
         finishGameOnTimeout(true);
         return;
@@ -426,7 +431,7 @@ export function useGameSession({
         contestDeadlineRef.current = shownAt + totalTimeLimitRef.current * 1000;
       }
       setLocalGameDrawing(drawing);
-      currentGameQuestionRef.current = { ...review, questionNum: qNum, mode, province };
+      currentGameQuestionRef.current = { ...review, drawingMode, questionNum: qNum, mode, province };
       if (rules.perQuestion) gameTimeRemainingMsRef.current = rules.timeLimit * 1000;
       const budget = gameTimeRemainingMsRef.current;
       setGameTimeLeft(budget === null ? null : Math.ceil(budget / 1000));
@@ -436,7 +441,7 @@ export function useGameSession({
       const prefix = stage || nextStage
         ? `${stage?.name ?? '起步'} · ${rules.multiplier}×${nextStage ? ' · 距下一阶段 '+(nextStage.from-qNum)+' 题' : ''}　`
         : '';
-      setGameQuestionData({ options, isFillIn, promptText: prefix+(question.promptText || contestPrompts[mode]) });
+      setGameQuestionData({ drawing: route ? {route,city:question.targetCity,freehand:drawingMode==='freehand'} : undefined, options, isFillIn, promptText: prefix+(question.promptText || contestPrompts[mode]) });
     } catch(error:any) {
       if (gameSessionIdRef.current === sessionId) {
         if (contestExpired()) finishGameOnTimeout(true);
@@ -475,8 +480,8 @@ export function useGameSession({
     currentGameQuestionRef.current = null;
     const rawUser = answer.trim();
     const rawCorrect = question.correctAnswer.trim();
-    const isCorrect = isGameAnswerCorrect(rawUser, rawCorrect, gameQuestionData.isFillIn, gameMode, gameRulesRef.current?.range === 'unlimited' || !!activeContestRef.current?.run.challenge.design?.scope?.custom && gameMode==='line');
-    const recorded = { ...question, userAnswer: rawUser, isCorrect };
+    const isCorrect = question.drawingMode ? Number(rawUser)>=drawingPass : isGameAnswerCorrect(rawUser, rawCorrect, gameQuestionData.isFillIn, gameMode, gameRulesRef.current?.range === 'unlimited' || !!activeContestRef.current?.run.challenge.design?.scope?.custom && gameMode==='line');
+    const recorded = { ...question, userAnswer: question.drawingMode ? rawUser+" 分" : rawUser, isCorrect };
     if (gameDeadlineRef.current !== null) gameTimeRemainingMsRef.current = Math.max(0, gameDeadlineRef.current - submittedAt);
     recordQuestionTime(submittedAt, gameDeadlineRef.current);
     setGameHistory(previous => [...previous, recorded]);
@@ -511,13 +516,13 @@ export function useGameSession({
         const nextNum = gameQuestionNum + 1;
         setGameQuestionNum(nextNum);
         generateQuestion(gameMode!, gameCity, nextNum, rawCorrect);
-      }, 450);
+      }, question.drawingMode ? 3000 : 450);
     } else {
       setGameFeedback({ correct: false, msg: `回答错误！正确答案是：${rawCorrect}` });
       setTimeout(() => {
         if (gameSessionIdRef.current !== submittedSessionId || gameTimedOutRef.current) return;
         setGameState('gameover');
-      }, 1500);
+      }, question.drawingMode ? 3500 : 1500);
     }
   };
 

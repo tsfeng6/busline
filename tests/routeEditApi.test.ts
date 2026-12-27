@@ -127,6 +127,14 @@ test('editing requires login, and review requires both role and matching city pe
       assert.equal((await request('reviewer','/admin/challenges','POST',{action:'create',config})).status,403);
       assert.equal((await manage('create','',{...config,modes:['line','city']})).status,400);
       assert.equal((await manage('create','',{...config,labels:['重复','重复']})).status,400);
+      const drawing = (await (await manage('create','',{...config,modes:['memory','freehand']})).json()).challenges[0];
+      const drawPath = '/challenges/'+drawing.id;
+      const drawSettings = {tags:[],excluded:[]};
+      assert.equal((await request('author',drawPath+'/start','POST',drawSettings)).status,409);
+      const run = await (await request('author',drawPath+'/start','POST',{...drawSettings,drawingVersion:1})).json();
+      assert.deepEqual(run.challenge.modes,['memory','freehand']);
+      assert.equal((await (await request('author',drawPath+'/finish','POST',{token:run.token,correct:1})).json()).score,1);
+      await manage('delete',drawing.id);
       const {id} = (await (await manage('create','',{...config,labels:['周度挑战']})).json()).challenges[0];
       const changed=(await (await manage('edit',id,{...config,labels:['猎奇挑战','周度挑战']})).json()).challenges[0];
       assert.deepEqual(changed.labels,['猎奇挑战','周度挑战']);
