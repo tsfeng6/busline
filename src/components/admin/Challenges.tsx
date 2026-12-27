@@ -1,4 +1,5 @@
 import { isDrawing, drawingPass, challengeNames as gameNames } from '../../utils/provinceChallenge';
+import { CommunityChallengeReview } from './CommunityChallengeReview';
 import { DailyPlanner } from './DailyPlanner';
 import { WeeklyPlanner } from './WeeklyPlanner';
 import { weeklyDefaults } from '../../utils/weeklyPlanner';
@@ -68,7 +69,7 @@ export function AdminChallenges() {
   }
   const [draft, edit] = useState<Challenge>();
   const [week,setWeek] = useState(() => challengeWeekStart(Date.now()));
-  const [section,show]=useState<'daily'|'weekly'|'published'|'draft'|'template'>('published');
+  const [section,show]=useState<'daily'|'weekly'|'community'|'published'|'draft'|'template'>('published');
   const [entry,selectEntry]=useState<Entry>();
   const [saved,markSaved]=useState<Challenge>();
   const [message,notify]=useState('');
@@ -133,12 +134,14 @@ export function AdminChallenges() {
           </button>
         </header>
         <nav className="flex flex-wrap gap-2" aria-label="挑战分类">
-          {(['published','daily','weekly','draft','template'] as const).map((key,i)=>
+          {(['published','community','daily','weekly','draft','template'] as const).map((key,i)=>
             <button key={key} className={chip(section===key)} aria-pressed={section===key} onClick={()=>{show(key);setError('')}}>
-              {['已发布','每日排期','周度排期','我的草稿','我的模板'][i]}
+              {['已发布','社区审核','每日排期','周度排期','我的草稿','我的模板'][i]}
             </button>)}
         </nav>
-        {section==='daily'?<>{notice}<DailyPlanner items={items} now={now} busy={busy||loadFailed} update={update}/></>:section==='weekly'?<>
+        {section==='community'?<>{notice}<CommunityChallengeReview busy={busy||loadFailed} onRefresh={()=>{
+          void routeEditRequest<List>('/challenges').then(r=>{setItems(r.challenges);setNow(Date.now());}).catch(()=>{});
+        }}/></>:section==='daily'?<>{notice}<DailyPlanner items={items} now={now} busy={busy||loadFailed} update={update}/></>:section==='weekly'?<>
           {notice}
           <WeeklyPlanner items={items} now={now} busy={busy||loadFailed} week={week} jump={setWeek}
             arrange={(start,source)=>open(source,{plannedWeek:start})} manage={c=>open(c)} />

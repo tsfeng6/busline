@@ -14,6 +14,8 @@ export const quizMode = (mode:Mode)=>isDrawing(mode)?'line':mode;
 export type Mode = (typeof modes)[number];
 export type Challenge = {
   dailyCity?: string;
+  communityAuthor?: string;
+  permanent?: boolean;
   labels?: string[];
   design?: Design;
   // Visual edits to pre-editor challenges must preserve their scoring contract.
@@ -27,6 +29,18 @@ export type Challenge = {
   start: number;
   end: number;
   ended: boolean;
+};
+export type CommunitySubmission = {
+  id: string;
+  authorId: string;
+  authorName: string;
+  config: Challenge;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewNote?: string;
+  reviewerName?: string;
+  publishedId?: string;
+  createdAt: number;
+  reviewedAt?: number;
 };
 export type Settings = { tags: string[]; excluded: string[] };
 export type Run = Settings & { challenge: Challenge; dailyQuestions?: DailyQuestion[]; token: string; multiplier?: number };

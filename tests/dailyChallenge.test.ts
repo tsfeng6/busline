@@ -164,3 +164,25 @@ test('drawing-only challenges respect timers and exclude quiz-only bonuses', () 
   assert.equal(rules.timeLimit, 300);
   assert.ok(rules.showBasemap);
 });
+
+test('community challenges group into dedicated 社区挑战 section', () => {
+  const now = Date.parse('2026-12-27T05:00:00Z');
+  const community: Challenge = {
+    id: 'comm-1',
+    name: '长三角郊区环线',
+    type: 'province',
+    province: '江苏省',
+    provinces: ['江苏省', '浙江省'],
+    modes: ['line', 'station'],
+    labels: ['社区挑战'],
+    communityAuthor: '公交迷小王',
+    permanent: true,
+    start: now - 1000,
+    end: now + 3650 * 86400000,
+    ended: false,
+  };
+  assert.ok(validChallenge(community));
+  const grouped = groupChallenges([community], now, '', '');
+  assert.deepEqual(grouped.names, ['社区挑战']);
+  assert.equal(grouped.groups.get('社区挑战')?.[0]?.id, 'comm-1');
+});

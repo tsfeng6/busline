@@ -7,7 +7,7 @@ export function prefixText(c: Challenge) {
   const scope = c.design?.scope;
   return scope?.custom ? [...new Set(Object.values(scope.prefixes ?? {}).flat())].join('、') : '';
 }
-export const categories = ['每日挑战','周度挑战','月度挑战','专项挑战','长期挑战'];
+export const categories = ['每日挑战','周度挑战','月度挑战','专项挑战','社区挑战','长期挑战'];
 export function groupChallenges(items: Challenge[], clock: number, filter: string, search: string) {
   const groups = new Map<string, Challenge[]>();
   const needle = search.trim().toLowerCase();

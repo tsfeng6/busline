@@ -1,5 +1,6 @@
 import { isDrawing, drawingPass, challengeNames as gameNames } from '../utils/provinceChallenge';
 import { dailyTitles,dailySeconds } from '../utils/dailyPlan';
+import { CommunityChallengeCreator } from './CommunityChallengeCreator';
 import { LobbyGrid } from './LobbyGrid';
 import {ChallengeBoard} from './ChallengeBoard';
 import {scopedCatalog} from '../utils/challengeQuestion';
@@ -201,7 +202,10 @@ function ChallengeSetup({
                 {item.modes.some(isDrawing) && <p className="text-xs font-bold text-m3-primary">绘制题达到 {drawingPass} 分过关</p>}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-1">
-                    <p className="text-xs font-semibold text-slate-500">{provinceText} · {shortDate(item.end)} 截止</p>
+                    <p className="text-xs font-semibold text-slate-500">
+                      {provinceText} · {item.permanent || item.end - item.start > 365 * 86400000 ? '长期开放' : `${shortDate(item.end)} 截止`}
+                      {item.communityAuthor ? ` · 由 ${item.communityAuthor} 发起` : ''}
+                    </p>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {item.modes.map(m => (
                         <span key={m} className="py-0.5 mr-2 text-xs font-bold text-[#2b5fa3]">
@@ -366,7 +370,7 @@ function ChallengeSetup({
                     {open ? '挑战排行榜' : '历史排行榜'}
                   </h3>
                   <span className="text-xs font-medium text-slate-500">
-                    {shortDate(item.start)} — {shortDate(item.end)}
+                    {item.permanent || item.end - item.start > 365 * 86400000 ? `${shortDate(item.start)} 起长期开放` : `${shortDate(item.start)} — ${shortDate(item.end)}`}
                   </span>
                 </div>
                 <ChallengeBoard item={item}/>
@@ -381,6 +385,7 @@ function ChallengeSetup({
 
 export function ChallengeShelf(props: Props) {
   const [selected, select] = useState(props.archive ? (testChallenge.id as string) : '');
+  const [creatingCommunity, setCreatingCommunity] = useState(false);
   const [category,choose]=useState('');
   const [search,setSearch]=useState('');
   const [boardFirst,showBoard]=useState(false);
@@ -454,7 +459,17 @@ export function ChallengeShelf(props: Props) {
       {error && <p role="alert" className="mb-3 text-sm font-semibold text-amber-800">暂时无法更新挑战列表。</p>}
       <div className="grid [&>*]:col-start-1 [&>*]:row-start-1 [&>*]:min-w-0">
       <AnimatePresence mode="sync">
-        {old ? (
+        {creatingCommunity ? (
+          <motion.div
+            key="community-creator"
+            initial={reducedMotion ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reducedMotion ? undefined : { opacity: 0, y: -8 }}
+            transition={{ duration: 0.22 }}
+          >
+            <CommunityChallengeCreator catalog={props.catalog} onBack={() => setCreatingCommunity(false)} />
+          </motion.div>
+        ) : old ? (
           <motion.div
             key="archive"
             initial={reducedMotion ? false : { opacity: 0, y: 10 }}
@@ -492,7 +507,12 @@ export function ChallengeShelf(props: Props) {
             transition={{ duration: 0.18 }}
           >
             <LobbyGrid items={items} catalog={props.catalog} clock={clock} category={category} choose={choose}
-              search={search} setSearch={setSearch} review={props.review} select={(id,board=false)=>{
+              search={search} setSearch={setSearch} review={props.review}
+              onCreateCommunity={() => {
+                if (!props.loggedIn) return props.login();
+                setCreatingCommunity(true);
+              }}
+              select={(id,board=false)=>{
                 scroll.current=anchor.current?.closest('.game-lobby')?.scrollTop??0;
                 showBoard(board);
                 select(id);

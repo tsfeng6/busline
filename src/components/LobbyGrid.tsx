@@ -2,7 +2,7 @@ import { challengeNames as gameNames } from '../utils/provinceChallenge';
 import './lobbyGrid.css';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { ArrowUpRight, Search } from 'lucide-react';
+import { ArrowUpRight, Plus, Search } from 'lucide-react';
 import { ChallengeRegionMap } from './ChallengeRegionMap';
 import { categories, groupChallenges, lobbyLabels, prefixText } from '../utils/lobbyGroups';
 import { testChallenge } from '../utils/contestRules';
@@ -15,6 +15,7 @@ type GridProps = {
   category:string; choose:(value:string)=>void;
   search:string; setSearch:(value:string)=>void;
   select:(id:string,board?:boolean)=>void; review?:()=>void;
+  onCreateCommunity?:()=>void;
 };
 type BoardEntry = { name: string; score: number };
 
@@ -68,7 +69,8 @@ function Card({item:c,clock,catalog,select,hero=false,index}:Pick<GridProps,'clo
   const fill = custom ? colors[1] : tones[index%tones.length];
   const style = {'--card-fill': fill, '--card-ink': cardInk(fill)} as CSSProperties;
   const prefixes=prefixText(c);
-  const timing=open?dateText(c.end).slice(5)+' 截止':status==='未开始'?dateText(c.start).slice(5)+' 开始':'已结束';
+  const longTerm=c.permanent || (c.end-c.start>365*86400000);
+  const timing=open?(longTerm?(c.communityAuthor?`社区 · ${c.communityAuthor}`:'长期开放'):dateText(c.end).slice(5)+' 截止'):status==='未开始'?dateText(c.start).slice(5)+' 开始':'已结束';
   const percent=Math.max(0,Math.min(100,100*(clock-c.start)/Math.max(1,c.end-c.start)));
   const link=reduced?undefined:'challenge-';
   return <motion.article className={'lg-card'+(hero?' lg-week':'')+(!open?' lg-inactive':'')} style={style}
@@ -85,7 +87,7 @@ function Card({item:c,clock,catalog,select,hero=false,index}:Pick<GridProps,'clo
       {prefixes&&<span className="lg-prefix" title={prefixes}>限定前缀 · {prefixes}</span>}
       <span className="lg-action">
         {hero&&<span className="lg-play">{open?"立即挑战":"查看详情"} <ArrowUpRight size={16}/></span>}
-        <span>{timing}{open&&<span role="progressbar" aria-label="挑战时间已过" aria-valuenow={Math.floor(percent)}
+        <span>{timing}{open&&!longTerm&&<span role="progressbar" aria-label="挑战时间已过" aria-valuenow={Math.floor(percent)}
           className="lg-time"><span style={{width:percent+'%'}}/></span>}</span>
       </span>
     </button>
@@ -96,7 +98,7 @@ function Card({item:c,clock,catalog,select,hero=false,index}:Pick<GridProps,'clo
   </motion.article>
 }
 
-export function LobbyGrid({items,catalog,clock,category,choose,search,setSearch,select,review}:GridProps){
+export function LobbyGrid({items,catalog,clock,category,choose,search,setSearch,select,review,onCreateCommunity}:GridProps){
   const labels=[...new Set(items.flatMap(c=>lobbyLabels(c.labels)))];
   const filter=labels.includes(category)?category:'';
   const {daily,weekly,groups,names}=groupChallenges(items,clock,filter,search);
@@ -130,6 +132,7 @@ export function LobbyGrid({items,catalog,clock,category,choose,search,setSearch,
     </div>
     <div className="lg-tools">
       <h2>挑战分区</h2>
+      {onCreateCommunity&&<button type="button" onClick={onCreateCommunity} className="inline-flex items-center gap-1 !bg-[#2b5fa3] !text-white hover:!bg-[#234f89]"><Plus size={14}/>发起社区挑战</button>}
       {review&&<button onClick={review}>复盘上局</button>}
       <label><Search size={15}/><input aria-label="搜索挑战" type="search" value={search} placeholder="搜索挑战、地区或前缀" onChange={e=>setSearch(e.target.value)}/></label>
     </div>

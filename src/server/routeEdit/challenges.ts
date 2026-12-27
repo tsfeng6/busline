@@ -13,6 +13,7 @@ import {
   validSettings,
   weeklyConflict,
   type Challenge,
+  type CommunitySubmission,
   type Run,
 } from '../../utils/provinceChallenge';
 import { fail } from './auth';
@@ -28,6 +29,41 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
     CREATE TABLE IF NOT EXISTS province_scores (challenge TEXT, player TEXT, score REAL, achieved INTEGER, PRIMARY KEY(challenge,player));
   `);
   db.exec('CREATE TABLE IF NOT EXISTS daily_plans(id TEXT PRIMARY KEY, plan TEXT NOT NULL, paper TEXT NOT NULL)');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS community_challenge_submissions (
+      id TEXT PRIMARY KEY,
+      author_id TEXT NOT NULL,
+      author_name TEXT NOT NULL,
+      config TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      review_note TEXT,
+      reviewer_id TEXT,
+      reviewer_name TEXT,
+      published_id TEXT,
+      created_at INTEGER NOT NULL,
+      reviewed_at INTEGER
+    );
+  `);
+  const parseSubmission = (row: Record<string, unknown>): CommunitySubmission => ({
+    id: String(row.id),
+    authorId: String(row.author_id),
+    authorName: String(row.author_name),
+    config: JSON.parse(String(row.config)),
+    status: row.status as CommunitySubmission['status'],
+    reviewNote: row.review_note ? String(row.review_note) : undefined,
+    reviewerName: row.reviewer_name ? String(row.reviewer_name) : undefined,
+    publishedId: row.published_id ? String(row.published_id) : undefined,
+    createdAt: Number(row.created_at),
+    reviewedAt: row.reviewed_at ? Number(row.reviewed_at) : undefined,
+  });
+  const listCommunitySubmissions = () =>
+    db
+      .prepare(
+        `SELECT * FROM community_challenge_submissions
+         ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 100`,
+      )
+      .all()
+      .map((r) => parseSubmission(r as Record<string, unknown>));
   const library = challengeLibrary(db);
   const find = (id: string): Challenge => {
     const row = db.prepare('SELECT config FROM province_challenges WHERE id=? AND deleted=0').get(id);
@@ -46,6 +82,69 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
     if (conflict) throw fail(409, '该周已有周度挑战「' + conflict.name + '」，请选择其他开赛周。');
   };
   router.get('/challenges', (_req, res) => res.set('Cache-Control', 'no-store').json(list()));
+  router.get(
+    '/challenges/community/mine',
+    route((_req, res, user) => {
+      const rows = db
+        .prepare('SELECT * FROM community_challenge_submissions WHERE author_id=? ORDER BY created_at DESC LIMIT 30')
+        .all(user.id)
+        .map((r) => parseSubmission(r as Record<string, unknown>));
+      res.set('Cache-Control', 'no-store').json({ submissions: rows });
+    }),
+  );
+  router.post(
+    '/challenges/community/submit',
+    route((req, res, user) => {
+      const pendingCount = Number(
+        db.prepare("SELECT count(*) AS n FROM community_challenge_submissions WHERE author_id=? AND status='pending'").get(user.id)?.n ?? 0,
+      );
+      if (pendingCount >= 5) throw fail(429, '最多同时保留 5 个待审核的社区挑战，请等待审核后再提交。');
+      const raw = req.body?.config ?? req.body;
+      if (!raw || typeof raw !== 'object') throw fail(400, '请填写完整的挑战设置。');
+      const provinces = challengeProvinces(raw);
+      const now = Date.now();
+      const candidate: Challenge = {
+        id: 'community-draft',
+        name: typeof raw.name === 'string' ? raw.name.trim() : '',
+        type: 'province',
+        province: provinces[0] ?? '',
+        provinces,
+        modes: Array.isArray(raw.modes) ? raw.modes : [],
+        design: raw.design,
+        labels: ['社区挑战'],
+        communityAuthor: user.nickname || '巴士玩家',
+        permanent: true,
+        // Users cannot choose start/end dates; placeholder timestamps are replaced on approval.
+        start: now,
+        end: now + 3650 * 86400000,
+        ended: false,
+      };
+      if (!validChallenge(candidate)) throw fail(400, '请检查挑战名称、覆盖地区、游戏模式和题库设置。');
+      const id = randomUUID();
+      const stored: Challenge = { ...candidate, id };
+      db.prepare(
+        `INSERT INTO community_challenge_submissions (id, author_id, author_name, config, status, created_at)
+         VALUES (?, ?, ?, ?, 'pending', ?)`,
+      ).run(id, user.id, user.nickname || '巴士玩家', JSON.stringify(stored), now);
+      res.json({
+        submission: parseSubmission(
+          db.prepare('SELECT * FROM community_challenge_submissions WHERE id=?').get(id) as Record<string, unknown>,
+        ),
+      });
+    }),
+  );
+  router.delete(
+    '/challenges/community/:id',
+    route((req, res, user) => {
+      const id = String(req.params.id);
+      const row = db.prepare('SELECT author_id, status FROM community_challenge_submissions WHERE id=?').get(id);
+      if (!row) throw fail(404, '投稿不存在。');
+      if (String(row.author_id) !== user.id) throw fail(403, '只能撤回自己提交的挑战。');
+      if (String(row.status) !== 'pending') throw fail(409, '仅待审核的投稿可以撤回。');
+      db.prepare('DELETE FROM community_challenge_submissions WHERE id=?').run(id);
+      res.json({ ok: true });
+    }),
+  );
   router.post(
     '/admin/challenges',
     route(async (req, res, user) => {
@@ -73,6 +172,62 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
           db.exec('COMMIT');
         } catch(error) {db.exec('ROLLBACK');throw error;}
         return res.json(list());
+      }
+      if (action === 'communityList') {
+        return res.json({ submissions: listCommunitySubmissions() });
+      }
+      if (action === 'communityApprove') {
+        if (typeof id !== 'string') throw fail(400, '请选择要审核的投稿。');
+        const row = db.prepare('SELECT * FROM community_challenge_submissions WHERE id=?').get(id) as Record<string, unknown> | undefined;
+        if (!row) throw fail(404, '投稿不存在。');
+        if (String(row.status) !== 'pending') throw fail(409, '该投稿已被处理。');
+        const sub = parseSubmission(row);
+        const now = Date.now();
+        const customEnd = typeof config?.end === 'number' && Number.isSafeInteger(config.end) ? config.end : undefined;
+        if (customEnd !== undefined && customEnd <= now) throw fail(400, '截止时间必须晚于当前时间。');
+        const publishedId = randomUUID();
+        const provinces = challengeProvinces(sub.config);
+        const published: Challenge = {
+          ...sub.config,
+          id: publishedId,
+          province: provinces[0],
+          provinces,
+          labels: ['社区挑战'],
+          communityAuthor: sub.authorName,
+          permanent: customEnd === undefined,
+          start: now,
+          end: customEnd ?? now + 3650 * 86400000,
+          ended: false,
+        };
+        if (!validChallenge(published)) throw fail(400, '投稿配置无效，无法发布。');
+        const note = typeof config?.note === 'string' ? config.note.trim().slice(0, 200) : '';
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.prepare('INSERT INTO province_challenges(id,config,deleted) VALUES(?,?,0)').run(publishedId, JSON.stringify(published));
+          db.prepare(
+            `UPDATE community_challenge_submissions
+             SET status='approved', review_note=?, reviewer_id=?, reviewer_name=?, published_id=?, reviewed_at=?
+             WHERE id=?`,
+          ).run(note || null, user.id, user.nickname || '管理员', publishedId, now, id);
+          db.exec('COMMIT');
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
+        }
+        return res.json({ ...list(), submissions: listCommunitySubmissions() });
+      }
+      if (action === 'communityReject') {
+        if (typeof id !== 'string') throw fail(400, '请选择要审核的投稿。');
+        const row = db.prepare('SELECT status FROM community_challenge_submissions WHERE id=?').get(id);
+        if (!row) throw fail(404, '投稿不存在。');
+        if (String(row.status) !== 'pending') throw fail(409, '该投稿已被处理。');
+        const note = typeof config?.note === 'string' ? config.note.trim().slice(0, 200) : '';
+        db.prepare(
+          `UPDATE community_challenge_submissions
+           SET status='rejected', review_note=?, reviewer_id=?, reviewer_name=?, reviewed_at=?
+           WHERE id=?`,
+        ).run(note || null, user.id, user.nickname || '管理员', Date.now(), id);
+        return res.json({ ...list(), submissions: listCommunitySubmissions() });
       }
       if (action === 'library') return res.json({entries:library.list(user.id)});
       if (action === 'saveEntry') return res.json(library.save(user.id,config));
