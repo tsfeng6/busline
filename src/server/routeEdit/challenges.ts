@@ -69,14 +69,27 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
       reviewedAt: row.reviewed_at ? Number(row.reviewed_at) : undefined,
     };
   };
-  const listCommunitySubmissions = () =>
-    db
+  const listCommunitySubmissions = () => {
+    const publishedRows = new Map<string, { config: Challenge; deleted: number }>();
+    for (const r of db.prepare('SELECT id, config, deleted FROM province_challenges').all()) {
+      publishedRows.set(String(r.id), { config: JSON.parse(String(r.config)), deleted: Number(r.deleted) });
+    }
+    const now = Date.now();
+    return db
       .prepare(
         `SELECT * FROM community_challenge_submissions
-         ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 100`,
+         ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 200`,
       )
       .all()
-      .map((r) => parseSubmission(r as Record<string, unknown>));
+      .map((r) => {
+        const sub = parseSubmission(r as Record<string, unknown>);
+        if (sub.publishedId) {
+          const pub = publishedRows.get(sub.publishedId);
+          sub.publishedStatus = !pub || pub.deleted ? '已删除' : phase(pub.config, now);
+        }
+        return sub;
+      });
+  };
   const library = challengeLibrary(db);
   const find = (id: string): Challenge => {
     const row = db.prepare('SELECT config FROM province_challenges WHERE id=? AND deleted=0').get(id);
@@ -269,9 +282,11 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
         }
         const publishedId = randomUUID();
         const provinces = challengeProvinces(sub.config);
+        const customName = typeof config?.name === 'string' && config.name.trim() ? config.name.trim() : sub.config.name;
         const published: Challenge = {
           ...sub.config,
           id: publishedId,
+          name: customName,
           province: provinces[0],
           provinces,
           labels: [sub.kind === 'monthly' ? '月度挑战' : '社区挑战'],
@@ -308,6 +323,50 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
            SET status='rejected', review_note=?, reviewer_id=?, reviewer_name=?, reviewed_at=?
            WHERE id=?`,
         ).run(note || null, user.id, user.nickname || '管理员', Date.now(), id);
+        return res.json({ ...list(), submissions: listCommunitySubmissions() });
+      }
+      if (action === 'communityReopen') {
+        if (typeof id !== 'string') throw fail(400, '请选择投稿记录。');
+        const row = db.prepare('SELECT status FROM community_challenge_submissions WHERE id=?').get(id);
+        if (!row) throw fail(404, '投稿不存在。');
+        if (String(row.status) !== 'rejected') throw fail(409, '仅已驳回的投稿可退回待审核。');
+        db.prepare(
+          `UPDATE community_challenge_submissions
+           SET status='pending', review_note=NULL, reviewer_id=NULL, reviewer_name=NULL, reviewed_at=NULL
+           WHERE id=?`,
+        ).run(id);
+        return res.json({ ...list(), submissions: listCommunitySubmissions() });
+      }
+      if (action === 'communityEndPublished') {
+        if (typeof id !== 'string') throw fail(400, '请选择投稿记录。');
+        const row = db.prepare('SELECT published_id FROM community_challenge_submissions WHERE id=?').get(id);
+        if (!row?.published_id) throw fail(404, '未关联已发布的挑战。');
+        const pubId = String(row.published_id);
+        const current = find(pubId);
+        current.ended = true;
+        db.prepare('UPDATE province_challenges SET config=? WHERE id=?').run(JSON.stringify(current), pubId);
+        return res.json({ ...list(), submissions: listCommunitySubmissions() });
+      }
+      if (action === 'communityDelete') {
+        if (typeof id !== 'string') throw fail(400, '请选择要删除的记录。');
+        const row = db.prepare('SELECT id, kind, published_id FROM community_challenge_submissions WHERE id=?').get(id);
+        if (!row) throw fail(404, '记录不存在。');
+        const deletePublished = Boolean(config?.deletePublished);
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          if (deletePublished && row.published_id) {
+            const pubId = String(row.published_id);
+            db.prepare('UPDATE province_challenges SET deleted=1 WHERE id=?').run(pubId);
+            if (String(row.kind) === 'daily') {
+              db.prepare('DELETE FROM daily_plans WHERE id=?').run(pubId);
+            }
+          }
+          db.prepare('DELETE FROM community_challenge_submissions WHERE id=?').run(id);
+          db.exec('COMMIT');
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
+        }
         return res.json({ ...list(), submissions: listCommunitySubmissions() });
       }
       if (action === 'library') return res.json({entries:library.list(user.id)});

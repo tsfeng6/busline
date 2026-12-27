@@ -42,6 +42,7 @@ export type CommunitySubmission = {
   reviewNote?: string;
   reviewerName?: string;
   publishedId?: string;
+  publishedStatus?: '进行中' | '未开始' | '已结束' | '已删除';
   createdAt: number;
   reviewedAt?: number;
 };

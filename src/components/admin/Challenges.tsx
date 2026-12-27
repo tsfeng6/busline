@@ -136,7 +136,7 @@ export function AdminChallenges() {
         <nav className="flex flex-wrap gap-2" aria-label="挑战分类">
           {(['published','community','daily','weekly','draft','template'] as const).map((key,i)=>
             <button key={key} className={chip(section===key)} aria-pressed={section===key} onClick={()=>{show(key);setError('')}}>
-              {['已发布','社区审核','每日排期','周度排期','我的草稿','我的模板'][i]}
+              {['已发布','社区管理','每日排期','周度排期','我的草稿','我的模板'][i]}
             </button>)}
         </nav>
         {section==='community'?<>{notice}<CommunityChallengeReview busy={busy||loadFailed} onRefresh={()=>{
