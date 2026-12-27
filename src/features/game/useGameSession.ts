@@ -1,3 +1,4 @@
+import { dailyQuestionScore, type DailyGradeResult, type DailyPick } from '../../utils/dailyPlan';
 import { drawingQuestion } from '../../utils/drawingQuestion';
 import { isDrawing, quizMode, drawingPass, CHALLENGE_TOTAL_TIME_SECONDS, challengeCities, challengeExclusionFactor, challengeProvinceLabel, questionRules, stageAt, availableGroups, roundMode, rounded, type Run, type Mode } from '../../utils/provinceChallenge';
 import { challengeQuestion } from '../../utils/challengeQuestion';
@@ -137,6 +138,10 @@ export function useGameSession({
   const [gameQuestionNum, setGameQuestionNum] = useState(1);
   const [gameQuestionData, setGameQuestionData] = useState<GameQuestionData | null>(null);
   const [gameUserInput, setGameUserInput] = useState('');
+  const gameUserPickRef = useRef<DailyPick | undefined>(undefined);
+  const setGameUserPick = useCallback((pick?: DailyPick) => {
+    gameUserPickRef.current = pick;
+  }, []);
   const [gameFeedback, setGameFeedback] = useState<GameFeedback | null>(null);
   const [gameHistory, setGameHistory] = useState<GameHistoryItem[]>([]);
   const currentGameQuestionRef = useRef<UnansweredQuestion | null>(null);
@@ -175,7 +180,7 @@ export function useGameSession({
       .then(() => {
         contest.saved = true;
         setContestBoardRevision(revision => revision + 1);
-        if (activeContestRef.current === contest) setGameAuthMessage(contest.correctCount ? '已提交成绩，榜单保留最高分。' : '本局未得分。');
+        if (activeContestRef.current === contest) setGameAuthMessage(contest.correctCount || gameScoreRef.current > 0 ? '已提交成绩，榜单保留最高分。' : '本局未得分。');
       }, (error: Error) => {
         if (activeContestRef.current !== contest) return;
         setGameAuthMessage(error.message);
@@ -475,6 +480,7 @@ export function useGameSession({
   advanceDaily.current=()=>{
     setGameFeedback(null);
     setGameUserInput('');
+    gameUserPickRef.current = undefined;
     const next=gameQuestionNum+1;
     setGameQuestionNum(next);
     void generateQuestion('line','',next);
@@ -497,10 +503,88 @@ export function useGameSession({
     currentGameQuestionRef.current = null;
     const rawUser = answer.trim();
     const rawCorrect = question.correctAnswer.trim();
-    const isCorrect = question.drawingMode ? Number(rawUser)>=drawingPass : isGameAnswerCorrect(rawUser, rawCorrect, gameQuestionData.isFillIn, gameMode, gameRulesRef.current?.range === 'unlimited' || !!activeContestRef.current?.run.challenge.design?.scope?.custom && gameMode==='line');
-    const recorded = { ...question, userAnswer: question.drawingMode ? rawUser+" 分" : rawUser, isCorrect };
+    const questionElapsedMs = questionShownAtRef.current !== null ? Math.max(0, submittedAt - questionShownAtRef.current) : 0;
+    const selectedPick = gameUserPickRef.current;
+    gameUserPickRef.current = undefined;
     if (gameDeadlineRef.current !== null) gameTimeRemainingMsRef.current = Math.max(0, gameDeadlineRef.current - submittedAt);
     recordQuestionTime(submittedAt, gameDeadlineRef.current);
+
+    const dailyContest = activeContestRef.current?.run.challenge.dailyCity ? activeContestRef.current : null;
+    if (dailyContest) {
+      const drawingRaw = question.drawingMode ? Number(rawUser) : undefined;
+      const isCorrect = question.drawingMode
+        ? Number(rawUser) >= drawingPass
+        : isGameAnswerCorrect(rawUser, rawCorrect, gameQuestionData.isFillIn, gameMode, gameMode === 'line');
+      const recorded = { ...question, userAnswer: question.drawingMode ? rawUser + ' 分' : rawUser, isCorrect };
+      setGameHistory(previous => [...previous, recorded]);
+      if (isCorrect) dailyContest.correctCount++;
+      setGameFeedback({ correct: true, msg: '正在评分…' });
+
+      const advanceAfter = (delayMs: number) => {
+        setTimeout(() => {
+          if (gameSessionIdRef.current !== submittedSessionId || gameTimedOutRef.current) return;
+          setGameFeedback(null);
+          setGameUserInput('');
+          const cap = dailyContest.run.challenge.design?.limit ?? 5;
+          if (gameQuestionNum >= cap) {
+            setGameState('gameover');
+            return;
+          }
+          const nextNum = gameQuestionNum + 1;
+          setGameQuestionNum(nextNum);
+          generateQuestion(gameMode!, gameCity, nextNum, rawCorrect);
+        }, delayMs);
+      };
+
+      void routeEditRequest<DailyGradeResult>('/challenges/' + dailyContest.run.challenge.id + '/daily-grade', {
+        method: 'POST',
+        body: {
+          token: dailyContest.run.token,
+          questionIndex: question.questionNum - 1,
+          answer: rawUser,
+          pick: selectedPick,
+          drawingScore: drawingRaw,
+          elapsedMs: questionElapsedMs,
+        },
+      }).then((graded) => {
+        if (gameSessionIdRef.current !== submittedSessionId || gameTimedOutRef.current) return;
+        const nextTotal = graded.totalScore ?? (gameScoreRef.current + graded.score);
+        gameScoreRef.current = nextTotal;
+        setGameScore(rounded(nextTotal));
+        let msg: string;
+        if (question.drawingMode) {
+          msg = `本题 +${graded.score} 分（绘制 ${graded.qualityScore} + 速度 ${graded.speedBonus}）`;
+        } else if (graded.exact) {
+          msg = `回答正确！+${graded.score} 分（准确 ${graded.qualityScore} + 速度 ${graded.speedBonus}）`;
+        } else if (graded.distanceMeters !== null) {
+          const distText = graded.distanceMeters >= 1000
+            ? `${(graded.distanceMeters / 1000).toFixed(2)} 公里`
+            : `${graded.distanceMeters} 米`;
+          msg = `距离目标 ${distText} · +${graded.score} 分（正确答案：${rawCorrect}）`;
+        } else {
+          msg = `未匹配到有效位置 · +0 分（正确答案：${rawCorrect}）`;
+        }
+        setGameFeedback({ correct: graded.exact || graded.score >= 120, msg });
+        advanceAfter(question.drawingMode ? 2400 : graded.exact ? 900 : 1800);
+      }, () => {
+        if (gameSessionIdRef.current !== submittedSessionId || gameTimedOutRef.current) return;
+        const fallbackQuality = question.drawingMode
+          ? Math.max(0, Math.min(1, Number(rawUser) / 100))
+          : (isCorrect ? 1 : 0);
+        const fallback = dailyQuestionScore(fallbackQuality, questionElapsedMs);
+        gameScoreRef.current += fallback.score;
+        setGameScore(rounded(gameScoreRef.current));
+        setGameFeedback({
+          correct: isCorrect,
+          msg: isCorrect ? `回答正确！+${fallback.score} 分` : `正确答案是：${rawCorrect}`,
+        });
+        advanceAfter(question.drawingMode ? 2400 : 1500);
+      });
+      return;
+    }
+
+    const isCorrect = question.drawingMode ? Number(rawUser)>=drawingPass : isGameAnswerCorrect(rawUser, rawCorrect, gameQuestionData.isFillIn, gameMode, gameRulesRef.current?.range === 'unlimited' || !!activeContestRef.current?.run.challenge.design?.scope?.custom && gameMode==='line');
+    const recorded = { ...question, userAnswer: question.drawingMode ? rawUser+" 分" : rawUser, isCorrect };
     setGameHistory(previous => [...previous, recorded]);
 
     if (isCorrect) {
@@ -521,8 +605,8 @@ export function useGameSession({
       });
 
     }
-    if (isCorrect || activeContestRef.current?.run.challenge.dailyCity) {
-      setGameFeedback(isCorrect ? { correct: true, msg: '回答正确！' } : {correct:false,msg:'正确答案是：'+rawCorrect});
+    if (isCorrect) {
+      setGameFeedback({ correct: true, msg: '回答正确！' });
       setTimeout(() => {
         if (gameSessionIdRef.current !== submittedSessionId || gameTimedOutRef.current) return;
         setGameFeedback(null);
@@ -535,7 +619,7 @@ export function useGameSession({
         const nextNum = gameQuestionNum + 1;
         setGameQuestionNum(nextNum);
         generateQuestion(gameMode!, gameCity, nextNum, rawCorrect);
-      }, question.drawingMode ? 3000 : isCorrect?450:1500);
+      }, question.drawingMode ? 3000 : 450);
     } else {
       setGameFeedback({ correct: false, msg: `回答错误！正确答案是：${rawCorrect}` });
       setTimeout(() => {
@@ -557,7 +641,7 @@ export function useGameSession({
     amapGameDrawing, gameQuestionNum, contestResultLocked, returnToMinigameMenu, gameLaunchAnimation,
     contestTimeLeft, contestDeadlineRef, gameQuestionData, gameTimeLeft, gameScore, confirmQuitGame,
     setConfirmQuitGame, activeContestRef, adminQuizAnswer, setAdminQuizAnswer, handleGameHint, gameFeedback,
-    gameHint, handleMinigameSubmit, gameUserInput, setGameUserInput, generateQuestion, gameTimedOut,
+    gameHint, handleMinigameSubmit, gameUserInput, setGameUserInput, setGameUserPick, generateQuestion, gameTimedOut,
     gameElapsedMs, playedContestTags, gameAuthMessage, contestSubmissionFailed, saveContestResult,
     reviewNetworkStatus, reviewHoveredStop, setReviewAutoPlay, setGameState, setReviewIndex, reviewAutoPlay,
     setReviewShowBasemap, setReviewShowStops, restoreMapAfterMinigame,

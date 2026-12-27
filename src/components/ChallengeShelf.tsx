@@ -233,7 +233,7 @@ function ChallengeSetup({
                         <Clock size={12} />
                         每局 {item.design?.minutes ?? 30} 分钟
                       </span>
-                      {item.dailyCity?<span>共 5 题 · 答错或单题超时继续</span>:<><span>每题 {item.design?.seconds ?? 300} 秒{item.design?.limit ? ` · 共 ${item.design.limit} 题` : null}</span>
+                      {item.dailyCity?<span>共 5 题 · 每题 30 分钟 · 满分 1000 分（答案距离/绘制得分与用时综合计分）</span>:<><span>每题 {item.design?.seconds ?? 300} 秒{item.design?.limit ? ` · 共 ${item.design.limit} 题` : null}</span>
                       <span>答错或超时结束</span></>}
                     </div>
 

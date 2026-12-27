@@ -21,7 +21,7 @@ export default function GameView({
   gameLaunchAnimation, contestTimeLeft, contestStarted, gameQuestionData, gameMode, gameTimeLeft, gameScore,
   confirmQuitGame, setConfirmQuitGame, isAdminVerified, isContest, adminQuizAnswer, setAdminQuizAnswer,
   handleGameHint, gameFeedback, gameHints, gameHint, gameHintLimit, handleMinigameSubmit, gameUserInput,
-  setGameUserInput, retryQuestion, gameTimedOut, gameElapsedMs, gameHistory, playedContestTags, gameAuthMessage,
+  setGameUserInput, setGameUserPick, retryQuestion, gameTimedOut, gameElapsedMs, gameHistory, playedContestTags, gameAuthMessage,
   contestSubmissionFailed, saveContestResult, startMinigameReview, reviewIndex, reviewNetworkStatus,
   reviewHoveredStop, setReviewAutoPlay, restoreMapAfterMinigame, setGameState, setReviewIndex, reviewAutoPlay,
   setReviewShowBasemap, reviewShowBasemap, setReviewShowStops, reviewShowStops, gameAccount, gameAccessToken,
@@ -230,7 +230,8 @@ export default function GameView({
                       <span className="hidden sm:inline text-[11px] font-bold text-slate-500 shrink-0">填空作答:</span>
                       <AnswerSearch key={gameQuestionNum} city={gameQuestionData.city??''} local={localAnswers}
                         stop={gameMode==='station'||gameMode==='accessibility'} label="填写答案"
-                        disabled={gameFeedback!==null} value={gameUserInput} change={setGameUserInput}
+                        disabled={gameFeedback!==null} value={gameUserInput}
+                        change={(text, pick) => { setGameUserInput(text); setGameUserPick?.(pick); }}
                         submit={handleMinigameSubmit} placeholder={gameMode==='county'?'输入县城名称':gameMode==='city'?'输入城市名称':
                           gameMode==='line'?'输入线路名称':'输入站点名称'}/>
                       <button

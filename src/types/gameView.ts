@@ -4,6 +4,7 @@ import type { contestTagGroups } from '../utils/contestRules';
 import type { GameAccount } from '../utils/gameAccount';
 import type { GameMode } from '../utils/offlineGame';
 import type { RankedPuzzle } from '../utils/rankedGame';
+import type { DailyPick } from '../utils/dailyPlan';
 import type { GameFeedback, GameHint, GameHistoryItem, GameQuestionData, GameState, UnansweredQuestion } from './game';
 
 type StateSetter<T> = Dispatch<SetStateAction<T>>;
@@ -43,6 +44,7 @@ export type GameViewProps = {
   handleMinigameSubmit: (answer: string) => void;
   gameUserInput: string;
   setGameUserInput: StateSetter<string>;
+  setGameUserPick?: (pick?: DailyPick) => void;
   retryQuestion: () => Promise<void>;
   gameTimedOut: boolean;
   gameElapsedMs: number;

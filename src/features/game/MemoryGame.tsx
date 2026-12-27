@@ -170,7 +170,7 @@ export function MemoryRound({city,map,route,exit,again,freehand,origin,challenge
           <span className="flex items-center gap-2"><i className="w-6 border-t-4 border-dashed border-[#215eaf]"/>我的走向</span>
           <span className="flex items-center gap-2"><i className="w-6 border-t-4 border-[#c24b0b]"/>实际走向</span>
         </div>
-        {challenge ? <p className="text-center text-sm font-bold">{result.total>=drawingPass?'本题通过':'未达到 '+drawingPass+' 分'+(challenge.daily?'':'，挑战结束')}</p> : <div className="grid grid-cols-2 gap-2"><button className={secondary} onClick={exit}>返回大厅</button><button className={primary} onClick={again}>再来一局</button></div>}
+        {challenge ? <p className="text-center text-sm font-bold">{challenge.daily ? `本题绘制得分 ${result.total} / 100（结合用时折算计入总分）` : result.total>=drawingPass?'本题通过':'未达到 '+drawingPass+' 分，挑战结束'}</p> : <div className="grid grid-cols-2 gap-2"><button className={secondary} onClick={exit}>返回大厅</button><button className={primary} onClick={again}>再来一局</button></div>}
     </section>}
     {confirm && !result && <div className="fixed inset-0 z-[130] grid place-items-center bg-slate-950/40">
       <div role="dialog" aria-modal="true" aria-label="确认操作" className="w-80 max-w-[94vw] space-y-4 rounded-3xl bg-m3-surface p-5 shadow-xl">

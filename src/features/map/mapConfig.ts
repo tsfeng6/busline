@@ -230,6 +230,7 @@ export function buildGameViewProps(params: {
     handleMinigameSubmit: game.handleMinigameSubmit,
     gameUserInput: game.gameUserInput,
     setGameUserInput: game.setGameUserInput,
+    setGameUserPick: game.setGameUserPick,
     retryQuestion: () => game.generateQuestion(game.gameMode!, game.gameCity, game.gameQuestionNum),
     gameTimedOut: game.gameTimedOut,
     gameElapsedMs: game.gameElapsedMs,

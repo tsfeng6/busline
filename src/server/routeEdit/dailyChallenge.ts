@@ -1,10 +1,22 @@
 import type { RouteEditBaseline } from '../routeEditBaseline';
 import type { BusLine } from '../../types';
-import { dailyModes, dailyStart, type DailyPlan, type DailyQuestion } from '../../utils/dailyPlan';
+import {
+  dailyDistanceQuality,
+  dailyModes,
+  dailyQuestionScore,
+  dailySeconds,
+  dailyStart,
+  routeDistanceBetween,
+  type DailyGradeResult,
+  type DailyPick,
+  type DailyPlan,
+  type DailyQuestion,
+} from '../../utils/dailyPlan';
 import { dateText, freshDesign, type Challenge } from '../../utils/provinceChallenge';
 import { fullContestRouteName } from '../../utils/contestRouteName';
+import { isGameAnswerCorrect } from '../../utils/gameAnswers';
 import { orientPublishedRoute } from '../../utils/routeDirectionOrder';
-import { clipRouteToRadius, distanceMeters, provinceForCity, type Point } from '../../utils/localTransit';
+import { clipRouteToRadius, distanceMeters, provinceForCity, routeName, type Point } from '../../utils/localTransit';
 import { platformNameKey } from '../../utils/stopIdentity';
 import { fail } from './auth';
 
@@ -21,7 +33,7 @@ export function dailyConfig(plan:DailyPlan,now=Date.now()):Challenge {
       throw fail(400,'请从搜索结果选择第 '+(i+1)+' 题的答案。');
   });
   return {id:'daily-'+date,name:city,type:'province',province,dailyCity:city,labels:['每日挑战'],modes:[...dailyModes],
-    start,end:start+86400000,ended:false,design:{...freshDesign(),limit:5,minutes:46}};
+    start,end:start+86400000,ended:false,design:{...freshDesign(),limit:5,minutes:150,seconds:dailySeconds[0]}};
 }
 
 const point = (p:Point)=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
@@ -71,4 +83,126 @@ export async function dailyPaper(baseline:Pick<RouteEditBaseline,'get'>,plan:Dai
     }
   }
   return result;
+}
+
+async function loadActiveCityLines(baseline: Pick<RouteEditBaseline, 'get'>, city: string): Promise<BusLine[]> {
+  const catalog = await baseline.get(city, { needHashes: false });
+  const lines: BusLine[] = [];
+  let part = -1;
+  let data: BusLine[] = [];
+  for (const entry of catalog.byTarget.values()) {
+    if (entry.suspended) continue;
+    if (part !== entry.part) {
+      part = entry.part;
+      data = (await catalog.readPart(part)).lines;
+    }
+    const line = data[entry.index];
+    if (!line.suspended && line.path?.length >= 2 && line.path.every(point)) lines.push(line);
+  }
+  return lines;
+}
+
+export async function gradeDailyAnswer(
+  baseline: Pick<RouteEditBaseline, 'get'>,
+  city: string,
+  question: DailyQuestion,
+  questionIndex: number,
+  input: { answer: string; pick?: DailyPick; drawingScore?: number; elapsedMs: number },
+): Promise<DailyGradeResult> {
+  const elapsedMs = Number.isFinite(input.elapsedMs) ? Math.max(0, input.elapsedMs) : 0;
+  const limitSeconds = dailySeconds[questionIndex] ?? dailySeconds[0];
+
+  // Q4 & Q5: drawing modes reuse existing 0..100 score + time bonus (out of 200)
+  if (questionIndex >= 3) {
+    const raw = Number.isFinite(input.drawingScore) ? Number(input.drawingScore) : Number(input.answer);
+    const quality = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw / 100)) : 0;
+    const { score, qualityScore, speedBonus } = dailyQuestionScore(quality, elapsedMs, limitSeconds);
+    return { score, qualityScore, speedBonus, exact: raw >= 100, distanceMeters: null };
+  }
+
+  const rawAnswer = (input.answer ?? '').trim();
+  if (!rawAnswer) {
+    return { score: 0, qualityScore: 0, speedBonus: 0, exact: false, distanceMeters: null };
+  }
+
+  // Q1: guess bus line (no basemap fill-in)
+  if (questionIndex === 0) {
+    const exact = isGameAnswerCorrect(rawAnswer, question.correctAnswer, true, 'line', true);
+    if (exact) {
+      return { ...dailyQuestionScore(1, elapsedMs, limitSeconds), exact: true, distanceMeters: 0 };
+    }
+    const targetPath = question.lineInfos?.[0]?.path;
+    if (!targetPath?.length) {
+      return { score: 0, qualityScore: 0, speedBonus: 0, exact: false, distanceMeters: null };
+    }
+    const lines = await loadActiveCityLines(baseline, city);
+    const matched: BusLine[] = [];
+    if (input.pick?.type === 'busline' && input.pick.id) {
+      const pickId = input.pick.id;
+      const byId = lines.find((l) => l.id === pickId);
+      if (byId) matched.push(byId);
+    }
+    if (!matched.length) {
+      const targetFull = fullContestRouteName(rawAnswer).toLowerCase();
+      const targetBase = routeName(rawAnswer).toLowerCase();
+      for (const line of lines) {
+        const full = fullContestRouteName(line.name).toLowerCase();
+        const base = routeName(line.name).toLowerCase();
+        if (full === targetFull || base === targetBase) matched.push(line);
+      }
+    }
+    if (!matched.length) {
+      return { score: 0, qualityScore: 0, speedBonus: 0, exact: false, distanceMeters: null };
+    }
+    let bestDist = Infinity;
+    for (const candidate of matched) {
+      const d = routeDistanceBetween(candidate.path, targetPath);
+      if (d < bestDist) bestDist = d;
+    }
+    const quality = dailyDistanceQuality(bestDist, 'line');
+    return {
+      ...dailyQuestionScore(quality, elapsedMs, limitSeconds),
+      exact: false,
+      distanceMeters: Number.isFinite(bestDist) ? Math.round(bestDist) : null,
+    };
+  }
+
+  // Q2 & Q3: guess station (network context / accessibility fill-in)
+  const exact = isGameAnswerCorrect(rawAnswer, question.correctAnswer, true, 'station', false);
+  if (exact) {
+    return { ...dailyQuestionScore(1, elapsedMs, limitSeconds), exact: true, distanceMeters: 0 };
+  }
+  const targetLoc = question.targetPoint?.lngLat;
+  if (!targetLoc || !point(targetLoc)) {
+    return { score: 0, qualityScore: 0, speedBonus: 0, exact: false, distanceMeters: null };
+  }
+  let bestDist = Infinity;
+  if (input.pick?.type === 'busstop' && point(input.pick.location)) {
+    bestDist = distanceMeters(input.pick.location, targetLoc);
+  } else {
+    const key = platformNameKey(rawAnswer);
+    if (key) {
+      const lines = await loadActiveCityLines(baseline, city);
+      for (const line of lines) {
+        for (const s of line.via_stops ?? []) {
+          if (!s.name || !s.location) continue;
+          const loc: Point = [s.location.lng, s.location.lat];
+          if (!point(loc)) continue;
+          if (platformNameKey(s.name) === key) {
+            const d = distanceMeters(loc, targetLoc);
+            if (d < bestDist) bestDist = d;
+          }
+        }
+      }
+    }
+  }
+  if (!Number.isFinite(bestDist)) {
+    return { score: 0, qualityScore: 0, speedBonus: 0, exact: false, distanceMeters: null };
+  }
+  const quality = dailyDistanceQuality(bestDist, 'station');
+  return {
+    ...dailyQuestionScore(quality, elapsedMs, limitSeconds),
+    exact: false,
+    distanceMeters: Math.round(bestDist),
+  };
 }

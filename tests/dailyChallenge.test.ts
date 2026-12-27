@@ -1,7 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dailyConfig, dailyPaper } from '../src/server/routeEdit/dailyChallenge';
-import { dailyModes, dailySeconds, type DailyPlan } from '../src/utils/dailyPlan';
+import { dailyConfig, dailyPaper, gradeDailyAnswer } from '../src/server/routeEdit/dailyChallenge';
+import {
+  DAILY_MAX_SCORE,
+  DAILY_QUESTION_MAX,
+  DAILY_QUESTION_SECONDS,
+  dailyModes,
+  dailyQuestionScore,
+  dailySeconds,
+  type DailyPlan,
+} from '../src/utils/dailyPlan';
 import { groupChallenges } from '../src/utils/lobbyGroups';
 import { validChallenge, validSettings, questionRules, roundMode, type Challenge, type Run } from '../src/utils/provinceChallenge';
 
@@ -59,7 +67,8 @@ test('dailyConfig and dailyPaper resolve all five fixed-mode picks and enforce v
   assert.equal(cfg.province, '北京市');
   assert.deepEqual(cfg.modes, [...dailyModes]);
   assert.equal(cfg.design?.limit, 5);
-  assert.equal(cfg.design?.minutes, 46);
+  assert.equal(cfg.design?.minutes, 150);
+  assert.equal(cfg.design?.seconds, DAILY_QUESTION_SECONDS);
 
   // Reject past dates
   assert.throws(() => dailyConfig({ ...plan, date: '2026-12-26' }, now));
@@ -103,6 +112,48 @@ test('dailyConfig and dailyPaper resolve all five fixed-mode picks and enforce v
   const grouped = groupChallenges([cfg], now, '', '');
   assert.equal(grouped.daily?.id, cfg.id);
   assert.equal(grouped.weekly, undefined);
+
+  // Scoring: 5 * 200 = 1000 max, distance-graded fill-in + existing drawing score + time bonus
+  assert.equal(DAILY_QUESTION_MAX * 5, DAILY_MAX_SCORE);
+  assert.equal(dailyQuestionScore(1, 5000).score, 200);
+  assert.equal(dailyQuestionScore(1, DAILY_QUESTION_SECONDS * 1000).score, 160);
+  assert.equal(dailyQuestionScore(0, 1000).score, 0);
+
+  const mockBaseline = { get: async () => catalog } as unknown as Parameters<typeof gradeDailyAnswer>[0];
+  // Q1 line: exact vs nearby corridor (line-2 is ~222m north of line-1) vs unknown
+  const q1Exact = await gradeDailyAnswer(mockBaseline, '北京市', paper[0], 0, { answer: paper[0].correctAnswer, elapsedMs: 8000 });
+  assert.equal(q1Exact.exact, true);
+  assert.equal(q1Exact.score, 200);
+  const q1Near = await gradeDailyAnswer(mockBaseline, '北京市', paper[0], 0, { answer: lines[1].name, pick: linePick(2), elapsedMs: 10000 });
+  assert.equal(q1Near.exact, false);
+  assert.ok(q1Near.distanceMeters !== null && q1Near.distanceMeters < 400);
+  assert.ok(q1Near.score >= 160 && q1Near.score < 200);
+  const q1Missing = await gradeDailyAnswer(mockBaseline, '北京市', paper[0], 0, { answer: '不存在999路', elapsedMs: 10000 });
+  assert.equal(q1Missing.score, 0);
+
+  // Q2 station: exact vs nearby stop (~222m) vs far stop (>12km)
+  const q2Exact = await gradeDailyAnswer(mockBaseline, '北京市', paper[1], 1, { answer: '西单', elapsedMs: 10000 });
+  assert.equal(q2Exact.score, 200);
+  const q2Near = await gradeDailyAnswer(mockBaseline, '北京市', paper[1], 1, {
+    answer: '相邻站',
+    pick: { ...stopPick(39.904), name: '相邻站' },
+    elapsedMs: 10000,
+  });
+  assert.equal(q2Near.exact, false);
+  assert.ok(q2Near.distanceMeters !== null && q2Near.distanceMeters > 150 && q2Near.distanceMeters < 350);
+  assert.ok(q2Near.score >= 160 && q2Near.score < 200);
+  const q2Far = await gradeDailyAnswer(mockBaseline, '北京市', paper[1], 1, {
+    answer: '远郊站',
+    pick: { ...stopPick(40.15), name: '远郊站' },
+    elapsedMs: 10000,
+  });
+  assert.equal(q2Far.score, 0);
+
+  // Q4 & Q5 drawing: reuses 0..100 score + time bonus
+  const q4Fast = await gradeDailyAnswer(mockBaseline, '北京市', paper[3], 3, { answer: '80', drawingScore: 80, elapsedMs: 10000 });
+  assert.equal(q4Fast.score, 160);
+  const q4Slow = await gradeDailyAnswer(mockBaseline, '北京市', paper[3], 3, { answer: '80', drawingScore: 80, elapsedMs: 900_000 });
+  assert.ok(q4Slow.score < q4Fast.score && q4Slow.score >= 128);
 });
 
 test('drawing-only challenges respect timers and exclude quiz-only bonuses', () => {

@@ -1,4 +1,5 @@
-import { dailyPaper, dailyConfig } from './dailyChallenge';
+import { dailyPaper, dailyConfig, gradeDailyAnswer } from './dailyChallenge';
+import { DAILY_MAX_SCORE, type DailyQuestion } from '../../utils/dailyPlan';
 import {challengeLibrary} from './challengeLibrary';
 import type { Router } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -215,6 +216,39 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
     }),
   );
   router.post(
+    '/challenges/:id/daily-grade',
+    route(async (req, res, user) => {
+      const challenge = find(String(req.params.id));
+      if (!challenge.dailyCity) throw fail(400, '仅每日挑战支持分题评分。');
+      const { token, questionIndex, answer, pick, drawingScore, elapsedMs } = req.body ?? {};
+      const row = db.prepare('SELECT * FROM province_runs WHERE player=? AND challenge=?').get(user.id, challenge.id);
+      if (!row || token !== row.token || phase(challenge) !== '进行中') throw fail(409, '本局已失效或挑战已结束。');
+      if (!Number.isInteger(questionIndex) || questionIndex < 0 || questionIndex > 4) throw fail(400, '题号无效。');
+      const paperRow = db.prepare('SELECT paper FROM daily_plans WHERE id=?').get(challenge.id);
+      if (!paperRow?.paper) throw fail(404, '今日题目未就绪。');
+      const paper = JSON.parse(String(paperRow.paper)) as DailyQuestion[];
+      const question = paper[questionIndex];
+      if (!question) throw fail(400, '题目不存在。');
+      const graded = await gradeDailyAnswer(baseline, challenge.dailyCity, question, questionIndex, {
+        answer: typeof answer === 'string' ? answer : '',
+        pick,
+        drawingScore: typeof drawingScore === 'number' ? drawingScore : undefined,
+        elapsedMs: typeof elapsedMs === 'number' ? elapsedMs : 0,
+      });
+      const settings = JSON.parse(String(row.settings));
+      const dailyScores: number[] = Array.isArray(settings.dailyScores) ? [...settings.dailyScores] : [0, 0, 0, 0, 0];
+      dailyScores[questionIndex] = graded.score;
+      const totalScore = Math.min(DAILY_MAX_SCORE, dailyScores.reduce((sum, v) => sum + (Number.isFinite(v) ? v : 0), 0));
+      settings.dailyScores = dailyScores;
+      db.prepare('UPDATE province_runs SET settings=? WHERE player=? AND challenge=?').run(
+        JSON.stringify(settings),
+        user.id,
+        challenge.id,
+      );
+      res.json({ ...graded, totalScore });
+    }),
+  );
+  router.post(
     '/challenges/:id/finish',
     route((req, res, user) => {
       const challenge = find(String(req.params.id));
@@ -226,15 +260,21 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
       if (elapsedMs > (duration + 45) * 1000) throw fail(409, '本局已超过总时长限制。');
       if (challenge.design?.limit && correct > challenge.design.limit) throw fail(400, '超出题数限制。');
       if (!Number.isSafeInteger(correct) || correct < 0 || correct > elapsedMs / 450 + 1) throw fail(400, '答题记录无效。');
-      const run: Run = { ...JSON.parse(String(row.settings)), challenge, token };
+      const savedSettings = JSON.parse(String(row.settings));
+      const run: Run = { ...savedSettings, challenge, token };
       // Older in-progress games have no saved multiplier.
       const multiplier = run.multiplier ?? challengeMultiplier(challenge, run);
-      const score = challengeScore(run, correct);
+      const dailyScores: number[] | undefined = challenge.dailyCity && Array.isArray(savedSettings.dailyScores)
+        ? savedSettings.dailyScores
+        : undefined;
+      const score = dailyScores
+        ? Math.min(DAILY_MAX_SCORE, dailyScores.reduce((sum, v) => sum + (Number.isFinite(v) ? v : 0), 0))
+        : challengeScore(run, correct);
       const achieved = Date.now();
       db.exec('BEGIN IMMEDIATE');
       try {
         const best =
-          correct &&
+          score > 0 &&
           db
             .prepare(`INSERT INTO province_scores VALUES(?,?,?,?) ON CONFLICT(challenge,player)
         DO UPDATE SET score=excluded.score, achieved=excluded.achieved WHERE excluded.score>province_scores.score`)
