@@ -3,21 +3,10 @@ import type { BusLine } from '../types';
 import { isRangeOperating, parseOperatingRange, type OperatingRange } from '../utils/timeline';
 import { flattenLeafGroups, type ExploreRouteGroup } from '../utils/cityExplore';
 import type { ExploreViewMode } from './CityExplorePanel';
+import { exploreProjection, toMercatorX, toMercatorY } from '../utils/exploreProjection';
 
-const WORLD_EXTENT = 65536;
-const DEG2RAD = Math.PI / 180;
 const LINES_PER_PATH = 64;
 const MAX_BITMAP_DIM = 2048;
-
-function toMercatorX(lng: number): number {
-  return ((lng + 180) / 360) * WORLD_EXTENT;
-}
-
-function toMercatorY(lat: number): number {
-  const clamped = Math.max(-85.05112878, Math.min(85.05112878, lat));
-  const sin = Math.sin(clamped * DEG2RAD);
-  return (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * WORLD_EXTENT;
-}
 
 function normalizePair(point: any): [number, number] | null {
   if (Array.isArray(point) && point.length >= 2) {
@@ -50,10 +39,6 @@ class PathBatcher {
 }
 
 interface PreparedCityGeometry {
-  refLng0: number;
-  refLat0: number;
-  refLng1: number;
-  refLat1: number;
   refMx0: number;
   refMy0: number;
   refMx1: number;
@@ -154,10 +139,6 @@ function buildCityGeometry(lines: BusLine[], groups: ExploreRouteGroup[]): Prepa
   }
 
   return {
-    refLng0,
-    refLat0,
-    refLng1,
-    refLat1,
     refMx0,
     refMy0,
     refMx1,
@@ -175,7 +156,6 @@ interface BitmapSnapshot {
   my0: number; // relative to geom.refMy0
   mw: number;
   mh: number;
-  pxPerMercator: number;
 }
 
 interface ExploreTransitLayerProps {
@@ -349,11 +329,7 @@ export function ExploreTransitLayer({
 
       const pxPerMercator = bw / mw;
       // Match screen pixel line weight accurately based on current screen scale
-      const originPx = map.lngLatToContainer([geom.refLng0, geom.refLat0]);
-      const eastPx = map.lngLatToContainer([geom.refLng1, geom.refLat0]);
-      const screenPxPerMercator = originPx && eastPx && cityMw > 0
-        ? Math.hypot(eastPx.x - originPx.x, eastPx.y - originPx.y) / cityMw
-        : pxPerMercator / dpr;
+      const screenPxPerMercator = exploreProjection(map)?.scaleX ?? pxPerMercator / dpr;
       const desiredScreenPx = zoom >= 13.5 ? (isThin ? 2.2 : 3.2) : zoom >= 11.5 ? (isThin ? 1.8 : 2.5) : (isThin ? 1.4 : 2.0);
       const lineWidthMercator = desiredScreenPx / Math.max(1e-6, screenPxPerMercator);
 
@@ -397,7 +373,7 @@ export function ExploreTransitLayer({
       }
 
       offCtx.restore();
-      snapshot = { canvas: offscreen, mx0, my0, mw, mh, pxPerMercator };
+      snapshot = { canvas: offscreen, mx0, my0, mw, mh };
       renderNow();
     };
 
@@ -422,25 +398,14 @@ export function ExploreTransitLayer({
       const geom = stateRef.current.geometry;
       if (!geom || !snapshot) return;
 
-      const origin = map.lngLatToContainer([geom.refLng0, geom.refLat0]);
-      const east = map.lngLatToContainer([geom.refLng1, geom.refLat0]);
-      const south = map.lngLatToContainer([geom.refLng0, geom.refLat1]);
-      if (!origin || !east || !south) return;
-
-      const dMx = geom.refMx1 - geom.refMx0;
-      const dMy = geom.refMy1 - geom.refMy0;
-      if (Math.abs(dMx) < 1e-9 || Math.abs(dMy) < 1e-9) return;
-
-      const a = (east.x - origin.x) / dMx;
-      const b = (east.y - origin.y) / dMx;
-      const c = (south.x - origin.x) / dMy;
-      const d = (south.y - origin.y) / dMy;
-
-      ctx.save();
-      ctx.transform(a, b, c, d, origin.x, origin.y);
-      // Single GPU texture blit -> 0.3ms per frame in Safari and Chrome!
-      ctx.drawImage(snapshot.canvas, snapshot.mx0, snapshot.my0, snapshot.mw, snapshot.mh);
-      ctx.restore();
+      const projection = exploreProjection(map);
+      if (!projection) return;
+      const { scaleX, scaleY, cx, cy, mx, my } = projection;
+      // Subtract in double precision before handing viewport-sized coordinates to canvas.
+      ctx.drawImage(snapshot.canvas,
+        cx + (snapshot.mx0 - (mx - geom.refMx0)) * scaleX,
+        cy + (snapshot.my0 - (my - geom.refMy0)) * scaleY,
+        snapshot.mw * scaleX, snapshot.mh * scaleY);
     };
 
     const scheduleIdleSharpRefresh = () => {
@@ -464,6 +429,7 @@ export function ExploreTransitLayer({
 
     map.on('moveend', scheduleIdleSharpRefresh);
     map.on('zoomend', scheduleIdleSharpRefresh);
+    map.on('resize', scheduleIdleSharpRefresh);
 
     return () => {
       disposed = true;
@@ -472,6 +438,7 @@ export function ExploreTransitLayer({
       try {
         map.off('moveend', scheduleIdleSharpRefresh);
         map.off('zoomend', scheduleIdleSharpRefresh);
+        map.off('resize', scheduleIdleSharpRefresh);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         canvas.width = 0;
