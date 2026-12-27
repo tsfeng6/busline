@@ -1,4 +1,4 @@
-import { dailyModes,dailySeconds,type DailyQuestion } from './dailyPlan';
+import { dailyModes,dailySeconds,type DailyPick,type DailyQuestion } from './dailyPlan';
 import {validScope,type Scope} from './challengeScope';
 import { contestRules, gameNames } from './contestRules';
 import { MAX_MULTIPLIER } from './scoreLimit';
@@ -30,11 +30,14 @@ export type Challenge = {
   end: number;
   ended: boolean;
 };
+export type CommunitySubmissionKind = 'community' | 'daily' | 'monthly';
 export type CommunitySubmission = {
   id: string;
+  kind: CommunitySubmissionKind;
   authorId: string;
   authorName: string;
   config: Challenge;
+  dailyPlan?: { city: string; picks: DailyPick[] };
   status: 'pending' | 'approved' | 'rejected';
   reviewNote?: string;
   reviewerName?: string;

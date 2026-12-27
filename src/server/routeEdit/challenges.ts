@@ -1,5 +1,5 @@
 import { dailyPaper, dailyConfig, gradeDailyAnswer } from './dailyChallenge';
-import { DAILY_MAX_SCORE, type DailyQuestion } from '../../utils/dailyPlan';
+import { DAILY_MAX_SCORE, type DailyPlan, type DailyQuestion } from '../../utils/dailyPlan';
 import {challengeLibrary} from './challengeLibrary';
 import type { Router } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -14,6 +14,7 @@ import {
   weeklyConflict,
   type Challenge,
   type CommunitySubmission,
+  type CommunitySubmissionKind,
   type Run,
 } from '../../utils/provinceChallenge';
 import { fail } from './auth';
@@ -32,6 +33,7 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
   db.exec(`
     CREATE TABLE IF NOT EXISTS community_challenge_submissions (
       id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL DEFAULT 'community',
       author_id TEXT NOT NULL,
       author_name TEXT NOT NULL,
       config TEXT NOT NULL,
@@ -44,18 +46,29 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
       reviewed_at INTEGER
     );
   `);
-  const parseSubmission = (row: Record<string, unknown>): CommunitySubmission => ({
-    id: String(row.id),
-    authorId: String(row.author_id),
-    authorName: String(row.author_name),
-    config: JSON.parse(String(row.config)),
-    status: row.status as CommunitySubmission['status'],
-    reviewNote: row.review_note ? String(row.review_note) : undefined,
-    reviewerName: row.reviewer_name ? String(row.reviewer_name) : undefined,
-    publishedId: row.published_id ? String(row.published_id) : undefined,
-    createdAt: Number(row.created_at),
-    reviewedAt: row.reviewed_at ? Number(row.reviewed_at) : undefined,
-  });
+  try {
+    db.exec("ALTER TABLE community_challenge_submissions ADD COLUMN kind TEXT NOT NULL DEFAULT 'community'");
+  } catch { /* column already exists */ }
+  const parseSubmission = (row: Record<string, unknown>): CommunitySubmission => {
+    const rawConfig = JSON.parse(String(row.config));
+    const rawKind = String(row.kind || 'community');
+    const kind: CommunitySubmissionKind = rawKind === 'daily' || rawKind === 'monthly' ? rawKind : 'community';
+    const isDailyEnvelope = kind === 'daily' && rawConfig && typeof rawConfig === 'object' && 'dailyPlan' in rawConfig;
+    return {
+      id: String(row.id),
+      kind,
+      authorId: String(row.author_id),
+      authorName: String(row.author_name),
+      config: isDailyEnvelope ? rawConfig.config : rawConfig,
+      dailyPlan: isDailyEnvelope ? rawConfig.dailyPlan : undefined,
+      status: row.status as CommunitySubmission['status'],
+      reviewNote: row.review_note ? String(row.review_note) : undefined,
+      reviewerName: row.reviewer_name ? String(row.reviewer_name) : undefined,
+      publishedId: row.published_id ? String(row.published_id) : undefined,
+      createdAt: Number(row.created_at),
+      reviewedAt: row.reviewed_at ? Number(row.reviewed_at) : undefined,
+    };
+  };
   const listCommunitySubmissions = () =>
     db
       .prepare(
@@ -94,15 +107,46 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
   );
   router.post(
     '/challenges/community/submit',
-    route((req, res, user) => {
+    route(async (req, res, user) => {
       const pendingCount = Number(
         db.prepare("SELECT count(*) AS n FROM community_challenge_submissions WHERE author_id=? AND status='pending'").get(user.id)?.n ?? 0,
       );
-      if (pendingCount >= 5) throw fail(429, '最多同时保留 5 个待审核的社区挑战，请等待审核后再提交。');
+      if (pendingCount >= 5) throw fail(429, '最多同时保留 5 个待审核的挑战投稿，请等待审核后再提交。');
+      const rawKind = req.body?.kind;
+      const kind: CommunitySubmissionKind = rawKind === 'daily' || rawKind === 'monthly' ? rawKind : 'community';
+      const now = Date.now();
+      const authorName = user.nickname || '巴士玩家';
+      const id = randomUUID();
+
+      if (kind === 'daily') {
+        const planInput = req.body?.dailyPlan ?? req.body?.config ?? req.body;
+        const placeholderPlan: DailyPlan = {
+          date: '2099-01-01',
+          city: typeof planInput?.city === 'string' ? planInput.city : '',
+          picks: Array.isArray(planInput?.picks) ? planInput.picks : [],
+        };
+        const previewConfig = dailyConfig(placeholderPlan, now);
+        // Validate that all 5 selected routes/stops resolve cleanly against published data.
+        await dailyPaper(baseline, placeholderPlan);
+        const storedPayload = {
+          config: { ...previewConfig, id, communityAuthor: authorName },
+          dailyPlan: { city: placeholderPlan.city, picks: placeholderPlan.picks },
+        };
+        db.prepare(
+          `INSERT INTO community_challenge_submissions (id, kind, author_id, author_name, config, status, created_at)
+           VALUES (?, 'daily', ?, ?, ?, 'pending', ?)`,
+        ).run(id, user.id, authorName, JSON.stringify(storedPayload), now);
+        return res.json({
+          submission: parseSubmission(
+            db.prepare('SELECT * FROM community_challenge_submissions WHERE id=?').get(id) as Record<string, unknown>,
+          ),
+        });
+      }
+
       const raw = req.body?.config ?? req.body;
       if (!raw || typeof raw !== 'object') throw fail(400, '请填写完整的挑战设置。');
       const provinces = challengeProvinces(raw);
-      const now = Date.now();
+      const targetLabel = kind === 'monthly' ? '月度挑战' : '社区挑战';
       const candidate: Challenge = {
         id: 'community-draft',
         name: typeof raw.name === 'string' ? raw.name.trim() : '',
@@ -111,21 +155,20 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
         provinces,
         modes: Array.isArray(raw.modes) ? raw.modes : [],
         design: raw.design,
-        labels: ['社区挑战'],
-        communityAuthor: user.nickname || '巴士玩家',
-        permanent: true,
+        labels: [targetLabel],
+        communityAuthor: authorName,
+        permanent: kind === 'community',
         // Users cannot choose start/end dates; placeholder timestamps are replaced on approval.
         start: now,
         end: now + 3650 * 86400000,
         ended: false,
       };
       if (!validChallenge(candidate)) throw fail(400, '请检查挑战名称、覆盖地区、游戏模式和题库设置。');
-      const id = randomUUID();
       const stored: Challenge = { ...candidate, id };
       db.prepare(
-        `INSERT INTO community_challenge_submissions (id, author_id, author_name, config, status, created_at)
-         VALUES (?, ?, ?, ?, 'pending', ?)`,
-      ).run(id, user.id, user.nickname || '巴士玩家', JSON.stringify(stored), now);
+        `INSERT INTO community_challenge_submissions (id, kind, author_id, author_name, config, status, created_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
+      ).run(id, kind, user.id, authorName, JSON.stringify(stored), now);
       res.json({
         submission: parseSubmission(
           db.prepare('SELECT * FROM community_challenge_submissions WHERE id=?').get(id) as Record<string, unknown>,
@@ -183,8 +226,47 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
         if (String(row.status) !== 'pending') throw fail(409, '该投稿已被处理。');
         const sub = parseSubmission(row);
         const now = Date.now();
+        const note = typeof config?.note === 'string' ? config.note.trim().slice(0, 200) : '';
+
+        if (sub.kind === 'daily') {
+          if (!sub.dailyPlan) throw fail(400, '每日挑战投稿内容不完整。');
+          const date = typeof config?.date === 'string' ? config.date.trim() : '';
+          const plan: DailyPlan = { date, city: sub.dailyPlan.city, picks: sub.dailyPlan.picks };
+          const daily: Challenge = { ...dailyConfig(plan, now), communityAuthor: sub.authorName };
+          const checkDaily = () => {
+            const existing = db.prepare('SELECT id, deleted FROM province_challenges WHERE id=?').get(daily.id);
+            if (existing && !existing.deleted) throw fail(409, `${date} 已有排期，请选择其他日期。`);
+            if (daily.end <= Date.now()) throw fail(409, '该日期已过。');
+          };
+          checkDaily();
+          const paper = await dailyPaper(baseline, plan);
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            checkDaily();
+            db.prepare('INSERT OR REPLACE INTO daily_plans VALUES(?,?,?)').run(daily.id, JSON.stringify(plan), JSON.stringify(paper));
+            db.prepare('INSERT OR REPLACE INTO province_challenges(id,config,deleted) VALUES(?,?,0)').run(daily.id, JSON.stringify(daily));
+            db.prepare(
+              `UPDATE community_challenge_submissions
+               SET status='approved', review_note=?, reviewer_id=?, reviewer_name=?, published_id=?, reviewed_at=?
+               WHERE id=?`,
+            ).run(note || null, user.id, user.nickname || '管理员', daily.id, now, id);
+            db.exec('COMMIT');
+          } catch (error) {
+            db.exec('ROLLBACK');
+            throw error;
+          }
+          return res.json({ ...list(), submissions: listCommunitySubmissions() });
+        }
+
+        const customStart = typeof config?.start === 'number' && Number.isSafeInteger(config.start) ? config.start : undefined;
         const customEnd = typeof config?.end === 'number' && Number.isSafeInteger(config.end) ? config.end : undefined;
-        if (customEnd !== undefined && customEnd <= now) throw fail(400, '截止时间必须晚于当前时间。');
+        if (sub.kind === 'monthly') {
+          if (customStart === undefined || customEnd === undefined || customEnd <= now || customStart >= customEnd) {
+            throw fail(400, '请为月度挑战指定有效的开始和结束时间。');
+          }
+        } else if (customEnd !== undefined && customEnd <= now) {
+          throw fail(400, '截止时间必须晚于当前时间。');
+        }
         const publishedId = randomUUID();
         const provinces = challengeProvinces(sub.config);
         const published: Challenge = {
@@ -192,15 +274,14 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
           id: publishedId,
           province: provinces[0],
           provinces,
-          labels: ['社区挑战'],
+          labels: [sub.kind === 'monthly' ? '月度挑战' : '社区挑战'],
           communityAuthor: sub.authorName,
-          permanent: customEnd === undefined,
-          start: now,
+          permanent: sub.kind === 'community' && customEnd === undefined,
+          start: sub.kind === 'monthly' ? customStart! : now,
           end: customEnd ?? now + 3650 * 86400000,
           ended: false,
         };
         if (!validChallenge(published)) throw fail(400, '投稿配置无效，无法发布。');
-        const note = typeof config?.note === 'string' ? config.note.trim().slice(0, 200) : '';
         db.exec('BEGIN IMMEDIATE');
         try {
           db.prepare('INSERT INTO province_challenges(id,config,deleted) VALUES(?,?,0)').run(publishedId, JSON.stringify(published));

@@ -132,7 +132,7 @@ export function LobbyGrid({items,catalog,clock,category,choose,search,setSearch,
     </div>
     <div className="lg-tools">
       <h2>挑战分区</h2>
-      {onCreateCommunity&&<button type="button" onClick={onCreateCommunity} className="inline-flex items-center gap-1 !bg-[#2b5fa3] !text-white hover:!bg-[#234f89]"><Plus size={14}/>发起社区挑战</button>}
+      {onCreateCommunity&&<button type="button" onClick={onCreateCommunity} className="inline-flex items-center gap-1 !bg-[#2b5fa3] !text-white hover:!bg-[#234f89]"><Plus size={14}/>发起 / 投稿挑战</button>}
       {review&&<button onClick={review}>复盘上局</button>}
       <label><Search size={15}/><input aria-label="搜索挑战" type="search" value={search} placeholder="搜索挑战、地区或前缀" onChange={e=>setSearch(e.target.value)}/></label>
     </div>
