@@ -7,8 +7,6 @@ export const ADMIN_GATEWAY_URL = (
   import.meta.env.VITE_GAME_GATEWAY_URL || import.meta.env.VITE_CITY_UPDATE_GATEWAY_URL || ''
 ).replace(/\/$/, '');
 
-export const amapSearch = (AMap: any) => AMap;
-
 const TENCENT_CONFIG_STORAGE_KEY = 'busline_tencent_map_key_v1';
 const TENCENT_CONFIG_TTL_MS = 24 * 60 * 60 * 1000;
 

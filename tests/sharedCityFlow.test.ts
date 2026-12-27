@@ -1,4 +1,3 @@
-import { citySearchApiStatus } from '../src/utils/citySearchApi';
 import {CITY_DETAIL_ZOOM} from '../src/utils/cityOverview';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -68,14 +67,6 @@ test('map browsing reads only city summaries and discards results from the previ
     }
     cleanup?.();
   }
-});
-
-test('city collection requires both visitor credentials independently of the public map',()=>{
- const key='a'.repeat(32),securityCode='b'.repeat(32);
- assert.equal(citySearchApiStatus(false,key,securityCode),'missing');
- assert.equal(citySearchApiStatus(true,key,''),'missing');
- assert.equal(citySearchApiStatus(true,'invalid',securityCode),'missing');
- assert.equal(citySearchApiStatus(true,' '+key+' ',securityCode),'ready');
 });
 
 test('terms require reaching the real scroll bottom and an explicit checkbox; consent is versioned locally',async()=>{

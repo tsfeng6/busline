@@ -40,22 +40,6 @@ type Session = {
 const terminal = new Set(['completed', 'retained', 'failed']);
 const maxOutstandingUploads = MAX_PARALLEL_CITY_UPLOADS * 2;
 
-const allowedCocomapParams = new Set([
-  'keywords',
-  'city',
-  'citylimit',
-  'offset',
-  'page',
-  'extensions',
-  'location',
-  'types',
-  'radius',
-  'polygon',
-  'subdistrict',
-  'origin',
-  'destination',
-]);
-
 export interface ProxyAndImportContext {
   request: Request;
   path: string;

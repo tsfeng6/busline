@@ -50,7 +50,7 @@ sudo systemctl start busline-data
 - Variable `TOKYO_DEPLOY_TARGET` 为 `部署用户名@43.153.147.45`。
 - Secret `TOKYO_DEPLOY_KEY` 为专用部署私钥，公钥写入部署用户的 `authorized_keys`。
 - Secret `TOKYO_KNOWN_HOSTS` 为通过服务器控制台核验过的 SSH 主机公钥记录。
-- 保留原有高德、游戏和检索网关配置。
+- 保留腾讯地图、游戏和检索网关配置。
 
 合并到 `main` 后，Actions 只构建并传输前端，原子切换网页目录。文件导入页用同域 `/city-upload/`，分片、校验、快照及瓦片发布均在东京完成。地图读取路径无需变化。公众号配置继续使用与东京服务相同的上传密钥。
 

@@ -15,7 +15,7 @@ const paths = new Set([
   '/game-auth/me', '/game-auth/session', '/game-auth/logout', '/game-auth/delete',
   '/game-auth/password-login', '/game-auth/otp', '/game-auth/verify', '/game-profile', '/game-profile/best-rank',
   '/wechat/callback', '/wechat/login', '/wechat/web-login', '/wechat/qr-login', '/wechat/registration', '/wechat/complete',
-  '/contest-leaderboards', '/contest-results', '/amap/cocomap', '/transit/realtime/beijing', '/admin/verify',
+  '/contest-leaderboards', '/contest-results', '/transit/realtime/beijing', '/admin/verify',
 ]);
 const runs = /^\/(?:ranked-)?game-runs(?:\/[a-f0-9-]{36}\/(?:pack|question|answer|hint|finish))?$/;
 

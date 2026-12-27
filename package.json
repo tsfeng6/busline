@@ -14,11 +14,10 @@
     "lint:code": "biome lint src tests scripts",
     "lint": "npm run lint:types && npm run lint:code",
     "city-data:update": "tsx scripts/update-city-data.ts",
-    "test:city-data": "node --import tsx --test tests/cityData.test.ts tests/sharedCityFlow.test.ts tests/cityActions.test.ts tests/staticCityData.test.ts tests/mapMemory.test.ts tests/cityOverview.test.ts tests/localTransit.test.ts tests/publishCityStatic.test.ts tests/geometryEncoding.test.ts tests/bvpDecoder.test.ts tests/routeCoverage.test.ts tests/transitTiles.test.ts tests/plannerTiles.test.ts tests/amapCredentials.test.ts tests/tokyoData.test.ts tests/routeEditApi.test.ts tests/routeDrawingGraph.test.ts tests/routeDirectionOrder.test.ts tests/routeServiceCalendar.test.ts tests/mapCityBoundaries.test.ts",
+    "test:city-data": "node --import tsx --test tests/cityData.test.ts tests/sharedCityFlow.test.ts tests/cityActions.test.ts tests/staticCityData.test.ts tests/mapMemory.test.ts tests/cityOverview.test.ts tests/localTransit.test.ts tests/publishCityStatic.test.ts tests/geometryEncoding.test.ts tests/bvpDecoder.test.ts tests/routeCoverage.test.ts tests/transitTiles.test.ts tests/plannerTiles.test.ts tests/tokyoData.test.ts tests/routeEditApi.test.ts tests/routeDrawingGraph.test.ts tests/routeDirectionOrder.test.ts tests/routeServiceCalendar.test.ts tests/mapCityBoundaries.test.ts",
     "test:account-gateway": "node --import tsx --test tests/accountGateway.test.ts tests/tokyoAccountGateway.test.ts"
   },
   "dependencies": {
-    "@amap/amap-jsapi-loader": "^1.0.1",
     "acorn": "^8.19.0",
     "brotli-dec-wasm": "2.3.2",
     "express": "^4.21.2",

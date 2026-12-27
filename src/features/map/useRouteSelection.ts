@@ -81,7 +81,6 @@ export interface UseRouteSelectionOptions {
   setSearchQuery: (query: string) => void;
   setSuggestions: (suggestions: any[]) => void;
   setShowSuggestions: (show: boolean) => void;
-  amapSearch: (AMap: AMapNamespace) => any;
   loadingDetailsText: string;
   activeBusLine: (BusLine & { buslineOnly?: boolean }) | null;
   setActiveBusLine: React.Dispatch<React.SetStateAction<any | null>>;
@@ -158,7 +157,6 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
     setSearchQuery,
     setSuggestions,
     setShowSuggestions,
-    amapSearch,
     loadingDetailsText,
     activeBusLine,
     setActiveBusLine,
@@ -405,8 +403,7 @@ export function useRouteSelection(options: UseRouteSelectionOptions) {
 
   const lookupSelectionLocation = () => {
     const point = selectionPos;
-    const AMap = window.AMap;
-    const Geocoder = AMap && amapSearch(AMap)?.Geocoder;
+    const Geocoder = window.AMap?.Geocoder;
     if (!point || !Geocoder) return;
     const version = ++selectionAddressVersionRef.current;
     setAddressLookup({ point, status: 'loading' });

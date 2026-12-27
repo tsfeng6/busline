@@ -159,10 +159,6 @@ export interface AMapNamespace {
     Satellite?: AMapConstructor<AMapTileLayer>;
     RoadNet?: AMapConstructor<AMapTileLayer>;
   };
-  LineSearch?: new (options?: Record<string, unknown>) => {
-    search(keyword: string, callback: (status: string, result: unknown) => void): void;
-    searchById?(id: string, callback: (status: string, result: unknown) => void): void;
-  };
   StationSearch?: new (options?: Record<string, unknown>) => {
     search(keyword: string, callback: (status: string, result: unknown) => void): void;
   };

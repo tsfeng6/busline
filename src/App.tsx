@@ -11,7 +11,7 @@ import { useEditorSession } from './features/editor/useEditorSession';
 import { useGameAccount } from './features/game/useGameAccount';
 import { useGameMap } from './features/game/useGameMap';
 import { useGameSession } from './features/game/useGameSession';
-import { ADMIN_GATEWAY_URL, amapSearch, buildGameViewProps, mapKeyForPage, t } from './features/map/mapConfig';
+import { ADMIN_GATEWAY_URL, buildGameViewProps, mapKeyForPage, t } from './features/map/mapConfig';
 import { MapOverlays } from './features/map/MapOverlays';
 import { useAccountAndModals } from './features/map/useAccountAndModals';
 import { useBaseMapLayers, type BaseTileLayer } from './features/map/useBaseMapLayers';
@@ -302,7 +302,7 @@ export default function App({
     syncStopMarkersToMap: cityData.syncStopMarkersToMap, clearPriorityCoverage: coverage.clearPriorityCoverage,
     setApiErrorNotification: modals.setApiErrorNotification, dismissSearchSuggestions: search.dismissSearchSuggestions,
     setSearchQuery: search.setSearchQuery, setSuggestions: search.setSuggestions, setShowSuggestions: search.setShowSuggestions,
-    amapSearch, loadingDetailsText: t('loadingDetails'), activeBusLine, setActiveBusLine,
+    loadingDetailsText: t('loadingDetails'), activeBusLine, setActiveBusLine,
     stationConnectivityCard, setStationConnectivityCard, boxSelectedStops, setBoxSelectedStops, parseLineInfo,
   });
   handleManualSearchRef.current = routeSel.handleManualSearch;

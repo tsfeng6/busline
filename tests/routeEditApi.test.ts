@@ -13,7 +13,6 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { createRouteEditApi } from '../src/server/routeEditApi';
 import { syncSearchIndex } from '../src/server/searchIndex';
 import type { BusLine } from '../src/types';
-import { loadCityUpdateAmapKey } from '../scripts/update-city-data';
 
 const ids = { owner: randomUUID(), author: randomUUID(), tagged: randomUUID(), reviewer: randomUUID() };
 const inactiveId = randomUUID();
@@ -80,9 +79,8 @@ test('editing requires login, and review requires both role and matching city pe
   await writeFile(join(city, 'latest.json'), JSON.stringify({ city: '上海市', lines: [baseLine] }));
   const app = express();
   const key = 'test-owner-key';
-  const callbackSecret = 'b'.repeat(40);
   app.use('/route-editor', createRouteEditApi(root, {
-    ROUTE_ADMIN_OWNERS: ids.owner, ROUTE_ADMIN_KEY: key, ROUTE_ADMIN_SESSION_SECRET: 'a'.repeat(40), CITY_UPDATE_AMAP_CONFIG_SECRET: callbackSecret,
+    ROUTE_ADMIN_OWNERS: ids.owner, ROUTE_ADMIN_KEY: key, ROUTE_ADMIN_SESSION_SECRET: 'a'.repeat(40),
   }, async req => {
     const id = req.headers.cookie?.match(/(?:^|; *)test-user=([^;]+)/)?.[1] ?? '';
     if (!(Object.values(ids) as string[]).includes(id)) throw Object.assign(Error('请先登录。'), { status: 401 });

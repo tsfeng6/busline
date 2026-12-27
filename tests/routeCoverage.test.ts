@@ -3,12 +3,10 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { brotliDecompressSync } from 'node:zlib';
-import { collectCityDataset } from '../scripts/collect-city-data';
 import { cityStorageFiles } from '../scripts/city-storage-files';
 import { packCitySnapshot } from '../scripts/city-bvpk-files';
 import { cityBvpkPartPath } from '../src/utils/cityBvpk';
 import { normalizeCityDataset } from '../src/utils/cityDataset';
-import { discoverCityStops, searchCityLine } from '../src/utils/citySearch';
 import { isSearchScopeCached } from '../src/utils/lineCache';
 import { lineBaseIdentity } from '../src/utils/lineIdentity';
 import { nearbyLines, type Point } from '../src/utils/localTransit';
@@ -18,35 +16,24 @@ import { readCityJSON } from '../src/utils/sharedCityRead';
 import { OperatingHours } from '../src/components/OperatingHours';
 
 const cases = [
-  { city: '北京市', district: '110108', code: '110000', route: '449路', stop: '马连洼北路东口', point: [116.289, 40.033] as Point },
-  { city: '上海市', district: '310115', code: '310000', route: '611路', stop: '航津路地铁站', point: [121.594, 31.336] as Point },
-  { city: '沧州市', district: '130930', code: '130900', route: '孟村662路', stop: '开发区管委会', point: [117.109602, 38.103545] as Point },
+  { city: '北京市', route: '449路', stop: '马连洼北路东口', point: [116.289, 40.033] as Point },
+  { city: '上海市', route: '611路', stop: '航津路地铁站', point: [121.594, 31.336] as Point },
+  { city: '沧州市', route: '孟村662路', stop: '开发区管委会', point: [117.109602, 38.103545] as Point },
 ];
 
 for (const example of cases) {
-  test(`${example.city} ${example.route} survives county discovery, storage, viewport and nearby lookup`, async () => {
-    const { city, district, code, route, stop, point: [lng, lat] } = example;
+  test(`${example.city} ${example.route} survives snapshot storage, viewport and nearby lookup`, async () => {
+    const { city, route, stop, point: [lng, lat] } = example;
     const path: Point[] = [[lng - 0.004, lat], [lng + 0.004, lat]];
-    const options = { wait: async () => {}, fetcher: (async input => {
-      const url = new URL(String(input)), scope = url.searchParams.get('city');
-      if (url.pathname.endsWith('/district')) return Response.json({
-        status: '1', districts: [{ name: city, level: 'city', adcode: code,
-          districts: [{ name: stop, level: 'district', adcode: district }] }],
-      });
-      if (url.pathname.endsWith('/text')) return Response.json({
-        status: '1', count: scope === district ? '1' : '0', pois: scope === district
-          ? [{ id: 's', name: stop, location: `${lng},${lat}`, adcode: district, address: route }]
-          : [],
-      });
-      assert.equal(url.searchParams.get('keywords'), route);
-      return Response.json({ status: '1', count: scope === district ? '2' : '0', buslines: scope === district
-        ? [path, [...path].reverse()].map((points, i) => ({
-          id: `direction-${i}`, name: `${route}(${i ? '乙--甲' : '甲--乙'})`, polyline: points.map(p => p.join(',')).join(';'),
-        })) : [] });
-    }) as typeof fetch };
-    const { dataset, report } = await collectCityDataset(city, 'fixture-key', options);
-    assert.equal(dataset.retrievalComplete, true);
-    assert.deepEqual(report.counts, { district: 1, poi: 2, line: 2 });
+    const dataset = normalizeCityDataset({
+      schemaVersion: 1, scope: 'city', city, coverage: 'observed', capturedAt: '2026-11-22T00:00:00Z',
+      filtered: false, retrievalComplete: true,
+      stops: [{ id: 's', name: stop, location: {lng,lat}, address: route }],
+      lines: [path, [...path].reverse()].map((points, i) => ({
+        id: `direction-${i}`, name: `${route}(${i ? '乙--甲' : '甲--乙'})`, city, path: points,
+        via_stops: [{name: stop, location: {lng,lat}}], sourceQueries: [route],
+      })),
+    });
     assert.equal(dataset.lines.length, 2);
     assert.equal(dataset.stops[0].name, stop);
     assert.ok(dataset.lines.every(line => line.city === city));
@@ -77,81 +64,6 @@ for (const example of cases) {
     assert.ok(cityBvpkPartPath(binary.manifest.parts[0]).endsWith('.bvpk'));
   });
 }
-
-test('large browser search processes more than 200 station records with bounded requests and loads all line pages', async t => {
-  const calls: string[] = [];
-  const targetScopes = new Set(cases.map(example => example.district));
-  let districtQueries = 0, boundsQueries = 0, lineQueries = 0;
-  const services = {
-    DistrictSearch: class {
-      constructor(private opts: { subdistrict: number }) {}
-      search(scope: string, callback: Function) {
-        districtQueries++;
-        const district = this.opts.subdistrict ? { adcode: '110000', districtList: [
-          { adcode: '110100', level: 'city', districtList: cases.map(c => ({ level: 'district', adcode: c.district })) },
-        ] }
-          : { adcode: scope, boundaries: [[{ lng: 116, lat: 39 }, { lng: 116.4, lat: 39.4 }]] };
-        callback('complete', { districtList: [district] });
-      }
-    },
-    PlaceSearch: class {
-      private page = 1;
-      constructor(private opts: { city: string; citylimit: boolean }) {
-        assert.ok(this.opts.citylimit);
-        assert.ok(targetScopes.has(this.opts.city));
-      }
-      setPageIndex(page: number) { this.page = page; }
-      search(_: string, callback: Function) {
-        calls.push(this.opts.city);
-        callback('complete', { poiList: { count: 200, pois: this.records(['root']) } });
-      }
-      searchInBounds(_: string, bounds: Point[], callback: Function) {
-        boundsQueries++;
-        callback('complete', { poiList: { count: 76, pois: this.records(bounds.flat()) } });
-      }
-      records(key: (string | number)[]) {
-        const { route, stop, point: [lng, lat] } = cases.find(c => c.district === this.opts.city)!;
-        const start = (this.page - 1) * 25;
-        return Array.from({ length: start === 75 ? 1 : 25 }, (_, i) => ({
-          id: [this.opts.city, ...key, start + i].join(':'), name: stop, location: { lng, lat },
-          address: key[0] !== 'root' && start + i === 75 ? route : '',
-        }));
-      }
-    },
-    LineSearch: class {
-      private page = 1;
-      setPageIndex(page: number) { this.page = page; }
-      search(_: string, callback: Function) {
-        lineQueries++;
-        const start = (this.page - 1) * 20;
-        callback('complete', { count: 44, lineInfo: Array.from({ length: Math.min(20, 44 - start) }, (_, i) => ({
-          id: String(start + i), name: start + i >= 42 ? `449路(方向${i})` : `449快速${i}`, path: [[116, 39], [116.1, 39.1]],
-        })) });
-      }
-    },
-  };
-  const started = performance.now();
-  const result = await discoverCityStops(services, '北京市', () => false, () => false);
-  assert.equal(result.complete, true);
-  assert.equal(result.pois.length, 987);
-  assert.deepEqual(calls, cases.map(c => c.district));
-  assert.equal(boundsQueries, 48);
-  assert.deepEqual(new Set(result.pois.map(poi => poi.address).filter(Boolean)), new Set(cases.map(c => c.route)));
-  const lineResult = await searchCityLine(services, '北京市', '449路', () => false, () => false);
-  assert.equal(lineResult.complete, true);
-  assert.equal(lineResult.lines.length, 44);
-  assert.equal(lineResult.lines.filter(l => lineBaseIdentity(l.name) === '449').length, 2);
-  assert.equal(lineQueries, 3);
-  assert.equal(districtQueries + calls.length + boundsQueries + lineQueries, 58);
-  t.diagnostic(`987 POIs, 44 directions, 58 mocked provider calls in ${(performance.now() - started).toFixed(1)} ms`);
-  const focused = await discoverCityStops(services, '北京市', () => false, () => false, {
-    maxRequests: 1, preferredScope: cases[0].district, focusBounds: [116.27, 40.02, 116.3, 40.05],
-  });
-  assert.equal(focused.complete, false);
-  assert.equal(focused.pois.length, 25);
-  assert.ok(focused.pois.every(poi => poi.searchScope === cases[0].district));
-
-});
 
 test('citywide results from before partitioned discovery cannot suppress a new scan', () => {
   const bounds = { minLng: 116, minLat: 39, maxLng: 117, maxLat: 40 };

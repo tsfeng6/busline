@@ -17,7 +17,3 @@ export function cityUpdateStoreConfig(env: NodeJS.ProcessEnv, token: string) {
     enabled: true,
   };
 }
-
-export function requireAmapServiceKey(key: string, message: string) {
-  if (!key) throw Error(message);
-}
