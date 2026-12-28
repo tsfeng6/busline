@@ -48,9 +48,10 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
   const updateTileRequests = useRef<(() => void) | undefined>(undefined);
   useEffect(() => { repaint.current?.(); }, [style.editorPage, style.stationMode, style.thick, style.subdued, style.blocked, style.stationLineStats, style.lineColorMode, style.visibleCategories]);
   const timelineEnabled = style.timelineMinute !== undefined;
+  const customStyleEnabled = style.lineColorMode === 'single' || Boolean(style.visibleCategories);
   const timelineFrame = style.timelineMinute === undefined ? undefined : Math.round(style.timelineMinute / 5) * 5;
   useEffect(() => { repaint.current?.(); }, [timelineFrame]);
-  useEffect(() => { updateTileRequests.current?.(); }, [style.suspendNeighborPrefetch, timelineEnabled]);
+  useEffect(() => { updateTileRequests.current?.(); }, [style.suspendNeighborPrefetch, timelineEnabled, customStyleEnabled]);
 
   useEffect(() => {
     const AMap = window.AMap;
@@ -64,7 +65,8 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
     let loadingIndex = false;
     function startIfNeeded() {
       if (controller.signal.aborted || loadingIndex) return;
-      if (options.current.timelineMinute === undefined && map.getZoom() < CITY_DETAIL_ZOOM) return;
+      const customStyle = options.current.lineColorMode === 'single' || Boolean(options.current.visibleCategories);
+      if (options.current.timelineMinute === undefined && !customStyle && map.getZoom() < CITY_DETAIL_ZOOM) return;
       loadingIndex = true;
       void loadLayer().finally(() => { loadingIndex = false; });
     }
@@ -132,9 +134,14 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
         const sw = b?.getSouthWest(), ne = b?.getNorthEast();
         if (sw && ne) return [sw.lng, sw.lat, ne.lng, ne.lat];
       }
+      function wantsOverviewVector() {
+        return options.current.timelineMinute !== undefined
+          || options.current.lineColorMode === 'single'
+          || Boolean(options.current.visibleCategories);
+      }
       function tileLevel() {
         const zoom = map.getZoom();
-        return options.current.timelineMinute === undefined ? transitLevel(zoom) : timelineTransitLevel(zoom, hasOverviewTiles);
+        return wantsOverviewVector() ? timelineTransitLevel(zoom, hasOverviewTiles) : transitLevel(zoom);
       }
       function visibleCells() {
         const b = bounds(), z = tileLevel();
@@ -142,7 +149,7 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
       }
       function sources(cells = visibleCells()) {
         return cells.flatMap(cell => {
-          const source = transitTileSource(cell, indexed, key => cache.has(key), options.current.timelineMinute !== undefined);
+          const source = transitTileSource(cell, indexed, key => cache.has(key), wantsOverviewVector());
           const data = source && cache.get(tileKey(source));
           return source && data ? [{ cell, source, data }] : [];
         });
@@ -164,7 +171,9 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
         const settings = options.current;
         const { editorPage } = settings;
         const timelineMinute = settings.timelineMinute;
-        if (timelineMinute === undefined && map.getZoom() < CITY_DETAIL_ZOOM && (!interacting || !canvas.width)) {
+        const overviewVector = wantsOverviewVector() && hasOverviewTiles;
+        const minVectorZoom = overviewVector ? TIMELINE_OVERVIEW_ZOOM : CITY_DETAIL_ZOOM;
+        if (timelineMinute === undefined && map.getZoom() < minVectorZoom && (!interacting || !canvas.width)) {
           if (canvas.width) {
             canvas.width = canvas.height = 0;
             visibleStops = [];
@@ -246,7 +255,7 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
         const stationPaths = new Map<string, Path2D>();
         const stationRadius = editorPage ? TRANSIT_STOP_RADIUS : transitStationStyle(zoom).radius;
         const strokeWidth = transitStrokeWidth(zoom, map.getZooms?.()?.[1] ?? 20, settings.thick);
-        const details = !interacting && settings.stationMode === 'detail' && timelineMinute === undefined && (editorPage || !settings.subdued)
+        const details = !interacting && zoom >= CITY_DETAIL_ZOOM && settings.stationMode === 'detail' && timelineMinute === undefined && (editorPage || !settings.subdued)
           ? createTransitDetails(context, width, height, zoom, editorPage) : undefined;
         const cells = visibleCells();
         const tiles = sources(cells);
@@ -342,7 +351,7 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
             context.strokeStyle = '#346DB3';
           }
           context.restore();
-          if (timelineMinute !== undefined || settings.stationMode === 'none') continue;
+          if (timelineMinute !== undefined || settings.stationMode === 'none' || zoom < CITY_DETAIL_ZOOM) continue;
           const dx = east.x - origin.x, dy = east.y - origin.y;
           const sx = south.x - origin.x, sy = south.y - origin.y;
           if (details) {

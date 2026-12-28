@@ -6,18 +6,25 @@ import { loadPublishedOverview } from '../utils/publishedTransit';
 const EMPTY_TILE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const OVERVIEW_OPACITY = .8;
 
-export const CityOverviewLayer = memo(function CityOverviewLayer({ map, enabled, detailReady, subdued = false }: { map: any; enabled: boolean; detailReady: boolean; subdued?: boolean }) {
+export const CityOverviewLayer = memo(function CityOverviewLayer({ map, enabled, detailReady, subdued = false, customStyle = false, filtered = false }: {
+  map: any; enabled: boolean; detailReady: boolean; subdued?: boolean; customStyle?: boolean; filtered?: boolean;
+}) {
   const layerRef = useRef<any>(null);
   const opacity = useRef(OVERVIEW_OPACITY);
   const detail = useRef(detailReady);
+  const customRef = useRef(customStyle);
+  const filteredRef = useRef(filtered);
   const target = subdued ? .2 : OVERVIEW_OPACITY;
   const overviewOpacity = useRef(target);
   overviewOpacity.current = target;
   detail.current = detailReady;
+  customRef.current = customStyle;
+  filteredRef.current = filtered;
   useEffect(() => {
     const layer = layerRef.current;
     if (!layer) return;
-    const hideForDetail = detailReady && (map?.getZoom?.() ?? 0) >= CITY_DETAIL_ZOOM;
+    const zoom = map?.getZoom?.() ?? 0;
+    const hideForDetail = filtered || (detailReady && (customStyle ? zoom >= 9 : zoom >= CITY_DETAIL_ZOOM));
     if (!hideForDetail) {
       opacity.current = target;
       layer.show?.();
@@ -36,7 +43,7 @@ export const CityOverviewLayer = memo(function CityOverviewLayer({ map, enabled,
     };
     frame = requestAnimationFrame(fade);
     return () => cancelAnimationFrame(frame);
-  }, [detailReady, map, enabled, target]);
+  }, [detailReady, map, enabled, target, customStyle, filtered]);
   useEffect(() => {
     const AMap = window.AMap;
     if (!map || !enabled || !AMap?.TileLayer) return;
@@ -44,7 +51,8 @@ export const CityOverviewLayer = memo(function CityOverviewLayer({ map, enabled,
     let layer: any;
     const syncZoomVisibility = () => {
       if (!layer || disposed) return;
-      if ((map.getZoom?.() ?? 0) < CITY_DETAIL_ZOOM && opacity.current === 0) {
+      const minZoom = customRef.current ? 9 : CITY_DETAIL_ZOOM;
+      if (!filteredRef.current && (map.getZoom?.() ?? 0) < minZoom && opacity.current === 0) {
         opacity.current = overviewOpacity.current;
         layer.show?.();
         layer.setOpacity(opacity.current);
