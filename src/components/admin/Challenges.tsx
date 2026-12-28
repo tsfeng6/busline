@@ -1,10 +1,7 @@
 import { isDrawing, drawingPass, challengeNames as gameNames } from '../../utils/provinceChallenge';
 import { CommunityChallengeReview } from './CommunityChallengeReview';
 import { DailyPlanner } from './DailyPlanner';
-import { WeeklyPlanner } from './WeeklyPlanner';
-import { weeklyDefaults } from '../../utils/weeklyPlanner';
 import {lobbyLabels} from '../../utils/lobbyGroups';
-import {ChallengeLabels} from './ChallengeLabels';
 import {ChallengeLibrary,libraryRequest,type Entry} from './ChallengeLibrary';
 import {ChallengeScope} from './ChallengeScope';
 import {validScope} from '../../utils/challengeScope';
@@ -21,7 +18,7 @@ import {
   startingTags,
   cover,
   freshDesign,
-  validChallenge, weeklyConflict, challengeWeekStart,
+  validChallenge,
   challengeProvinces,
   type Design,
   type Policy,
@@ -68,8 +65,7 @@ export function AdminChallenges() {
     }
   }
   const [draft, edit] = useState<Challenge>();
-  const [week,setWeek] = useState(() => challengeWeekStart(Date.now()));
-  const [section,show]=useState<'daily'|'weekly'|'community'|'published'|'draft'|'template'>('published');
+  const [section,show]=useState<'daily'|'community'|'published'|'draft'|'template'>('published');
   const [entry,selectEntry]=useState<Entry>();
   const [saved,markSaved]=useState<Challenge>();
   const [message,notify]=useState('');
@@ -80,8 +76,8 @@ export function AdminChallenges() {
   const [tab, setTab] = useState(0);
   const current = items.find((c) => c.id === draft?.id);
   const locked = !!current && phase(current, now) !== '未开始';
-  function open(c?: Challenge, options: {copy?: boolean; source?: Entry; plannedWeek?: number} = {}) {
-    const {copy, source, plannedWeek} = options;
+  function open(c?: Challenge, options: {copy?: boolean; source?: Entry} = {}) {
+    const {copy, source} = options;
     const reuse = copy && source;
     selectEntry(reuse?undefined:source);
     setCheck(undefined);
@@ -95,18 +91,19 @@ export function AdminChallenges() {
       province: provinces[0],
       ended: false,
       start: Date.parse(localDate(0) + '+08:00'),
-      end: Date.parse(localDate(7) + '+08:00'),
+      end: Date.parse(localDate(30) + '+08:00'),
     };
+    const normalizedLabels = lobbyLabels(c?.labels);
+    const categoryLabel = normalizedLabels.includes('月度挑战') ? '月度挑战' : '社区挑战';
     const initial:Challenge={
       ...base,
       ...c,
-      labels: lobbyLabels(c?.labels),
+      labels: [categoryLabel],
       provinces,
       design: c?.design ?? { ...freshDesign(), colors: c?.legacyColors ?? freshDesign().colors },
       ...(copy ? { id: '', name: (c!.name + ' 副本').slice(0, 48), ended: false, start: base.start, end: base.end } : {}),
       ...(reuse&&source?.kind==='template'?{name:source.config.name}:{}),
     };
-    if (plannedWeek !== undefined) Object.assign(initial, weeklyDefaults(plannedWeek, Date.now(), c));
     edit(initial);
     markSaved(initial);
     setError('');
@@ -134,18 +131,14 @@ export function AdminChallenges() {
           </button>
         </header>
         <nav className="flex flex-wrap gap-2" aria-label="挑战分类">
-          {(['published','community','daily','weekly','draft','template'] as const).map((key,i)=>
+          {(['published','community','daily','draft','template'] as const).map((key,i)=>
             <button key={key} className={chip(section===key)} aria-pressed={section===key} onClick={()=>{show(key);setError('')}}>
-              {['已发布','社区管理','每日排期','周度排期','我的草稿','我的模板'][i]}
+              {['已发布','社区管理','每日排期','我的草稿','我的模板'][i]}
             </button>)}
         </nav>
         {section==='community'?<>{notice}<CommunityChallengeReview busy={busy||loadFailed} onRefresh={()=>{
           void routeEditRequest<List>('/challenges').then(r=>{setItems(r.challenges);setNow(Date.now());}).catch(()=>{});
-        }}/></>:section==='daily'?<>{notice}<DailyPlanner items={items} now={now} busy={busy||loadFailed} update={update}/></>:section==='weekly'?<>
-          {notice}
-          <WeeklyPlanner items={items} now={now} busy={busy||loadFailed} week={week} jump={setWeek}
-            arrange={(start,source)=>open(source,{plannedWeek:start})} manage={c=>open(c)} />
-        </>:section!=='published'?<ChallengeLibrary kind={section} open={(source,reuse)=>open(source.config,{copy:reuse,source})}/>:<>
+        }}/></>:section==='daily'?<>{notice}<DailyPlanner items={items} now={now} busy={busy||loadFailed} update={update}/></>:section!=='published'?<ChallengeLibrary kind={section} open={(source,reuse)=>open(source.config,{copy:reuse,source})}/>:<>
         <div className="flex flex-wrap items-center gap-2">
           {statuses.map((x) => (
             <button key={x} className={chip(filter === x)} onClick={() => setFilter(x)}>
@@ -260,10 +253,6 @@ export function AdminChallenges() {
     if (!draft) return;
     if(d.scope&&!validScope(d.scope,challengeCities({...draft,design:undefined})))return setError('请检查题库范围、线路特征、上下限和名单冲突。');
     if (!validChallenge(draft)) return setError('请检查名称、日期、地区、倍率和阶段起始题号。阶段须递增且不能超过总题数。');
-    if (!current?.labels?.includes('周度挑战') || current.start !== draft.start) {
-      const conflict = weeklyConflict(draft, items, current?.id);
-      if (conflict) return setError('该周已有周度挑战「' + conflict.name + '」，请选择其他开赛周。');
-    }
     if(!locked && check?.draft!==draft){
       const controller=new AbortController();
       const report=(message:string)=>{if(!controller.signal.aborted)setCheck({draft,message,controller})};
@@ -278,8 +267,7 @@ export function AdminChallenges() {
     }
     if (await update(current ? 'edit' : 'create', current?.id, draft)) {
       edit(undefined);
-      if (section==='weekly' && draft.labels?.includes('周度挑战')) setWeek(challengeWeekStart(draft.start));
-      else show('published');
+      show('published');
       search('');
       setFilter('全部');
     }
@@ -339,8 +327,36 @@ export function AdminChallenges() {
                 />
               </label>
 
-              <ChallengeLabels key={draft.id} items={items} values={draft.labels??[]} change={labels=>edit({...draft,labels})}/>
-              {draft.labels?.includes('周度挑战') && <p className="text-sm text-slate-600">每周限一场，按开赛时间归周（北京时间周一 00:00 起）。</p>}
+              <label className="grid gap-2">
+                <span>挑战简介（选填，不超过 200 字 · {(draft.description ?? '').length}/200）</span>
+                <textarea
+                  className={input + ' resize-none'}
+                  rows={2}
+                  maxLength={200}
+                  value={draft.description ?? ''}
+                  placeholder="简单介绍挑战特色、难度或范围…"
+                  onChange={(e) => edit({ ...draft, description: e.target.value })}
+                />
+              </label>
+
+              <div className="space-y-2">
+                <strong>所属分区（限时无限题）</strong>
+                <div className="flex flex-wrap gap-2">
+                  {(['月度挑战', '社区挑战'] as const).map((cat) => {
+                    const active = draft.labels?.includes(cat);
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        className={chip(Boolean(active))}
+                        onClick={() => edit({ ...draft, labels: [cat], permanent: cat === '社区挑战' })}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               <div className="space-y-2">
                 <strong>封面渐变</strong>
                 <div className="flex flex-wrap items-center gap-3">

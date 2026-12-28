@@ -11,7 +11,6 @@ import {
   challengeScore,
   validChallenge,
   validSettings,
-  weeklyConflict,
   type Challenge,
   type CommunitySubmission,
   type CommunitySubmissionKind,
@@ -103,10 +102,6 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
       .all()
       .map((row) => JSON.parse(String(row.config))),
   });
-  const checkWeek = (next: Challenge, excludeId?: string) => {
-    const conflict = weeklyConflict(next, list().challenges, excludeId);
-    if (conflict) throw fail(409, '该周已有周度挑战「' + conflict.name + '」，请选择其他开赛周。');
-  };
   router.get('/challenges', (_req, res) => res.set('Cache-Control', 'no-store').json(list()));
   router.get(
     '/challenges/community/mine',
@@ -133,17 +128,19 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
 
       if (kind === 'daily') {
         const planInput = req.body?.dailyPlan ?? req.body?.config ?? req.body;
+        const description = typeof planInput?.description === 'string' ? planInput.description.trim().slice(0, 200) : undefined;
         const placeholderPlan: DailyPlan = {
           date: '2099-01-01',
           city: typeof planInput?.city === 'string' ? planInput.city : '',
           picks: Array.isArray(planInput?.picks) ? planInput.picks : [],
+          description: description || undefined,
         };
         const previewConfig = dailyConfig(placeholderPlan, now);
         // Validate that all 5 selected routes/stops resolve cleanly against published data.
         await dailyPaper(baseline, placeholderPlan);
         const storedPayload = {
           config: { ...previewConfig, id, communityAuthor: authorName },
-          dailyPlan: { city: placeholderPlan.city, picks: placeholderPlan.picks },
+          dailyPlan: { city: placeholderPlan.city, picks: placeholderPlan.picks, description: description || undefined },
         };
         db.prepare(
           `INSERT INTO community_challenge_submissions (id, kind, author_id, author_name, config, status, created_at)
@@ -160,9 +157,11 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
       if (!raw || typeof raw !== 'object') throw fail(400, '请填写完整的挑战设置。');
       const provinces = challengeProvinces(raw);
       const targetLabel = kind === 'monthly' ? '月度挑战' : '社区挑战';
+      const description = typeof raw.description === 'string' && raw.description.trim() ? raw.description.trim().slice(0, 200) : undefined;
       const candidate: Challenge = {
         id: 'community-draft',
         name: typeof raw.name === 'string' ? raw.name.trim() : '',
+        description,
         type: 'province',
         province: provinces[0] ?? '',
         provinces,
@@ -235,7 +234,7 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
           if (existing && !existing.deleted) continue;
           const generated = await randomDailyPlan(baseline, undefined, usedCities);
           const plan: DailyPlan = { date, city: generated.city, picks: generated.picks };
-          const daily = dailyConfig(plan);
+          const daily: Challenge = { ...dailyConfig(plan), communityAuthor: 'TsFeng' };
           if (daily.end <= Date.now()) continue;
           const paper = await dailyPaper(baseline, plan);
           db.exec('BEGIN IMMEDIATE');
@@ -256,7 +255,7 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
         return res.json({ ...list(), created });
       }
       if (action==='dailyPublish') {
-        const daily=dailyConfig(config);
+        const daily: Challenge = { ...dailyConfig(config), communityAuthor: user.nickname || 'TsFeng' };
         const check=()=>{
           const existing=db.prepare('SELECT id,deleted FROM province_challenges WHERE id=?').get(daily.id);
           if (existing && (daily.start<=Date.now() || (!existing.deleted && id!==daily.id)))
@@ -289,7 +288,12 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
         if (sub.kind === 'daily') {
           if (!sub.dailyPlan) throw fail(400, '每日挑战投稿内容不完整。');
           const date = typeof config?.date === 'string' ? config.date.trim() : '';
-          const plan: DailyPlan = { date, city: sub.dailyPlan.city, picks: sub.dailyPlan.picks };
+          const plan: DailyPlan = {
+            date,
+            city: sub.dailyPlan.city,
+            picks: sub.dailyPlan.picks,
+            description: sub.config.description,
+          };
           const daily: Challenge = { ...dailyConfig(plan, now), communityAuthor: sub.authorName };
           const checkDaily = () => {
             const existing = db.prepare('SELECT id, deleted FROM province_challenges WHERE id=?').get(daily.id);
@@ -427,6 +431,9 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
         const next: Challenge = {
           id: randomUUID(),
           name: name.trim(),
+          description: typeof config.description === 'string' && config.description.trim() ? config.description.trim().slice(0, 200) : undefined,
+          communityAuthor: user.nickname || 'TsFeng',
+          permanent: config.permanent,
           design: config.design,
           labels: config.labels,
           type,
@@ -440,7 +447,6 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
         const source = req.body.draft;
         db.exec('SAVEPOINT publish_challenge');
         try {
-          checkWeek(next);
           if (source) library.remove(user.id,source.id,source.revision,'draft');
           db.prepare('INSERT INTO province_challenges(id,config) VALUES(?,?)').run(next.id, JSON.stringify(next));
           db.exec('RELEASE publish_challenge');
@@ -457,10 +463,11 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
           db.prepare('UPDATE province_challenges SET deleted=1 WHERE id=?').run(id);
         } else {
           if (action === 'edit') {
-            const previousStart = current.start;
-            const wasWeekly = current.labels?.includes('周度挑战');
             if (!validChallenge(config)) throw fail(400, '请检查挑战设置。');
             if (config.labels !== undefined) current.labels = config.labels;
+            current.description = typeof config.description === 'string' && config.description.trim()
+              ? config.description.trim().slice(0, 200)
+              : undefined;
             if (
               current.start <= Date.now() ||
               current.ended ||
@@ -475,7 +482,6 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
               const provinces = challengeProvinces(config);
               Object.assign(current, { name: name.trim(), type, modes, start, end, design, provinces, province: provinces[0] });
             }
-            if (!wasWeekly || previousStart !== current.start) checkWeek(current, id);
           } else if (action === 'end') current.ended = true;
           else if (action === 'rename' && typeof config?.name === 'string') current.name = config.name.trim();
           else throw fail(400, '无效操作。');

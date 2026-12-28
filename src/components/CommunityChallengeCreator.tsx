@@ -84,6 +84,7 @@ export function CommunityChallengeCreator({ catalog, onBack }: Props) {
   const [draft, setDraft] = useState<Challenge>(makeInitialDraft);
   const [dailyCities, setDailyCities] = useState<string[]>([]);
   const [dailyCity, setDailyCity] = useState('');
+  const [dailyDesc, setDailyDesc] = useState('');
   const [dailyFields, setDailyFields] = useState<DailyField[]>(blankDailyFields);
   const [submissions, setSubmissions] = useState<CommunitySubmission[]>([]);
   const [loadingMine, setLoadingMine] = useState(false);
@@ -156,10 +157,12 @@ export function CommunityChallengeCreator({ catalog, onBack }: Props) {
           dailyPlan: {
             city: dailyCity,
             picks: dailyFields.map((f) => f.pick),
+            description: dailyDesc.trim() || undefined,
           },
         },
       });
       setDailyCity('');
+      setDailyDesc('');
       setDailyFields(blankDailyFields());
       setNotice('已提交每日挑战投稿！管理员审核并安排上线日期后将自动发布。');
       setTab('mine');
@@ -282,29 +285,52 @@ export function CommunityChallengeCreator({ catalog, onBack }: Props) {
 
         {tab === 'create' ? (
           <div className="space-y-5">
-            {/* 3-way submission type selector */}
-            <div className="grid gap-2.5 sm:grid-cols-3">
-              {(['community', 'daily', 'monthly'] as const).map((itemKind) => {
-                const active = kind === itemKind;
-                return (
-                  <button
-                    key={itemKind}
-                    type="button"
-                    onClick={() => { setKind(itemKind); setError(''); setNotice(''); }}
-                    className={`rounded-2xl p-3.5 text-left transition border ${
-                      active
-                        ? 'border-[#2b5fa3] bg-white shadow-sm ring-2 ring-[#2b5fa3]/15'
-                        : 'border-white/70 bg-white/60 hover:bg-white/90'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-black text-[#162743]">{KIND_META[itemKind].label}</span>
-                      {active && <span className="h-2 w-2 rounded-full bg-[#2b5fa3]" />}
-                    </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{KIND_META[itemKind].desc}</p>
-                  </button>
-                );
-              })}
+            {/* Clear 2-category separation: 固定 5 题 vs 限时无限题 */}
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="rounded-2xl bg-white/55 border border-white/80 p-3 space-y-2">
+                <div className="text-[11px] font-black uppercase tracking-wider text-indigo-700">固定五道题</div>
+                <button
+                  type="button"
+                  onClick={() => { setKind('daily'); setError(''); setNotice(''); }}
+                  className={`w-full rounded-xl p-3 text-left transition border ${
+                    kind === 'daily'
+                      ? 'border-[#2b5fa3] bg-white shadow-sm ring-2 ring-[#2b5fa3]/15'
+                      : 'border-white/70 bg-white/70 hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-black text-[#162743]">{KIND_META.daily.label}</span>
+                    {kind === 'daily' && <span className="h-2 w-2 rounded-full bg-[#2b5fa3]" />}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{KIND_META.daily.desc}</p>
+                </button>
+              </div>
+              <div className="rounded-2xl bg-white/55 border border-white/80 p-3 space-y-2">
+                <div className="text-[11px] font-black uppercase tracking-wider text-[#204f82]">限时无限题</div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(['community', 'monthly'] as const).map((itemKind) => {
+                    const active = kind === itemKind;
+                    return (
+                      <button
+                        key={itemKind}
+                        type="button"
+                        onClick={() => { setKind(itemKind); setError(''); setNotice(''); }}
+                        className={`rounded-xl p-3 text-left transition border ${
+                          active
+                            ? 'border-[#2b5fa3] bg-white shadow-sm ring-2 ring-[#2b5fa3]/15'
+                            : 'border-white/70 bg-white/70 hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-black text-[#162743]">{KIND_META[itemKind].label}</span>
+                          {active && <span className="h-2 w-2 rounded-full bg-[#2b5fa3]" />}
+                        </div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{KIND_META[itemKind].desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {kind === 'daily' ? (
@@ -375,6 +401,18 @@ export function CommunityChallengeCreator({ catalog, onBack }: Props) {
                     );
                   })}
                 </div>
+
+                <label className="grid gap-1.5 text-xs font-bold text-slate-700">
+                  <span>挑战简介（选填，不超过 200 字 · {dailyDesc.length}/200）</span>
+                  <textarea
+                    rows={2}
+                    maxLength={200}
+                    placeholder="简单介绍一下这期每日挑战的出题思路或城市特色…"
+                    value={dailyDesc}
+                    onChange={(e) => setDailyDesc(e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-[#162743] outline-none focus:border-[#2b5fa3] resize-none"
+                  />
+                </label>
 
                 <div className="flex items-center justify-end gap-3 pt-2">
                   <button
@@ -452,6 +490,18 @@ export function CommunityChallengeCreator({ catalog, onBack }: Props) {
                       value={draft.name}
                       onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
                       className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-[#162743] outline-none focus:border-[#2b5fa3]"
+                    />
+                  </label>
+
+                  <label className="grid gap-1.5 text-xs font-bold text-slate-700">
+                    <span>挑战简介（选填，不超过 200 字 · {(draft.description ?? '').length}/200）</span>
+                    <textarea
+                      rows={2}
+                      maxLength={200}
+                      placeholder="简单介绍这套挑战的玩法特色、难度或覆盖范围…"
+                      value={draft.description ?? ''}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
+                      className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-[#162743] outline-none focus:border-[#2b5fa3] resize-none"
                     />
                   </label>
 
@@ -576,7 +626,19 @@ export function CommunityChallengeCreator({ catalog, onBack }: Props) {
                     </div>
                   </details>
 
-                  <div className="flex items-center justify-end gap-3 pt-2">
+                  <label className="grid gap-1.5 text-xs font-bold text-slate-700">
+                  <span>挑战简介（选填，不超过 200 字 · {dailyDesc.length}/200）</span>
+                  <textarea
+                    rows={2}
+                    maxLength={200}
+                    placeholder="简单介绍一下这期每日挑战的出题思路或城市特色…"
+                    value={dailyDesc}
+                    onChange={(e) => setDailyDesc(e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-[#162743] outline-none focus:border-[#2b5fa3] resize-none"
+                  />
+                </label>
+
+                <div className="flex items-center justify-end gap-3 pt-2">
                     <button
                       type="button"
                       onClick={onBack}

@@ -273,6 +273,11 @@ export function CommunityChallengeReview({ busy: parentBusy, onRefresh }: Props)
                     {sub.reviewedAt ? ` · 审核于 ${dateText(sub.reviewedAt)}` : ''}
                     {sub.reviewNote ? ` · 备注：${sub.reviewNote}` : ''}
                   </p>
+                  {sub.config.description && (
+                    <p className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 border border-slate-200/70">
+                      简介：{sub.config.description}
+                    </p>
+                  )}
                 </div>
 
                 {/* Quick management actions for processed records */}

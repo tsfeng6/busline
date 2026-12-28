@@ -70,7 +70,8 @@ function Card({item:c,clock,catalog,select,hero=false,index}:Pick<GridProps,'clo
   const style = {'--card-fill': fill, '--card-ink': cardInk(fill)} as CSSProperties;
   const prefixes=prefixText(c);
   const longTerm=c.permanent || (c.end-c.start>365*86400000);
-  const timing=open?(longTerm?(c.communityAuthor?`社区 · ${c.communityAuthor}`:'长期开放'):dateText(c.end).slice(5)+' 截止'):status==='未开始'?dateText(c.start).slice(5)+' 开始':'已结束';
+  const author=c.communityAuthor ? `出题：${c.communityAuthor}` : '';
+  const timing=open?(longTerm?(author||'长期开放'):dateText(c.end).slice(5)+' 截止'+(hero&&author?` · ${author}`:'')):status==='未开始'?dateText(c.start).slice(5)+' 开始':'已结束';
   const percent=Math.max(0,Math.min(100,100*(clock-c.start)/Math.max(1,c.end-c.start)));
   const link=reduced?undefined:'challenge-';
   return <motion.article className={'lg-card'+(hero?' lg-week':'')+(!open?' lg-inactive':'')} style={style}
@@ -81,9 +82,9 @@ function Card({item:c,clock,catalog,select,hero=false,index}:Pick<GridProps,'clo
           allowedCities={c.dailyCity||c.design?.scope?challengeCities(c):undefined} variant="card" open compact
           featured={hero} districts={c.design?.scope?.districts}/>
       </motion.span>
-      {hero&&<span className="lg-kicker">{c.dailyCity?'每日挑战':'周度挑战'} {c.name.match(/^\d{2,4}W\d{1,2}\s+/i)?.[0]}</span>}
-      <strong title={c.name}>{hero?c.name.replace(/^\d{2,4}W\d{1,2}\s+/i,''):c.name}</strong>
-      {hero&&<span className="lg-modes">{c.modes.map(m=>gameNames[m]).join('、')}</span>}
+      {hero&&<span className="lg-kicker">{c.dailyCity?'每日挑战':'月度挑战'}</span>}
+      <strong title={c.name}>{c.name}</strong>
+      {hero&&<span className="lg-modes">{c.description || c.modes.map(m=>gameNames[m]).join('、')}</span>}
       {prefixes&&<span className="lg-prefix" title={prefixes}>限定前缀 · {prefixes}</span>}
       <span className="lg-action">
         {hero&&<span className="lg-play">{open?"立即挑战":"查看详情"} <ArrowUpRight size={16}/></span>}
@@ -92,7 +93,7 @@ function Card({item:c,clock,catalog,select,hero=false,index}:Pick<GridProps,'clo
       </span>
     </button>
     <button type="button" className="lg-board" onClick={()=>select(c.id,true)} aria-label={c.name+'完整排行榜'}>
-      {hero&&<span className="lg-week-title">{c.dailyCity?'今日':'本周'}前三名 <span>完整排行 ↗</span></span>}
+      {hero&&<span className="lg-week-title">{c.dailyCity?'今日':'本月'}前三名 <span>完整排行 ↗</span></span>}
       <Podium id={c.id}/>
     </button>
   </motion.article>
@@ -101,10 +102,10 @@ function Card({item:c,clock,catalog,select,hero=false,index}:Pick<GridProps,'clo
 export function LobbyGrid({items,catalog,clock,category,choose,search,setSearch,select,review,onCreateCommunity}:GridProps){
   const labels=[...new Set(items.flatMap(c=>lobbyLabels(c.labels)))];
   const filter=labels.includes(category)?category:'';
-  const {daily,weekly,groups,names}=groupChallenges(items,clock,filter,search);
+  const {daily,monthly,groups,names}=groupChallenges(items,clock,filter,search);
   const upcoming=groups.get('即将开始');
-  const featured=weekly??upcoming?.find(c=>c.labels?.includes('周度挑战'));
-  if(!weekly&&featured)groups.set('即将开始',upcoming!.filter(c=>c!==featured));
+  const featured=monthly??upcoming?.find(c=>lobbyLabels(c.labels).includes('月度挑战'));
+  if(!monthly&&featured)groups.set('即将开始',upcoming!.filter(c=>c!==featured));
   const history=!filter&&testChallenge.title.includes(search.trim());
   const card=(c:Challenge,i:number,hero=false)=><Card key={c.id} item={c} hero={hero} clock={clock} catalog={catalog} index={i} select={select}/>;
   const section=(label:string)=>{
@@ -117,35 +118,29 @@ export function LobbyGrid({items,catalog,clock,category,choose,search,setSearch,
       </button>}
     </div></section>;
   };
-  const split=names.includes("月度挑战")&&names.includes("专项挑战");
-  const other=labels.filter(x=>!categories.includes(x));
   return <div className="lg-hall">
     <div className="lg-featured">
       {daily?card(daily,0,true):!filter&&!search.trim()&&<article className="lg-card lg-week lg-pending">
         <div className="lg-enter"><span className="lg-kicker">每日挑战</span>
-          <strong>待出题</strong><span className="lg-modes">猜线路、猜站点、看通达度猜站点、记忆默绘、记忆手绘</span>
+          <strong>待出题</strong><span className="lg-modes">固定 5 题 · 猜线路、猜站点、看通达度猜站点、记忆默绘、记忆手绘</span>
         </div>
       </article>}
       {featured?card(featured,0,true):!filter&&!search.trim()&&<article className="lg-card lg-week lg-pending">
-        <div className="lg-enter"><span className="lg-kicker">周度挑战</span><strong>待排期</strong></div>
+        <div className="lg-enter"><span className="lg-kicker">月度挑战</span><strong>待排期</strong></div>
       </article>}
     </div>
     <div className="lg-tools">
       <h2>挑战分区</h2>
       {onCreateCommunity&&<button type="button" onClick={onCreateCommunity} className="inline-flex items-center gap-1 !bg-[#2b5fa3] !text-white hover:!bg-[#234f89]"><Plus size={14}/>发起 / 投稿挑战</button>}
       {review&&<button onClick={review}>复盘上局</button>}
-      <label><Search size={15}/><input aria-label="搜索挑战" type="search" value={search} placeholder="搜索挑战、地区或前缀" onChange={e=>setSearch(e.target.value)}/></label>
+      <label><Search size={15}/><input aria-label="搜索挑战" type="search" value={search} placeholder="搜索挑战、地区或投稿人" onChange={e=>setSearch(e.target.value)}/></label>
     </div>
     <nav aria-label="挑战类型" className="lg-filters">
       {['',...categories.filter(x=>labels.includes(x))].map(x=><button key={x} aria-pressed={filter===x} onClick={()=>choose(x)}>{x||'全部'}</button>)}
-      {!!other.length&&<select aria-label="更多分类" value={other.includes(filter)?filter:''} onChange={e=>choose(e.target.value)}>
-        <option value="">更多分类</option>{other.map(x=><option key={x}>{x}</option>)}
-      </select>}
     </nav>
-    <div className={'lg-sections'+(split?' lg-split':'')}>
-      {split && section('月度挑战')}
+    <div className="lg-sections">
       <div className="lg-rest">
-        {names.filter(name=>!split||name!=='月度挑战').map(section)}
+        {names.map(section)}
         {section('即将开始')}
         {section('历史档案')}
       </div>

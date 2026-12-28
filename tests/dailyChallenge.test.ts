@@ -111,7 +111,7 @@ test('dailyConfig and dailyPaper resolve all five fixed-mode picks and enforce v
   }
   const grouped = groupChallenges([cfg], now, '', '');
   assert.equal(grouped.daily?.id, cfg.id);
-  assert.equal(grouped.weekly, undefined);
+  assert.equal(grouped.monthly, undefined);
 
   // Scoring: 5 * 200 = 1000 max, distance-graded fill-in + existing drawing score + time bonus
   assert.equal(DAILY_QUESTION_MAX * 5, DAILY_MAX_SCORE);

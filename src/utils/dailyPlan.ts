@@ -20,7 +20,7 @@ export const DAILY_SPEED_MAX = 40;
 export const DAILY_SPEED_GRACE_MS = 15_000;
 
 export type DailyPick = Exclude<ServerSearchResult,{type:'city'}>;
-export type DailyPlan = {date:string;city:string;picks:DailyPick[]};
+export type DailyPlan = {date:string;city:string;picks:DailyPick[];description?:string};
 export type DailyQuestion = OfflineQuestion & {route?:MemoryRoute};
 export type DailyGradeResult = {
   score: number;

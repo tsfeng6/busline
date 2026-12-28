@@ -34,7 +34,10 @@ export function dailyConfig(plan:DailyPlan,now=Date.now()):Challenge {
       (i===1||i===2 ? pick.type!=='busstop'||!point(pick.location) : pick.type!=='busline'||typeof pick.id!=='string'||!pick.id))
       throw fail(400,'请从搜索结果选择第 '+(i+1)+' 题的答案。');
   });
-  return {id:'daily-'+date,name:city,type:'province',province,dailyCity:city,labels:['每日挑战'],modes:[...dailyModes],
+  const description = typeof plan?.description === 'string' && plan.description.trim()
+    ? plan.description.trim().slice(0, 200)
+    : undefined;
+  return {id:'daily-'+date,name:city,type:'province',province,dailyCity:city,description,labels:['每日挑战'],modes:[...dailyModes],
     start,end:start+86400000,ended:false,design:{...freshDesign(),limit:5,minutes:150,seconds:dailySeconds[0]}};
 }
 

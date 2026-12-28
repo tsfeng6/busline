@@ -204,8 +204,13 @@ function ChallengeSetup({
                   <div className="space-y-1">
                     <p className="text-xs font-semibold text-slate-500">
                       {provinceText} · {item.permanent || item.end - item.start > 365 * 86400000 ? '长期开放' : `${shortDate(item.end)} 截止`}
-                      {item.communityAuthor ? ` · 由 ${item.communityAuthor} 发起` : ''}
+                      {item.communityAuthor ? ` · 投稿人：${item.communityAuthor}` : ''}
                     </p>
+                    {item.description && (
+                      <p className="rounded-xl bg-white/70 px-3 py-2 text-xs leading-relaxed text-slate-700 border border-slate-200/60">
+                        {item.description}
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center gap-1.5">
                       {item.modes.map(m => (
                         <span key={m} className="py-0.5 mr-2 text-xs font-bold text-[#2b5fa3]">

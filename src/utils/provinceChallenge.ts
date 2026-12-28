@@ -15,6 +15,7 @@ export type Mode = (typeof modes)[number];
 export type Challenge = {
   dailyCity?: string;
   communityAuthor?: string;
+  description?: string;
   permanent?: boolean;
   labels?: string[];
   design?: Design;
@@ -91,6 +92,7 @@ export function validChallenge(c: Challenge) {
     typeof c.name === 'string' &&
     c.name.trim().length > 0 &&
     c.name.length <= 48 &&
+    (c.description === undefined || (typeof c.description === 'string' && c.description.length <= 200)) &&
     provinces.length > 0 &&
     provinces.length === rawList.length &&
     provinces.every((p) => Object.hasOwn(PROVINCE_CITIES, p)) &&
@@ -323,17 +325,4 @@ export function challengeScore(run: Run, correct: number) {
     total += count * stageAt(run.challenge, run, from).multiplier;
   }
   return Math.ceil(rounded(total));
-}
-
-// Monday 00:00 UTC+8. The week containing Jan 1, 1970 began on Dec 29.
-export const WEEK_MS = 7 * 86400000;
-export function challengeWeekStart(time: number) {
-  const offset = (72 + 8) * 3600000;
-  return Math.floor((time + offset) / WEEK_MS) * WEEK_MS - offset;
-}
-
-export function weeklyConflict(candidate: Pick<Challenge, 'start' | 'labels'>, items: Challenge[], excludeId?: string) {
-  if (!candidate.labels?.includes('周度挑战')) return;
-  return items.find(item => item.id !== excludeId && item.labels?.includes('周度挑战')
-    && challengeWeekStart(item.start) === challengeWeekStart(candidate.start));
 }
