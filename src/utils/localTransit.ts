@@ -6,7 +6,11 @@ export type CountySeat={name:string;city:string;center:Point;source:'government-
 export type PublishedCity={city:string;province:string;center:Point;bounds:[number,number,number,number];countySeats:CountySeat[];thumbnail?:string;lineDirections:number;capturedAt:string};
 const canonical=(name:string)=>name.replace(/市$/,'');
 export const routeName=(name:string)=>name.replace(/[（(].*$/,'').replace(/#\d+$/,'').trim();
-export function provinceForCity(city:string){return Object.entries(PROVINCE_CITIES).find(([,cities])=>cities.some(name=>canonical(name)===canonical(city)))?.[0]||'';}
+export function provinceForCity(city:string){
+ // Archived snapshots still carry the aggregate name. Keep it out of selectable cities.
+ if(city==='海南诸县')return '海南省';
+ return Object.entries(PROVINCE_CITIES).find(([,cities])=>cities.some(name=>canonical(name)===canonical(city)))?.[0]||'';
+}
 export function regularGameRoute(name:string){
  const label=routeName(name);
  // Games intentionally use familiar, ordinary bus services only.  Keep this

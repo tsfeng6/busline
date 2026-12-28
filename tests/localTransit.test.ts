@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { PROVINCE_CITIES } from '../src/data/provinceCities';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
@@ -308,4 +309,12 @@ test('saved station coverage follows every stop up to the requested transfer lay
     assert.deepEqual(reads, depth ? ['北京市', '廊坊市'] : ['北京市']);
     assert.equal(result.unavailable, false);
   }
+});
+
+test('Hainan lists individual counties while still resolving legacy snapshots', () => {
+ const cities = PROVINCE_CITIES['海南省'];
+ assert.ok(!cities.includes('海南诸县'));
+ for (const city of ['五指山市', '澄迈县', '陵水黎族自治县']) assert.ok(cities.includes(city));
+ assert.equal(provinceForCity('海南诸县'), '海南省');
+ assert.equal(provinceForCity('五指山'), '海南省');
 });
