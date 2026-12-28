@@ -46,6 +46,7 @@ import type { useCityDataState } from './useCityDataState';
 import type { useCityExplore } from './useCityExplore';
 import type { useMapPreferences } from './useMapPreferences';
 import type { useMapSearch } from './useMapSearch';
+import { useRouteHoverPreview } from './useRouteHoverPreview';
 import type { useRouteSelection } from './useRouteSelection';
 import type { useStationCoverage } from './useStationCoverage';
 
@@ -128,6 +129,7 @@ export interface MapOverlaysProps {
 
 export function MapOverlays({ layout, session, refs, features, account }: MapOverlaysProps) {
   const { blocked } = useMaintenance();
+  const { previewHoverRoute, clearHoverRoute } = useRouteHoverPreview(layout.mapInstance, refs.fetchedLinesCache);
   const {
     mapInstance,
     mapRef,
@@ -639,6 +641,8 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
             suspendNeighborPrefetch={routeSel.plannerPreloading}
             stationMode={editorPage ? 'detail' : prefs.stationMode}
             thick={lineThickness === 'thick'}
+            lineColorMode={editorPage ? 'category' : prefs.lineColorMode}
+            visibleCategories={editorPage ? null : prefs.visibleCategories}
             stationLineStats={cityData.stationLineStats}
             subdued={foregroundTransit || cityData.hasLocalRoutes}
             blocked={cityData.viewportLineBlocked}
@@ -1014,6 +1018,8 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           selectBuslineSearchResult={search.selectBuslineSearchResult}
           handleManualSearch={routeSel.handleManualSearch}
           onSelectPlatform={routeSel.handleSelectPlatform}
+          onHoverRoute={previewHoverRoute}
+          onLeaveRoute={clearHoverRoute}
         />
 
         {!editorPage && !routeSel.plannerMapMode && !isAnswering && !stationConnectivityCard && routeSel.routeFamily && (
@@ -1023,6 +1029,8 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
               family={routeSel.routeFamily}
               signedIn={Boolean(gameAccount)}
               onPreview={routeSel.previewRouteDirection}
+              onHoverRoute={previewHoverRoute}
+              onLeaveRoute={clearHoverRoute}
               renderStops={renderDirectionStops}
               onClose={routeSel.closeRouteCards}
               onBack={routeSel.selectedStop || routeSel.selectedSegmentLines ? routeSel.backFromRouteFamily : undefined}
@@ -1062,6 +1070,10 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           setMapMode={prefs.setMapMode}
           stationMode={prefs.stationMode}
           setStationMode={prefs.setStationMode}
+          lineColorMode={prefs.lineColorMode}
+          setLineColorMode={prefs.setLineColorMode}
+          visibleCategories={prefs.visibleCategories}
+          setVisibleCategories={prefs.setVisibleCategories}
           handleLocate={cityData.handleLocate}
         />
       </main>

@@ -31,6 +31,8 @@ type Options = {
   thick: boolean;
   stationLineStats: boolean;
   subdued: boolean;
+  lineColorMode?: 'category' | 'single';
+  visibleCategories?: BusCategory[] | null;
   suspendNeighborPrefetch?: boolean;
   timelineMinute?: number;
   onTimelineStats?: (stats: { active: number; total: number; overview: boolean }) => void;
@@ -44,7 +46,7 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
   options.current = style;
   const repaint = useRef<(() => void) | undefined>(undefined);
   const updateTileRequests = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => { repaint.current?.(); }, [style.editorPage, style.stationMode, style.thick, style.subdued, style.blocked, style.stationLineStats]);
+  useEffect(() => { repaint.current?.(); }, [style.editorPage, style.stationMode, style.thick, style.subdued, style.blocked, style.stationLineStats, style.lineColorMode, style.visibleCategories]);
   const timelineEnabled = style.timelineMinute !== undefined;
   const timelineFrame = style.timelineMinute === undefined ? undefined : Math.round(style.timelineMinute / 5) * 5;
   useEffect(() => { repaint.current?.(); }, [timelineFrame]);
@@ -316,19 +318,24 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
               routePaths.set(data, geometry);
             }
             const alphaScale = settings.subdued ? 0.28 : 1;
-            if (geometry.suspendedPath) {
+            const singleColor = settings.lineColorMode === 'single';
+            const allowedCategories = settings.visibleCategories ? new Set(settings.visibleCategories) : null;
+            if (geometry.suspendedPath && !allowedCategories) {
               context.globalAlpha = 0.50 * alphaScale;
               context.strokeStyle = '#94a3b8';
               context.stroke(geometry.suspendedPath);
             }
             for (const category of BUS_CATEGORY_DRAW_ORDER) {
+              if (allowedCategories && !allowedCategories.has(category)) continue;
               const bucket = geometry.categoryPaths[category];
               if (!bucket) continue;
               const style = BUS_CATEGORY_MAP_STYLES[category];
               // Slightly narrower top strokes leave the underlying corridor visible.
-              context.lineWidth = strokeWidth / scale * (1 - BUS_CATEGORY_DRAW_ORDER.indexOf(category) * .045);
-              context.globalAlpha = style.alpha * alphaScale;
-              context.strokeStyle = style.color;
+              context.lineWidth = singleColor
+                ? strokeWidth / scale
+                : strokeWidth / scale * (1 - BUS_CATEGORY_DRAW_ORDER.indexOf(category) * .045);
+              context.globalAlpha = (singleColor ? 0.85 : style.alpha) * alphaScale;
+              context.strokeStyle = singleColor ? '#346DB3' : style.color;
               context.stroke(bucket);
             }
             context.globalAlpha = settings.subdued ? .24 : .93;
@@ -339,8 +346,10 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
           const dx = east.x - origin.x, dy = east.y - origin.y;
           const sx = south.x - origin.x, sy = south.y - origin.y;
           if (details) {
+            const allowedCategories = settings.visibleCategories ? new Set(settings.visibleCategories) : null;
             for (const route of data.routes) {
               if (settings.blocked(route.name)) continue;
+              if (allowedCategories && (route.suspended || !allowedCategories.has(categoryFor(route)))) continue;
               details.addRoute(route, (u, v) => [
                 origin.x + (dx * u + sx * v) / EXTENT, origin.y + (dy * u + sy * v) / EXTENT,
               ], x, y, size);
@@ -509,8 +518,10 @@ export const ViewportTransitLayer = memo(function ViewportTransitLayer({ map, en
             const y = (py * dx - px * dy) * EXTENT / determinant;
             const tolerance = 7 * EXTENT / Math.hypot(dx, dy);
             if (x < -tolerance || y < -tolerance || x > EXTENT + tolerance || y > EXTENT + tolerance) continue;
+            const allowedCategories = options.current.visibleCategories ? new Set(options.current.visibleCategories) : null;
             for (const route of data.routes) {
               if (options.current.timelineMinute !== undefined && isLineOperating(route, 0) === null) continue;
+              if (allowedCategories && (route.suspended || !allowedCategories.has(categoryFor(route)))) continue;
               const paths = !options.current.editorPage && options.current.timelineMinute === undefined ? route.displayPaths ?? route.paths : route.paths;
               if (!options.current.blocked(route.name) && paths.some(path => pathNear(path, x, y, tolerance))) {
                 matches.set(`${route.city}\0${route.id || route.name}`, {

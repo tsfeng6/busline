@@ -9,13 +9,16 @@ import { OperatingHours } from '../../components/OperatingHours';
 import { RouteCommentsSection } from '../../components/RouteCommentsSection';
 import { RouteRatingSection } from '../../components/RouteRatingSection';
 import { directionKey, directionLabel, useRouteDirections } from '../../components/useRouteDirections';
+import type { RouteHoverTarget } from './useRouteHoverPreview';
 
 export type RouteFamily = { city: string; name: string; local: RouteDirection[]; initial?: BusLine };
 
-export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack, onEdit, onPreview, renderStops }: {
+export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack, onEdit, onPreview, onHoverRoute, onLeaveRoute, renderStops }: {
   family: RouteFamily; signedIn: boolean; onSignIn: () => void; onClose: () => void;
   onBack?: () => void;
   onPreview: (line: BusLine) => void;
+  onHoverRoute?: (target: RouteHoverTarget) => void;
+  onLeaveRoute?: () => void;
   renderStops: (line: BusLine) => ReactNode;
   onEdit?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
@@ -127,7 +130,20 @@ export function RouteFamilyWindow({ family, signedIn, onSignIn, onClose, onBack,
           {directions.map(direction => <button type="button" key={directionKey(direction)}
             className="editor-order workspace-control"
             aria-pressed={Boolean(current && directionKey(current) === directionKey(direction))}
+            onMouseEnter={() => {
+              if (current && directionKey(current) === directionKey(direction)) return;
+              const cached = loadedDetails.current.get(directionKey(direction));
+              onHoverRoute?.({ city: direction.city || family.city, id: direction.id, name: direction.name, line: cached });
+            }}
+            onMouseLeave={() => onLeaveRoute?.()}
+            onFocus={() => {
+              if (current && directionKey(current) === directionKey(direction)) return;
+              const cached = loadedDetails.current.get(directionKey(direction));
+              onHoverRoute?.({ city: direction.city || family.city, id: direction.id, name: direction.name, line: cached });
+            }}
+            onBlur={() => onLeaveRoute?.()}
             onClick={() => {
+              onLeaveRoute?.();
               setTab('stops');
               if (current && directionKey(current) === directionKey(direction) && !detailError) return;
               setDetail(undefined); setDetailError(''); setSelected({ ...direction });

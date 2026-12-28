@@ -9,6 +9,7 @@ import type { BuslineSearchResult } from '../../utils/buslineSearch';
 import type { Point } from '../../utils/localTransit';
 import { getLatLng } from '../../utils/mapGeometry';
 import type { RouteFamily } from './RouteFamilyWindow';
+import type { RouteHoverTarget } from './useRouteHoverPreview';
 import { splitPlatformLines, type AddressLookup, type CoverageSelection, type MapSelectedStop, type RouteCardGroup } from './selectionCards';
 
 type Props = {
@@ -41,6 +42,8 @@ type Props = {
   selectBuslineSearchResult: (result: BuslineSearchResult) => Promise<void>;
   handleManualSearch: (query: { name: string; type: 'busline'; routeId?: string; sourceCity?: string }) => Promise<void>;
   onSelectPlatform: (key: string) => void;
+  onHoverRoute?: (target: RouteHoverTarget) => void;
+  onLeaveRoute?: () => void;
 };
 
 export function MapSelectionCard({
@@ -49,7 +52,7 @@ export function MapSelectionCard({
   isTerminalStation, selectedSegmentAddress, addressLookup, lookupSelectionLocation, clearPriorityCoverage,
   setConnectivityToast, setStationConnectivityCard, stationEditNotice, setRouteFamily, fetchedLinesCache,
   approvedUserLines, selectBuslineSearchResult, handleManualSearch,
-  onSelectPlatform,
+  onSelectPlatform, onHoverRoute, onLeaveRoute,
 }: Props) {
   const [overview, setOverview] = useState<Point | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -58,6 +61,9 @@ export function MapSelectionCard({
   const canShowOverview = Boolean(selectedStop?.platforms?.length && selectionPos);
   const isOverview = canShowOverview && overview === selectionPos;
   const split = canShowOverview && selectedStop && !isOverview ? splitPlatformLines(selectedStop, cardLineGroups) : undefined;
+  useEffect(() => {
+    if (!visible) onLeaveRoute?.();
+  }, [visible, onLeaveRoute]);
   useEffect(() => {
     if (!selectedPlatformKey || isOverview) return;
     const container = scrollRef.current, node = sectionRefs.current.get(selectedPlatformKey);
@@ -226,9 +232,15 @@ export function MapSelectionCard({
                           || saved || (route?.id ? route : fetchedLinesCache.current.get(line) || route);
                         const isUserSub = saved?.isUserSubmitted || fetchedLinesCache.current.get(line)?.isUserSubmitted
                           || approvedUserLines.some(userLine => userLine.name === line);
+                        const routeCity = saved?.city || route?.city || group.city || (selectedStop?.key?.startsWith('tile:') ? selectedStop.city : currentCity);
                         return <li key={key}>
                           <button type="button" className={`workspace-control flex min-h-12 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-m3-surface-container-high`}
+                            onMouseEnter={() => onHoverRoute?.({ city: routeCity, id: route?.id || saved?.id, name: line, line: saved })}
+                            onMouseLeave={() => onLeaveRoute?.()}
+                            onFocus={() => onHoverRoute?.({ city: routeCity, id: route?.id || saved?.id, name: line, line: saved })}
+                            onBlur={() => onLeaveRoute?.()}
                             onClick={() => {
+                              onLeaveRoute?.();
                               if (saved) {
                                 selectBuslineSearchResult({ type: 'busline', name: line, city: saved.city, line: saved });
                                 return;
