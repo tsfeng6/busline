@@ -633,8 +633,8 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
             enabled={!reviewing && !showMinigameModal && !explore.exploreCity}
             detailReady={routeSel.viewportDetailReady}
             subdued={foregroundTransit}
-            customStyle={!editorPage && (prefs.lineColorMode === 'single' || Boolean(prefs.visibleCategories))}
-            filtered={!editorPage && Boolean(prefs.visibleCategories)}
+            monochrome={!editorPage && prefs.lineColorMode === 'single'}
+            visibleCategories={editorPage ? null : prefs.visibleCategories}
           />
           <ViewportTransitLayer
             map={mapInstance}

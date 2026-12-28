@@ -142,7 +142,7 @@ export const MapControls = memo(function MapControls({
                   })}
                 </div>
                 <p className="text-[10px] leading-relaxed text-slate-400">
-                  单色模式与种类筛选支持城市全览至街区级实时生效。
+                  支持全国至街区全缩放级别实时生效。
                 </p>
               </div>
             </motion.div>

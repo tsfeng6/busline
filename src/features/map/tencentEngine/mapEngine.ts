@@ -884,6 +884,8 @@ class QqCustomTileLayer implements AMapTileLayer {
   private opacity = 1;
   private visible = true;
   private raf = 0;
+  private tintColor: string | null = null;
+  private categoryFilter: { palette: [number, number, number][]; allowed: boolean[]; tint?: [number, number, number] } | null = null;
 
   constructor(options: Record<string, unknown> = {}) {
     this.options = { ...options };
@@ -922,6 +924,17 @@ class QqCustomTileLayer implements AMapTileLayer {
   }
   show() { this.visible = true; this.canvas.style.display = ''; this.scheduleDraw(); }
   hide() { this.visible = false; this.canvas.style.display = 'none'; }
+  setTintColor(color: string | null) {
+    if (this.tintColor === color) return;
+    this.tintColor = color;
+    this.lastView = '';
+    this.scheduleDraw();
+  }
+  setCategoryFilter(filter: { palette: [number, number, number][]; allowed: boolean[]; tint?: [number, number, number] } | null) {
+    this.categoryFilter = filter;
+    this.lastView = '';
+    this.scheduleDraw();
+  }
   reload() { this.lastView = ''; this.cache.clear(); this.scheduleDraw(); }
   scheduleDraw() {
     if (!this.raf) this.raf = requestAnimationFrame(() => this.draw());
@@ -988,6 +1001,42 @@ class QqCustomTileLayer implements AMapTileLayer {
       }
     }
     this.cache.endFrame();
+    if (this.categoryFilter) {
+      const { palette, allowed, tint } = this.categoryFilter;
+      const img = ctx.getImageData(0, 0, w, h);
+      const data = img.data;
+      const pLen = palette.length;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] === 0) continue;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let k = 0; k < pLen; k++) {
+          const dr = r - palette[k][0];
+          const dg = g - palette[k][1];
+          const db = b - palette[k][2];
+          const d = dr * dr + dg * dg + db * db;
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = k;
+          }
+        }
+        if (!allowed[bestIdx]) {
+          data[i + 3] = 0;
+        } else if (tint) {
+          data[i] = tint[0];
+          data[i + 1] = tint[1];
+          data[i + 2] = tint[2];
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    } else if (this.tintColor) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = this.tintColor;
+      ctx.fillRect(0, 0, size.width, size.height);
+      ctx.restore();
+    }
   }
 }
 
