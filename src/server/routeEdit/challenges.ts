@@ -1,4 +1,4 @@
-import { dailyPaper, dailyConfig, gradeDailyAnswer } from './dailyChallenge';
+import { dailyPaper, dailyConfig, gradeDailyAnswer, randomDailyPlan } from './dailyChallenge';
 import { DAILY_MAX_SCORE, type DailyPlan, type DailyQuestion } from '../../utils/dailyPlan';
 import {challengeLibrary} from './challengeLibrary';
 import type { Router } from 'express';
@@ -209,6 +209,51 @@ export function mountChallenges(router: Router, { db, route, isManager, baseline
       if (action==='dailyRead') {
         const row=db.prepare('SELECT plan FROM daily_plans WHERE id=?').get(id);
         return res.json({plan:row?JSON.parse(String(row.plan)):null});
+      }
+      if (action==='dailyRandom') {
+        const requestedCity = typeof config?.city === 'string' ? config.city : undefined;
+        const recentCities = list()
+          .challenges.filter((c: Challenge) => c.dailyCity)
+          .sort((a: Challenge, b: Challenge) => b.start - a.start)
+          .slice(0, 14)
+          .map((c: Challenge) => c.dailyCity!);
+        const generated = await randomDailyPlan(baseline, requestedCity, recentCities);
+        return res.json(generated);
+      }
+      if (action==='dailyBatchRandom') {
+        const dates = Array.isArray(config?.dates)
+          ? config.dates.filter((d: unknown): d is string => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d)).slice(0, 14)
+          : [];
+        if (!dates.length) throw fail(400, '请选择要批量排期的日期。');
+        const usedCities = list()
+          .challenges.filter((c: Challenge) => c.dailyCity)
+          .map((c: Challenge) => c.dailyCity!);
+        const created: string[] = [];
+        for (const date of dates) {
+          const dailyId = 'daily-' + date;
+          const existing = db.prepare('SELECT id, deleted FROM province_challenges WHERE id=?').get(dailyId);
+          if (existing && !existing.deleted) continue;
+          const generated = await randomDailyPlan(baseline, undefined, usedCities);
+          const plan: DailyPlan = { date, city: generated.city, picks: generated.picks };
+          const daily = dailyConfig(plan);
+          if (daily.end <= Date.now()) continue;
+          const paper = await dailyPaper(baseline, plan);
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            const again = db.prepare('SELECT id, deleted FROM province_challenges WHERE id=?').get(daily.id);
+            if (!again || again.deleted) {
+              db.prepare('INSERT OR REPLACE INTO daily_plans VALUES(?,?,?)').run(daily.id, JSON.stringify(plan), JSON.stringify(paper));
+              db.prepare('INSERT OR REPLACE INTO province_challenges(id,config,deleted) VALUES(?,?,0)').run(daily.id, JSON.stringify(daily));
+              created.push(`${date}（${generated.city}）`);
+              usedCities.push(generated.city);
+            }
+            db.exec('COMMIT');
+          } catch (error) {
+            db.exec('ROLLBACK');
+            throw error;
+          }
+        }
+        return res.json({ ...list(), created });
       }
       if (action==='dailyPublish') {
         const daily=dailyConfig(config);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dailyConfig, dailyPaper, gradeDailyAnswer } from '../src/server/routeEdit/dailyChallenge';
+import { dailyConfig, dailyPaper, gradeDailyAnswer, randomDailyPlan } from '../src/server/routeEdit/dailyChallenge';
 import {
   DAILY_MAX_SCORE,
   DAILY_QUESTION_MAX,
@@ -185,4 +185,47 @@ test('community challenges group into dedicated 社区挑战 section', () => {
   const grouped = groupChallenges([community], now, '', '');
   assert.deepEqual(grouped.names, ['社区挑战']);
   assert.equal(grouped.groups.get('社区挑战')?.[0]?.id, 'comm-1');
+});
+
+test('randomDailyPlan selects only mainstream regular routes and busy multi-route stops', async () => {
+  const mkLine = (id: string, name: string, stopNames: string[], latOffset = 0) => ({
+    id,
+    name,
+    suspended: false,
+    path: Array.from({ length: 10 }, (_, j) => [116.3 + j * 0.01, 39.9 + latOffset] as [number, number]),
+    via_stops: stopNames.map((s, j) => ({
+      name: s,
+      location: { lng: 116.3 + j * 0.01, lat: 39.9 + latOffset },
+    })),
+  });
+  const lines = [
+    mkLine('r1', '1路(东--西)', ['人民广场', '中山公园', '火车站', '文化宫', '体育馆', '图书馆', '中心医院', '南站']),
+    mkLine('r2', '2路(东--西)', ['人民广场', '中山公园', '火车站', '北门', '西门', '南门', '东门', '总站']),
+    mkLine('r3', '3路(东--西)', ['人民广场', '中山公园', '火车站', '科技园', '大学城', '软件园', '新区', '客运站']),
+    mkLine('r4', '4路(东--西)', ['人民广场', '中山公园', '火车站', '工业园', '物流园', '高新区', '政务中心', '会展中心']),
+    // Niche routes that MUST be excluded
+    mkLine('n1', '定制公交1号', ['偏僻村1', '偏僻村2', '偏僻村3', '偏僻村4', '偏僻村5', '偏僻村6', '偏僻村7', '偏僻村8'], 0.05),
+    mkLine('n2', '1路区间', ['人民广场', '偏僻村A', '偏僻村B', '偏僻村C', '偏僻村D', '偏僻村E', '偏僻村F', '偏僻村G'], 0.06),
+  ];
+  const catalog = {
+    byTarget: new Map(lines.map((l, index) => [l.id, { ...l, part: 0, index }])),
+    readPart: async () => ({ lines }),
+  };
+  const mockBaseline = { get: async () => catalog } as unknown as Parameters<typeof randomDailyPlan>[0];
+  const result = await randomDailyPlan(mockBaseline, '北京市');
+  assert.equal(result.city, '北京市');
+  assert.equal(result.picks.length, 5);
+  // Q1, Q4, Q5 must be regular lines (never 定制公交1号 or 1路区间)
+  for (const idx of [0, 3, 4]) {
+    const p = result.picks[idx];
+    assert.equal(p.type, 'busline');
+    assert.ok(['r1', 'r2', 'r3', 'r4'].includes(p.id));
+  }
+  // Q2, Q3 must be busy multi-route stops (人民广场 / 中山公园 / 火车站, served by all 4 regular routes)
+  for (const idx of [1, 2]) {
+    const p = result.picks[idx];
+    assert.equal(p.type, 'busstop');
+    assert.ok(['人民广场', '中山公园', '火车站'].includes(p.name));
+    assert.ok(p.lineCount >= 4);
+  }
 });

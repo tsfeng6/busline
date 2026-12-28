@@ -16,8 +16,10 @@ import { dateText, freshDesign, type Challenge } from '../../utils/provinceChall
 import { fullContestRouteName } from '../../utils/contestRouteName';
 import { isGameAnswerCorrect } from '../../utils/gameAnswers';
 import { orientPublishedRoute } from '../../utils/routeDirectionOrder';
-import { clipRouteToRadius, distanceMeters, provinceForCity, routeName, type Point } from '../../utils/localTransit';
+import { clipRouteToRadius, distanceMeters, provinceForCity, regularGameRoute, routeName, type Point } from '../../utils/localTransit';
+import { isRailRoute } from '../../utils/lineIdentity';
 import { platformNameKey } from '../../utils/stopIdentity';
+import { PROVINCE_CITIES } from '../../data/provinceCities';
 import { fail } from './auth';
 
 export function dailyConfig(plan:DailyPlan,now=Date.now()):Challenge {
@@ -205,4 +207,170 @@ export async function gradeDailyAnswer(
     exact: false,
     distanceMeters: Math.round(bestDist),
   };
+}
+
+const NICHE_ROUTE_RE = /区间|支线|专线|定制|微循环|摆渡|接驳|通勤|校车|机场|旅游|班线|快线|快车|慢车|夜\d|夜班|高峰|临\d|短线|加班|环岛|观光|社区|微巴|助学/;
+const HAIL_STOP_RE = /^招呼站\d*$|^招手停/;
+
+function pathLengthMeters(path: Point[]): number {
+  let total = 0;
+  for (let i = 1; i < path.length; i++) total += distanceMeters(path[i - 1], path[i]);
+  return total;
+}
+
+function shuffled<T>(list: T[], random = Math.random): T[] {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function toLinePick(city: string, line: BusLine): DailyPick {
+  const validStops = stops(line);
+  return {
+    type: 'busline',
+    city,
+    id: line.id,
+    name: line.name,
+    baseName: routeName(line.name),
+    startStop: line.start_stop || validStops[0]?.name || '',
+    endStop: line.end_stop || validStops.at(-1)?.name || '',
+    stime: line.stime || '',
+    etime: line.etime || '',
+    suspended: false,
+  };
+}
+
+async function tryBuildRandomDailyForCity(
+  baseline: Pick<RouteEditBaseline, 'get'>,
+  city: string,
+  requireMajorCity: boolean,
+  random = Math.random,
+): Promise<{ city: string; picks: DailyPick[] } | null> {
+  let lines: BusLine[];
+  try {
+    lines = await loadActiveCityLines(baseline, city);
+  } catch {
+    return null;
+  }
+  if (requireMajorCity && lines.length < 40) return null;
+
+  const regularLines = lines.filter((l) => !isRailRoute(l.name) && regularGameRoute(l.name) && !NICHE_ROUTE_RE.test(l.name));
+  const mainstreamLines = regularLines
+    .map((line) => ({ line, base: routeName(line.name), len: pathLengthMeters(line.path), stopCount: stops(line).length }))
+    .filter((item) => item.stopCount >= 6 && item.len >= 4000 && item.base.length > 0);
+
+  // Deduplicate by base route name, keeping one random direction per route
+  const byBase = new Map<string, (typeof mainstreamLines)[number]>();
+  for (const item of shuffled(mainstreamLines, random)) {
+    if (!byBase.has(item.base)) byBase.set(item.base, item);
+  }
+  const uniqueRoutes = [...byBase.values()];
+  if (uniqueRoutes.length < 3) return null;
+
+  // Prefer 6-35km routes with >=8 stops for Q4 & Q5 drawing rounds
+  const drawingCandidates = shuffled(
+    uniqueRoutes.filter((r) => r.len >= 6000 && r.len <= 35000 && r.stopCount >= 8),
+    random,
+  );
+  const allCandidates = shuffled(uniqueRoutes, random);
+  const pickedLines: (typeof uniqueRoutes)[number][] = [];
+  const takeLine = (pool: (typeof uniqueRoutes)[number][]) => {
+    const found = pool.find((r) => !pickedLines.some((p) => p.base === r.base));
+    if (found) pickedLines.push(found);
+  };
+  takeLine(drawingCandidates.length >= 2 ? drawingCandidates : allCandidates);
+  takeLine(drawingCandidates.length >= 2 ? drawingCandidates : allCandidates);
+  takeLine(allCandidates);
+  if (pickedLines.length < 3) return null;
+  const [draw1, draw2, quizLine] = pickedLines;
+
+  // Aggregate busy stops served by multiple distinct regular routes
+  type StopCluster = { name: string; loc: Point; routes: Set<string> };
+  const clusters = new Map<string, StopCluster[]>();
+  const stopSource = regularLines.length >= 10 ? regularLines : lines.filter((l) => !isRailRoute(l.name));
+  for (const line of stopSource) {
+    const base = routeName(line.name);
+    if (!base) continue;
+    for (const s of stops(line)) {
+      const cleanName = s.name.replace(/(?:公交车站|公交站)$/, '').trim();
+      if (!cleanName || HAIL_STOP_RE.test(cleanName)) continue;
+      const key = platformNameKey(cleanName);
+      if (!key) continue;
+      const group = clusters.get(key) ?? [];
+      let cluster = group.find((c) => distanceMeters(c.loc, s.lngLat) <= 150);
+      if (!cluster) {
+        cluster = { name: cleanName, loc: s.lngLat, routes: new Set() };
+        group.push(cluster);
+        clusters.set(key, group);
+      }
+      cluster.routes.add(base);
+    }
+  }
+  const allClusters = [...clusters.values()].flat();
+  let busyStops: StopCluster[] = [];
+  for (const minRoutes of [4, 3, 2]) {
+    const tier = allClusters.filter((c) => c.routes.size >= minRoutes);
+    if (tier.length >= 2) {
+      busyStops = tier;
+      break;
+    }
+  }
+  if (busyStops.length < 2) return null;
+
+  const orderedStops = shuffled(busyStops, random);
+  const stop1 = orderedStops[0];
+  const stop2 = orderedStops.find((s) => s.name !== stop1.name && distanceMeters(s.loc, stop1.loc) >= 500)
+    ?? orderedStops.find((s) => s.name !== stop1.name);
+  if (!stop2) return null;
+
+  const toStopPick = (c: StopCluster): DailyPick => ({
+    type: 'busstop',
+    city,
+    name: c.name,
+    location: c.loc,
+    lineCount: c.routes.size,
+    sampleLines: [...c.routes].slice(0, 5).join('、'),
+  });
+
+  return {
+    city,
+    picks: [
+      toLinePick(city, quizLine.line),
+      toStopPick(stop1),
+      toStopPick(stop2),
+      toLinePick(city, draw1.line),
+      toLinePick(city, draw2.line),
+    ],
+  };
+}
+
+export async function randomDailyPlan(
+  baseline: Pick<RouteEditBaseline, 'get'>,
+  requestedCity?: string,
+  excludeCities: string[] = [],
+  random = Math.random,
+): Promise<{ city: string; picks: DailyPick[] }> {
+  if (requestedCity && requestedCity.trim()) {
+    const city = requestedCity.trim();
+    const built = await tryBuildRandomDailyForCity(baseline, city, false, random);
+    if (!built) throw fail(400, `「${city}」暂无足够的大众常规线路或多线路站点可用于随机出题，请更换城市或手动挑选。`);
+    return built;
+  }
+  const allCities = [...new Set(Object.values(PROVINCE_CITIES).flat())].filter((c) => Boolean(provinceForCity(c)));
+  const excluded = new Set(excludeCities);
+  const preferred = shuffled(allCities.filter((c) => !excluded.has(c)), random);
+  const fallback = shuffled(allCities.filter((c) => excluded.has(c)), random);
+  const candidates = [...preferred, ...fallback];
+  for (const city of candidates.slice(0, 35)) {
+    const built = await tryBuildRandomDailyForCity(baseline, city, true, random);
+    if (built) return built;
+  }
+  for (const city of candidates.slice(0, 35)) {
+    const built = await tryBuildRandomDailyForCity(baseline, city, false, random);
+    if (built) return built;
+  }
+  throw fail(400, '未能随机抽取到合适的城市，请稍后重试或手动选择城市。');
 }

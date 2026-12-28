@@ -56,7 +56,7 @@ export function AnswerSearch({city,stop,value,change,disabled,placeholder,label,
       setStatus('正在搜索…');
       search(city,q,stop,controller.signal).then(hits=>{
         if(controller.signal.aborted)return;
-        const options=hits.map(hit=>({name:answerText(hit),detail:answerDetail(hit),hit}));
+        const options=hits.map(hit=>({name:answerText(hit),detail:playing?undefined:answerDetail(hit),hit}));
         setRows((playing?options.filter((o,i)=>options.findIndex(x=>x.name===o.name)===i):options).slice(0,12));
         setStatus(options.length?'':'未找到匹配结果');
       }).catch(()=>{if(!controller.signal.aborted)setStatus('搜索暂时不可用');});
