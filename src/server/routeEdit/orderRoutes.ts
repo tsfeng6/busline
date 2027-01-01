@@ -26,7 +26,7 @@ import {
 import type { RouteEditContext } from './context';
 
 function metadataOnly(fields: string[]) {
-  return fields.length > 0 && fields.every(field => ['name','routeNote','routeTags'].includes(field));
+  return fields.length > 0 && fields.every(field => ['name','routeNote','directionNote','routeTags'].includes(field));
 }
 
 type WriteItemInput = {
@@ -229,7 +229,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
         const existing = delta.target && originals.get(delta.target);
         if (existing && delta.target && delta.kind === 'modified' && metadataOnly(delta.fields) && !poolFor(order.city, delta.target)) {
           // Metadata edits must not replace station IDs, source attribution or geometry.
-          line = { ...existing, name: line.name, routeNote: line.routeNote, busCategory: line.busCategory, stopMode: line.stopMode };
+          line = { ...existing, name: line.name, routeNote: line.routeNote, directionNote: line.directionNote, busCategory: line.busCategory, stopMode: line.stopMode };
         }
         const isCollectedTarget = Boolean(delta.target && routeAttribution.collected(catalog, delta.target));
         const redraw = delta.kind === 'modified' && delta.target
@@ -476,7 +476,7 @@ export function mountOrderRoutes(router: Router, ctx: RouteEditContext) {
     mayReadOrder(order, user, role);
     const offset = Math.max(0, Math.min(10000, Number.parseInt(String(req.query.offset), 10) || 0));
     const kind = ['new', 'modified', 'deleted'].includes(String(req.query.kind)) ? String(req.query.kind) : '';
-    const field = ['name', 'geometry', 'stops', 'schedule', 'status', 'routeNote', 'routeTags'].includes(String(req.query.field)) ? String(req.query.field) : '';
+    const field = ['name', 'geometry', 'stops', 'schedule', 'status', 'routeNote', 'directionNote', 'routeTags'].includes(String(req.query.field)) ? String(req.query.field) : '';
     const where = "order_id=? AND (?='' OR kind=?) AND (?='' OR EXISTS(SELECT 1 FROM json_each(edit_items.fields) WHERE value=?))";
     const filters = [order.id, kind, kind, field, field];
     const catalog = order.state === 'pending' ? await baseline.get(order.city) : undefined;

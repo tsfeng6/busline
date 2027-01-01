@@ -9,6 +9,7 @@ export interface EditorSubmitFormState {
   submitCity: string;
   submitLineName: string;
   submitLineNote: string;
+  submitDirectionNote: string;
   submitBusCategory: BusCategory | '';
   submitStopMode: StopMode | '';
   submitDataSourceText: string;
@@ -22,6 +23,7 @@ const initialSubmitFormState: EditorSubmitFormState = {
   submitCity: '',
   submitLineName: '',
   submitLineNote: '',
+  submitDirectionNote: '',
   submitBusCategory: BUS_CATEGORIES[0],
   submitStopMode: STOP_MODES[0],
   submitDataSourceText: '',
@@ -60,6 +62,7 @@ export function useEditorSubmitForm() {
     setEditorSubmitNotice: makeSetter(dispatch, 'editorSubmitNotice'),
     setSubmitCity: makeSetter(dispatch, 'submitCity'),
     setSubmitLineName: makeSetter(dispatch, 'submitLineName'),
+    setSubmitDirectionNote: makeSetter(dispatch, 'submitDirectionNote'),
     setSubmitLineNote: makeSetter(dispatch, 'submitLineNote'),
     setSubmitBusCategory: makeSetter(dispatch, 'submitBusCategory'),
     setSubmitStopMode: makeSetter(dispatch, 'submitStopMode'),

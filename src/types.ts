@@ -13,6 +13,7 @@ export interface BusLine {
   scheduleFetched?: boolean;
   scheduleDataVersion?: number;
   routeNote?: string;
+  directionNote?: string;
   busCategory?: BusCategory;
   stopMode?: StopMode;
   scheduleDescription?: string;

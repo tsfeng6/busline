@@ -194,6 +194,7 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, on
                 <OperatingHours align="left" first={route.stime} last={route.etime}
                   description={route.scheduleDescription} departures={route.departures} serviceCalendar={route.serviceCalendar} />
                 {(route.busCategory || route.stopMode) && <p>线路标签：{[route.busCategory, route.stopMode].filter(Boolean).join(' · ')}</p>}
+                {route.directionNote && <p className="break-words">方向备注：{route.directionNote}</p>}
                 {route.routeNote && <p>线路备注：{route.routeNote}</p>}
                 </>
                 : <p>{caption === '修改后' ? '将删除此线路（不存在线路）' : '无对应基准线路'}</p>}
@@ -426,6 +427,7 @@ function WorkspacePanel({ directionReference, map, importCity, onImportLines, on
                 <div className="editor-workspace-card-hours w-full">
                   <OperatingHours align="left" first={draft.line.stime} last={draft.line.etime} description={draft.line.scheduleDescription} departures={draft.line.departures} serviceCalendar={draft.line.serviceCalendar} compact/>
                 </div>
+                {draft.line.directionNote && <p className="w-full break-words">方向备注：{draft.line.directionNote}</p>}
                 {draft.note && <p className="w-full break-words px-1 text-xs text-m3-secondary group-data-[active=true]:text-m3-on-primary-container">
                   本地备注：{draft.note}
                 </p>}

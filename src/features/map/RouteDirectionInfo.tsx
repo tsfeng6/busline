@@ -16,6 +16,11 @@ export function RouteDirectionInfo({ line, currentCity, onEdit }: {
     {(line.departures?.length || line.serviceCalendar || operatingHoursRows(description).length) ? (
       <OperatingHours align="left" description={description} departures={line.departures} serviceCalendar={line.serviceCalendar} />
     ) : description ? <p className="break-words text-xs text-m3-secondary">{description}</p> : null}
+    {line.directionNote?.trim() && (
+      <p className="rounded-xl bg-m3-surface-container-low px-3 py-2 break-words text-xs leading-relaxed text-m3-secondary">
+        <span className="mr-1.5 font-semibold">方向备注</span>{line.directionNote}
+      </p>
+    )}
     {line.routeNote?.trim() && (
       <p className="rounded-xl bg-m3-surface-container-low px-3 py-2 break-words text-xs leading-relaxed text-m3-secondary">
         <span className="mr-1.5 font-semibold">线路备注</span>{line.routeNote}

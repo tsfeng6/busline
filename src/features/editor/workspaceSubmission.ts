@@ -88,17 +88,17 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
       const group = getCity(city);
       // The API uses the source ID to lock the exact direction until approval.
       const original = workspace?.collectedOriginal;
-      const sharedOnly = original && workspace.routeBase && !workspace.manuallyEdited && !action &&
-        ['name', 'routeNote', 'busCategory', 'stopMode'].some(k => line[k as keyof BusLine] !== original[k as keyof BusLine])
+      const metadataOnly = original && workspace.routeBase && !workspace.manuallyEdited && !action &&
+        ['name', 'routeNote', 'directionNote', 'busCategory', 'stopMode'].some(k => line[k as keyof BusLine] !== original[k as keyof BusLine])
         && (['stime','etime','departures','serviceCalendar','scheduleDescription','suspended'] as const)
           .every(k => JSON.stringify(line[k] || null) === JSON.stringify(original[k] || null));
       const coreFieldsSame = Boolean(original) && (
         ['name', 'busCategory', 'stopMode', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures', 'suspended'] as const
       ).every(key => JSON.stringify(line[key] || null) === JSON.stringify(original![key] || null));
-      if (original && !sharedOnly && action !== 'delete' && !workspace.manuallyEdited && coreFieldsSame) {
+      if (original && !metadataOnly && action !== 'delete' && !workspace.manuallyEdited && coreFieldsSame) {
         throw Error(`「${line.name}」与原网络采集数据没有实质区别（仅添加备注不予提交），请修改线路走向、站点、运营时间或状态后再提交。`);
       }
-      if (original && !sharedOnly && action !== 'delete' && coreFieldsSame) {
+      if (original && !metadataOnly && action !== 'delete' && coreFieldsSame) {
         const sameStops = (line.via_stops ?? []).length === (original.via_stops ?? []).length
           && (line.via_stops ?? []).every((stop, i) => {
             const orig = original.via_stops?.[i];
@@ -117,12 +117,16 @@ export function buildWorkspaceSubmission(steps: WorkspaceStep[], stationPlans: M
         }
       }
       const statusOnly = original && !workspace.manuallyEdited && (action === 'delete' || (line.suspended &&
-        (['name', 'routeNote', 'busCategory', 'stopMode', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures'] as const)
+        (['name', 'routeNote', 'directionNote', 'busCategory', 'stopMode', 'stime', 'etime', 'scheduleDescription', 'serviceCalendar', 'departures'] as const)
           .every(key => JSON.stringify(line[key] || null) === JSON.stringify(original[key] || null))));
-      const preparedRoad = Boolean(original && !statusOnly && !sharedOnly);
-      let next = sharedOnly && original ? { ...original, name: line.name, routeNote: line.routeNote, busCategory: line.busCategory, stopMode: line.stopMode }
+      const preparedRoad = Boolean(original && !statusOnly && !metadataOnly);
+      let next = metadataOnly && original ? { ...original, name: line.name, routeNote: line.routeNote, busCategory: line.busCategory, stopMode: line.stopMode }
         : statusOnly ? { ...original, suspended: line.suspended }
         : original ? { ...line, id: original.id } : line;
+      if (metadataOnly) {
+        if (line.directionNote) next.directionNote = line.directionNote;
+        else delete next.directionNote;
+      }
       const reasons = [reason];
       if (action !== 'delete') {
         if (line.via_stops?.some(stop => !stop.name?.trim())) throw Error('请补齐未命名站点。');

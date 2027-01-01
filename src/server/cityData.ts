@@ -63,6 +63,7 @@ function v2ContentHash(data: CityDataset): string {
         path: d.path,
         stopRefs: d.stopRefs.length,
         schedule: d.schedule,
+        directionNote: d.directionNote,
         suspended: d.suspended,
         source: d.source,
       })),

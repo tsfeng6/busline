@@ -88,6 +88,8 @@ export function normalizeCityDataset(input: any): CityDataset {
     if (!line.name || !Array.isArray(line.path) || line.path.length < 2 || line.path.length > 50000) throw new Error('线路路径无效。');
     if (line.city && cityDataKey(line.city) !== cityDataKey(input.city)) throw new Error('快照混入其他城市线路。');
     const name = text(line.name);
+    const directionNote = typeof line.directionNote === 'string' ? line.directionNote.trim() : '';
+    if (directionNote.length > ROUTE_NOTE_LIMIT) throw Error(`方向备注最多 ${ROUTE_NOTE_LIMIT} 字。`);
     const routeNote = typeof line.routeNote === 'string' ? line.routeNote.trim() : '';
     if (routeNote.length > ROUTE_NOTE_LIMIT) throw Error(`线路备注最多 ${ROUTE_NOTE_LIMIT} 字。`);
     const busCategory = normalizeBusCategory(line.busCategory);
@@ -113,6 +115,7 @@ export function normalizeCityDataset(input: any): CityDataset {
           ...(timedNote ? { timedNote } : {}),
         };
       }),
+      ...(directionNote ? { directionNote } : {}),
       ...(routeNote ? { routeNote } : {}),
       ...(busCategory ? { busCategory } : {}),
       ...(stopMode ? { stopMode } : {}),

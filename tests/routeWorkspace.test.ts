@@ -1,3 +1,6 @@
+import {migrateCityV1ToV2} from '../scripts/city-v2-migrate-lib';
+import {normalizeCityDatasetV2,v2ToLegacyCityDataset} from '../src/utils/cityDatasetV2';
+import {compareLine} from '../src/server/routeEditBaseline';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
@@ -98,4 +101,24 @@ test('a saved closed draft regains the missing final visit exactly once', () => 
   assert.equal(entry.line.via_stops?.length, 2);
   nodes[0].name = '其他站';
   assert.equal(restoreLoopArrival(entry), entry);
+});
+
+test('direction notes stay on one direction through submission and dataset conversion', () => {
+  const first = draft(a,b);
+  first.line = {...a,directionNote:'师院东区 7:00 首班'};
+  const items = buildWorkspaceSubmission(orderedWorkspaceSteps(expandRoutes(syncRoutes([first])),[],[]),new Map()).get('青岛')!.items;
+  assert.equal(items.length,1);
+  assert.deepEqual(compareLine(a,items[0].line,'a').fields,['directionNote']);
+  assert.deepEqual(compareLine(items[0].line,a,'a').fields,['directionNote']);
+  assert.equal(blankDirection(first,randomUUID()).line.directionNote,undefined);
+  const convert = (directionNote: string) => v2ToLegacyCityDataset(normalizeCityDatasetV2(migrateCityV1ToV2({
+    schemaVersion:1,scope:'city',coverage:'observed',filtered:false,retrievalComplete:false,city:'青岛市',
+    capturedAt:'2026-01-01T00:00:00Z',lines:[{...first.line,directionNote},b],stops:[],
+  }))).lines;
+  const lines = convert('  师院东区 7:00 首班  ');
+  assert.deepEqual(lines.map(line=>line.routeNote),['旧备注','旧备注']);
+  assert.equal(lines.find(line=>line.stime==='06:00')?.directionNote,first.line.directionNote);
+  assert.equal(lines.find(line=>line.stime==='07:00')?.directionNote,undefined);
+  assert.ok(convert('  ').every(line=>!line.directionNote));
+  assert.throws(()=>convert('字'.repeat(101)),/方向备注/);
 });

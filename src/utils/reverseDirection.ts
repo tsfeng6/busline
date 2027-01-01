@@ -46,6 +46,7 @@ export function reverseDirection(source: EditorDraft, id: string, published: Bus
   }
   const draft = createWorkspaceBranch(source, id, name);
   const line = draft.line;
+  delete line.directionNote;
   line.path.reverse();
   line.stops = [...(line.stops ?? [])].reverse();
   line.via_stops = stops.map(({ name, location, ...tags }) => ({ name, ...stopTags(tags), location: { ...location } }));

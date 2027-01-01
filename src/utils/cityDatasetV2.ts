@@ -89,6 +89,7 @@ export interface DirectionScheduleV2 {
 
 export interface DirectionV2 {
   directionId: DirectionId;
+  directionNote?: string;
   role: DirectionRoleV2;
   label?: string;
   startPlatformId?: PlatformId;
@@ -331,6 +332,8 @@ export function normalizeCityDatasetV2(input: unknown): CityDatasetV2 {
       }
 
       const source = dir.source === 'community' ? 'community' : 'map_base';
+      const directionNote = typeof dir.directionNote === 'string' ? dir.directionNote.trim() : '';
+      if (directionNote.length > ROUTE_NOTE_LIMIT) throw Error(`方向备注最多 ${ROUTE_NOTE_LIMIT} 字。`);
       const label = text(dir.label, 120);
       const sourceQueries = Array.isArray(dir.sourceQueries)
         ? [...new Set<string>(dir.sourceQueries.map(q => text(q)).filter(Boolean))].slice(0, 200)
@@ -341,6 +344,7 @@ export function normalizeCityDatasetV2(input: unknown): CityDatasetV2 {
 
       directions.push({
         directionId: dir.directionId,
+        ...(directionNote ? { directionNote } : {}),
         role,
         ...(label ? { label } : {}),
         ...(startPlatformId ? { startPlatformId } : {}),
@@ -454,6 +458,7 @@ export function v2ToLegacyCityDataset(data: CityDatasetV2): CityDataset {
         via_stops,
         start_stop: startName,
         end_stop: endName,
+        ...(dir.directionNote ? { directionNote: dir.directionNote } : {}),
         ...(route.routeNote ? { routeNote: route.routeNote } : {}),
         ...(route.busCategory ? { busCategory: route.busCategory } : {}),
         ...(route.stopMode ? { stopMode: route.stopMode } : {}),

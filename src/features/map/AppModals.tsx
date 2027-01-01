@@ -165,6 +165,17 @@ export function AppModals({
 
               {editorPage && <EditorScheduleFields schedule={editor.editorSchedule} />}
               {editorPage && (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="direction-note" className="text-[10px] font-bold text-slate-400">方向备注（仅当前方向，最多 {ROUTE_NOTE_LIMIT} 字）</label>
+                  <input id="direction-note" type="text" maxLength={ROUTE_NOTE_LIMIT}
+                    placeholder="例如：师院东区首班车 07:00 发车"
+                    value={editor.submitDirectionNote}
+                    onChange={event => editor.setSubmitDirectionNote(event.target.value)}
+                    className="px-3 py-1.5 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-emerald-500 text-[11px] font-bold placeholder:text-slate-500 w-full"
+                  />
+                </div>
+              )}
+              {editorPage && (
                 <div className="flex flex-col gap-3 rounded-2xl border border-[#dfd9c8] bg-[#f7f4ea] p-3 text-[#162743]">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#162743]">线路标签（必选）</span>
@@ -268,7 +279,7 @@ export function AppModals({
                     onChange={event => editor.setSubmitLineNote(event.target.value)}
                     className="px-3 py-1.5 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-emerald-500 text-[11px] font-bold placeholder:text-slate-500 w-full"
                   />
-                  <p id="route-note-hint" className="text-[11px] text-slate-400">名称、备注和线路标签适用于全部方向，班次按方向设置。</p>
+                  <p id="route-note-hint" className="text-[11px] text-slate-400">线路名称、线路备注和标签适用于全部方向。</p>
                 </div>
               )}
 

@@ -289,6 +289,7 @@ export function migrateCityV1ToV2(v1: CityDataset): CityDatasetV2 {
       const label = firstStopName && lastStopName ? `${firstStopName} → ${lastStopName}` : undefined;
       directions.push({
         directionId,
+        ...(line.directionNote?.trim() ? { directionNote: line.directionNote.trim() } : {}),
         role,
         ...(label ? { label } : {}),
         ...(stopRefs[0]?.platformId ? { startPlatformId: stopRefs[0].platformId } : {}),

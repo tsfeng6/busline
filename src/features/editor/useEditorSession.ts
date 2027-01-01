@@ -195,6 +195,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     setSubmitLineName,
     submitLineNote,
     setSubmitLineNote,
+    submitDirectionNote,
+    setSubmitDirectionNote,
     submitBusCategory,
     setSubmitBusCategory,
     submitStopMode,
@@ -394,6 +396,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   const workspaceRouteChanged = Boolean(isDrawingMode && editorTarget && (
     editorTarget.originalPoints !== drawnPoints || editorTarget.originalEdges !== drawnEdges
     || scheduleChanged(editorTarget.line)
+    || (editorTarget.line.directionNote ?? '') !== submitDirectionNote.trim()
     || (editorTarget.line.routeNote ?? '') !== submitLineNote.trim()
     || (editorTarget.line.busCategory ?? BUS_CATEGORIES[0]) !== submitBusCategory
     || (editorTarget.line.stopMode ?? STOP_MODES[0]) !== submitStopMode
@@ -459,6 +462,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     restoreEditorInfo.current = null;
     setSubmitCity(entry.city);
     setSubmitLineName(entry.line.name);
+    setSubmitDirectionNote(entry.line.directionNote ?? '');
     setSubmitLineNote(entry.line.routeNote ?? '');
     setSubmitBusCategory(entry.line.busCategory ?? BUS_CATEGORIES[0]);
     setSubmitStopMode(entry.line.stopMode ?? STOP_MODES[0]);
@@ -577,6 +581,12 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     }
   }, [editorPage, isDrawingMode, editorTarget?.target, editorDisplayCities, submitCity, setSubmitCity]);
 
+  // Don't propagate form defaults to sibling directions on legacy lines.
+  const editedTags = (draft: EditorDraft) => ({
+    busCategory: draft.target && !draft.line.busCategory && submitBusCategory === BUS_CATEGORIES[0] ? undefined : submitBusCategory || undefined,
+    stopMode: draft.target && !draft.line.stopMode && submitStopMode === STOP_MODES[0] ? undefined : submitStopMode || undefined,
+  });
+
   const workspaceSnapshot = (): EditorDraft | undefined => {
     const entry = isDrawingMode ? editorTarget?.draft : undefined;
     if (!entry || !editorTarget) return;
@@ -592,9 +602,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     const line: BusLine = {
       ...original,
       ...editedSchedule(original),
-      routeNote: submitLineNote.trim() || undefined,
-      busCategory: submitBusCategory || undefined,
-      stopMode: submitStopMode || undefined,
+      routeNote: submitLineNote.trim() || undefined, directionNote: submitDirectionNote.trim() || undefined,
+      ...editedTags(entry),
       name: submitLineName.trim(),
       city: submitCity.trim(),
       suspended: editorLineStatus === 'suspended' || undefined,
@@ -712,7 +721,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   }, [
     workspaceReady, editorPage, reviewing, editorDrafts, stationDrafts, workspaceOrder,
     editorTarget, isDrawingMode, drawnPoints, drawnEdges, selectedPointIdx, editorLineStatus,
-    applyToAllDirections, submitLineName, submitLineNote, submitBusCategory, submitStopMode, submitCity, submitDataSourceText, submitDataSourceImages,
+    applyToAllDirections, submitLineName, submitLineNote, submitDirectionNote, submitBusCategory, submitStopMode, submitCity, submitDataSourceText, submitDataSourceImages,
     editorFirst, editorLast, editorScheduleType, editorDepartures, editorDatedSchedule, editorServicePlans,
   ]);
 
@@ -790,13 +799,14 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       restoreEditorInfo.current = null;
     } else if (info) {
       const before = {
-        submitCity, submitLineName, submitLineNote, submitBusCategory, submitStopMode, editorFirst, editorLast, editorScheduleType, editorDepartures,
+        submitCity, submitLineName, submitLineNote, submitDirectionNote, submitBusCategory, submitStopMode, editorFirst, editorLast, editorScheduleType, editorDepartures,
         editorDatedSchedule, editorServicePlans, submitDataSourceText, submitDataSourceImages, applyToAllDirections,
       };
       restoreEditorInfo.current = () => {
         setSubmitCity(before.submitCity);
         setSubmitLineName(before.submitLineName);
         setSubmitLineNote(before.submitLineNote);
+        setSubmitDirectionNote(before.submitDirectionNote);
         setSubmitBusCategory(before.submitBusCategory);
         setSubmitStopMode(before.submitStopMode);
         setEditorFirst(before.editorFirst);
@@ -814,6 +824,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
       restoreEditorInfo.current = () => {
         setSubmitCity(draft.city);
         setSubmitLineName(draft.line.name);
+        setSubmitDirectionNote(draft.line.directionNote ?? '');
         setSubmitLineNote(draft.line.routeNote ?? '');
         setSubmitBusCategory(draft.line.busCategory ?? BUS_CATEGORIES[0]);
         setSubmitStopMode(draft.line.stopMode ?? STOP_MODES[0]);
@@ -965,6 +976,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     setDrawingHint('');
     setShowExitConfirm(false);
     setSubmitLineNote('');
+    setSubmitDirectionNote('');
     setSubmitBusCategory(BUS_CATEGORIES[0]);
     setSubmitStopMode(STOP_MODES[0]);
   };
@@ -972,7 +984,7 @@ export function useEditorSession(options: UseEditorSessionOptions) {
   const activeWorkspace = editorTarget?.draft?.localId;
   const liveRows = editorDrafts.map(draft => draft.localId !== activeWorkspace ? draft : {
     ...draft,
-    line: { ...draft.line, ...editedSchedule(draft.line), routeNote: submitLineNote.trim() || undefined, busCategory: submitBusCategory || undefined, stopMode: submitStopMode || undefined, name: submitLineName, suspended: editorLineStatus === 'suspended' },
+    line: { ...draft.line, ...editedSchedule(draft.line), routeNote: submitLineNote.trim() || undefined, directionNote: submitDirectionNote.trim() || undefined, ...editedTags(draft), name: submitLineName, suspended: editorLineStatus === 'suspended' },
     action: editorLineStatus === 'deleted' ? 'delete' as const : undefined,
     workspace: {
       ...draft.workspace,
@@ -1257,6 +1269,8 @@ export function useEditorSession(options: UseEditorSessionOptions) {
     setSubmitLineName,
     submitLineNote,
     setSubmitLineNote,
+    submitDirectionNote,
+    setSubmitDirectionNote,
     submitBusCategory,
     setSubmitBusCategory,
     submitStopMode,
