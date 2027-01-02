@@ -39,6 +39,7 @@ import { AppModals } from './AppModals';
 import { HomeSearchBar } from './HomeSearchBar';
 import { t } from './mapConfig';
 import { MapControls } from './MapControls';
+import { RailshotPromo } from './RailshotPromo';
 import { MapSelectionCard } from './MapSelectionCard';
 import { StationCoverageCard } from './StationCoverageCard';
 import type { useAccountAndModals } from './useAccountAndModals';
@@ -1064,6 +1065,13 @@ export function MapOverlays({ layout, session, refs, features, account }: MapOve
           executeStationConnectivity={coverage.executeStationConnectivity}
           isSearching={cityData.isSearching}
         />
+
+        <RailshotPromo visible={Boolean(
+          mapInstance && !editorPage && !gamePage && !explore.exploreCity && !isAnswering && !showMinigameModal
+          && !isDrawingMode && !routeSel.showBusPlanner && !routeSel.plannerMapMode && !routeSel.isBoxSelectMode
+          && !cityData.nearbyPanel && !cityData.isSearching && !activeBusLine && !routeSel.selectedStop
+          && !routeSel.selectedSegmentLines && !routeSel.routeFamily && !stationConnectivityCard && !search.showSuggestions
+        )} />
 
         <MapControls
           visible={!editorPage && !explore.exploreCity && !isAnswering && !isDrawingMode}
