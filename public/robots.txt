@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /admin/
 
-Sitemap: https://busline.cc/sitemap.xml
+Sitemap: https://bus.cnlines.top/sitemap.xml

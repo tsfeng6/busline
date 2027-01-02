@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>巴士线路图 · 网址已更新</title>
+<link rel="icon" href="/favicon.svg">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6fc;color:#142740;font:16px/1.6 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:18px}
+main{width:min(100%,440px);padding:clamp(22px,6vw,38px);border:1px solid #dae3ee;border-radius:26px;background:white;box-shadow:0 14px 48px #1d46641a}
+header{display:flex;align-items:center;gap:11px;font-weight:700}img{border-radius:12px}
+h1{font-size:26px;margin:30px 0 4px}strong{color:#306bb4;font-size:22px}
+p,aside{color:#526783;font-size:14px}p{margin:20px 0 8px;display:flex;align-items:center;justify-content:space-between}
+button,a{font:inherit;font-weight:600;color:#306bb4;cursor:pointer}button{border:0;background:none;padding:8px}
+progress{display:block;width:100%;height:5px;accent-color:#346db3;margin-bottom:22px}
+#go{display:block;background:#346db3;color:white;border-radius:13px;text-decoration:none;text-align:center;padding:13px}
+#go:hover{background:#28588f}aside{margin-top:23px;border-top:1px solid #e4ebf3;padding-top:18px;font-size:13px}
+</style>
+<main>
+<header><img src="/favicon.svg" width="42" height="42" alt="">巴士线路图</header>
+<h1>我们换新网址了</h1>
+<strong>bus.cnlines.top</strong>
+<p><span id="status">请更新收藏夹中的网址</span><button id="toggle" hidden>暂停跳转</button></p>
+<progress max="8" value="8" hidden></progress>
+<a id="go" href="https://bus.cnlines.top/">立即前往新站 →</a>
+<aside>原账号仍可使用，新站需要重新登录。未提交的本地草稿不会自动迁移，可<a id="old" href="/edit/?legacy=1">返回旧站绘制页</a>继续处理。</aside>
+</main>
+<script>
+const go=document.querySelector('#go'),toggle=document.querySelector('#toggle'),bar=document.querySelector('progress');
+const target=new URL('https://bus.cnlines.top/');
+target.pathname=location.pathname;
+target.search=location.search;
+target.hash=location.hash;
+go.href=target.href;
+let remaining=8, paused=false;
+function render(){
+  document.querySelector('#status').textContent=paused?'自动跳转已暂停':remaining+' 秒后自动前往新站';
+  toggle.textContent=paused?'继续跳转':'暂停跳转';
+  bar.value=remaining;
+}
+toggle.hidden=bar.hidden=false;
+toggle.onclick=()=>{paused=!paused;render()};
+render();
+setInterval(()=>{if(!paused && !document.hidden){if(--remaining<=0)location.replace(go.href);else render()}},1000);
+</script>
+</html>

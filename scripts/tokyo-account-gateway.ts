@@ -47,7 +47,7 @@ export function createTokyoAccountGateway(env: NodeJS.ProcessEnv, storage: strin
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
-  const config: NodeJS.ProcessEnv = { ...env, PUBLIC_APP_URL: 'https://busline.cc', PUBLIC_GATEWAY_URL: gatewayOrigin,
+  const config: NodeJS.ProcessEnv = { ...env, ALLOWED_ORIGINS: env.ALLOWED_ORIGINS || 'https://bus.cnlines.top,https://busline.cc,https://www.busline.cc', PUBLIC_APP_URL: 'https://bus.cnlines.top', PUBLIC_GATEWAY_URL: gatewayOrigin,
     DISABLE_ONLINE_TRANSIT_SEARCH: 'true' };
   const store = createAttemptStore(join(storage, 'admin-attempts'));
   const bansPath = join(buslineDataRoot(env), 'route-edits.sqlite');
@@ -81,7 +81,7 @@ export function createTokyoAccountGateway(env: NodeJS.ProcessEnv, storage: strin
   });
   const upstream = accountBackendUrl(config.SUPABASE_URL, config.BUSLINE_LOCAL_ACCOUNTS === 'true');
   if (config.BUSLINE_LOCAL_ACCOUNTS === 'true' && upstream?.startsWith('http://127.0.0.1:')) {
-    const origin = 'https://busline.cc';
+    const origin = 'https://bus.cnlines.top';
     app.get('/auth/v1/verify', async (req, res) => {
       res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
       try {

@@ -73,8 +73,8 @@ test('Tokyo serves self-hosted account verification and avatars without exposing
     }
     if (url.pathname === '/auth/v1/verify') {
       assert.equal(init?.redirect, 'manual');
-      assert.equal(url.searchParams.get('redirect_to'), 'https://busline.cc/?wechat=logged-in');
-      return new Response(null, { status: 302, headers: { Location: 'https://busline.cc/?wechat=logged-in#access_token=test' } });
+      assert.equal(url.searchParams.get('redirect_to'), 'https://bus.cnlines.top/?wechat=logged-in');
+      return new Response(null, { status: 302, headers: { Location: 'https://bus.cnlines.top/?wechat=logged-in#access_token=test' } });
     }
     return new Response('avatar');
   }).listen(0, '127.0.0.1');
@@ -84,12 +84,12 @@ test('Tokyo serves self-hosted account verification and avatars without exposing
   const base = `http://127.0.0.1:${address.port}`;
   try {
     const profile = await fetch(base + '/game-auth/me', { headers: { Cookie: 'busline_game_session=test' } }).then(r => r.json());
-    const publicAvatar = 'https://busline.cc/account-gateway/storage/v1/object/public/game-avatars/' + id + '/avatar.webp';
+    const publicAvatar = 'https://bus.cnlines.top/account-gateway/storage/v1/object/public/game-avatars/' + id + '/avatar.webp';
     assert.equal(profile.account.avatarUrl, publicAvatar);
     assert.equal(await fetch(base + new URL(publicAvatar).pathname.replace('/account-gateway', '')).then(r => r.text()), 'avatar');
     const verified = await fetch(base + '/auth/v1/verify?type=magiclink&token=test&redirect_to=https://other.invalid', { redirect: 'manual' });
     assert.equal(verified.status, 303);
-    assert.equal(verified.headers.get('location'), 'https://busline.cc/?wechat=logged-in#access_token=test');
+    assert.equal(verified.headers.get('location'), 'https://bus.cnlines.top/?wechat=logged-in#access_token=test');
     assert.equal((await fetch(base + '/auth/v1/admin/users')).status, 404);
     assert.equal(served.length, 3);
   } finally {
@@ -142,7 +142,7 @@ test('Tokyo account gateway stores 30-day refresh cookie and silently renews exp
   try {
     const login = await fetch(`${base}/game-auth/password-login`, {
       method: 'POST',
-      headers: { Origin: 'https://busline.cc', 'Content-Type': 'application/json' },
+      headers: { Origin: 'https://bus.cnlines.top', 'Content-Type': 'application/json' },
       body: JSON.stringify({ accountName: 'demo_user', password: 'password123' }),
     });
     assert.equal(login.status, 200);
@@ -151,7 +151,7 @@ test('Tokyo account gateway stores 30-day refresh cookie and silently renews exp
     assert.ok(loginCookies.some(c => c.startsWith('busline_game_refresh=refresh-initial;') && c.includes('Max-Age=2592000') && !/Domain=/i.test(c)));
 
     const renewed = await fetch(`${base}/game-auth/me`, {
-      headers: { Origin: 'https://busline.cc', Cookie: 'busline_game_session=expired-token; busline_game_refresh=refresh-initial' },
+      headers: { Origin: 'https://bus.cnlines.top', Cookie: 'busline_game_session=expired-token; busline_game_refresh=refresh-initial' },
     });
     assert.equal(renewed.status, 200);
     const renewedBody = await renewed.json();
@@ -162,7 +162,7 @@ test('Tokyo account gateway stores 30-day refresh cookie and silently renews exp
 
     const logout = await fetch(`${base}/game-auth/logout`, {
       method: 'POST',
-      headers: { Origin: 'https://busline.cc' },
+      headers: { Origin: 'https://bus.cnlines.top' },
     });
     assert.equal(logout.status, 200);
     const logoutCookies = logout.headers.getSetCookie();
@@ -195,7 +195,7 @@ test('Tokyo blocks ranked play and profile writes for a banned account while kee
   await once(server, 'listening');
   const { port } = server.address() as { port: number };
   const request = (path: string, body?: object) => fetch(`http://127.0.0.1:${port}${path}`, {
-    method: body ? 'POST' : 'GET', headers: { Origin: 'https://busline.cc',
+    method: body ? 'POST' : 'GET', headers: { Origin: 'https://bus.cnlines.top',
       Cookie: 'busline_game_session=test', 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   });

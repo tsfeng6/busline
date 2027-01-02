@@ -342,7 +342,9 @@ export function createRouteEditContext(options: RouteEditContextOptions) {
     (req: Request, res: Response, next: express.NextFunction) => {
       res.set('Cache-Control', 'no-store');
       void Promise.resolve().then(async () => {
-        if (!allowedMethods.has(req.method) && req.get('Origin') !== origin) throw fail(403, '此来源不允许提交。');
+        const source = req.get('Origin');
+        const newSite = origin === 'https://busline.cc' && source === 'https://bus.cnlines.top';
+        if (!allowedMethods.has(req.method) && source !== origin && !newSite) throw fail(403, '此来源不允许提交。');
         const user = await identify(req, res);
         if (!idPattern.test(user.id)) throw fail(401, '登录资料无效。');
         db.prepare(`INSERT INTO edit_users(id,nickname) VALUES(?,?)

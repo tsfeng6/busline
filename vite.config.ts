@@ -146,11 +146,11 @@ export default defineConfig(({ mode }) => {
       allowedHosts: true,
       proxy: {
         '/city-data': {
-          target: 'https://busline.cc',
+          target: 'https://bus.cnlines.top',
           changeOrigin: true,
         },
         '/route-editor/search': {
-          target: 'https://busline.cc',
+          target: 'https://bus.cnlines.top',
           changeOrigin: true,
         },
       },

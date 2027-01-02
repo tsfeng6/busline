@@ -20,7 +20,7 @@ import { commitTokyoSnapshot, git, optionalRead } from './tokyo-city-data';
 type Upload = { id: string; city: string };
 const root = resolve(buslineDataRoot());
 const origin = new URL(process.env.BUSLINE_PUBLIC_ORIGIN || 'https://busline.cc').origin;
-const env: NodeJS.ProcessEnv = { ...process.env, ALLOWED_ORIGINS: origin };
+const env: NodeJS.ProcessEnv = { ...process.env, ALLOWED_ORIGINS: origin === 'https://busline.cc' ? origin + ',https://bus.cnlines.top' : origin };
 const storage = join(root, 'uploads');
 const queue = join(root, 'queue');
 const repo = join(root, 'snapshots');
