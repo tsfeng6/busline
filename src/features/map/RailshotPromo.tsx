@@ -41,9 +41,9 @@ export function RailshotPromo({ visible }: { visible: boolean }) {
           </svg>
         </span>
         <span className="min-w-0">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <span className="text-lg font-bold leading-tight text-m3-on-surface md:text-xl">窗外</span>
-            <span className="rounded border border-m3-outline-variant px-1 py-px text-[10px] font-medium leading-tight text-m3-on-surface-variant">广告</span>
+            <span className="whitespace-nowrap rounded border border-m3-outline-variant px-1 py-px text-[10px] font-medium leading-tight text-m3-on-surface-variant">同开发者广告</span>
           </span>
           <span className="mt-1.5 block text-xs md:text-sm leading-tight text-m3-on-surface-variant">沿着铁路看风景</span>
         </span>
